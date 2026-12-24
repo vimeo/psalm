@@ -1969,6 +1969,80 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         yield 'whitespace' => [' 95'];
     }
 
+    /**
+     * @param ?int<1, max> $threads
+     * @param ?non-empty-string $relative_threads
+     * @param ?int<1, max> $scan_threads
+     * @param ?non-empty-string $relative_scan_threads
+     */
+    #[DataProvider('provideThreads')]
+    public function testThreadsTakeANumberAutoOrARelativeSetting(
+        string $attributes,
+        ?int $threads,
+        ?string $relative_threads,
+        ?int $scan_threads,
+        ?string $relative_scan_threads,
+    ): void {
+        $config = Config::loadFromXML(
+            dirname(__DIR__, 2),
+            '<?xml version="1.0"?>
+            <psalm ' . $attributes . '>
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+            </psalm>',
+        );
+
+        $this->assertSame(
+            [$threads, $relative_threads, $scan_threads, $relative_scan_threads],
+            [$config->threads, $config->relative_threads, $config->scan_threads, $config->relative_scan_threads],
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, ?int<1, max>, ?non-empty-string, ?int<1, max>, ?non-empty-string}>
+     * @psalm-pure
+     */
+    public static function provideThreads(): iterable
+    {
+        yield 'a number, which the scan takes too' => ['threads="4"', 4, null, 4, null];
+        yield 'auto' => ['threads="auto"', null, null, null, null];
+        yield 'fewer than auto' => ['threads="-2"', null, '-2', null, '-2'];
+        yield 'a percentage of auto' => ['threads="50%"', null, '50%', null, '50%'];
+        yield 'scanThreads of its own' => ['threads="-2" scanThreads="3"', null, '-2', 3, null];
+        yield 'scanThreads relative' => ['threads="4" scanThreads="100%"', 4, null, null, '100%'];
+    }
+
+    #[DataProvider('provideInvalidThreads')]
+    public function testInvalidThreadsAreAConfigError(string $threads): void
+    {
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage("attribute 'threads'");
+        Config::loadFromXML(
+            dirname(__DIR__, 2),
+            '<?xml version="1.0"?>
+            <psalm threads="' . $threads . '">
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+            </psalm>',
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideInvalidThreads(): iterable
+    {
+        yield 'zero' => ['0'];
+        yield 'max' => ['max'];
+        yield 'a multiple' => ['8x'];
+        yield 'a fraction of a percent' => ['12.5%'];
+        yield 'more than all' => ['101%'];
+        yield 'minus zero' => ['-0'];
+    }
+
     public function testImpossibleIssue(): void
     {
         $this->expectExceptionMessage('This element is not expected');
@@ -3289,6 +3363,64 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 null,
             ],
         ];
+    }
+
+    /**
+     * What an override passes to the method it overrides is not followed in a file the taint analysis ignores: what the
+     * method sets still taints the property of the subclasses
+     */
+    public function testTaintsOfAPropertyPastAnOverrideInAnIgnoredFile(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <taintAnalysis>
+                        <ignoreFiles>
+                            <directory name="src/Psalm/Report" />
+                        </ignoreFiles>
+                    </taintAnalysis>
+                    <issueHandlers>
+                        <PossiblyInvalidCast errorLevel="suppress" />
+                    </issueHandlers>
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->trackTaintedInputs();
+
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $override_path = $src . 'Psalm' . DIRECTORY_SEPARATOR . 'Report' . DIRECTORY_SEPARATOR . 'FileStorage.php';
+        $this->addFile($override_path, '<?php
+            class FileStorage extends ArrayStorage {
+                public function setId(string $id): void {
+                    parent::setId($id);
+                }
+            }');
+        $file_path = $src . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            class ArrayStorage {
+                protected string $id = "";
+                public function setId(string $id): void {
+                    $this->id = $id;
+                }
+            }
+            class LockedStorage extends FileStorage {
+                public function show(): void {
+                    echo $this->id;
+                }
+            }
+            function start(ArrayStorage $storage): void {
+                $storage->setId((string) $_GET["id"]);
+            }');
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('TaintedHtml - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:21');
+
+        $this->analyzeFile($file_path, new Context());
     }
 
     #[DataProvider('providerCustomTaintsOfTheConfig')]

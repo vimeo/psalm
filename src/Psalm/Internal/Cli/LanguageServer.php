@@ -132,9 +132,10 @@ final class LanguageServer
                 -r, --root
                     If running Psalm globally you'll need to specify a project root. Defaults to cwd
 
-                --scan-threads=INT|auto
+                --scan-threads=INT|auto|-INT|INT%
                     The number of threads to scan the project with. `auto` (the default) uses the scanThreads setting of
-                    the config, or else one thread per CPU core.
+                    the config, or else one thread per CPU Psalm may use (within a CPU limit of the container). `-2` is
+                    two fewer than those CPUs, `50%` half of them.
 
                 --map-folder[=SERVER_FOLDER:CLIENT_FOLDER]
                     Specify folder to map between the client and the server. Use this when the client
@@ -276,13 +277,17 @@ final class LanguageServer
 
         require_once __DIR__ . '/Psalm.php';
 
+        $scan_threads = Psalm::getThreads($options, $config, true);
+
+        CliUtils::printConfigWarningsToStderr($config);
+
         LanguageServerLanguageServer::run(
             $config,
             self::createClientConfiguration($options, $config),
             $current_dir,
             $path_mapper,
             $inMemory,
-            Psalm::getThreads($options, $config, true),
+            $scan_threads,
         );
     }
 
@@ -321,6 +326,10 @@ final class LanguageServer
 
         if (isset($options['find-dead-code']) || $config->find_unused_code) {
             $clientConfiguration->findUnusedCode = 'auto';
+        }
+
+        if (isset($options['find-dead-code'])) {
+            $clientConfiguration->findUnusedVariables = true;
         }
 
         $clientConfiguration->logLevel = isset($options['verbose']) ? MessageType::LOG : MessageType::INFO;

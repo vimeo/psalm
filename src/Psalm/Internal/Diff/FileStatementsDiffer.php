@@ -65,7 +65,6 @@ final class FileStatementsDiffer extends AstDiffer
             $changed_imports_regex,
         );
 
-        $diff_map = [];
         $a_declarations = self::getDeclarationStatementMap($a);
         $b_declarations = self::getDeclarationStatementMap($b);
 
@@ -77,7 +76,6 @@ final class FileStatementsDiffer extends AstDiffer
                 string $b_code,
                 bool &$body_change = false,
             ) use (
-                &$diff_map,
                 $a_declarations,
                 $b_declarations,
             ): bool {
@@ -93,7 +91,7 @@ final class FileStatementsDiffer extends AstDiffer
                 }
 
                 if ($a instanceof PhpParser\Node\Stmt\Function_) {
-                    return ClassStatementsDiffer::isSameMember($a, $b, $a_code, $b_code, $body_change, $diff_map);
+                    return ClassStatementsDiffer::isSameMember($a, $b, $a_code, $b_code, $body_change);
                 }
 
                 if (($a instanceof PhpParser\Node\Stmt\Namespace_ && $b instanceof PhpParser\Node\Stmt\Namespace_)
@@ -117,6 +115,7 @@ final class FileStatementsDiffer extends AstDiffer
         $keep = [];
         $keep_signature = [];
         $add_or_delete = [];
+        $diff_map = [];
         $deletion_ranges = [];
 
         foreach ($diff as $diff_elem) {
@@ -281,7 +280,7 @@ final class FileStatementsDiffer extends AstDiffer
             $signature_uses_changed_import || $body_changed ? [] : $function_ids,
             !$signature_uses_changed_import && $body_changed ? $function_ids : [],
             $changed_ids,
-            [],
+            $body_changed ? [] : [ClassStatementsDiffer::getShift($a, $b)],
             // if the body changed, it is analysed again, and what the old one reported is not in the range of the
             // new one if the body got shorter
             [self::getRange($a)],

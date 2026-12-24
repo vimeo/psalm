@@ -77,8 +77,8 @@ return [
         'y' => 'int',
     ],
     'dateperiod' => [
-        'current' => 'DateTimeInterface',
-        'end' => 'DateTimeInterface',
+        'current' => 'DateTimeInterface|null',
+        'end' => 'DateTimeInterface|null',
         'include_start_date' => 'bool',
         'interval' => 'DateInterval',
         'recurrences' => 'int',

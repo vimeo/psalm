@@ -112,7 +112,6 @@ use function assert;
 use function count;
 use function explode;
 use function implode;
-use function in_array;
 use function is_int;
 use function is_string;
 use function preg_match;
@@ -191,7 +190,12 @@ abstract class CallAnalyzer
                         continue;
                     }
 
-                    $method_id = new MethodIdentifier($class_type->value, $method_name_lc);
+                    $method_id = $codebase->methods->getCalledMethodId(
+                        $class_type->value,
+                        $method_name_lc,
+                        $in_trait_of_self ? $context->self : $fq_class_name,
+                        false,
+                    );
                     $declaring_method_id_in_class = $codebase->methods->getDeclaringMethodId($method_id);
 
                     if ($declaring_method_id_in_class) {
@@ -720,6 +724,7 @@ abstract class CallAnalyzer
      * @param  list<PhpParser\Node\Arg>   $args
      * @param  list<MethodIdentifier> $intersection_method_ids the method as the other members of an intersection
      *                                                         receiver declare it
+     * @param  ?ClassLikeStorage $called_class_storage the class the method is called on, null if `$method_id` has it
      */
     public static function checkMethodArgs(
         ?MethodIdentifier $method_id,
@@ -731,6 +736,7 @@ abstract class CallAnalyzer
         bool $static_is_called_class = false,
         ?FunctionLikeStorage $overload = null,
         array $intersection_method_ids = [],
+        ?ClassLikeStorage $called_class_storage = null,
     ): bool {
         $codebase = $statements_analyzer->codebase;
 
@@ -868,6 +874,7 @@ abstract class CallAnalyzer
             $code_location,
             $context,
             $static_is_called_class,
+            $called_class_storage,
         );
 
         if ($template_result->template_types) {
@@ -1108,6 +1115,26 @@ abstract class CallAnalyzer
             $method_params[$i] = $param;
         }
 
+        // the method accepts the arguments each declaration does: a parameter another declaration makes optional, or
+        // doesn't have, may be left out
+        foreach ($method_params as $i => $param) {
+            if ($param->is_optional) {
+                continue;
+            }
+
+            foreach ($declared_params as [, $other_params]) {
+                $other_param = $other_params[$i] ?? null;
+
+                if ($other_param === null || $other_param->is_optional || $other_param->is_variadic) {
+                    $param = clone $param;
+                    $param->is_optional = true;
+                    $method_params[$i] = $param;
+
+                    break;
+                }
+            }
+        }
+
         return $method_params;
     }
 
@@ -1270,11 +1297,15 @@ abstract class CallAnalyzer
                 && $callable_arg->left->class instanceof Name
                 && $callable_arg->left->name instanceof Identifier
                 && strtolower($callable_arg->left->name->name) === 'class'
-                && !in_array(strtolower($callable_arg->left->class->toString()), ['self', 'static', 'parent'], true)
                 && $callable_arg->right instanceof PhpParser\Node\Scalar\String_
                 && preg_match('/^::[A-Za-z0-9_]+$/D', $callable_arg->right->value)
             ) {
-                $r = (string) $callable_arg->left->class->getAttribute('resolvedName') . $callable_arg->right->value;
+                $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
+                    $callable_arg->left->class,
+                    $file_source->getAliases(),
+                );
+
+                $r = $fq_class_name . $callable_arg->right->value;
                 assert($r !== '');
                 return [$r];
             }
@@ -1361,21 +1392,9 @@ abstract class CallAnalyzer
                 return [];
             }
 
-            $function_id = $callable->name->toString();
-
-            if (!$callable->name instanceof Name\FullyQualified) {
-                $functions = $statements_analyzer->codebase->functions;
-                $namespaced_function_id = $functions->getFullyQualifiedFunctionNameFromString(
-                    $function_id,
-                    $statements_analyzer,
-                );
-
-                if ($functions->functionExists($statements_analyzer, strtolower($namespaced_function_id))) {
-                    $function_id = $namespaced_function_id;
-                }
-            }
-
-            return [$function_id];
+            return [
+                $statements_analyzer->codebase->functions->getCalledFunctionName($callable->name, $statements_analyzer),
+            ];
         }
 
         if ($callable instanceof PhpParser\Node\Expr\StaticCall) {

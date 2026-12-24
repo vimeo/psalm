@@ -8,18 +8,21 @@ use FilesystemIterator;
 use Override;
 use PHPUnit\Framework\TestCase;
 use Psalm\Config;
+use Psalm\Tests\Config\Plugin\FactsPlugin;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
 use Symfony\Component\Filesystem\Filesystem;
 
 use function file_put_contents;
+use function filemtime;
 use function hash_file;
 use function is_writable;
 use function json_decode;
 use function mkdir;
 use function sort;
 use function sys_get_temp_dir;
+use function touch;
 use function uniqid;
 
 use const DIRECTORY_SEPARATOR;
@@ -119,6 +122,25 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
         // within the second of the previous write
         $this->writeDeprecation('false');
 
+        $this->assertWarmIsCold([]);
+    }
+
+    public function testAChangedFileThatAPluginReadsIsSeen(): void
+    {
+        $facts = $this->project . '/facts/deprecated.txt';
+        $this->writeConfig('<plugins>' . FactsPlugin::DECLARATION . '</plugins>');
+        file_put_contents($this->project . '/src/A.php', "<?php\n\nnamespace App;\n\nfinal class A {}\n");
+        file_put_contents($this->project . '/src/b.php', "<?php\n\nnew \\App\\A();\n");
+        mkdir($this->project . '/facts');
+        file_put_contents($facts, 'App\B');
+        $before = $this->psalm([]);
+
+        // the size and the modification time stay
+        $modified = (int) filemtime($facts);
+        file_put_contents($facts, 'App\A');
+        touch($facts, $modified);
+
+        $this->assertNotSame($before, $this->psalm(['--no-cache']));
         $this->assertWarmIsCold([]);
     }
 
