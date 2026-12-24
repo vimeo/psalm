@@ -2966,7 +2966,7 @@ final class IntRangeTest extends TestCase
                     function shareOfSquaredLength(string $text): int {
                         return share(strlen($text) ** 2);
                     }',
-                'error_message' => 'ArgumentTypeCoercion',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:38 - Argument 1 of share expects int<1, max>, but parent type int<0, max> provided',
             ],
             'intRangeOneAboveLiteralsIsNotContained' => [
                 'code' => '<?php
@@ -3213,6 +3213,15 @@ final class IntRangeTest extends TestCase
                         public function size(): int { return 0; }
                     }',
                 'error_message' => 'LessSpecificImplementedReturnType',
+            ],
+            'arrayKeyOffsetOfAnUnsealedShapeWithLiteralStringKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x: string, ...<literal-string, string>} $names
+                     * @param array-key $key
+                     */
+                    function name(array $names, $key): string { return $names[$key]; }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
             ],
             'literalIntOffsetOfAShape' => [
                 'code' => '<?php
