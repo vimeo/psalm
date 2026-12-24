@@ -1202,8 +1202,10 @@ final class ArrayFunctionCallTest extends TestCase
                      */
                     function f($x): array {
                         $callback = [$x, "bar"];
+                        $mapped = array_map($callback, [1]);
+                        /** @psalm-check-type-exact $mapped = list{int} */;
 
-                        return array_map($callback, [1]);
+                        return $mapped;
                     }',
             ],
             'arrayFilterWithTheArrayPassedByPositionNameOrUnpackingIsNotTooFewArguments' => [

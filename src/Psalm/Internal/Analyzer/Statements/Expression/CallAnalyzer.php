@@ -1474,12 +1474,24 @@ abstract class CallAnalyzer
                     $class_name = (string) preg_replace('/^\\\/', '', $class_atomic_type->value, 1);
                     $atomic_ids = $class_name === '' ? [] : [$class_name . '::' . $method_name->value];
                 } else {
-                    $atomic_ids = self::getMethodIdsFromObjectType(
-                        $class_atomic_type instanceof TTemplateParam && $class_atomic_type->extra_types === []
-                            ? $class_atomic_type->as
-                            : new Union([$class_atomic_type]),
-                        $method_name->value,
-                    );
+                    $object_types = $class_atomic_type instanceof TTemplateParam
+                        ? $class_atomic_type->as->getAtomicTypes()
+                        : [$class_atomic_type];
+                    $atomic_ids = [];
+
+                    foreach ($object_types as $object_type) {
+                        // `T&Bar` is an object of the bound of T that is a Bar too
+                        if ($object_type instanceof TNamedObject && $class_atomic_type instanceof TTemplateParam) {
+                            $object_type = $object_type->setIntersectionTypes(
+                                [...$object_type->extra_types, ...$class_atomic_type->extra_types],
+                            );
+                        }
+
+                        $atomic_ids = [
+                            ...$atomic_ids,
+                            ...self::getMethodIdsFromObjectType(new Union([$object_type]), $method_name->value),
+                        ];
+                    }
                 }
 
                 if ($atomic_ids === []) {
