@@ -2283,14 +2283,34 @@ final class AtomicPropertyFetchAnalyzer
             $lhs_type_part = new TGenericObject($lhs_type_part->value, $template_types);
         }
 
-        return $lhs_type_part instanceof TGenericObject
-            ? self::localizePropertyType(
+        if ($lhs_type_part instanceof TGenericObject) {
+            $property_type = self::localizePropertyType(
                 $codebase,
                 $property_type,
                 $lhs_type_part,
                 $class_storage,
                 $declaring_class_storage,
                 false,
+            );
+        }
+
+        return self::evaluateUndecidedConditionals($codebase, $property_type);
+    }
+
+    /**
+     * A conditional property type the type arguments of the object don't decide, as inside its class, holds what
+     * either branch does
+     */
+    public static function evaluateUndecidedConditionals(Codebase $codebase, Union $property_type): Union
+    {
+        return $property_type->hasConditional()
+            ? TypeExpander::expandUnion(
+                $codebase,
+                $property_type,
+                null,
+                null,
+                null,
+                evaluate_conditional_types: true,
             )
             : $property_type;
     }

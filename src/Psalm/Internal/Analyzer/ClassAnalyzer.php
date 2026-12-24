@@ -2016,7 +2016,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             // in its class, a template intersected with an array is the template, with a narrower bound, and an
             // offset access of the templates is read at their bounds
-            $fleshed_out_type = TypeParser::narrowIntersectedTemplates($fleshed_out_type, $codebase);
+            $fleshed_out_type = AtomicPropertyFetchAnalyzer::evaluateUndecidedConditionals(
+                $codebase,
+                TypeParser::narrowIntersectedTemplates($fleshed_out_type, $codebase),
+            );
 
             if ($property_storage->is_static) {
                 $property_id = $fq_class_name . '::$' . $property_name;
