@@ -5,6 +5,7 @@ namespace PhpParser;
 interface Node {
     /**
      * @return list<Comment>
+     * @psalm-capabilities read-props
      */
     public function getComments(): array;
 
@@ -14,18 +15,69 @@ interface Node {
      * @param TKey $key
      * @param TDefault $default
      * @return (TKey is 'startLine'|'startFilePos'|'endFilePos' ? int|TDefault : (TKey is 'comments' ? list<Comment>|TDefault : (TKey is 'resolvedName' ? string|TDefault : (TKey is 'namespacedName' ? string|Node\Name|TDefault : mixed))))
+     * @psalm-capabilities read-props
      */
     public function getAttribute(string $key, $default = null);
 
     /**
      * @return array{startLine?: int, startFilePos?: int, endFilePos?: int, comments?: list<Comment>, resolvedName?: string, namespacedName?: string|Node\Name, ...<string, mixed>}
+     * @psalm-capabilities read-props
      */
     public function getAttributes(): array;
+
+    /**
+     * @psalm-capabilities read-props
+     * @return -1|positive-int
+     */
+    public function getLine(): int;
+
+    /**
+     * @psalm-capabilities read-props
+     * @return -1|positive-int
+     */
+    public function getStartLine(): int;
+
+    /**
+     * @psalm-capabilities read-props
+     * @return -1|positive-int
+     */
+    public function getEndLine(): int;
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getStartTokenPos(): int;
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getEndTokenPos(): int;
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getStartFilePos(): int;
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getEndFilePos(): int;
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getDocComment(): ?Comment\Doc;
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function hasAttribute(string $key): bool;
 }
 
 abstract class NodeAbstract implements Node, \JsonSerializable {
     /**
      * @return list<Comment>
+     * @psalm-capabilities read-props
      */
     public function getComments(): array {}
 
@@ -35,13 +87,92 @@ abstract class NodeAbstract implements Node, \JsonSerializable {
      * @param TKey $key
      * @param TDefault $default
      * @return (TKey is 'startLine'|'startFilePos'|'endFilePos' ? int|TDefault : (TKey is 'comments' ? list<Comment>|TDefault : (TKey is 'resolvedName' ? string|TDefault : (TKey is 'namespacedName' ? string|Node\Name|TDefault : mixed))))
+     * @psalm-capabilities read-props
      */
     public function getAttribute(string $key, $default = null) {}
 
     /**
      * @return array{startLine?: int, startFilePos?: int, endFilePos?: int, comments?: list<Comment>, resolvedName?: string, namespacedName?: string|Node\Name, ...<string, mixed>}
+     * @psalm-capabilities read-props
      */
     public function getAttributes(): array {}
+
+    /**
+     * @psalm-capabilities read-props
+     * @return -1|positive-int
+     */
+    public function getLine(): int {}
+
+    /**
+     * @psalm-capabilities read-props
+     * @return -1|positive-int
+     */
+    public function getStartLine(): int {}
+
+    /**
+     * @psalm-capabilities read-props
+     * @return -1|positive-int
+     */
+    public function getEndLine(): int {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getStartTokenPos(): int {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getEndTokenPos(): int {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getStartFilePos(): int {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getEndFilePos(): int {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getDocComment(): ?Comment\Doc {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function hasAttribute(string $key): bool {}
+}
+
+class Error extends \RuntimeException {
+    /**
+     * @psalm-capabilities read-props
+     * @return -1|positive-int
+     */
+    public function getStartLine(): int {}
+
+    /**
+     * @psalm-capabilities read-props
+     * @return -1|positive-int
+     */
+    public function getEndLine(): int {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function hasColumnInfo(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getStartColumn(string $code): int {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getEndColumn(string $code): int {}
 }
 
 interface Parser {
@@ -68,19 +199,30 @@ use PhpParser\Node\VariadicPlaceholder;
 abstract class CallLike extends Expr {
     /**
      * @return list<Arg|VariadicPlaceholder|ArgPlaceholder>
+     * @psalm-capabilities read-props
      */
     abstract public function getRawArgs(): array;
 
     /**
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     public function isFirstClassCallable(): bool {}
 
     /**
-     * @psalm-pure
+     * @psalm-capabilities read-props
      * @return list<Arg>
      */
     public function getArgs(): array {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isPartialFunctionApplication(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getArg(string $name, int $position): ?Arg {}
 }
 
 class Array_ extends Expr {
@@ -95,7 +237,10 @@ class ArrowFunction extends Expr implements FunctionLike {
     /** @var list<Node\AttributeGroup> */
     public array $attrGroups;
 
-    /** @return list<Node\Stmt\Return_> */
+    /**
+     * @psalm-capabilities read-props
+     * @return list<Node\Stmt\Return_>
+     */
     public function getStmts(): array {
         return [new Node\Stmt\Return_($this->expr)];
     }
@@ -149,6 +294,29 @@ use PhpParser\NodeAbstract;
 class Identifier extends NodeAbstract {
     /** @var non-empty-string */
     public string $name;
+
+    /**
+     * @psalm-capabilities read-props
+     * @return non-empty-string
+     */
+    public function toString(): string {}
+
+    /**
+     * @psalm-capabilities read-props
+     * @return non-empty-lowercase-string
+     */
+    public function toLowerString(): string {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isSpecialClassName(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     * @return non-empty-string
+     */
+    public function __toString(): string {}
 }
 
 class Name extends NodeAbstract {
@@ -168,14 +336,68 @@ class Name extends NodeAbstract {
 
     /**
      * @return non-empty-string
+     * @psalm-capabilities read-props
      */
     public function toString(): string {}
 
     /**
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props
      * @return non-empty-lowercase-string
      */
     public function toLowerString(): string {}
+
+    /**
+     * @psalm-capabilities read-props
+     * @return non-empty-list<string>
+     */
+    public function getParts(): array {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getFirst(): string {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getLast(): string {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isUnqualified(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isQualified(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isFullyQualified(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isRelative(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     * @return non-empty-string
+     */
+    public function toCodeString(): string {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isSpecialClassName(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     * @return non-empty-string
+     */
+    public function __toString(): string {}
 }
 
 class AttributeGroup extends NodeAbstract {
@@ -186,23 +408,32 @@ class AttributeGroup extends NodeAbstract {
 interface FunctionLike extends Node {
     /**
      * @return list<Param>
+     * @psalm-capabilities read-props
      */
     public function getParams(): array;
 
     /**
      * @return list<Stmt>|null
+     * @psalm-capabilities read-props
      */
     public function getStmts(): ?array;
 
     /**
      * @return list<AttributeGroup>
+     * @psalm-capabilities read-props
      */
     public function getAttrGroups(): array;
 
     /**
      * @return Identifier|Name|NullableType|UnionType|IntersectionType|null
+     * @psalm-capabilities read-props
      */
     public function getReturnType();
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function returnsByRef(): bool;
 }
 
 class IntersectionType extends ComplexType {
@@ -219,6 +450,51 @@ class Param extends NodeAbstract {
 
     /** @var list<PropertyHook> */
     public array $hooks;
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isPromoted(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isFinal(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isPublic(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isProtected(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isPrivate(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isReadonly(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isPublicSet(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isProtectedSet(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isPrivateSet(): bool {}
 }
 
 class PropertyHook extends NodeAbstract implements FunctionLike {
@@ -230,11 +506,96 @@ class PropertyHook extends NodeAbstract implements FunctionLike {
 
     /** @var null|Expr|list<Stmt> */
     public $body;
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isFinal(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     * @return list<Stmt>|null
+     */
+    public function getStmts(): ?array {}
+
+    /**
+     * @psalm-capabilities read-props
+     * @return null
+     */
+    public function getReturnType() {}
 }
 
 class UnionType extends ComplexType {
     /** @var list<Identifier|Name|IntersectionType> */
     public array $types;
+}
+
+class UseItem extends NodeAbstract {
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getAlias(): Identifier {}
+}
+
+
+namespace PhpParser\Node\Name;
+
+use PhpParser\Node\Name;
+
+class FullyQualified extends Name {
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isUnqualified(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isQualified(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isFullyQualified(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isRelative(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     * @return non-empty-string
+     */
+    public function toCodeString(): string {}
+}
+
+class Relative extends Name {
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isUnqualified(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isQualified(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isFullyQualified(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isRelative(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     * @return non-empty-string
+     */
+    public function toCodeString(): string {}
 }
 
 
@@ -287,6 +648,26 @@ class ClassConst extends Node\Stmt {
 
     /** @var list<Node\AttributeGroup> */
     public array $attrGroups;
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isPublic(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isProtected(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isPrivate(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isFinal(): bool {}
 }
 
 abstract class ClassLike extends Node\Stmt {
@@ -295,6 +676,40 @@ abstract class ClassLike extends Node\Stmt {
 
     /** @var list<Node\AttributeGroup> */
     public array $attrGroups;
+
+    /**
+     * @psalm-capabilities read-props
+     * @return list<TraitUse>
+     */
+    public function getTraitUses(): array {}
+
+    /**
+     * @psalm-capabilities read-props
+     * @return list<ClassConst>
+     */
+    public function getConstants(): array {}
+
+    /**
+     * @psalm-capabilities read-props
+     * @return list<Property>
+     */
+    public function getProperties(): array {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getProperty(string $name): ?Property {}
+
+    /**
+     * @psalm-capabilities read-props
+     * @return list<ClassMethod>
+     */
+    public function getMethods(): array {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getMethod(string $name): ?ClassMethod {}
 }
 
 class ClassMethod extends Node\Stmt implements FunctionLike {
@@ -306,11 +721,66 @@ class ClassMethod extends Node\Stmt implements FunctionLike {
 
     /** @var list<Node\AttributeGroup> */
     public array $attrGroups;
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isPublic(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isProtected(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isPrivate(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isAbstract(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isFinal(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isStatic(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isMagic(): bool {}
 }
 
 class Class_ extends ClassLike {
     /** @var list<Node\Name> */
     public array $implements;
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isAbstract(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isFinal(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isReadonly(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isAnonymous(): bool {}
 }
 
 class Const_ extends Node\Stmt {
@@ -439,6 +909,56 @@ class Property extends Node\Stmt {
 
     /** @var list<Node\PropertyHook> */
     public array $hooks;
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isPublic(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isProtected(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isPrivate(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isStatic(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isReadonly(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isAbstract(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isFinal(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isPublicSet(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isProtectedSet(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isPrivateSet(): bool {}
 }
 
 class Static_ extends Stmt {

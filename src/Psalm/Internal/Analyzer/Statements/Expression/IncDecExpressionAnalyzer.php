@@ -205,6 +205,7 @@ final class IncDecExpressionAnalyzer
      * A variable among them is only read when the item is written.
      *
      * @return list<PhpParser\Node\Expr>
+     * @psalm-capabilities read-props
      */
     public static function getOperands(PhpParser\Node\Expr $var): array
     {

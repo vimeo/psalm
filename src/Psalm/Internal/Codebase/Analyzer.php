@@ -1349,6 +1349,9 @@ final class Analyzer
         return array_intersect_key($this->mixed_counts, $this->files_to_analyze);
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     public function addNodeType(
         string $file_path,
         PhpParser\Node $node,
@@ -1391,6 +1394,7 @@ final class Analyzer
     /**
      * @param string $reference The symbol name for the reference.
      *                          Prepend with an asterisk (*) to signify a reference that doesn't exist.
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function addNodeReference(string $file_path, PhpParser\Node $node, string $reference): void
     {

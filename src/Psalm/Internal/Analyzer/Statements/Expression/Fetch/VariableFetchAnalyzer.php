@@ -556,6 +556,9 @@ final class VariableFetchAnalyzer
         }
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function getPossiblyUndefinedIssue(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Variable $stmt,
@@ -574,6 +577,9 @@ final class VariableFetchAnalyzer
             : new PossiblyUndefinedVariable('Possibly undefined variable ' . $var_name . $origin, $location);
     }
 
+    /**
+     * @psalm-capabilities read-props|write-props
+     */
     private static function addReferenceToFirstAppearance(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Variable $stmt,

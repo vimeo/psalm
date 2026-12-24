@@ -1267,6 +1267,8 @@ final class InstancePropertyAssignmentAnalyzer
     /**
      * Whether the constructor has already initialised the property of `$this` that it writes, on every path to the
      * write: writing a readonly one again throws
+     *
+     * @psalm-capabilities read-props
      */
     private static function isInitializedInConstructor(
         StatementsAnalyzer $statements_analyzer,
