@@ -410,6 +410,21 @@ class Reconciler
                 $statements_analyzer,
             );
 
+            // an offset of what may be an ArrayAccess, on the way to an offset an assertion is about, holds what
+            // offsetGet() returns: something that offset can be read from, which the assertion makes of mixed. Of a
+            // mixed variable, every offset is a mixed access
+            $is_offset_of_object_on_the_way = $result_type === null
+                && $has_object_array_access
+                && !$did_type_exist
+                && $object_offset_type !== null
+                && $object_offset_type->isMixed()
+                && self::isOnTheWayToAnAssertedOffset($key, $new_types)
+                && !self::mayBeMixed($existing_types[explode('[', $key, 2)[0]] ?? null);
+
+            if ($is_offset_of_object_on_the_way) {
+                $result_type = Type::getMixed();
+            }
+
             // a sealed shape has no key it doesn't list (the first pass of a loop doesn't have all keys yet)
             $array_without_offset = !$did_type_exist && !$inside_loop && ($has_isset || $has_inverted_key_exists)
                 ? self::getSealedShapesWithoutOffset($key, $existing_types)
@@ -1136,7 +1151,7 @@ class Reconciler
                 $result_type = $result_type->setPossiblyUndefined(true);
             }
 
-            if (!$has_object_array_access) {
+            if (!$has_object_array_access || ($is_offset_of_object_on_the_way && !$result_type->hasMixed())) {
                 $existing_types[$key] = $result_type;
             } elseif (!$did_type_exist) {
                 // the offset of an object isn't tracked: what a read of it gives is what its array alternatives give
@@ -1382,6 +1397,38 @@ class Reconciler
                 ) {
                     return true;
                 }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the value is mixed, or was until an isset() made an ArrayAccess of it
+     *
+     * @psalm-pure
+     */
+    private static function mayBeMixed(?Union $type): bool
+    {
+        return $type === null
+            || $type->hasMixed()
+            || array_any(
+                $type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject && $atomic->from_mixed,
+            );
+    }
+
+    /**
+     * Whether an assertion is about an offset of what the key holds
+     *
+     * @param array<string, mixed> $new_types
+     * @psalm-pure
+     */
+    private static function isOnTheWayToAnAssertedOffset(string $key, array $new_types): bool
+    {
+        foreach ($new_types as $new_key => $_) {
+            if (str_starts_with($new_key, $key . '[')) {
+                return true;
             }
         }
 
