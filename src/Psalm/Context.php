@@ -2652,20 +2652,33 @@ final class Context
                 continue;
             }
 
-            $builder = null;
-            foreach ($type->getAtomicTypes() as $atomic_type) {
-                if ($atomic_type instanceof DependentType
-                    && $atomic_type->getVarId() === $remove_var_id
-                ) {
-                    $builder ??= $type->getBuilder();
-                    $builder->removeType($atomic_type->getKey());
-                    $builder->addType($atomic_type->getReplacement());
-                }
-            }
-            if ($builder) {
-                $this->vars_in_scope[$var_id] = $builder->freeze();
+            $independent_type = self::getTypeIndependentOf($type, $remove_var_id);
+
+            if ($independent_type !== $type) {
+                $this->vars_in_scope[$var_id] = $independent_type;
             }
         }
+    }
+
+    /**
+     * The type of a value such as `gettype($a)` once `$a` is no longer the variable it was read from
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public static function getTypeIndependentOf(Union $type, string $var_id): Union
+    {
+        $builder = null;
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof DependentType && $atomic_type->getVarId() === $var_id) {
+                $builder ??= $type->getBuilder();
+                $builder->removeType($atomic_type->getKey());
+                $builder->addType($atomic_type->getReplacement());
+            }
+        }
+
+        return $builder?->freeze() ?? $type;
     }
 
     /**
