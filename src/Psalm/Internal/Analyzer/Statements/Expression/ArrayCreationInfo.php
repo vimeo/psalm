@@ -232,6 +232,14 @@ final class ArrayCreationInfo
      */
     public array $unpacked_nodes = [];
 
+    /**
+     * The nodes that the paths of the values put after an unpack come from, the node they go to, and the lowest
+     * integer key of these values, if bounded (see TaintFlowGraph::addLowestIntKey())
+     *
+     * @var list<array{array<DataFlowNode>, DataFlowNode, ?int}>
+     */
+    public array $lowest_int_keys = [];
+
     public bool $can_be_empty = true;
 
     /**
