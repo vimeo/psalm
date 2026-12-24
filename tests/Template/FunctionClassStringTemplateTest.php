@@ -2059,6 +2059,54 @@ final class FunctionClassStringTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'unionBoundedTemplateClassStringArrayCallableIntAndFloatParam' => [
+                'code' => '<?php
+                    final class A {
+                        public static function number(int $i): int { return $i; }
+                        public static function numberFirst(float $i): int { return (int) $i; }
+                    }
+                    final class B {
+                        public static function number(float $i): int { return (int) $i; }
+                        public static function numberFirst(int $i): int { return $i; }
+                    }
+
+                    /** @param callable(int): int $f */
+                    function takesCallable(callable $f): int {
+                        return $f(1);
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function number(string $c): int {
+                        return takesCallable([$c, \'number\']) + takesCallable([$c, \'numberFirst\']);
+                    }',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableIncompatibleOptionalParams' => [
+                'code' => '<?php
+                    final class A {
+                        public static function extra(int $i, string $s = \'\'): int { return $i + strlen($s); }
+                        public static function extraVariadic(int $i, string $s = \'\'): int { return $i + strlen($s); }
+                    }
+                    final class B {
+                        public static function extra(int $i, int $j = 0): int { return $i + $j; }
+                        public static function extraVariadic(int ...$i): int { return count($i); }
+                    }
+
+                    /** @param callable(int): int $f */
+                    function takesCallable(callable $f): int {
+                        return $f(1);
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function extra(string $c): int {
+                        return takesCallable([$c, \'extra\']) + takesCallable([$c, \'extraVariadic\']);
+                    }',
+            ],
             'unionBoundedTemplateClassStringMethodExists' => [
                 'code' => '<?php
                     /** @psalm-consistent-constructor */
@@ -2945,6 +2993,52 @@ final class FunctionClassStringTemplateTest extends TestCase
                         return takesTwo([$c, \'rest\']);
                     }',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableIncompatibleOptionalSecondArgMismatch' => [
+                'code' => '<?php
+                    final class A {
+                        public static function extra(int $i, string $s = \'\'): int { return $i + strlen($s); }
+                    }
+                    final class B {
+                        public static function extra(int $i, int $j = 0): int { return $i + $j; }
+                    }
+
+                    /** @param callable(int, string): int $f */
+                    function takesTwo(callable $f): int {
+                        return $f(1, \'x\');
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function extraMismatch(string $c): int {
+                        return takesTwo([$c, \'extra\']);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'unionBoundedTemplateClassStringArrayCallableIncompatibleOptionalVariadicSecondArgMismatch' => [
+                'code' => '<?php
+                    final class A {
+                        public static function extraVariadic(int $i, string $s = \'\'): int { return $i + strlen($s); }
+                    }
+                    final class B {
+                        public static function extraVariadic(int ...$i): int { return count($i); }
+                    }
+
+                    /** @param callable(int, string): int $f */
+                    function takesTwo(callable $f): int {
+                        return $f(1, \'x\');
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     */
+                    function extraVariadicMismatch(string $c): int {
+                        return takesTwo([$c, \'extraVariadic\']);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
         ];
     }
