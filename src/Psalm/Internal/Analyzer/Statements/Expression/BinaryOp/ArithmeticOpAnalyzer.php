@@ -157,6 +157,8 @@ final class ArithmeticOpAnalyzer
             );
 
             $config = Config::getInstance();
+            $is_left_key = self::isArrayKey($left_type);
+            $is_right_key = self::isArrayKey($right_type);
             $literal_results = [];
             $computes_literal_pairs = null;
 
@@ -172,6 +174,8 @@ final class ArithmeticOpAnalyzer
                         $parent,
                         $left_type_part,
                         $right_type_part,
+                        $is_left_key,
+                        $is_right_key,
                         $invalid_left_message,
                         $invalid_right_message,
                         $has_valid_left_operand,
@@ -263,9 +267,8 @@ final class ArithmeticOpAnalyzer
                     $parts[] = $bound_part;
                 }
             } elseif ($part instanceof TArrayKey) {
-                // the array-key itself stands for its string
                 $parts[] = new TInt($part->from_docblock);
-                $parts[] = $part;
+                $parts[] = new TString($part->from_docblock);
             } else {
                 $parts[] = $part;
             }
@@ -282,6 +285,27 @@ final class ArithmeticOpAnalyzer
         return $part instanceof TString
             && !$part instanceof TClassString
             && (!$part instanceof TLiteralString || is_numeric($part->value));
+    }
+
+    /**
+     * Whether the type is the one of an array key: an `array-key`, or an int other than a literal and a string
+     *
+     * @psalm-pure
+     */
+    private static function isArrayKey(Union $type): bool
+    {
+        if ($type->hasArrayKey()) {
+            return true;
+        }
+
+        $has_int = $has_string = false;
+
+        foreach ($type->getAtomicTypes() as $part) {
+            $has_int = $has_int || ($part instanceof TInt && !$part instanceof TLiteralInt);
+            $has_string = $has_string || $part instanceof TString;
+        }
+
+        return $has_int && $has_string;
     }
 
     /**
@@ -682,6 +706,8 @@ final class ArithmeticOpAnalyzer
         PhpParser\Node $parent,
         Atomic $left_type_part,
         Atomic $right_type_part,
+        bool $is_left_key,
+        bool $is_right_key,
         ?string &$invalid_left_message,
         ?string &$invalid_right_message,
         bool &$has_valid_left_operand,
@@ -691,15 +717,6 @@ final class ArithmeticOpAnalyzer
         ?bool &$computes_literal_pairs,
         ?Union &$result_type,
     ): bool {
-        $is_left_key = $left_type_part instanceof TArrayKey;
-        $is_right_key = $right_type_part instanceof TArrayKey;
-        if ($is_left_key) {
-            $left_type_part = new TString($left_type_part->from_docblock);
-        }
-        if ($is_right_key) {
-            $right_type_part = new TString($right_type_part->from_docblock);
-        }
-
         $are_bitwise_strings = $left_type_part instanceof TString
             && $right_type_part instanceof TString
             && self::isBitwiseOperator($parent);
@@ -1051,12 +1068,10 @@ final class ArithmeticOpAnalyzer
             return false;
         }
 
-        // a string that may be numeric gives a number too. The string of an array-key is left out: PHP turns the
+        // a string that may be numeric gives a number too. The string of an array key is left out: PHP turns the
         // integer-like keys into ints
-        if (!$is_left_key
-            && !$is_right_key
-            && ($left_type_part->isNumericType() || self::mayBeNumericString($left_type_part))
-            && ($right_type_part->isNumericType() || self::mayBeNumericString($right_type_part))
+        if (($left_type_part->isNumericType() || (!$is_left_key && self::mayBeNumericString($left_type_part)))
+            && ($right_type_part->isNumericType() || (!$is_right_key && self::mayBeNumericString($right_type_part)))
         ) {
             $result_type = Type::combineUnionTypes(
                 self::getResultOfNumbers(
@@ -1219,7 +1234,7 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
-     * The result for two numbers that are not both ints, a string that may be numeric being one of them
+     * The result for two numbers that are not both ints: at least one is a float or a string that may be numeric
      */
     private static function getResultOfNumbers(
         ?Context $context,

@@ -1282,9 +1282,34 @@ final class BinaryOperationTest extends TestCase
                             $next = $key + 1;
                             array_splice($items, $next, 0, ["y"]);
                         }
+                    }
+
+                    /** @param array<int|string, string> $items */
+                    function intOrStringKeys(array $items): void {
+                        foreach ($items as $i => $_) {
+                            /** @psalm-check-type-exact $next = int */
+                            $next = $i + 1;
+                        }
+                    }
+
+                    /** @param array<int<0, max>|string, string> $items */
+                    function rangeOrStringKeys(array $items): void {
+                        foreach ($items as $i => $_) {
+                            /** @psalm-check-type-exact $next = int<1, max> */
+                            $next = $i + 1;
+                        }
+                    }
+
+                    /** @param array<string> $items */
+                    function incrementedKeys(array $items): void {
+                        foreach ($items as $i => $_) {
+                            $i++;
+                            /** @psalm-check-type-exact $next = int */
+                            $next = $i + 1;
+                        }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['PossiblyInvalidOperand'],
+                'ignored_issues' => ['PossiblyInvalidOperand', 'StringIncrement'],
             ],
             'arithmeticOnUnionsOfLiteralsWithMoreResultsThanTheLiteralLimit' => [
                 'code' => '<?php
