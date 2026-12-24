@@ -812,7 +812,10 @@ final class InstancePropertyFetchAnalyzer
             $statements_analyzer->getSuppressedIssues(),
         );
 
-        return $stmt_type->getBuilder()->addType(new TNull)->freeze();
+        // reading a property with a native type throws, only one without starts as null
+        return $codebase->properties->findStorage($property_id)?->signature_type === null
+            ? $stmt_type->getBuilder()->addType(new TNull)->freeze()
+            : $stmt_type;
     }
 
     /**
