@@ -54,6 +54,7 @@ use Psalm\Issue\PositionalArgumentNotAllowed;
 use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Node\VirtualArg;
+use Psalm\Node\VirtualNode;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
@@ -640,9 +641,9 @@ final class ArgumentAnalyzer
         }
 
         // bypass verifying argument types when collecting initialisations,
-        // because the argument locations are not reliable (file names normally differ)
+        // because the locations of the arguments Psalm makes up are not reliable (file names normally differ)
         // See https://github.com/vimeo/psalm/issues/5662
-        if ($arg instanceof VirtualArg
+        if ($arg->value instanceof VirtualNode
             && $context->collect_initializations
         ) {
             return;
