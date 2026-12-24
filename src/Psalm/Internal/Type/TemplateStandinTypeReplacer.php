@@ -343,8 +343,9 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
-     * Checks whether every input atom that matches $source_handled is also contained by $covariant_handled, as it is or
-     * by coercion from mixed. An atom neither takes is left to the argument check, and says nothing about the bounds.
+     * Checks whether every input atom that matches $source_handled is also contained by $covariant_handled. When
+     * the equality bounds have several types, which conflict whether the values fit or not, coercion from mixed is
+     * enough, and an atom neither takes is left to the argument check.
      * Bare TTemplateParam is excluded: e.g. `Box<int>` is not subsumed by bare `T` in `Box<T>|T`.
      *
      * @param list<Atomic> $source_handled
@@ -356,17 +357,27 @@ final class TemplateStandinTypeReplacer
         array $source_handled,
         Atomic $covariant_source,
         array $covariant_handled,
+        bool $equality_bounds_conflict,
     ): bool {
         if ($source_input === null || $covariant_source instanceof TTemplateParam) {
             return false;
         }
 
-        return array_all(
-            $source_input->getAtomicTypes(),
-            static fn(Atomic $input_atomic): bool
-                => self::isContainedByAny($codebase, $input_atomic, $covariant_handled, true)
-                    || !self::isContainedByAny($codebase, $input_atomic, $source_handled),
-        );
+        $matched_any = $equality_bounds_conflict;
+
+        foreach ($source_input->getAtomicTypes() as $input_atomic) {
+            if (!self::isContainedByAny($codebase, $input_atomic, $source_handled)) {
+                continue;
+            }
+
+            $matched_any = true;
+
+            if (!self::isContainedByAny($codebase, $input_atomic, $covariant_handled, $equality_bounds_conflict)) {
+                return false;
+            }
+        }
+
+        return $matched_any;
     }
 
     /**
@@ -392,15 +403,21 @@ final class TemplateStandinTypeReplacer
 
                 /** @var array<string, list<array{Atomic, list<Atomic>}>> $covariant_sources */
                 $covariant_sources = [];
+                $equality_types = [];
 
                 foreach ($sources_by_offset as $offset => [$source_atomic, $handled_atomics]) {
                     $bound = $bounds[$offset] ?? null;
 
-                    if ($bound !== null && $bound->equality_bound_classlike === null) {
-                        $covariant_sources[$bound->arg_offset . ':' . $bound->type->getId()][] = [
-                            $source_atomic,
-                            $handled_atomics,
-                        ];
+                    if ($bound === null) {
+                        continue;
+                    }
+
+                    $key = $bound->arg_offset . ':' . $bound->type->getId();
+
+                    if ($bound->equality_bound_classlike === null) {
+                        $covariant_sources[$key][] = [$source_atomic, $handled_atomics];
+                    } else {
+                        $equality_types[$key] = true;
                     }
                 }
 
@@ -432,6 +449,7 @@ final class TemplateStandinTypeReplacer
                                         $source_entry[1],
                                         $covariant_entry[0],
                                         $covariant_entry[1],
+                                        count($equality_types) > 1,
                                     )
                                 ),
                         )
