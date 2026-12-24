@@ -358,7 +358,6 @@ final class ArrayFetchAnalyzer
                     ? self::getKeyPrefixPathSuffix($statements_analyzer, $stmt->dim)
                     : null,
                 may_fetch_character: true,
-                taint_key: false,
             );
 
             // what is written through a reference to the item doesn't flow through the array, and what a method of an

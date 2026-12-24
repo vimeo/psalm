@@ -2322,9 +2322,9 @@ final class AssignmentAnalyzer
         if ($lhs_var_id === null || $rhs_var_id === null) {
             if ($rhs_var_id === null
                 && $stmt->expr instanceof ArrayDimFetch
-                && $statements_analyzer->getTaintFlowGraphWithSuppressed()
+                && $statements_analyzer->data_flow_graph
             ) {
-                self::taintUnsupportedReferencedArray($statements_analyzer, $stmt->expr, $context);
+                self::recordUnsupportedReferencedArrayDataFlow($statements_analyzer, $stmt->expr, $context);
             }
 
             return false;
@@ -2831,33 +2831,33 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * Propagates key taint for an unsupported array offset reference binding (e.g. a computed key) through the array
-     * assignment path without changing inferred variable types or emitting duplicate issues.
+     * Propagates data flow (taint and variable-use edges) for an unsupported array offset reference binding (e.g. a
+     * computed key) through the array assignment path without changing inferred variable types or emitting duplicate
+     * issues.
      */
-    private static function taintUnsupportedReferencedArray(
+    private static function recordUnsupportedReferencedArrayDataFlow(
         StatementsAnalyzer $statements_analyzer,
         ArrayDimFetch $stmt,
         Context $context,
     ): void {
-        $taint_context = clone $context;
-        IssueBuffer::startRecording();
+        $replay_context = clone $context;
+        $edits_before = IssueBuffer::startDiscardedRecording();
 
         try {
             self::assignArrayItemByRef(
                 $statements_analyzer,
                 $stmt,
                 $statements_analyzer->node_data->getType($stmt) ?? Type::getMixed(),
-                $taint_context,
+                $replay_context,
             );
         } finally {
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
+            IssueBuffer::stopDiscardedRecording($edits_before);
         }
 
-        foreach ($taint_context->vars_in_scope as $var_id => $tainted_type) {
-            if (isset($context->vars_in_scope[$var_id]) && $tainted_type->parent_nodes !== []) {
+        foreach ($replay_context->vars_in_scope as $var_id => $replayed_type) {
+            if (isset($context->vars_in_scope[$var_id]) && $replayed_type->parent_nodes !== []) {
                 $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]->addParentNodes(
-                    $tainted_type->parent_nodes,
+                    $replayed_type->parent_nodes,
                 );
             }
         }
