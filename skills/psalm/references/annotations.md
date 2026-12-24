@@ -91,14 +91,15 @@ final class Collection
 function names(): Collection { … }
 ```
 
-- `new Collection()` without a constructor argument of type `T` is `Collection<mixed>`. Fix `T` on the
-  assignment: `/** @var Collection<string> $names */ $names = new Collection();`.
+- `new Collection()` needs no annotation: Psalm infers `T` from how the function uses the object
+  (`docs/annotating_code/type_variables.md`).
 - Extending: `@extends Collection<User>`, `@implements IteratorAggregate<int, User>`, `@use SomeTrait<User>`.
 - A class name as an argument: `@param class-string<T> $class` with `@return T`. A container that looks
   the object up checks it, and Psalm narrows to `T` without a `@var`:
   `if (!$service instanceof $class) { throw … }`.
 - `@template-covariant T` when `Collection<Child>` must be accepted where `Collection<Parent>` is expected;
-  `T` may then only appear in return positions.
+  `T` may then only appear in return positions, or in parameters of methods that can't change the object
+  (`@psalm-immutable` class, `@psalm-mutation-free` method).
 - A parameter that takes a `Collection` of any type: `Collection<*>`. What it returns as `T` has the
   template's bound (`mixed`, or `object` for `T of object`), and its `T` parameters accept nothing.
 - A parameter that takes a `Collection` of `Parent` or of any subtype, for reading:
@@ -175,5 +176,5 @@ function make(string $class): object { … }
 ## Variables
 
 - `/** @var Foo $x */` before an assignment overrides the inferred type without a check: for a value whose
-  type a library guarantees but its signature doesn't say, and for fixing a template on `new`.
+  type a library guarantees but its signature doesn't say.
 - `@param-out T $ref` for by-reference parameters.
