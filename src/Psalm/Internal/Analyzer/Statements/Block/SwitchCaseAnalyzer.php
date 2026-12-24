@@ -44,6 +44,7 @@ use Psalm\Node\Stmt\VirtualIf;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualArrayItem;
 use Psalm\Type;
+use Psalm\Type\Atomic\DependentType;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TDependentGetDebugType;
 use Psalm\Type\Atomic\TDependentGetType;
@@ -1986,7 +1987,16 @@ final class SwitchCaseAnalyzer
             foreach ($switch_scope->cond_vars_in_scope as $var_id => $cond_type) {
                 $restored_type = $snapshot[$var_id] ?? $original_context->vars_in_scope[$var_id] ?? null;
 
-                if ($restored_type !== $cond_type) {
+                if ($restored_type === $cond_type) {
+                    continue;
+                }
+
+                $independent_type = $restored_type
+                    ? self::getTypeOnceChanged($restored_type, $switch_scope->vars_changed_by_conditions)
+                    : null;
+
+                // `$type = gettype($a)` is still the same value where only `$a` changed, which is restored itself
+                if ($independent_type === $restored_type || !$independent_type?->equals($cond_type)) {
                     $restore_vars[$var_id] = $restored_type;
                 }
             }
@@ -2065,6 +2075,23 @@ final class SwitchCaseAnalyzer
     }
 
     /**
+     * With `$type = gettype($a)`, the type of `$type` once `$a` is changed: it isn't the type of `$a` anymore
+     *
+     * @param array<string, mixed> $changed_var_ids with a `#type ...` id for the variables whose type was read
+     * @psalm-pure
+     */
+    private static function getTypeOnceChanged(Type\Union $type, array $changed_var_ids): Type\Union
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof DependentType && isset($changed_var_ids['#type ' . $atomic_type->getVarId()])) {
+                $type = Context::getTypeIndependentOf($type, $atomic_type->getVarId());
+            }
+        }
+
+        return $type;
+    }
+
+    /**
      * A condition may change what an earlier one assigned out of sight: `$this->reset()` after `$this->foo = null`
      *
      * @param array<string, true> $changed_var_ids
@@ -2074,6 +2101,15 @@ final class SwitchCaseAnalyzer
         Context $case_context,
         array $changed_var_ids,
     ): void {
+        foreach ($switch_scope->cond_vars_in_scope as $var_id => $type) {
+            // this condition assigned it, so its type is the one after the condition already
+            if (($case_context->vars_in_scope[$var_id] ?? null) === $type) {
+                continue;
+            }
+
+            $switch_scope->cond_vars_in_scope[$var_id] = self::getTypeOnceChanged($type, $changed_var_ids);
+        }
+
         $changed_var_ids = array_intersect_key($changed_var_ids, $switch_scope->cond_vars_in_scope);
 
         if (!$changed_var_ids) {
