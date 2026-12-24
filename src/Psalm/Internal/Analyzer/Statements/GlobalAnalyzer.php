@@ -281,9 +281,12 @@ final class GlobalAnalyzer
     }
 
     /**
+     * $type with the items that are null or an empty array, which only are what they are initialized to, made mixed
+     * (or an array of anything for an empty array, if $keep_arrays)
+     *
      * @psalm-pure
      */
-    private static function forgetInitialItems(Union $type): Union
+    public static function forgetInitialItems(Union $type, bool $keep_arrays = false): Union
     {
         if ($type->getRecursiveParts() !== null) {
             return $type;
@@ -296,20 +299,20 @@ final class GlobalAnalyzer
                 $properties = [];
 
                 foreach ($atomic->properties as $property_key => $property) {
-                    $properties[$property_key] = self::forgetInitialItem($property);
+                    $properties[$property_key] = self::forgetInitialItem($property, $keep_arrays);
                 }
 
                 $fallback_params = $atomic->fallback_params;
 
                 if ($fallback_params !== null) {
-                    $fallback_params[1] = self::forgetInitialItem($fallback_params[1]);
+                    $fallback_params[1] = self::forgetInitialItem($fallback_params[1], $keep_arrays);
                 }
 
                 $atomics[$key] = $atomic->withItems($properties, $fallback_params);
             } elseif ($atomic instanceof TArray) {
                 $atomics[$key] = $atomic->setTypeParams([
                     $atomic->type_params[0],
-                    self::forgetInitialItem($atomic->type_params[1]),
+                    self::forgetInitialItem($atomic->type_params[1], $keep_arrays),
                 ]);
             }
         }
@@ -320,11 +323,15 @@ final class GlobalAnalyzer
     /**
      * @psalm-pure
      */
-    private static function forgetInitialItem(Union $item): Union
+    private static function forgetInitialItem(Union $item, bool $keep_arrays): Union
     {
+        if ($keep_arrays && $item->isEmptyArray()) {
+            return $item->setTypes(Type::getArray()->getAtomicTypes());
+        }
+
         return $item->isNull() || $item->isEmptyArray()
             ? $item->setTypes(['mixed' => new TMixed()])
-            : self::forgetInitialItems($item);
+            : self::forgetInitialItems($item, $keep_arrays);
     }
 
     /**
