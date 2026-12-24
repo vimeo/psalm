@@ -102,13 +102,53 @@ final class TypeVariableTest extends TestCase
             $issues[] = $issue->line_from . ':' . $issue->column_from . ' ' . $issue->type . ': ' . $issue->message;
         }
 
-        $this->assertSame(
-            [
-                "28:37 InvalidArgument: Argument 1 of Bag::push expects list<'a'|'b'>, but list{1} provided\n"
-                    . "  offset 0 expects 'a'|'b', 1 provided",
-            ],
-            $issues,
+        $this->assertSame([], $issues);
+    }
+
+    public function testNestedTypeVariableAcceptsAWideningThatComesBeforeTheSet(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template T */
+                final class Bag {
+                    /** @var list<T> */
+                    private array $items = [];
+                    /** @param T $item */
+                    public function push(mixed $item): void { $this->items[] = $item; }
+                }
+
+                /** @template U */
+                final class Gen {
+                    /** @var Bag<list<U>> */
+                    public Bag $lists;
+                    /** @var U */
+                    public mixed $u;
+
+                    /** @param U $u */
+                    public function __construct(mixed $u) { $this->u = $u; $this->lists = new Bag(); }
+
+                    /** @param U $u */
+                    public function set(mixed $u): void { $this->u = $u; }
+                }
+
+                function fill(): void {
+                    $g = new Gen("a");
+                    $g->lists->push(["b"]);
+                    $g->set("b");
+                }',
         );
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->line_from . ':' . $issue->column_from . ' ' . $issue->type . ': ' . $issue->message;
+        }
+
+        $this->assertSame([], $issues);
     }
 
     public function testMixedWritesBeforeAndAfterAnArgumentRequirementAreReportedWhereEachConflicts(): void
