@@ -4027,6 +4027,27 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'closureGivenToAConstructorTakesWhatAnUnpackedArgumentBindsTheTemplateTo' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Each {
+                        /**
+                         * @param callable(T): void $callback
+                         * @param T $first
+                         * @param T ...$rest
+                         */
+                        public function __construct(callable $callback, mixed $first, mixed ...$rest) {
+                            array_map($callback, [$first, ...array_values($rest)]);
+                        }
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    new Each(function ($i): void { echo $i > 0 ? "positive" : ""; }, 0, ...$ints);',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType', 'UnusedNewInstance'],
+                'php_version' => '8.0',
+            ],
             'staticPropertyNamingAClassTemplateTakesTheBoundOfTheTemplate' => [
                 'code' => '<?php
                     class Model {}

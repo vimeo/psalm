@@ -2287,6 +2287,83 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'closureParamTakesWhatAByReferenceArgumentBindsTheTemplateTo' => [
+                'code' => '<?php
+                    final class Lists {
+                        /**
+                         * @template T
+                         * @param list<T> $list
+                         * @param T $value
+                         * @param callable(T): void $callback
+                         */
+                        public static function push(array &$list, mixed $value, callable $callback): void {
+                            $list[] = $value;
+                            array_map($callback, $list);
+                        }
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    Lists::push($ints, 0, function ($i): void { echo $i > 0 ? "positive" : ""; });
+
+                    /** @var list<int> $others */
+                    $others = [];
+                    Lists::push($others, "a", function (int|string $i): void { echo $i; });',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType'],
+                'php_version' => '8.0',
+            ],
+            'closureWaitsForTheLaterParamAnUnpackedArgumentGoesOnTo' => [
+                'code' => '<?php
+                    final class Call {
+                        /**
+                         * @template T
+                         * @param callable(T): void $callback
+                         * @param T $value
+                         */
+                        public static function times(callable $callback, int $times, mixed $value): void {
+                            for ($i = 0; $i < $times; $i++) {
+                                $callback($value);
+                            }
+                        }
+                    }
+
+                    Call::times(function ($value): void { echo strlen($value); }, ...[2, "a"]);',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType'],
+                'php_version' => '8.0',
+            ],
+            'unpackedArgumentThatMayBeEmptyLeavesTheDefaultOfTheParam' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function id(mixed $value = null): mixed {
+                        return $value;
+                    }
+
+                    /** @return ($seed is null ? string : int) */
+                    function seed(?int $seed = null): int|string {
+                        return $seed ?? "none";
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    /** @var array{seed?: int} $shape */
+                    $shape = [];
+                    $id = id(...$ints);
+                    $of_a_list = seed(...$ints);
+                    $of_a_shape = seed(...$shape);',
+                'assertions' => [
+                    '$id===' => 'int|null',
+                    '$of_a_list===' => 'int|string',
+                    '$of_a_shape===' => 'int|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'templateBoundNamingATemplateDeclaredAfterIt' => [
                 'code' => '<?php
                     /** @template-covariant TValue */
