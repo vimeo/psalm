@@ -735,13 +735,26 @@ final class ArgumentsAnalyzer
         $arg = $args[$argument_offset];
         $arg_type = $statements_analyzer->node_data->getType($arg->value);
 
-        if ($arg_type === null
-            && !$arg->unpack
-            && $arg->value instanceof PhpParser\Node\Expr\Variable
-            && self::getParamOfArg($function_params, $arg, $argument_offset)?->by_ref
-        ) {
-            // a variable that is not defined yet is null in the function
-            $arg_type = Type::getNull();
+        $param = $arg->unpack ? null : self::getParamOfArg($function_params, $arg, $argument_offset);
+
+        if ($param?->by_ref) {
+            if ($arg_type === null && $arg->value instanceof PhpParser\Node\Expr\Variable) {
+                // a variable that is not defined yet is null in the function
+                $arg_type = Type::getNull();
+            }
+
+            // what an output parameter (`T|null &$result`) holds before the call is no value of the template
+            if ($arg_type !== null
+                && isset($arg_type->getAtomicTypes()['null'], $param->type?->getAtomicTypes()['null'])
+            ) {
+                if ($arg_type->isNull()) {
+                    return;
+                }
+
+                $builder = $arg_type->getBuilder();
+                $builder->removeType('null');
+                $arg_type = $builder->freeze();
+            }
         }
 
         if ($arg_type === null) {
@@ -1385,12 +1398,17 @@ final class ArgumentsAnalyzer
         }
 
         $bound_templates = [];
+        $by_ref_offsets = [];
         $needed_templates = [];
 
         foreach ($args as $offset => $arg) {
             $param_offset = self::getParamOffsetOfArg($function_params, $arg, $offset);
             $param = $param_offset === null ? null : $function_params[$param_offset];
             $bound_templates[$offset] = [];
+
+            if ($param?->by_ref) {
+                $by_ref_offsets[$offset] = true;
+            }
 
             // an unpacked argument may go on to the parameters after the first one
             foreach ($param_offset === null
@@ -1479,7 +1497,8 @@ final class ArgumentsAnalyzer
                 }
             }
 
-            $bound_before += $bound_templates[$offset];
+            // a closure after an argument passed by reference still waits for those the function may write to it
+            $bound_before += isset($by_ref_offsets[$offset]) ? [] : $bound_templates[$offset];
         }
 
         if (!$waits_for) {
@@ -1547,7 +1566,9 @@ final class ArgumentsAnalyzer
             }
 
             $ordered[$offset] = $arg;
-            $known += $bound_templates[$offset];
+            $known += isset($by_ref_offsets[$offset])
+                ? array_diff_key($bound_templates[$offset], $bound_after[$offset])
+                : $bound_templates[$offset];
             $flush($bound_after[$offset]);
         }
 
@@ -1999,7 +2020,7 @@ final class ArgumentsAnalyzer
         $result = clone $template_result;
         $result->template_types = $storage->template_types;
 
-        foreach ($args as $offset => $arg) {
+        foreach ($args as $offset => $_) {
             if ($offset === $argument_offset) {
                 break;
             }

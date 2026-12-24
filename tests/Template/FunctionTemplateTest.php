@@ -2313,6 +2313,86 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => ['MissingClosureParamType'],
                 'php_version' => '8.0',
             ],
+            'nullAnOutputParamHoldsBeforeTheCallDoesNotBindTheTemplate' => [
+                'code' => '<?php
+                    final class Slot {
+                        /**
+                         * @template T
+                         * @param T|null $slot
+                         * @param T $value
+                         * @param callable(T): void $callback
+                         */
+                        public static function fill(mixed &$slot, mixed $value, callable $callback): void {
+                            $slot = $value;
+                            $callback($value);
+                        }
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @param T $other
+                         * @return T
+                         */
+                        public static function either(mixed &$value, mixed $other): mixed {
+                            return $value ?? $other;
+                        }
+                    }
+
+                    final class User {
+                        public int $id = 1;
+                    }
+
+                    Slot::fill($undefined, new User, function ($user): void { echo $user->id; });
+                    Slot::fill($other, new User, function (User $user): void { echo $user->id; });
+                    /** @var User|null $nullable */
+                    $nullable = null;
+                    Slot::fill($nullable, new User, function (User $user): void { echo $user->id; });
+
+                    $null = null;
+                    $either = Slot::either($null, 5);',
+                'assertions' => [
+                    '$either===' => '5|null',
+                ],
+                'ignored_issues' => ['MissingClosureParamType'],
+                'php_version' => '8.0',
+            ],
+            'closureAfterAByReferenceArgumentWaitsForTheLaterOneBindingTheSameTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T> $list
+                     * @param callable(T): void $callback
+                     * @param T $value
+                     */
+                    function push(array &$list, callable $callback, mixed $value): void {
+                        $list[] = $value;
+                        $callback($value);
+                    }
+
+                    final class Lists {
+                        /**
+                         * @template T
+                         * @param list<T> $list
+                         * @param callable(T): void $callback
+                         * @param T $value
+                         */
+                        public static function push(array &$list, callable $callback, mixed $value): void {
+                            $list[] = $value;
+                            $callback($value);
+                        }
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    push($ints, function (int|string $x): void { echo $x; }, "a");
+
+                    /** @var list<int> $others */
+                    $others = [];
+                    Lists::push($others, function (int|string $x): void { echo $x; }, "a");',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'closureWaitsForTheLaterParamAnUnpackedArgumentGoesOnTo' => [
                 'code' => '<?php
                     final class Call {
