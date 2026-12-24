@@ -1145,6 +1145,67 @@ final class ArrayFunctionCallTest extends TestCase
                         return [];
                     }',
             ],
+            'callablesHeldByAVariableAreGuardedByIsCallableAndMethodExists' => [
+                'code' => '<?php
+                    class Handler {}
+
+                    function call(callable $callback): void { $callback(); }
+
+                    /** @param list<int> $list */
+                    function f(Handler $handler, array $list): array {
+                        $callback = [$handler, "handle"];
+
+                        if (!is_callable($callback)) {
+                            return [];
+                        }
+
+                        call($callback);
+                        usort($list, $callback);
+
+                        return array_map($callback, $list);
+                    }
+
+                    /** @param "on"|"off" $method */
+                    function g(Handler $handler, string $method): void {
+                        if (is_callable([$handler, $method])) {
+                            call([$handler, $method]);
+                        }
+
+                        if (method_exists($handler, $method)) {
+                            call([$handler, $method]);
+                        }
+                    }',
+            ],
+            'classOnlyAStringHeldByAVariableNamesMayExist' => [
+                'code' => '<?php
+                    function call(callable $callback): void { $callback(); }
+
+                    /** @param list<int> $list */
+                    function f(array $list): array {
+                        $callback = "Vendor\\Helper::run";
+                        call($callback);
+                        usort($list, $callback);
+
+                        return array_map($callback, array_filter($list, $callback));
+                    }',
+            ],
+            'arrayMapWithAMethodOfAnIntersectedTemplateHeldByAVariable' => [
+                'code' => '<?php
+                    interface Foo {}
+                    interface Bar {
+                        public function bar(int $i): int;
+                    }
+
+                    /**
+                     * @template T of Foo
+                     * @param T&Bar $x
+                     */
+                    function f($x): array {
+                        $callback = [$x, "bar"];
+
+                        return array_map($callback, [1]);
+                    }',
+            ],
             'arrayFilterWithTheArrayPassedByPositionNameOrUnpackingIsNotTooFewArguments' => [
                 'code' => '<?php
                     /** @param list<mixed> $args */
