@@ -110,7 +110,7 @@ final class ArrayAnalyzer
 
         foreach ($stmt->items as $offset => $item) {
             if ($item->unpack) {
-                if ($offset > 1 && !$array_creation_info->is_command) {
+                if ($offset > 1 && isset($stmt->items[1]) && !$array_creation_info->is_command) {
                     $array_creation_info->is_command = self::runsScript(
                         $statements_analyzer,
                         $array_creation_info,
