@@ -2017,6 +2017,33 @@ final class IntersectionTypeTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:35 - Argument 1 of takesBoth expects class-string<Foo&A&B>, but class-string<Foo&A>|class-string<Foo&B> provided',
             ],
+            'staticIntersectedWithAnInterfaceIsNotTheIntersectionOfAnySubclass' => [
+                'code' => '<?php
+                    interface HasName {}
+
+                    class Model
+                    {
+                        final public function __construct() {}
+
+                        /** @return HasName&Model */
+                        public static function shared(): Model
+                        {
+                            throw new Exception();
+                        }
+
+                        public function orShared(bool $b): static
+                        {
+                            if (!$this instanceof HasName) {
+                                throw new Exception();
+                            }
+
+                            return $b ? $this : self::shared();
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'objectShapesOfAnIntersectionGivingAPropertyIncompatibleTypes' => [
                 'code' => '<?php
                     /** @param object{id: int}&object{id: string} $o */
