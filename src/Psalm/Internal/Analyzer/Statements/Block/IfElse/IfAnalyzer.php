@@ -447,7 +447,7 @@ final class IfAnalyzer
             $changed_var_ids,
             [],
             $statements_analyzer,
-            $statements_analyzer->getTemplateTypeMap() ?: [],
+            $statements_analyzer->getTemplateTypeMap() ?? [],
             $if_context->inside_loop,
         );
     }
