@@ -423,9 +423,9 @@ final class ExpressionIdentifier
             }
         }
 
-        if ($stmt instanceof PhpParser\Node\Expr\FuncCall && $stmt->hasAttribute('memoizable')) {
+        if ($stmt instanceof PhpParser\Node\Expr\FuncCall && $stmt->hasAttribute('function_call_id')) {
             /** @var non-empty-string */
-            return $stmt->getAttribute('memoizable');
+            return $stmt->getAttribute('function_call_id');
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\MethodCall
