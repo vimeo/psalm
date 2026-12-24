@@ -16,11 +16,13 @@ use Psalm\Config;
 use Psalm\Context;
 use Psalm\FileSource;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PrettyPrinter;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralString;
@@ -28,6 +30,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
 use function addcslashes;
+use function array_any;
 use function bin2hex;
 use function count;
 use function implode;
@@ -743,17 +746,31 @@ final class ExpressionIdentifier
      * The id of a call of a function with only scalar literals and variables as arguments, `strpos($s, 'a')`, or
      * null for any other call. The result of a pure function is the same for the same arguments, so it can be
      * remembered under this id until one of the variables is assigned ({@see self::dependsOnVar()}).
+     *
+     * @param array<int, FunctionLikeParameter> $function_params
      */
-    public static function getFunctionCallId(PhpParser\Node\Expr\FuncCall $stmt): ?string
+    public static function getFunctionCallId(PhpParser\Node\Expr\FuncCall $stmt, array $function_params): ?string
     {
         if (!$stmt->name instanceof PhpParser\Node\Name || $stmt->isFirstClassCallable()) {
             return null;
         }
 
+        $args = $stmt->getArgs();
+
+        if (array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->name !== null)) {
+            $args = ArgumentsAnalyzer::getArgsByParam($args, $function_params);
+
+            // some are given to no parameter, or to a variadic one
+            if (count($args) !== count($stmt->getArgs())) {
+                return null;
+            }
+        }
+
         $arguments = [];
 
-        foreach ($stmt->getArgs() as $arg) {
-            if ($arg->unpack || $arg->name !== null) {
+        foreach ($args as $offset => $arg) {
+            // nor is the default value of a parameter before it known here
+            if ($arg->unpack || $offset !== count($arguments)) {
                 return null;
             }
 
