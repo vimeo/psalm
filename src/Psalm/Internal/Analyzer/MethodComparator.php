@@ -46,7 +46,9 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Storage\NamedArguments;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -1793,7 +1795,14 @@ final class MethodComparator
 
         $is_coerced = $comparison_result->type_coerced && !$comparison_result->to_string_cast;
 
-        if ($is_coerced && !$this->guide_classlike_storage->user_defined) {
+        if ($is_coerced
+            && !$this->guide_classlike_storage->user_defined
+            && !self::isBoolOrIntRangeNarrowed(
+                $this->codebase,
+                $guide_method_storage_param_type,
+                $implementer_method_storage_param_type,
+            )
+        ) {
             return;
         }
 
@@ -1829,6 +1838,21 @@ final class MethodComparator
         }
 
         IssueBuffer::maybeAdd($issue, $this->suppressed_issues);
+    }
+
+    /**
+     * Whether the method takes only some values of a `bool` or an int range that the builtin method it overrides takes
+     */
+    private static function isBoolOrIntRangeNarrowed(
+        Codebase $codebase,
+        Union $guide_type,
+        Union $implementer_type,
+    ): bool {
+        return array_any(
+            $guide_type->getAtomicTypes(),
+            static fn(Atomic $part): bool => ($part::class === TBool::class || $part instanceof TIntRange)
+                && !UnionTypeComparator::isContainedBy($codebase, new Union([$part]), $implementer_type),
+        );
     }
 
     /**
