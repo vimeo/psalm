@@ -282,8 +282,8 @@ final class Codebase
     }
 
     /**
-     * The `new` of each class (lowercase) in the classes scanned: the class making it and the starts of its arguments,
-     * built once they all are (see StringStartScanner)
+     * The calls of the constructor of each class (lowercase) in the code scanned: the class making it (none outside
+     * classes) and the starts of its arguments, built once it all is (see StringStartScanner)
      *
      * @internal
      * @var array<string, list<array{string, string}>>|null
