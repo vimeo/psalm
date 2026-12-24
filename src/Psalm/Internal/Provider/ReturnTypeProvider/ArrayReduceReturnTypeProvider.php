@@ -7,29 +7,31 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 use Override;
 use PhpParser;
 use Psalm\CodeLocation;
-use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Codebase\InternalCallMapHandler;
-use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\CallableTemplates;
+use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
+use function array_all;
+use function array_any;
+use function array_filter;
 use function count;
-use function explode;
-use function in_array;
-use function reset;
-use function str_contains;
-use function strtolower;
-use function substr;
 
 /**
  * @internal
@@ -49,276 +51,223 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
     #[Override]
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
     {
-        $statements_source = $event->getStatementsSource();
+        $statements_analyzer = $event->getStatementsSource();
         $call_args = $event->getCallArgs();
-        $context = $event->getContext();
-        if (!$statements_source instanceof StatementsAnalyzer) {
-            return Type::getMixed();
-        }
 
-        if (!isset($call_args[0]) || !isset($call_args[1])) {
-            return Type::getMixed();
-        }
-
-        $codebase = $statements_source->getCodebase();
-
-        $array_arg = $call_args[0]->value;
-        $function_call_arg = $call_args[1]->value;
-
-        $array_arg_type = $statements_source->node_data->getType($array_arg);
-        $function_call_arg_type = $statements_source->node_data->getType($function_call_arg);
-
-        if (!$array_arg_type || !$function_call_arg_type) {
-            return Type::getMixed();
-        }
-
-        $array_value_type = $array_arg_type->hasArray()
-            ? ArrayType::infer($array_arg_type->getArray())?->value
-            : null;
-
-        if (!isset($call_args[2])) {
-            $reduce_return_type = new Union([new TNull()], [
-                'ignore_nullable_issues' => true,
-            ]);
-        } else {
-            $reduce_return_type = $statements_source->node_data->getType($call_args[2]->value);
-
-            if (!$reduce_return_type) {
-                return Type::getMixed();
-            }
-
-            if ($reduce_return_type->hasMixed()) {
-                return Type::getMixed();
-            }
-        }
-
-        $closure_types = $function_call_arg_type->getClosureTypes() ?: $function_call_arg_type->getCallableTypes();
-
-        if ($closure_types) {
-            $initial_type = $reduce_return_type;
-
-            $closure_atomic_type = CallableTemplates::atBounds($codebase, reset($closure_types));
-
-            $closure_return_type = $closure_atomic_type->return_type ?: Type::getMixed();
-
-            if ($closure_return_type->isVoid()) {
-                $closure_return_type = Type::getNull();
-            }
-
-            $reduce_return_type = Type::combineUnionTypes($closure_return_type, $reduce_return_type);
-
-            if ($closure_atomic_type->params !== null) {
-                if (count($closure_atomic_type->params) < 1) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidArgument(
-                            'The closure passed to array_reduce at least one parameter',
-                            new CodeLocation($statements_source, $function_call_arg),
-                        ),
-                        $statements_source->getSuppressedIssues(),
-                    );
-
-                    return Type::getMixed();
-                }
-
-                $carry_param = $closure_atomic_type->params[0];
-                $item_param = $closure_atomic_type->params[1] ?? null;
-
-                if ($carry_param->type
-                    && (
-                        !UnionTypeComparator::isContainedBy(
-                            $codebase,
-                            $initial_type,
-                            $carry_param->type,
-                        )
-                        || (
-                            !$reduce_return_type->hasMixed()
-                                && !UnionTypeComparator::isContainedBy(
-                                    $codebase,
-                                    $reduce_return_type,
-                                    $carry_param->type,
-                                )
-                            )
-                        )
-                ) {
-                    $possibly_valid = UnionTypeComparator::isContainedBy(
-                        $codebase,
-                        $initial_type,
-                        $carry_param->type,
-                    )
-                        && ($closure_return_type->hasMixed()
-                            || UnionTypeComparator::canBeContainedBy(
-                                $codebase,
-                                $closure_return_type,
-                                $carry_param->type,
-                                true,
-                                true,
-                                coerced_parts_match: true,
-                            ));
-
-                    $issue_class = $possibly_valid ? PossiblyInvalidArgument::class : InvalidArgument::class;
-
-                    IssueBuffer::maybeAdd(
-                        new $issue_class(
-                            'The first param of the closure passed to array_reduce must take '
-                                . $reduce_return_type . ' but only accepts ' . $carry_param->type,
-                            $carry_param->type_location
-                                ?: new CodeLocation($statements_source, $function_call_arg),
-                        ),
-                        $statements_source->getSuppressedIssues(),
-                    );
-
-                    return $possibly_valid ? $reduce_return_type : Type::getMixed();
-                }
-
-                if ($item_param
-                    && $item_param->type
-                    && $array_value_type
-                    && !$array_value_type->hasMixed()
-                    && !UnionTypeComparator::isContainedBy(
-                        $codebase,
-                        $array_value_type,
-                        $item_param->type,
-                    )
-                ) {
-                    if (UnionTypeComparator::canBeContainedBy(
-                        $codebase,
-                        $array_value_type,
-                        $item_param->type,
-                        true,
-                        true,
-                        coerced_parts_match: true,
-                    )) {
-                        return $reduce_return_type;
-                    }
-
-                    IssueBuffer::maybeAdd(
-                        new InvalidArgument(
-                            'The second param of the closure passed to array_reduce must take '
-                                . $array_value_type->getId() . ' but only accepts ' . $item_param->type,
-                            $item_param->type_location
-                                ?: new CodeLocation($statements_source, $function_call_arg),
-                        ),
-                        $statements_source->getSuppressedIssues(),
-                    );
-
-                    return Type::getMixed();
-                }
-            }
-
-            return $reduce_return_type;
-        }
-
-        if ($function_call_arg instanceof PhpParser\Node\Scalar\String_
-            || $function_call_arg instanceof PhpParser\Node\Expr\Array_
-            || $function_call_arg instanceof PhpParser\Node\Expr\BinaryOp\Concat
+        if (!$statements_analyzer instanceof StatementsAnalyzer
+            || !isset($call_args[0], $call_args[1])
+            || array_any($call_args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)
         ) {
-            $mapping_function_ids = CallAnalyzer::getFunctionIdsFromCallableArg(
-                $statements_source,
-                $function_call_arg,
+            return Type::getMixed();
+        }
+
+        $codebase = $statements_analyzer->codebase;
+        $callback_arg = $call_args[1]->value;
+
+        $array_type = $statements_analyzer->node_data->getType($call_args[0]->value);
+        $callback_type = $statements_analyzer->node_data->getType($callback_arg);
+        $initial_type = isset($call_args[2])
+            ? $statements_analyzer->node_data->getType($call_args[2]->value)
+            : new Union([new TNull()], ['ignore_nullable_issues' => true]);
+
+        if (!$array_type || !$callback_type || !$initial_type) {
+            return Type::getMixed();
+        }
+
+        $array_atomic_type = ArrayType::getOnlyArray(ArrayAnalyzer::getUnpackedType($codebase, $array_type));
+
+        $callables = self::getCallables(
+            $statements_analyzer,
+            $event->getContext(),
+            ArrayAnalyzer::getUnpackedType($codebase, $callback_type),
+            ($array_atomic_type ? ArrayType::infer($array_atomic_type)?->value : null) ?? Type::getMixed(),
+        );
+
+        if (!$callables) {
+            return Type::getMixed();
+        }
+
+        $callback_return_type = null;
+
+        foreach ($callables as $callable) {
+            $callable_return_type = $callable->return_type ?? Type::getMixed();
+
+            if ($callable_return_type->isVoid()) {
+                $callable_return_type = Type::getNull()->addParentNodes($callable_return_type->parent_nodes);
+            }
+
+            self::checkCarryParam(
+                $statements_analyzer,
+                $callback_arg,
+                $callable,
+                $initial_type,
+                $callable_return_type,
             );
 
-            $call_map = InternalCallMapHandler::getCallMap();
-
-            foreach ($mapping_function_ids as $mapping_function_id) {
-                $mapping_function_id_parts = explode('&', $mapping_function_id);
-
-                $part_match_found = false;
-
-                foreach ($mapping_function_id_parts as $mapping_function_id_part) {
-                    $call_map_return_type = $call_map[$mapping_function_id_part][0]
-                        ?? $call_map[$mapping_function_id_part][-1]
-                        ?? null;
-                    if ($call_map_return_type !== null) {
-                        if ($call_map_return_type) {
-                            $mapped_function_return =
-                                Type::parseString($call_map_return_type);
-
-                            $reduce_return_type = Type::combineUnionTypes(
-                                $reduce_return_type,
-                                $mapped_function_return,
-                            );
-
-                            $part_match_found = true;
-                        }
-                    } elseif ($mapping_function_id_part) {
-                        if (str_contains($mapping_function_id_part, '::')) {
-                            if ($mapping_function_id_part[0] === '$') {
-                                $mapping_function_id_part = substr($mapping_function_id_part, 1);
-                            }
-
-                            [$callable_fq_class_name, $method_name] = explode('::', $mapping_function_id_part);
-
-                            if (in_array($callable_fq_class_name, ['self', 'static'], true)) {
-                                $callable_fq_class_name = $statements_source->getFQCLN();
-                                if ($callable_fq_class_name === null) {
-                                    continue;
-                                }
-                            }
-
-                            if ($callable_fq_class_name === 'parent') {
-                                continue;
-                            }
-
-                            $method_id = new MethodIdentifier(
-                                $callable_fq_class_name,
-                                strtolower($method_name),
-                            );
-
-                            if (!$codebase->methodExists(
-                                $method_id,
-                                !$context->collect_initializations
-                                    ? $context->calling_method_id
-                                    : null,
-                                $codebase->collect_locations
-                                    ? new CodeLocation(
-                                        $statements_source,
-                                        $function_call_arg,
-                                    ) : null,
-                                null,
-                                $statements_source->getFilePath(),
-                            )) {
-                                continue;
-                            }
-
-                            $part_match_found = true;
-
-                            $self_class = 'self';
-
-                            $return_type = $codebase->getMethodReturnType(
-                                $method_id,
-                                $self_class,
-                            ) ?? Type::getMixed();
-                        } else {
-                            if (!$codebase->functions->functionExists(
-                                $statements_source,
-                                strtolower($mapping_function_id_part),
-                            )
-                            ) {
-                                return Type::getMixed();
-                            }
-
-                            $part_match_found = true;
-
-                            $function_storage = $codebase->functions->getStorage(
-                                $statements_source,
-                                strtolower($mapping_function_id_part),
-                            );
-
-                            $return_type = $function_storage->return_type ?: Type::getMixed();
-                        }
-
-                        $reduce_return_type = Type::combineUnionTypes($reduce_return_type, $return_type);
-                    }
-                }
-
-                if ($part_match_found === false) {
-                    return Type::getMixed();
-                }
-            }
-
-            return $reduce_return_type;
+            $callback_return_type = Type::combineUnionTypes($callable_return_type, $callback_return_type);
         }
 
-        return Type::getMixed();
+        // the initial value is returned only if there is no element to call the callback with, but the callback may
+        // return something made of it: no data flow is followed through the parameters of a named one
+        return $array_atomic_type && ArrayType::isNonEmpty($array_atomic_type)
+            ? $callback_return_type->addParentNodes($initial_type->parent_nodes)
+            : Type::combineUnionTypes($callback_return_type, $initial_type);
+    }
+
+    /**
+     * The signatures of what the callback may be, none if one of them is unknown
+     *
+     * @return list<TCallable|TClosure>
+     */
+    private static function getCallables(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        Union $callback_type,
+        Union $item_type,
+    ): array {
+        $codebase = $statements_analyzer->codebase;
+        $expected_callable = new TCallable([
+            new FunctionLikeParameter('carry', false, Type::getMixed()),
+            new FunctionLikeParameter('item', false, $item_type),
+        ], Type::getMixed());
+        $callables = [];
+
+        foreach (self::getCallbacks($callback_type) as $callback) {
+            $callable = CallableTypeComparator::getRelativeCallable(
+                $codebase,
+                $callback,
+                $expected_callable,
+                $context->self,
+            ) ?? CallableTypeComparator::getCallableFromAtomic(
+                $codebase,
+                $callback,
+                $expected_callable,
+                $statements_analyzer,
+                $context,
+                true,
+            );
+
+            if (!$callable) {
+                return [];
+            }
+
+            $callables[] = CallableTemplates::atBounds($codebase, $callable);
+        }
+
+        return $callables;
+    }
+
+    /**
+     * The callbacks of a type, one for each class and method of a `[$object, "method"]` pair. A null one is reported
+     * with the arguments of the call.
+     *
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function getCallbacks(Union $callback_type): array
+    {
+        $callbacks = [];
+
+        foreach ($callback_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TKeyedArray
+                && isset($atomic_type->properties[0], $atomic_type->properties[1])
+                && count($atomic_type->properties) === 2
+            ) {
+                foreach ($atomic_type->properties[0]->getAtomicTypes() as $receiver) {
+                    foreach ($atomic_type->properties[1]->getAtomicTypes() as $method_name) {
+                        if (!$receiver instanceof TNull) {
+                            $callbacks[] = TKeyedArray::make(
+                                [new Union([$receiver]), new Union([$method_name])],
+                                null,
+                                null,
+                                true,
+                            );
+                        }
+                    }
+                }
+            } elseif (!$atomic_type instanceof TNull) {
+                $callbacks[] = $atomic_type;
+            }
+        }
+
+        return $callbacks;
+    }
+
+    /**
+     * The callback takes the initial value, then what it returned for the element before. Its second parameter is
+     * checked with the arguments of the call, from the templates of array_reduce().
+     */
+    private static function checkCarryParam(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $callback_arg,
+        TCallable|TClosure $callable,
+        Union $initial_type,
+        Union $return_type,
+    ): void {
+        if ($callable->params === null) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->codebase;
+        $carry_param = $callable->params[0] ?? null;
+
+        if ($carry_param === null) {
+            // a named function or method without parameters is reported with the arguments of the call
+            if (!$callable instanceof TClosure) {
+                return;
+            }
+
+            IssueBuffer::maybeAdd(
+                new InvalidArgument(
+                    'The closure passed to array_reduce must take at least one parameter',
+                    new CodeLocation($statements_analyzer, $callback_arg),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+
+            return;
+        }
+
+        $param_type = $carry_param->type;
+
+        if (!$param_type) {
+            return;
+        }
+
+        $rejected_types = array_filter(
+            [$initial_type, $return_type],
+            static fn(Union $type): bool => !$type->hasMixed()
+                && !UnionTypeComparator::isContainedBy($codebase, $type, $param_type),
+        );
+
+        if (!$rejected_types) {
+            return;
+        }
+
+        $issue_class = array_all(
+            $rejected_types,
+            static fn(Union $type): bool => UnionTypeComparator::canBeContainedBy(
+                $codebase,
+                $type,
+                $param_type,
+                true,
+                true,
+                coerced_parts_match: true,
+            ),
+        ) ? PossiblyInvalidArgument::class : InvalidArgument::class;
+
+        IssueBuffer::maybeAdd(
+            new $issue_class(
+                'The first param of the closure passed to array_reduce must take '
+                    . (string) Type::combineUnionTypes($return_type, $initial_type)
+                    . ' but only accepts ' . (string) $param_type,
+                // a named function is reported at each call, as is a closure of another file
+                $callable instanceof TClosure
+                    && $carry_param->type_location?->file_path === $statements_analyzer->getFilePath()
+                    ? $carry_param->type_location
+                    : new CodeLocation($statements_analyzer, $callback_arg),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
     }
 }

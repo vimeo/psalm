@@ -154,7 +154,7 @@ final class TemplateAnalyzer extends Psalm\Internal\Analyzer\FileAnalyzer
 
         foreach ($stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Use_) {
-                $this->visitUse($stmt);
+                $this->visitUse($stmt, $stmts);
             } else {
                 $pseudo_method_stmts[] = $stmt;
             }

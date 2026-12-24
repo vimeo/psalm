@@ -43,7 +43,6 @@ use Psalm\Node\Scalar\VirtualInt;
 use Psalm\Node\Stmt\VirtualIf;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualArrayItem;
-use Psalm\Node\VirtualName;
 use Psalm\Type;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TDependentGetDebugType;
@@ -58,6 +57,7 @@ use Psalm\Type\Reconciler;
 
 use function array_all;
 use function array_diff_key;
+use function array_filter;
 use function array_intersect;
 use function array_intersect_key;
 use function array_key_first;
@@ -74,6 +74,8 @@ use function str_starts_with;
 use function strlen;
 use function substr;
 use function var_export;
+
+use const ARRAY_FILTER_USE_KEY;
 
 /**
  * @internal
@@ -214,6 +216,14 @@ final class SwitchCaseAnalyzer
             }
 
             $case_context->inside_conditional = $was_inside_conditional;
+
+            self::addVarsChangedByCondition(
+                $statements_analyzer,
+                $switch_scope,
+                $case->cond,
+                $original_context,
+                $case_context,
+            );
 
             TimingComparisonAnalyzer::analyzeComparison(
                 $statements_analyzer,
@@ -403,6 +413,14 @@ final class SwitchCaseAnalyzer
         if ($case_context->isUnreachableForThis()) {
             $case_exit_type = 'return_throw';
             $case_context->has_returned = true;
+        } elseif ($case_context->has_returned && ($case_exit_type === 'break' || $case_exit_type === 'hybrid')) {
+            // only the analysis tells that a call never returns, or that a loop never ends
+            $analysed_case_actions = SwitchAnalyzer::getCaseActions($statements_analyzer, $case, $context, true);
+
+            if (ScopeAnalyzer::leavesScope($analysed_case_actions)) {
+                $case_actions = $analysed_case_actions;
+                $case_exit_type = SwitchAnalyzer::getExitType($case_actions, $case_exit_type);
+            }
         }
 
         foreach ($case_scope->references_in_scope_at_breaks as $references_in_scope_at_break) {
@@ -413,7 +431,7 @@ final class SwitchCaseAnalyzer
         // but that leaves the switch through `break` statements contributes the variables of its `break`s
         $ends_unless_breaking = $case_context->has_returned
             && $case_scope->break_vars !== null
-            && ($case_scope->has_nested_switch_leaving_it
+            && ($case_scope->has_nested_statement_leaving_it
                 || ($case_actions !== [ScopeAnalyzer::ACTION_LEAVE_SWITCH]
                     && ($case_exit_type !== 'break' || array_intersect(
                         [ScopeAnalyzer::ACTION_END, ScopeAnalyzer::ACTION_BREAK, ScopeAnalyzer::ACTION_CONTINUE],
@@ -1080,7 +1098,7 @@ final class SwitchCaseAnalyzer
             }
 
             $type_statements[] = new VirtualFuncCall(
-                new VirtualName([$function_name]),
+                new VirtualFullyQualified([$function_name]),
                 [
                     new VirtualArg(
                         new VirtualVariable(substr($type->typeof, 1), $attributes),
@@ -1812,5 +1830,58 @@ final class SwitchCaseAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
+    }
+
+    private static function addVarsChangedByCondition(
+        StatementsAnalyzer $statements_analyzer,
+        SwitchScope $switch_scope,
+        PhpParser\Node\Expr $condition,
+        Context $original_context,
+        Context $case_context,
+    ): void {
+        $changed_var_ids = [];
+
+        foreach ($case_context->parent_remove_vars as $var_id => $stamp) {
+            if (($original_context->parent_remove_vars[$var_id] ?? null) !== $stamp) {
+                $changed_var_ids[$var_id] = true;
+            }
+        }
+
+        if (!$switch_scope->has_condition_reading_a_changed_var
+            && ($changed_var_ids || $switch_scope->vars_changed_by_conditions)
+        ) {
+            $class_name = $statements_analyzer->getFQCLN();
+
+            // what the condition itself assigns, or passes by reference, is known to change where it does
+            $assigned_var_ids = FormulaGenerator::getAssignedVarIds(
+                $condition,
+                $class_name,
+                $statements_analyzer->node_data,
+            );
+            $stale_var_ids = $switch_scope->vars_changed_by_conditions + array_filter(
+                $changed_var_ids,
+                static fn(string $var_id): bool
+                    => !FormulaGenerator::isChangedByAnyAssigned($var_id, $assigned_var_ids),
+                ARRAY_FILTER_USE_KEY,
+            );
+
+            $switch_scope->has_condition_reading_a_changed_var = $stale_var_ids
+                && (new PhpParser\NodeFinder())->findFirst(
+                    $condition,
+                    static function (PhpParser\Node $node) use (
+                        $statements_analyzer,
+                        $class_name,
+                        $stale_var_ids,
+                    ): bool {
+                        $var_id = $node instanceof PhpParser\Node\Expr
+                            ? ExpressionIdentifier::getExtendedVarId($node, $class_name, $statements_analyzer)
+                            : null;
+
+                        return $var_id !== null && FormulaGenerator::isChangedByAnyAssigned($var_id, $stale_var_ids);
+                    },
+                ) !== null;
+        }
+
+        $switch_scope->vars_changed_by_conditions += $changed_var_ids;
     }
 }

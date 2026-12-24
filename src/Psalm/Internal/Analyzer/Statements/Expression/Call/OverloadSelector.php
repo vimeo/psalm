@@ -107,7 +107,7 @@ final class OverloadSelector
      * @param list<PhpParser\Node\Arg> $args
      * @return list<?Union>
      */
-    private static function getArgTypes(
+    public static function getArgTypes(
         StatementsAnalyzer $statements_analyzer,
         array $args,
         Context $context,

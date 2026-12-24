@@ -19,6 +19,11 @@ return [
         // documented as 'mixed' in doc-en/reference/datetime/dateinterval.xml:90.
         'days' => 'false|int',
     ],
+    'dateperiod' => [
+        // documented without null, but there is no current date before the iteration, and no end with a number of recurrences.
+        'current' => 'DateTimeInterface|null',
+        'end' => 'DateTimeInterface|null',
+    ],
     'domnode' => [
         // documented as 'DomNodeList' in doc-en/reference/dom/domnode.xml:57.
         'childNodes' => 'DOMNodeList<DOMNode>'

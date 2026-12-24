@@ -323,6 +323,35 @@ final class MethodCallAnalyzer extends CallAnalyzer
     }
 
     /**
+     * `(function () { ... })->call($object)` and `->bindTo($object, $scope)` run the closure in another scope
+     */
+    private static function bindClosureReceiver(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Context $context,
+    ): void {
+        if (!$stmt->name instanceof PhpParser\Node\Identifier || $stmt->isFirstClassCallable()) {
+            return;
+        }
+
+        $args = $stmt->getArgs();
+
+        foreach ($args as $arg) {
+            if ($arg->unpack || $arg->name !== null) {
+                return;
+            }
+        }
+
+        $method_name = strtolower($stmt->name->name);
+
+        if ($method_name === 'call' && isset($args[0])) {
+            ClosureAnalyzer::bindToCall($statements_analyzer, $context, $stmt->var, $args[0]->value, null);
+        } elseif ($method_name === 'bindto' && isset($args[1])) {
+            ClosureAnalyzer::bindToCall($statements_analyzer, $context, $stmt->var, $args[0]->value, $args[1]->value);
+        }
+    }
+
+    /**
      * @param bool $may_have_type whether the receiver is not evaluated again when it has a type
      * @param bool $receiver_analyzed see analyze()
      */
@@ -351,10 +380,14 @@ final class MethodCallAnalyzer extends CallAnalyzer
                     );
                 }
             }
-        } elseif (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->var, $context) === false) {
-            $context->inside_call = $was_inside_call;
+        } else {
+            self::bindClosureReceiver($statements_analyzer, $stmt, $context);
 
-            return false;
+            if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->var, $context) === false) {
+                $context->inside_call = $was_inside_call;
+
+                return false;
+            }
         }
 
         if (!$stmt->name instanceof PhpParser\Node\Identifier) {

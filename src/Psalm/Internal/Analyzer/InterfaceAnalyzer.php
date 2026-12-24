@@ -81,6 +81,8 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
             );
         }
 
+        $this->migrateDeclaration($codebase);
+
         $class_context = $this->createClassLikeContext($global_context);
 
         foreach ($this->class->extends as $extended_interface) {
@@ -100,6 +102,16 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 new ClassLikeNameOptions(required_at_runtime: true),
             ) === false) {
                 continue;
+            }
+
+            if ($codebase->alter_code) {
+                $codebase->classlikes->handleClassLikeReferenceInMigration(
+                    $codebase,
+                    $this,
+                    $extended_interface,
+                    $extended_interface_name,
+                    null,
+                );
             }
 
             try {
@@ -218,8 +230,16 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                     );
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Property) {
+                if ($codebase->alter_code) {
+                    $codebase->classlikes->handleNativeTypeInMigration($codebase, $this, $stmt->type, $class_context);
+                }
+
                 // PHP 8.4+ allows interface properties with hooks
                 if ($codebase->analysis_php_version_id >= 8_04_00 && $stmt->hooks !== []) {
+                    foreach ($stmt->props as $prop) {
+                        $this->renameProperty($codebase, $prop);
+                    }
+
                     continue;
                 }
 
@@ -232,6 +252,10 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
 
                 return;
             } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassConst) {
+                if ($codebase->alter_code) {
+                    $codebase->classlikes->handleNativeTypeInMigration($codebase, $this, $stmt->type, $class_context);
+                }
+
                 $member_stmts[] = $stmt;
                 AttributesAnalyzer::reportPlaceholders($this, $stmt->attrGroups, $suppressed_issues);
                 self::checkDeprecatedConstantNames(

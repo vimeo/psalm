@@ -568,7 +568,7 @@ final class PartialFunctionApplicationTest extends TestCase
                         $closure = add(1, ?) ?? null;
                     PHP,
                 'assertions' => [
-                    '$closure===' => 'Closure[impure](int):int|null',
+                    '$closure===' => 'Closure[impure](int):int',
                 ],
                 'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainNull'],
                 'php_version' => '8.6',
