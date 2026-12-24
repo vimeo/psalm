@@ -56,7 +56,8 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
-use function array_slice;
+use function array_filter;
+use function array_values;
 use function count;
 use function explode;
 use function in_array;
@@ -152,9 +153,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         if ($fq_class_name === 'Closure'
             && $method_name_lc === 'call'
             && !$stmt->isFirstClassCallable()
-            && isset($args[0])
-            && !$args[0]->unpack
-            && $args[0]->name === null
+            && ($new_this_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 0, 'newThis')) !== null
         ) {
             MethodCallProhibitionAnalyzer::checkForbidden(
                 $statements_analyzer,
@@ -163,7 +162,16 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
 
-            return self::analyzeClosureCall($statements_analyzer, $stmt, $args, $context);
+            return self::analyzeClosureCall(
+                $statements_analyzer,
+                $stmt,
+                $new_this_arg->value,
+                array_values(array_filter(
+                    $args,
+                    static fn(PhpParser\Node\Arg $arg): bool => $arg !== $new_this_arg,
+                )),
+                $context,
+            );
         }
 
         $source = $statements_analyzer->getSource();
@@ -999,22 +1007,21 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
      * like `$closure(...$args)`, and what the closure writes to its `$this` is written to `$newThis`,
      * which costs what writing it as a receiver would.
      *
-     * @param non-empty-list<PhpParser\Node\Arg> $args
+     * @param list<PhpParser\Node\Arg> $args those after $newThis
      */
     private static function analyzeClosureCall(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\MethodCall $stmt,
+        PhpParser\Node\Expr $new_this,
         array $args,
         Context $context,
     ): Union {
-        $new_this = $args[0]->value;
-
         $was_inside_call = $context->inside_call;
         $context->inside_call = true;
         ExpressionAnalyzer::analyze($statements_analyzer, $new_this, $context);
         $context->inside_call = $was_inside_call;
 
-        $return_type = self::analyzeAsFunctionCall($statements_analyzer, $stmt, array_slice($args, 1), $context);
+        $return_type = self::analyzeAsFunctionCall($statements_analyzer, $stmt, $args, $context);
 
         $closure_type = $statements_analyzer->node_data->getType($stmt->var);
 

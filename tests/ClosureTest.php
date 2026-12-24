@@ -2401,6 +2401,45 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'closureReboundWithNamedArguments' => [
+                'code' => '<?php
+                    final class Target {
+                        public function __construct(private int $value) {}
+                    }
+
+                    function bind(Target $target): ?Closure {
+                        return Closure::bind(newScope: Target::class, newThis: $target, closure: function (): int {
+                            return $this->value;
+                        });
+                    }
+
+                    function bindTo(Target $target): ?Closure {
+                        return (function (): int {
+                            return $this->value;
+                        })->bindTo(newScope: Target::class, newThis: $target);
+                    }
+
+                    function call(Target $target): int {
+                        return (function (): int {
+                            return $this->value;
+                        })->call(newThis: $target);
+                    }
+
+                    function callWithArguments(Target $target): int {
+                        return (function (int $a, int $b): int {
+                            return $this->value + $a + $b;
+                        })->call(newThis: $target, b: 1, a: 2);
+                    }
+
+                    $bound = Closure::bind(newThis: null, closure: static fn(): int => 1);
+                    $called = (fn(): int => 1)->call(newThis: new stdClass());',
+                'assertions' => [
+                    '$bound===' => 'Closure[pure]():1|null',
+                    '$called===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'closureCalledOnAnObjectHasItsTypeAsThis' => [
                 'code' => '<?php
                     class Fluent {

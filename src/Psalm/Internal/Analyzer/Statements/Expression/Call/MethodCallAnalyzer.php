@@ -334,19 +334,23 @@ final class MethodCallAnalyzer extends CallAnalyzer
             return;
         }
 
-        $args = $stmt->getArgs();
+        $method_name = strtolower($stmt->name->name);
 
-        foreach ($args as $arg) {
-            if ($arg->unpack || $arg->name !== null) {
-                return;
-            }
+        if ($method_name !== 'call' && $method_name !== 'bindto') {
+            return;
         }
 
-        $method_name = strtolower($stmt->name->name);
+        $args = $stmt->getArgs();
+
+        if (array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)) {
+            return;
+        }
+
+        $args = ArgumentsAnalyzer::getCallMapArgs('closure::' . $method_name, $args);
 
         if ($method_name === 'call' && isset($args[0])) {
             ClosureAnalyzer::bindToCall($statements_analyzer, $context, $stmt->var, $args[0]->value, null);
-        } elseif ($method_name === 'bindto' && isset($args[1])) {
+        } elseif ($method_name === 'bindto' && isset($args[0], $args[1])) {
             ClosureAnalyzer::bindToCall($statements_analyzer, $context, $stmt->var, $args[0]->value, $args[1]->value);
         }
     }
