@@ -459,6 +459,19 @@ final class TypeTest extends TestCase
                     }',
                 'assertions' => [],
             ],
+            'typeChecksOfAFalsyNumericKeepItsValue' => [
+                'code' => '<?php
+                    /** @param numeric $value */
+                    function f($value): void {
+                        if (!$value) {
+                            if (is_int($value)) {
+                                /** @psalm-check-type-exact $value = 0 */;
+                            } elseif (is_string($value)) {
+                                /** @psalm-check-type-exact $value = "0" */;
+                            }
+                        }
+                    }',
+            ],
             'negatedChecksKeepTheOtherPartsOfANumeric' => [
                 'code' => '<?php
                     /** @param numeric $value */
