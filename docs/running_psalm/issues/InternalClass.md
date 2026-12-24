@@ -21,3 +21,27 @@ namespace B {
     }
 }
 ```
+
+Extending or implementing an internal class or interface, and using an internal trait, are reported too:
+
+```php
+<?php
+
+namespace A {
+    /** @internal */
+    interface I {}
+
+    /** @internal */
+    trait T {}
+}
+
+namespace B {
+    class ImplementsIt implements \A\I {} // InternalClass
+
+    interface ExtendsIt extends \A\I {} // InternalClass
+
+    class UsesIt {
+        use \A\T; // InternalClass
+    }
+}
+```
