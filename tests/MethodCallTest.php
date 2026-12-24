@@ -5296,6 +5296,20 @@ final class MethodCallTest extends TestCase
                     }
 
                     /**
+                     * @template U of A|null
+                     * @template T of U
+                     * @template V of A|int
+                     * @template W of V
+                     * @param Sheet&T $a
+                     * @param T&Sheet $b
+                     * @param Sheet&W $c
+                     * @param W&Sheet $d
+                     */
+                    function ofNestedTemplates($a, $b, $c, $d): int {
+                        return $a->total() + $b->total() + $c->total() + $d->total();
+                    }
+
+                    /**
                      * @template T of A|B
                      * @param T $t
                      * @return T
