@@ -45,6 +45,8 @@ use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionStorage;
 use ReflectionProperty;
 
+use function array_intersect_key;
+use function array_keys;
 use function array_values;
 use function count;
 use function explode;
@@ -417,15 +419,18 @@ final class StringStartScanner
                         continue;
                     }
 
-                    $class_created = substr($key, 4);
-                    $constructor = ($classes[$class_created] ?? null)?->declaring_method_ids['__construct'] ?? null;
-                    $declaring_class = strtolower($constructor->fq_class_name ?? $class_created);
-                    $self = $storage instanceof ClassLikeStorage ? $storage->name : '';
+                    $targets = [];
+                    $created = self::getConstructedClasses($codebase, $classes, $storage, substr($key, 4));
+                    foreach ($created as $target) {
+                        $constructor = $classes[$target]->declaring_method_ids['__construct'] ?? null;
+                        $targets[$target] = true;
+                        $targets[strtolower($constructor->fq_class_name ?? $target)] = true;
+                    }
 
+                    $self = $storage instanceof ClassLikeStorage ? $storage->name : '';
                     foreach (explode(self::START_SEPARATOR, $calls) as $call) {
-                        $news[$class_created][] = [$self, $call];
-                        if ($declaring_class !== $class_created) {
-                            $news[$declaring_class][] = [$self, $call];
+                        foreach ($targets as $target => $_) {
+                            $news[$target][] = [$self, $call];
                         }
                     }
                 }
@@ -435,6 +440,47 @@ final class StringStartScanner
         }
 
         return $codebase->constructor_argument_starts[strtolower($class)] ?? [];
+    }
+
+    /**
+     * The classes (lowercase) named by what getConstructedClass() returned for a call written in the class or file:
+     * `self` and `parent` in a trait are those of each class using it
+     *
+     * @param array<string, ClassLikeStorage> $all_classes
+     * @return list<string>
+     * @psalm-capabilities read-props
+     */
+    private static function getConstructedClasses(
+        Codebase $codebase,
+        array $all_classes,
+        ClassLikeStorage|FileStorage $storage,
+        string $name,
+    ): array {
+        if (!$storage instanceof ClassLikeStorage || ($name !== 'self' && $name !== 'parent')) {
+            return [$codebase->classlikes->getUnAliasedNameLc($name)];
+        }
+
+        $classes = [];
+        $traits = [strtolower($storage->name) => true];
+        for ($found = true; $found;) {
+            $found = false;
+            foreach ($all_classes as $class_name => $class) {
+                if (array_intersect_key($class->used_traits, $traits) === []) {
+                    continue;
+                }
+
+                if ($class->is_trait) {
+                    $found = $found || !isset($traits[$class_name]);
+                    $traits[$class_name] = true;
+                } elseif ($name === 'self') {
+                    $classes[$class_name] = true;
+                } elseif ($class->parent_class !== null) {
+                    $classes[$codebase->classlikes->getUnAliasedNameLc($class->parent_class)] = true;
+                }
+            }
+        }
+
+        return array_keys($classes);
     }
 
     /**
@@ -587,16 +633,16 @@ final class StringStartScanner
             }
         }
 
-        $parent = $class instanceof Class_ ? $class->extends : null;
-        $arguments = [];
         $news = [];
-        foreach ($nodes->calls as $call) {
-            $target = self::getConstructedClass($aliases, $self, $parent, $call);
+        foreach ($nodes->own_calls as $call) {
+            $target = self::getConstructedClass($aliases, $self, $class, $call);
             if ($target !== null) {
                 $news[$target][] = self::getNewArguments($aliases, $self, $call);
-                continue;
             }
+        }
 
+        $arguments = [];
+        foreach ($nodes->calls as $call) {
             $name = self::getOwnCallName($call);
             if ($name === null || !isset($private[$name])) {
                 continue;
@@ -638,10 +684,18 @@ final class StringStartScanner
 
     /**
      * The class (lowercase) whose constructor the call runs: a `new`, that of a class without a constructor of its own
-     * included, or `parent::__construct()`. Null if it runs none, or if the scan can't tell.
+     * included, or `parent::__construct()`. In a trait, `self` and `parent` stay as they are (see
+     * getConstructedClasses()). Null if it runs none, or if the scan can't tell.
+     *
+     * @param ?ClassLike $within the class the call is written in
+     * @psalm-capabilities read-props
      */
-    private static function getConstructedClass(Aliases $aliases, string $self, ?Name $parent, CallLike $call): ?string
-    {
+    private static function getConstructedClass(
+        Aliases $aliases,
+        string $self,
+        ?ClassLike $within,
+        CallLike $call,
+    ): ?string {
         $class = null;
         if ($call instanceof New_) {
             $class = $call->class instanceof Class_ && $call->class->getMethod('__construct') === null
@@ -660,10 +714,20 @@ final class StringStartScanner
 
         $name = $class->toLowerString();
         if ($name === 'self' || $name === 'static') {
-            return $self === '' ? null : strtolower($self);
+            return match (true) {
+                $within === null => null,
+                $within instanceof Trait_ => 'self',
+                default => strtolower($self),
+            };
         }
 
-        $class = $name === 'parent' ? $parent : $class;
+        if ($name === 'parent') {
+            if ($within instanceof Trait_) {
+                return $name;
+            }
+
+            $class = $within instanceof Class_ ? $within->extends : null;
+        }
 
         return $class === null ? null : strtolower(ClassLikeAnalyzer::getFQCLNFromNameObject($class, $aliases));
     }
