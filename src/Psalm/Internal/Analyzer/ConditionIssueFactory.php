@@ -11,6 +11,7 @@ use Psalm\Issue\RedundantConditionGivenDocblockType;
 use Psalm\Issue\TypeDoesNotContainType;
 
 /**
+ * @psalm-pure
  * @internal
  */
 final class ConditionIssueFactory
