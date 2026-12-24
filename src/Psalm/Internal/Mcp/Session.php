@@ -174,6 +174,9 @@ final class Session
         foreach ($setup_files as $file_path) {
             $this->setup_states->record($file_path);
         }
+
+        // before the plugins read them, and in the language server before it is copied: isOutdated() compares with this
+        $this->config->getPluginFileReads()->getCacheDependencies();
     }
 
     /**
@@ -212,12 +215,15 @@ final class Session
         $codebase->record_string_starts = true;
         $codebase->collectLocations();
 
-        if ($config->find_unused_variables) {
-            $codebase->reportUnusedVariables();
-        }
-
         if ($config->find_unused_code) {
             $codebase->reportUnusedCode();
+        }
+
+        if ($config->find_unused_variables) {
+            $codebase->reportUnusedVariables();
+        } else {
+            // reportUnusedCode() turns it on
+            $codebase->find_unused_variables = false;
         }
 
         $project_analyzer = new ProjectAnalyzer(
@@ -320,7 +326,7 @@ final class Session
             }
         }
 
-        if ($this->recordSetupFiles()) {
+        if ($this->recordSetupFiles() || $this->config->arePluginFileReadsOutdated()) {
             return true;
         }
 

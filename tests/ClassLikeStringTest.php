@@ -1198,6 +1198,22 @@ final class ClassLikeStringTest extends TestCase
                         }
                     }',
             ],
+            'classExistsImportedUnderAnotherNameAllowsTheClassAfterAnEarlyReturn' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function class_exists as hasClass;
+
+                    function test(): string {
+                        if (!hasClass(\Lib\Missing::class)) {
+                            return "";
+                        }
+
+                        new \Lib\Missing();
+
+                        return \Lib\Missing::class;
+                    }',
+            ],
             'allowClassExistsChecksCombinedWithSeveralOperands' => [
                 'code' => '<?php
                     function test(): void {
@@ -2085,6 +2101,172 @@ final class ClassLikeStringTest extends TestCase
                         }
 
                         $class::a();
+                    }',
+            ],
+            'negatedIsARemovesMatchingClassStringsFromUnion' => [
+                'code' => '<?php
+                    interface HasName {
+                        public static function name(): string;
+                    }
+                    class A {
+                        public static function a(): void {}
+                    }
+                    class B {}
+
+                    /** @param class-string<HasName>|class-string<A> $class */
+                    function interfaceInUnion(string $class): void {
+                        if (is_a($class, HasName::class, true)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $class = class-string<A> */;
+                        $class::a();
+                    }
+
+                    /** @param A::class|B::class $class */
+                    function literalClassStrings(string $class): void {
+                        if (is_a($class, B::class, true)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $class = A::class */;
+                    }',
+            ],
+            'negatedIsSubclassOfRemovesSubclassClassStringsFromUnion' => [
+                'code' => '<?php
+                    interface I {}
+                    class A {}
+                    class B implements I {}
+                    class ChildB extends B {}
+
+                    /** @param class-string<A>|class-string<ChildB> $class */
+                    function removesSubclass(string $class): void {
+                        if (is_subclass_of($class, B::class)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $class = class-string<A> */;
+                    }
+
+                    /** @param class-string<B>|class-string<ChildB> $class */
+                    function keepsClassItself(string $class): void {
+                        if (is_subclass_of($class, B::class)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $class = class-string<B> */;
+                    }
+
+                    /** @param class-string<I&B>|class-string<ChildB> $class */
+                    function keepsIntersectionContainingClassItself(string $class): void {
+                        if (is_subclass_of($class, B::class)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $class = class-string<I&B> */;
+                    }
+
+                    /** @param B::class|ChildB::class $class */
+                    function keepsLiteralClassItself(string $class): void {
+                        if (is_subclass_of($class, B::class)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $class = B::class */;
+                    }',
+            ],
+            'negatedIsAAndIsSubclassOfWithoutAllowStringKeepClassStrings' => [
+                'code' => '<?php
+                    class B {}
+                    class ChildB extends B {}
+
+                    /** @param B|class-string<B> $x */
+                    function disallowStringIsA(object|string $x): void {
+                        if (!is_a($x, B::class, false)) {
+                            /** @psalm-check-type-exact $x = class-string<B> */;
+                        }
+                    }
+
+                    /** @param ChildB|class-string<ChildB> $x */
+                    function disallowStringIsSubclassOf(object|string $x): void {
+                        if (!is_subclass_of($x, B::class, false)) {
+                            /** @psalm-check-type-exact $x = class-string<ChildB> */;
+                        }
+                    }
+
+                    /** @param class-string<ChildB> $x */
+                    function uncertainAllowStringIsSubclassOf(string $x, bool $allow): void {
+                        if (!is_subclass_of($x, B::class, $allow)) {
+                            /** @psalm-check-type-exact $x = class-string<ChildB> */;
+                        }
+                    }
+
+                    /**
+                     * @param class-string<B>|int $x
+                     * @param true $allow
+                     */
+                    function typedTrueAllowStringIsA(string|int $x, bool $allow): void {
+                        if (!is_a($x, B::class, $allow)) {
+                            /** @psalm-check-type-exact $x = int */;
+                        }
+                    }
+
+                    /**
+                     * @param ChildB|class-string<ChildB> $x
+                     * @param false $allow
+                     */
+                    function typedFalseAllowStringIsSubclassOf(object|string $x, bool $allow): void {
+                        if (!is_subclass_of($x, B::class, $allow)) {
+                            /** @psalm-check-type-exact $x = class-string<ChildB> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+                'php_version' => '8.0',
+            ],
+            'negatedIsAOnTemplateBoundContainingTemplateParamClass' => [
+                'code' => '<?php
+                    class A {}
+                    class ChildA extends A {}
+                    class B {}
+
+                    /**
+                     * @template T of A|ChildA
+                     * @template U of class-string<T>|int
+                     * @param U $x
+                     */
+                    function removesFullyExcludedTemplateParamClassBound($x): int {
+                        if (!is_a($x, A::class, true)) {
+                            return $x;
+                        }
+
+                        return 0;
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @template U of class-string<T>|int
+                     * @param U $x
+                     * @return class-string<T>|null
+                     */
+                    function keepsPartiallyExcludedTemplateParamClassBound($x): ?string {
+                        if (!is_a($x, A::class, true) && is_string($x)) {
+                            return $x;
+                        }
+
+                        return null;
+                    }',
+            ],
+            'negatedIsAOnTemplateBoundedByTemplateClassStringNarrowsBounds' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {
+                        public static function b(): void {}
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @template C of class-string<T>
+                     * @param C $c
+                     */
+                    function nested(string $c): void {
+                        if (!is_a($c, A::class, true)) {
+                            $c::b();
+                        }
                     }',
             ],
             'isAOfAnUnknownInterfaceIsPossibleForEachClassStringOfAUnion' => [
@@ -3858,6 +4040,17 @@ final class ClassLikeStringTest extends TestCase
                         return $s;
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:31 - Invalid templated classname \'string\' in docblock for foo',
+            ],
+            'negatedIsAOnMatchingClassStringContradictsDocblock' => [
+                'code' => '<?php
+                    class A {}
+
+                    /** @param class-string<A> $s */
+                    function foo(string $s): void {
+                        if (!is_a($s, A::class, true)) {
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
         ];
     }
