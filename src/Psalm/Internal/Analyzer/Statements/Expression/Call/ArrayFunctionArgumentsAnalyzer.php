@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -840,7 +841,7 @@ final class ArrayFunctionArgumentsAnalyzer
         $spliced_type = match (true) {
             $array_type !== null => new Union([$array_type]),
             // the array of a loop's first pass is not known yet: what it becomes is not an array of unknown items
-            $array_arg_type?->isNever() => Type::getNever(),
+            $array_arg_type?->isNever() === true => CastAnalyzer::getNeverFrom($array_arg_type),
             default => Type::getArray(),
         };
 

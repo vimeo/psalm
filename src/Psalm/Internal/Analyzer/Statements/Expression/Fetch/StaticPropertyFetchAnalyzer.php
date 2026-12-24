@@ -738,7 +738,9 @@ final class StaticPropertyFetchAnalyzer
                 $stmt_class->getAttributes(),
             );
 
-            $context->vars_in_scope['$' . $fake_var_name] = new Union($other_atomic_types);
+            $context->vars_in_scope['$' . $fake_var_name] = new Union($other_atomic_types, [
+                'kind_from_docblock' => $stmt_class_type->kind_from_docblock,
+            ]);
 
             $fake_instance_property = new VirtualPropertyFetch(
                 $fake_var,
