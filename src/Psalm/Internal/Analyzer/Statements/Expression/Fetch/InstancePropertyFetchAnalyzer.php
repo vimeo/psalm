@@ -420,10 +420,7 @@ final class InstancePropertyFetchAnalyzer
             && ($short_circuit_null || !$context->inside_isset)
             && $stmt_type
         ) {
-            $stmt_type = Type::combineUnionTypes(
-                $stmt_type,
-                new Union([new TNull()], ['ignore_nullable_issues' => $stmt_var_type->ignore_nullable_issues]),
-            );
+            $stmt_type = self::addNullOfReceiver($stmt_type, $stmt_var_type);
             $statements_analyzer->node_data->setType($stmt, $stmt_type);
         }
 
@@ -1050,5 +1047,19 @@ final class InstancePropertyFetchAnalyzer
         );
 
         return $stmt_type;
+    }
+
+    /**
+     * Adds the null a fetch on a null receiver gives, which hides no null of the property itself when it is ignored
+     *
+     * @psalm-pure
+     */
+    private static function addNullOfReceiver(Union $property_type, Union $receiver_type): Union
+    {
+        $ignore_null = $receiver_type->ignore_nullable_issues
+            && ($property_type->ignore_nullable_issues || !$property_type->isNullable());
+
+        return $property_type->getBuilder()->addType(new TNull)->freeze()
+            ->setProperties(['ignore_nullable_issues' => $ignore_null]);
     }
 }
