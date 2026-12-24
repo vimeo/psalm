@@ -1010,13 +1010,14 @@ final class TypeCombiner
     }
 
     /**
-     * An intersection is the same type whatever the order of its parts: `A&B` and `B&A` share a key
+     * An intersection is the same type whatever the order of its parts: `A&B` and `B&A` share a key, which a static
+     * one doesn't share with one that isn't (`static&B` may be a subclass `B&A` isn't)
      *
      * @psalm-mutation-free
      */
     private static function getIntersectionKey(TNamedObject $type): string
     {
-        $parts = [$type->value];
+        $parts = $type->is_static ? [$type->value, 'static'] : [$type->value];
 
         foreach ($type->extra_types as $extra_type) {
             $parts[] = $extra_type instanceof TCallableObject ? $extra_type->getKey() : $extra_type->getId();
