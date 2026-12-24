@@ -792,7 +792,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
         $call_count = 0;
         $receivers = [];
 
-        // what is returned as `static` is the whole template
+        // `static` in what the call on a type of the bound returns is the whole template
         foreach ($lhs_types as $lhs_type_part) {
             foreach (AtomicMethodCallAnalyzer::splitUnionBounds($lhs_type_part) as $receiver_type) {
                 $receivers[] = [$receiver_type, $lhs_type_part];
