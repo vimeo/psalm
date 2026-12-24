@@ -21,8 +21,6 @@ use function substr;
 use function substr_replace;
 use function trim;
 
-use const PREG_OFFSET_CAPTURE;
-
 /**
  * @internal
  * @psalm-type Edits = array{
@@ -252,12 +250,11 @@ final class FileManipulationBuffer
             '/@(?:psalm-)?var[\s*]*$/D',
             substr($comment_text, 0, $var_type_comment_start),
             $matches,
-            PREG_OFFSET_CAPTURE,
         )) {
             return;
         }
 
-        $var_start = $matches[0][1];
+        $var_start = $var_type_comment_start - strlen($matches[0]);
         $line_start = strrpos($comment_text, "\n", $var_start - strlen($comment_text));
         $line_end = strpos($comment_text, "\n", $var_type_comment_end);
 
@@ -265,6 +262,11 @@ final class FileManipulationBuffer
             $annotation_start = $line_start === false ? $var_start : $line_start;
             $annotation_end = $line_end;
             $next_characters = "\n";
+
+            if ($line_start === false && $comment_text[$line_end - 1] === "\r") {
+                --$annotation_end;
+                $next_characters = "\r\n";
+            }
         } else {
             // the closing of the docblock stays where the line started
             $annotation_start = $line_start === false
