@@ -880,6 +880,7 @@ final class PreloaderList {
         \Psalm\Internal\DataFlow\DataFlowNode::class,
         \Psalm\Internal\DataFlow\NodeTable::class,
         \Psalm\Internal\DataFlow\Path::class,
+        \Psalm\Internal\Deadline::class,
         \Psalm\Internal\Diff\AstDiffer::class,
         \Psalm\Internal\Diff\ClassStatementsDiffer::class,
         \Psalm\Internal\Diff\DiffElem::class,
