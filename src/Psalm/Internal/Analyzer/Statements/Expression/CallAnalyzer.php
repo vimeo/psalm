@@ -1282,7 +1282,8 @@ abstract class CallAnalyzer
     }
 
     /**
-     * @param PhpParser\Node\Scalar\String_|PhpParser\Node\Expr\Array_|PhpParser\Node\Expr\BinaryOp\Concat $callable_arg
+     * The functions and methods the name or pair written in the call names, none for any other expression
+     *
      * @param ?Context $context resolves the variable of an `[$object, 'method']` argument that is not analysed yet,
      *                          as in a params provider
      * @return list<non-empty-string>
@@ -1317,7 +1318,7 @@ abstract class CallAnalyzer
             return self::getFunctionIdsFromString($callable_arg->value);
         }
 
-        if (count($callable_arg->items) !== 2) {
+        if (!$callable_arg instanceof PhpParser\Node\Expr\Array_ || count($callable_arg->items) !== 2) {
             return [];
         }
 
@@ -1382,11 +1383,7 @@ abstract class CallAnalyzer
         PhpParser\Node\Expr $callable,
         Union $callable_type,
     ): array {
-        $function_ids = $callable instanceof PhpParser\Node\Scalar\String_
-            || $callable instanceof PhpParser\Node\Expr\Array_
-            || $callable instanceof PhpParser\Node\Expr\BinaryOp\Concat
-            ? self::getFunctionIdsFromCallableArg($statements_analyzer, $callable)
-            : [];
+        $function_ids = self::getFunctionIdsFromCallableArg($statements_analyzer, $callable);
 
         if ($function_ids !== []) {
             return $function_ids;
@@ -1399,7 +1396,7 @@ abstract class CallAnalyzer
 
             // a class only a string names isn't scanned: it may exist
             if ($class_name !== $function_id
-                && $class_name[0] !== '$'
+                && $function_id[0] !== '$'
                 && !in_array(strtolower($class_name), ['self', 'static', 'parent'], true)
                 && !$statements_analyzer->codebase->classlikes->classOrInterfaceOrEnumExists($class_name)
             ) {
