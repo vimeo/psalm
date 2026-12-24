@@ -612,7 +612,18 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context,
         );
 
-        $template_result->addMissingLowerBounds($already_inferred_lower_bounds);
+        // what the arguments bound while they were analysed stays for the templates that matching them with the
+        // parameters gave no bound, or only their constraint
+        foreach ($already_inferred_lower_bounds as $template_name => $bounds_by_class) {
+            foreach ($bounds_by_class as $defining_class => $bounds) {
+                if (array_all(
+                    $template_result->lower_bounds[$template_name][$defining_class] ?? [],
+                    static fn(TemplateBound $bound): bool => $bound->from_constraint_fallback,
+                )) {
+                    $template_result->lower_bounds[$template_name][$defining_class] = $bounds;
+                }
+            }
+        }
 
         if ($function_call_info->callable_return_type !== null) {
             $statements_analyzer->node_data->setType(
