@@ -13,9 +13,12 @@ use Psalm\Internal\TypeVisitor\OwnTemplatesRemover;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ArgumentTypeCoercion;
 use Psalm\Issue\IncompatibleTypeParameters;
+use Psalm\Issue\InvalidArgument;
+use Psalm\Issue\InvalidScalarArgument;
 use Psalm\Issue\MixedArgumentTypeCoercion;
 use Psalm\Issue\MixedPropertyTypeCoercion;
 use Psalm\Issue\MixedReturnTypeCoercion;
+use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\Issue\PropertyTypeCoercion;
 use Psalm\IssueBuffer;
 use Psalm\Type\Atomic;
@@ -517,6 +520,7 @@ final class TypeVariableTracker
                 )) {
                     $nested_bounds = [...$nested_bounds, ...self::getNestedBounds($comparison_result, $lower_bound)];
                 } elseif (self::reportViolatedUpperBound(
+                    $codebase,
                     $lower_bound,
                     $upper_bound,
                     $comparison_result,
@@ -574,6 +578,7 @@ final class TypeVariableTracker
      * @param array<string> $suppressed_issues
      */
     private static function reportViolatedUpperBound(
+        Codebase $codebase,
         TemplateBound $lower_bound,
         TemplateBound $upper_bound,
         TypeComparisonResult $comparison_result,
@@ -639,6 +644,23 @@ final class TypeVariableTracker
         [$from_argument, $property_id] = $lower_bound_is_later
             ? [$lower_bound->from_argument_value, $lower_bound->property_value_id]
             : [$upper_bound->from_argument_requirement, $upper_bound->property_requirement_id];
+
+        // a later argument that doesn't fit a constructor callback's parameter is reported as an argument check does
+        if ($from_argument && $lower_bound_is_later && $upper_bound->from_constructor_argument
+            && !$comparison_result->type_coerced
+        ) {
+            self::reportArgumentMismatch(
+                $codebase,
+                $message,
+                $pos,
+                $comparison_result,
+                $lower_bound->type,
+                $upper_bound->type,
+                $suppressed_issues,
+            );
+
+            return true;
+        }
 
         self::reportMismatch(
             $message,
@@ -869,6 +891,40 @@ final class TypeVariableTracker
         }
 
         return $has_issue;
+    }
+
+    /**
+     * Reports an argument value that doesn't fit the type it is required to be, with the issue the argument check gives
+     * for it: InvalidScalarArgument when a scalar matches, PossiblyInvalidArgument when the value fits part of the type,
+     * and InvalidArgument otherwise
+     *
+     * @param array<string> $suppressed_issues
+     */
+    private static function reportArgumentMismatch(
+        Codebase $codebase,
+        string $message,
+        CodeLocation $pos,
+        TypeComparisonResult $comparison_result,
+        Union $value_type,
+        Union $expected_type,
+        array $suppressed_issues,
+    ): void {
+        if ($comparison_result->scalar_type_match_found) {
+            $issue = new InvalidScalarArgument($message, $pos);
+        } elseif (UnionTypeComparator::canBeContainedBy(
+            $codebase,
+            $value_type,
+            $expected_type,
+            true,
+            true,
+            coerced_parts_match: true,
+        )) {
+            $issue = new PossiblyInvalidArgument($message, $pos);
+        } else {
+            $issue = new InvalidArgument($message, $pos);
+        }
+
+        IssueBuffer::maybeAdd($issue, $suppressed_issues);
     }
 
     /**
