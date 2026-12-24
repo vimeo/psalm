@@ -678,7 +678,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             // the result of a pure function called with the same arguments is the same every time: what is known
             // about it (`if (lookup('a') !== null)`) holds for the next call
             if (!$is_first_class_callable
-                && ($call_var_id = ExpressionIdentifier::getFunctionCallId($stmt)) !== null
+                && ($call_var_id = ExpressionIdentifier::getFunctionCallId(
+                    $stmt,
+                    $function_call_info->function_params ?? [],
+                )) !== null
                 && self::isMemoizable($statements_analyzer, $codebase, $stmt, $stmt_type, $function_call_info)
             ) {
                 if (isset($context->vars_in_scope[$call_var_id])) {
@@ -698,7 +701,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 // read as a variable is: a condition reports a check of it that always or never holds
                 $context->cond_referenced_var_ids[$call_var_id] = true;
 
-                $stmt->setAttribute('memoizable', true);
+                // on the call as written, which conditions read: its arguments may be named
+                $real_stmt->setAttribute('function_call_id', $call_var_id);
             }
 
             // not remembered: the next call may be where the check doesn't hold
@@ -1250,6 +1254,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      *
      * @param CapabilitySet $capabilities
      * @return CapabilitySet
+     * @psalm-capabilities read-props
      */
     private static function getCallableArrayReceiverCapabilities(
         StatementsAnalyzer $statements_analyzer,

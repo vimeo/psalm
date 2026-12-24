@@ -12243,6 +12243,29 @@ final class CallableTest extends TestCase
                     foo("trime");',
                 'error_message' => 'UndefinedFunction',
             ],
+            'undefinedCallableMethodAfterIsCallableOfAnotherValue' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function foo(callable $c): void {}
+
+                    function run(mixed $value): void {
+                        if (is_callable($value)) {
+                            foo("A::typo");
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'undefinedCallableFunctionHeldByAVariable' => [
+                'code' => '<?php
+                    function foo(callable $c): void {}
+
+                    $callback = "trime";
+                    foo($callback);',
+                'error_message' => 'UndefinedFunction',
+            ],
             'stringFunctionCall' => [
                 'code' => '<?php
                     $bad_one = "hello";

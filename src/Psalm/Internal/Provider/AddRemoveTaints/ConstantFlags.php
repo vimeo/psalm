@@ -563,6 +563,8 @@ final class ConstantFlags
     /**
      * The value the statement gives the constant if it is a `const` statement or a call of the builtin define()
      * declaring it
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getConstantValueOfDeclaration(Node $declaration, string $namespace, string $const_id): ?Expr
     {

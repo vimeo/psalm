@@ -16,6 +16,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_filter;
 use function array_map;
+use function array_unique;
 use function array_values;
 use function sort;
 use function sprintf;
@@ -199,6 +200,300 @@ final class RedundantConditionTest extends TestCase
         sort($issues);
 
         self::assertSame($expected, $issues);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function typeCheckAfterANarrowingProvider(): iterable
+    {
+        yield 'truthy string' => ['string', '$v && is_string($v)'];
+        yield 'truthy array' => ['array<string>', '$v && is_array($v)'];
+        yield 'truthy bool' => ['bool', '$v && is_bool($v)'];
+        yield 'truthy scalar' => ['scalar', '$v && is_scalar($v)'];
+        yield 'truthy positive range' => ['int<0, 10>', '$v && is_int($v)'];
+        yield 'truthy negative range' => ['int<-10, 0>', '$v && is_int($v)'];
+        yield 'not empty' => ['string', '!empty($v) && is_string($v)'];
+        yield 'truthy string, object' => ['string', '$v && !$v instanceof DateTime'];
+        yield 'truthy array, countable' => ['array<string>', '$v && is_countable($v)'];
+        yield 'truthy string, other type' => ['string', '$v && $v !== 5'];
+        yield 'truthy range, bound' => ['int<0, 10>', '$v && $v > 0'];
+        yield 'not an empty string, truthy' => ['string', '$v !== "" && $v && is_string($v)'];
+        yield 'truthy, other type excluded' => ['array<string>|string', '$v && !is_string($v) && is_array($v)'];
+        yield 'string offset' => ['array<string>', 'isset($v["x"]) && is_array($v)'];
+        yield 'unknown offset' => ['array<string>', 'isset($v[$k]) && is_array($v)'];
+        yield 'offset of a string' => ['string', 'isset($v[$k]) && is_string($v)'];
+        yield 'falsy' => ['string|bool', '!$v && $v !== false && is_string($v)'];
+        yield 'not an empty string' => ['string|null', '$v !== "" && $v !== null && is_string($v)'];
+        yield 'not the first of a range' => ['int<-5, 10>|null', '$v !== -5 && $v !== null && is_int($v)'];
+        yield 'not the last of a range' => ['int<0, 10>|null', '$v !== 10 && $v !== null && is_int($v)'];
+        yield 'not true' => ['bool|null', '$v !== true && $v !== null && is_bool($v)'];
+        yield 'not loosely equal to 1' => ['bool|null', '$v != 1 && $v !== null && is_bool($v)'];
+        yield 'bound of an int' => ['int|null', '$v < 5 && $v !== null && is_int($v)'];
+        yield 'bound of a range' => ['int<-10, 10>|null', '$v < 5 && $v !== null && is_int($v)'];
+        yield 'only value within a bound' => ['int<5, 10>|null', '$v <= 5 && $v !== null && is_int($v)'];
+        yield 'minimum count' => ['array<string>|false', 'count($v) > 1 && $v !== false && is_array($v)'];
+        yield 'exact count' => ['array<string>|false', 'count($v) === 2 && $v !== false && is_array($v)'];
+    }
+
+    #[DataProvider('typeCheckAfterANarrowingProvider')]
+    public function testTypeCheckAfterANarrowingOfADocblockType(string $type, string $condition): void
+    {
+        self::assertSame(['RedundantConditionGivenDocblockType'], $this->getTypeCheckIssues(
+            '/** @param ' . $type . ' $v */
+            function f($v, int $k): void { if (' . $condition . ') {} }',
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function typeCheckAfterANarrowingOfANativeTypeProvider(): iterable
+    {
+        yield 'truthy string' => ['string', '$v && is_string($v)'];
+        yield 'truthy array' => ['array', '$v && is_array($v)'];
+        yield 'truthy bool' => ['bool', '$v && is_bool($v)'];
+        yield 'falsy' => ['string|bool', '!$v && $v !== false && is_string($v)'];
+        yield 'bound of an int' => ['int', '$v < 5 && $v && is_int($v)'];
+        yield 'offset of a string' => ['string', 'isset($v[$k]) && is_string($v)'];
+    }
+
+    #[DataProvider('typeCheckAfterANarrowingOfANativeTypeProvider')]
+    public function testTypeCheckAfterANarrowingOfANativeType(string $type, string $condition): void
+    {
+        self::assertSame(['RedundantCondition'], $this->getTypeCheckIssues(
+            'function f(' . $type . ' $v, int $k): void { if (' . $condition . ') {} }',
+        ));
+    }
+
+    public function testCastCallAndImpossibleCheckAfterANarrowingOfADocblockType(): void
+    {
+        self::assertSame(
+            [
+                'RedundantCastGivenDocblockType',
+                'RedundantFunctionCallGivenDocblockType',
+                'DocblockTypeContradiction',
+            ],
+            $this->getTypeCheckIssues(
+                '/** @param lowercase-string $v */
+                function f($v): void {
+                    if ($v) { echo (string) $v; echo strtolower($v); }
+                    if ($v && $v instanceof DateTime) {}
+                }',
+            ),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function valueCheckAfterANarrowingProvider(): iterable
+    {
+        yield 'truthy again' => ['string', 'if ($v) { if ($v) {} }'];
+        yield 'not an empty string' => ['string', 'if ($v && $v !== "") {}'];
+        yield 'not null' => ['string', 'if ($v && $v !== null) {}'];
+        yield 'not false' => ['bool', 'if ($v && $v !== false) {}'];
+        yield 'not true again' => ['bool|null', 'if ($v !== true && $v !== null && $v !== true) {}'];
+        yield 'not false again' => ['bool|null', 'if ($v !== false && $v !== null && $v !== false) {}'];
+        yield 'truthy after an offset' => ['array<string>', 'if (isset($v[$k]) && $v) {}'];
+    }
+
+    /**
+     * The first condition is what guarantees the second one, whatever the value is
+     */
+    #[DataProvider('valueCheckAfterANarrowingProvider')]
+    public function testValueCheckAfterANarrowingOfADocblockType(string $type, string $statement): void
+    {
+        self::assertSame(['RedundantCondition'], $this->getTypeCheckIssues(
+            '/** @param ' . $type . ' $v */
+            function f($v, int $k): void { ' . $statement . ' }',
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function conditionCheckedAgainProvider(): iterable
+    {
+        yield 'truthy' => ['string', '$v', '$v'];
+        yield 'truthy bool' => ['bool', '$v', '$v'];
+        yield 'bound of an int' => ['int|null', '$v < 5 && $v !== null', '$v < 10'];
+        yield 'count' => ['array<string>|false', 'count($v) > 1 && $v !== false', 'count($v) > 0'];
+        yield 'falsy' => ['string|false', '!$v && $v !== false', '!$v'];
+    }
+
+    #[DataProvider('conditionCheckedAgainProvider')]
+    public function testVariableDefinedWhereTheConditionOnADocblockTypeIsCheckedAgain(
+        string $type,
+        string $condition,
+        string $redundant_condition,
+    ): void {
+        $issues = $this->getTypeCheckIssues(
+            '/** @param ' . $type . ' $v */
+            function f($v): int {
+                if (' . $condition . ') {
+                    if (' . $redundant_condition . ') { $a = 1; }
+                    return $a;
+                }
+                return 0;
+            }',
+        );
+
+        self::assertCount(1, $issues);
+        self::assertStringStartsWith('RedundantCondition', $issues[0]);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function callProvingTheTypeProvider(): iterable
+    {
+        yield 'argument' => ['Foo|null', 'if ($v) { takesFoo($v); if ($v instanceof Foo) {} }'];
+        yield 'argument of a narrowed type' => ['string', 'if ($v) { takesString($v); if (is_string($v)) {} }'];
+        yield 'argument of the same type' => ['string', 'if ($v) { takesTruthy($v); if (is_string($v)) {} }'];
+        yield 'argument after a return' => ['Foo|null', 'if (!$v) { return; } takesFoo($v); if ($v instanceof Foo) {}'];
+        yield 'method call' => ['Foo|null', 'if ($v) { $v->m(); if ($v instanceof Foo) {} }'];
+    }
+
+    #[DataProvider('callProvingTheTypeProvider')]
+    public function testTypeCheckAfterACallProvedANarrowedDocblockType(string $type, string $statement): void
+    {
+        self::assertSame(['RedundantCondition'], $this->getTypeCheckIssues(
+            'class Foo { public function m(): void {} }
+            function takesFoo(Foo $f): void {}
+            function takesString(string $s): void {}
+            /** @param non-falsy-string $s */
+            function takesTruthy(string $s): void {}
+            /** @param ' . $type . ' $v */
+            function f($v): void { ' . $statement . ' }',
+        ));
+    }
+
+    public function testImpossibleTrueAfterANarrowingOfADocblockTypeIsReportedAsOneType(): void
+    {
+        self::assertSame(['DocblockTypeContradiction'], $this->getTypeCheckIssues(
+            '/** @param array<string> $v */
+            function f($v): void {
+                if ($v) {
+                    if (true === $v) {}
+                    if ($v === true) {}
+                }
+            }',
+        ));
+    }
+
+    public function testImpossibleValueAfterANarrowingOfADocblockType(): void
+    {
+        self::assertSame(['TypeDoesNotContainType'], $this->getTypeCheckIssues(
+            '/**
+             * @param string $v
+             * @param bool $w
+             */
+            function f($v, $w): void {
+                if ($v && $v === "") {}
+                if ($w && $w === false) {}
+            }',
+        ));
+    }
+
+    public function testTypeCheckAfterACaseOfADocblockEnumIsExcluded(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        self::assertSame(['RedundantConditionGivenDocblockType'], $this->getTypeCheckIssues(
+            'enum E { case A; case B; case C; }
+            /** @param E|null $v */
+            function f($v): void { if ($v !== E::A && $v !== null && $v instanceof E) {} }',
+        ));
+    }
+
+    public function testTypeCheckAfterABranchReplacedANarrowedDocblockType(): void
+    {
+        self::assertSame(['RedundantConditionGivenDocblockType'], $this->getTypeCheckIssues(
+            '/** @param string $v */
+            function f($v): void {
+                if (!$v) { return; }
+                if (rand(0, 1)) { $v = "abc"; }
+                if (is_string($v)) {}
+            }',
+        ));
+    }
+
+    public function testCheckOfAnOffsetKeepsWhatWasKnownOfADocblockArray(): void
+    {
+        // `$v` is an object where the limit is truthy
+        self::assertSame(['RedundantConditionGivenDocblockType'], $this->getIssues(
+            '/** @param array|object $term */
+            function f($term, string $c, string $field): void {
+                $is_object = is_object($term);
+                if (!$is_object) {
+                    if (isset($term[$field])) { echo 1; }
+                }
+                if ($is_object) { $term->filter = $c; } else { $term["filter"] = $c; }
+            }
+            class N { public function label(): string { return ""; } }
+            /** @return N|null */
+            function load() { return rand(0, 1) ? new N : null; }
+            class A {
+                /** @var array */
+                public $options = [];
+                public function f(): string {
+                    $v = load();
+                    if (empty($v) && $this->options["limit"]) { return ""; }
+                    if (rand(0, 1)) { if ($this->options["limit"] && $v) { echo 1; } }
+                    return $this->options["limit"] ? $v->label() : "";
+                }
+            }',
+        ));
+    }
+
+    public function testTypeCheckAfterATypeCheckOfADocblockType(): void
+    {
+        // the first is_string() is what guarantees the last one
+        self::assertSame(['RedundantCondition'], $this->getTypeCheckIssues(
+            '/** @param mixed $v */
+            function f($v): void { if (is_string($v) && $v && is_string($v)) {} }',
+        ));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function getTypeCheckIssues(string $code): array
+    {
+        return array_values(array_filter(
+            $this->getIssues($code),
+            static fn(string $type): bool => str_starts_with($type, 'Redundant')
+                || str_starts_with($type, 'TypeDoesNotContain')
+                || str_starts_with($type, 'Docblock')
+                || str_starts_with($type, 'PossiblyUndefined'),
+        ));
+    }
+
+    /**
+     * The types of the issues Psalm reports in the code, each one once
+     *
+     * @return list<string>
+     */
+    private function getIssues(string $code): array
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, '<?php
+            ' . $code);
+
+        $this->analyzeFile($file_path, new Context());
+
+        return array_values(array_unique(array_map(
+            static fn(IssueData $issue): string => $issue->type,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        )));
     }
 
     public function testAssertOfATypeCheckFunctionIsReportedOnce(): void

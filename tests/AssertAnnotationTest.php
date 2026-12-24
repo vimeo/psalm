@@ -591,6 +591,113 @@ final class AssertAnnotationTest extends TestCase
                     '$true_branch===' => 'I<int|string>',
                 ],
             ],
+            'assertingAParentClassWithNarrowerTypeArgumentsNarrowsThoseOfTheChild' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface I {}
+
+                    /**
+                     * @template T
+                     * @extends I<T>
+                     */
+                    interface Child extends I {}
+
+                    /** @psalm-assert I<string> $i */
+                    function isString(I $i): void {}
+
+                    /** @var Child<int|string> $a */
+                    $a = null;
+                    /** @var Child<mixed> $b */
+                    $b = null;
+                    isString($a);
+                    isString($b);',
+                'assertions' => [
+                    '$a===' => 'Child<string>',
+                    '$b===' => 'Child<string>',
+                ],
+            ],
+            'assertingAParentClassNarrowsTheTypeArgumentsOfTheChildItIsPassedAs' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    abstract class Base {}
+
+                    /**
+                     * @template A
+                     * @template B
+                     * @extends Base<B, A>
+                     */
+                    abstract class Pair extends Base {}
+
+                    /** @psalm-assert Base<string, int> $b */
+                    function isBaseOfStringAndInt(Base $b): void {}
+
+                    /** @psalm-assert Pair<int|float, string|bool> $b */
+                    function isPairOfNumberAndScalar(Base $b): void {}
+
+                    /** @var Pair<int|float, string|bool> $a */
+                    $a = null;
+                    /** @var Base<string, int> $b */
+                    $b = null;
+                    isBaseOfStringAndInt($a);
+                    isPairOfNumberAndScalar($b);',
+                'assertions' => [
+                    '$a===' => 'Pair<int, string>',
+                    '$b===' => 'Pair<int, string>',
+                ],
+            ],
+            'assertingAChildWrittenWithFewerTypeArgumentsThanItHasTemplatesKeepsTheParent' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    interface Base {}
+
+                    /**
+                     * @template A
+                     * @template B
+                     * @extends Base<A, B>
+                     */
+                    interface Child extends Base {}
+
+                    /** @psalm-assert Child<int> $b */
+                    function isChildOfInt(Base $b): void {}
+
+                    /** @var Base<int, string> $b */
+                    isChildOfInt($b);',
+                'assertions' => [
+                    '$b===' => 'Child<int>&Base<int, string>',
+                ],
+                'ignored_issues' => ['MissingTemplateParam', 'MissingTypeArguments'],
+            ],
+            'assertingAParentOfAChildWrittenWithFewerTypeArgumentsThanItHasTemplatesKeepsTheChild' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    interface Base {}
+
+                    /**
+                     * @template A
+                     * @template B
+                     * @extends Base<A, B>
+                     */
+                    interface Child extends Base {}
+
+                    /** @psalm-assert Base<int, string> $c */
+                    function isBase(object $c): void {}
+
+                    /** @var Child<int|float> $c */
+                    isBase($c);',
+                'assertions' => [
+                    '$c===' => 'Child<float|int>&Base<int, string>',
+                ],
+                'ignored_issues' => ['MissingTemplateParam'],
+            ],
             'assertionOfAUnionWithAReceiverThatNeverReturns' => [
                 'code' => '<?php
                     final class A {
@@ -648,6 +755,39 @@ final class AssertAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'assertionOfATemplateWithATypeThatNeverReturns' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert string $x */
+                        public function check(mixed $x): void {
+                            if (!is_string($x)) {
+                                throw new Exception();
+                            }
+                        }
+                    }
+
+                    final class B {
+                        public function check(mixed $x): never {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @template U of B
+                     * @param T $t
+                     * @param A|U $u
+                     */
+                    function f($t, $u, mixed $x, mixed $y): void {
+                        $t->check($x);
+                        /** @psalm-check-type-exact $x = string */;
+                        $u->check($y);
+                        /** @psalm-check-type-exact $y = string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'callOnAUnionWithACallableObject' => [
                 'code' => '<?php
@@ -9157,6 +9297,102 @@ final class AssertAnnotationTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodCallOnATemplateBoundedByAUnionAssertsWhatAnyTypeOfTheBoundAsserts' => [
+                'code' => '<?php
+                    interface Named {}
+
+                    final class A implements Named {
+                        /** @psalm-assert int $x */
+                        public function check(mixed $x): void {
+                            if (!is_int($x)) {
+                                throw new RuntimeException();
+                            }
+                        }
+
+                        /** @psalm-assert-if-true int $x */
+                        public function accepts(mixed $x): bool {
+                            return is_int($x);
+                        }
+                    }
+
+                    final class B implements Named {
+                        /** @psalm-assert string $x */
+                        public function check(mixed $x): void {
+                            if (!is_string($x)) {
+                                throw new RuntimeException();
+                            }
+                        }
+
+                        /** @psalm-assert-if-true string $x */
+                        public function accepts(mixed $x): bool {
+                            return is_string($x);
+                        }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param T $t
+                     */
+                    function ofTemplate($t, mixed $x, int|string|null $y): void {
+                        $t->check($x);
+                        /** @psalm-check-type-exact $x = int|string */;
+                        if ($t->accepts($y)) {
+                            /** @psalm-check-type-exact $y = int|string|null */;
+                        }
+                    }
+
+                    /**
+                     * @template U of A|B|null
+                     * @template T of U
+                     * @param T $t
+                     */
+                    function ofNullableTemplate($t, mixed $x): void {
+                        $t?->check($x);
+                        /** @psalm-check-type-exact $x = mixed */;
+                        if ($t !== null) {
+                            $t->check($x);
+                            /** @psalm-check-type-exact $x = int|string */;
+                        }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param T&Named $t
+                     * @param Named&T $u
+                     */
+                    function ofIntersection($t, $u, mixed $x, mixed $y): void {
+                        $t->check($x);
+                        /** @psalm-check-type-exact $x = int|string */;
+                        $u->check($y);
+                        /** @psalm-check-type-exact $y = int|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodCallOnATemplateBoundedByNullAssertsWhatTheObjectAsserts' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert int $x */
+                        public function check(mixed $x): void {
+                            if (!is_int($x)) {
+                                throw new RuntimeException();
+                            }
+                        }
+                    }
+
+                    /**
+                     * @template T of A|null
+                     * @param T $t
+                     */
+                    function f($t, mixed $x): void {
+                        $t->check($x);
+                        /** @psalm-check-type-exact $x = int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullReference'],
                 'php_version' => '8.0',
             ],
             'methodCallOnANullableTypeAssertsWhatItAsserts' => [

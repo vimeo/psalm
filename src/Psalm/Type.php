@@ -820,6 +820,10 @@ abstract class Type
             $combined_type->from_docblock = true;
         }
 
+        if ($type_1->kind_from_docblock || $type_2->kind_from_docblock) {
+            $combined_type->kind_from_docblock = true;
+        }
+
         if ($type_1->from_calculation || $type_2->from_calculation) {
             $combined_type->from_calculation = true;
         }

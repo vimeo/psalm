@@ -52,6 +52,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
+use function array_any;
 use function assert;
 use function count;
 use function in_array;
@@ -84,13 +85,13 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         $args = $stmt->getArgs();
 
-        foreach ($args as $arg) {
-            if ($arg->unpack || $arg->name !== null) {
-                return;
-            }
+        if (array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)) {
+            return;
         }
 
-        if (isset($args[2])) {
+        $args = ArgumentsAnalyzer::getCallMapArgs('closure::bind', $args);
+
+        if (isset($args[0], $args[1], $args[2])) {
             ClosureAnalyzer::bindToCall(
                 $statements_analyzer,
                 $context,
@@ -488,7 +489,9 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
             foreach ($bounds as $bound) {
                 // what the call returns of the object stays linked to the template; a class-string is no object of it
-                $expanded[] = $bound instanceof TNamedObject ? $bound->addIntersectionType($lhs_type_part) : $bound;
+                $expanded[] = $bound instanceof TNamedObject
+                    ? $bound->addIntersectionType($lhs_type_part->replaceAs(new Union([$bound])))
+                    : $bound;
             }
         }
 
