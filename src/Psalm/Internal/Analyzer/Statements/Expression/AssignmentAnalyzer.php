@@ -1267,7 +1267,6 @@ final class AssignmentAnalyzer
             $assign_value_type,
             $var_id,
             $context,
-            $extended_var_id,
             $var_comments,
         ) === false
         ) {
@@ -1347,7 +1346,6 @@ final class AssignmentAnalyzer
         Union $assign_value_type,
         ?string $var_id,
         Context $context,
-        ?string $extended_var_id,
         array $var_comments,
     ): ?bool {
         if ($assign_var instanceof PhpParser\Node\Expr\Variable) {
