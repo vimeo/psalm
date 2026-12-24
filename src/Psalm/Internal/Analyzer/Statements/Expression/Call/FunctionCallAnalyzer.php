@@ -612,7 +612,19 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context,
         );
 
-        $template_result->addMissingLowerBounds($already_inferred_lower_bounds);
+        // the arguments are matched without what is known already (the bounds of the outer call would reject those of
+        // another type): both count, but a constraint standing for a missing bound says nothing more
+        foreach ($already_inferred_lower_bounds as $template_name => $bounds_by_class) {
+            foreach ($bounds_by_class as $defining_class => $bounds) {
+                $template_result->lower_bounds[$template_name][$defining_class] = [
+                    ...$bounds,
+                    ...array_filter(
+                        $template_result->lower_bounds[$template_name][$defining_class] ?? [],
+                        static fn(TemplateBound $bound): bool => !$bound->from_constraint_fallback,
+                    ),
+                ];
+            }
+        }
 
         if ($function_call_info->callable_return_type !== null) {
             $statements_analyzer->node_data->setType(
