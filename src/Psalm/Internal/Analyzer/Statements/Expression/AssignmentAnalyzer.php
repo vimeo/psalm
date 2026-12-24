@@ -1022,6 +1022,12 @@ final class AssignmentAnalyzer
                     $comment_type,
                     $extended_var_id,
                     $comment_type_location,
+                    self::getVarAnnotationsToRemove(
+                        $statements_analyzer,
+                        $var_comments,
+                        $destructuring_var_comments === null ? $var_id : $extended_var_id,
+                        $destructuring_var_comments === null,
+                    ),
                 );
             }
 
@@ -1570,18 +1576,53 @@ final class AssignmentAnalyzer
         return [$var_comment_type, $type_location];
     }
 
+    /**
+     * The `@var` and `@psalm-var` that type a variable: without an unnecessary one, the one it overrides would apply
+     *
+     * @param list<VarDocblockComment> $var_comments
+     * @return list<DocblockTypeLocation>
+     */
+    private static function getVarAnnotationsToRemove(
+        StatementsAnalyzer $statements_analyzer,
+        array $var_comments,
+        ?string $var_id,
+        bool $include_unnamed,
+    ): array {
+        $locations = [];
+
+        foreach ($var_comments as $var_comment) {
+            if (!$var_comment->from_phpstan
+                && ($var_comment->var_id === null ? $include_unnamed : $var_comment->var_id === $var_id)
+            ) {
+                $location = $var_comment->getTypeLocation($statements_analyzer);
+
+                if ($location !== null) {
+                    $locations[] = $location;
+                }
+            }
+        }
+
+        return $locations;
+    }
+
+    /**
+     * @param list<DocblockTypeLocation> $annotations_to_remove
+     */
     private static function reportUnnecessaryVarAnnotation(
         StatementsAnalyzer $statements_analyzer,
         Union $var_comment_type,
         string $var_id,
         DocblockTypeLocation $type_location,
+        array $annotations_to_remove,
     ): void {
         if ($statements_analyzer->codebase->shouldFixIssueType(
             'UnnecessaryVarAnnotation',
             $statements_analyzer->getFilePath(),
             $statements_analyzer->getSuppressedIssues(),
         )) {
-            FileManipulationBuffer::addVarAnnotationToRemove($type_location);
+            foreach ($annotations_to_remove as $annotation_location) {
+                FileManipulationBuffer::addVarAnnotationToRemove($annotation_location);
+            }
         } else {
             IssueBuffer::maybeAdd(
                 new UnnecessaryVarAnnotation(
@@ -1670,7 +1711,13 @@ final class AssignmentAnalyzer
             && $existing_var_type->getId() === $var_comment_type->getId()
             && !$var_comment_type->isMixed(true)
         ) {
-            self::reportUnnecessaryVarAnnotation($statements_analyzer, $var_comment_type, $var_id, $type_location);
+            self::reportUnnecessaryVarAnnotation(
+                $statements_analyzer,
+                $var_comment_type,
+                $var_id,
+                $type_location,
+                [$type_location],
+            );
         }
 
         // what was known about the elements of the previous type doesn't hold for the declared one
