@@ -10369,6 +10369,41 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'omittedNullDefaultReadByAConditionalReturnTypeDoesNotBindTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @param T|null $y
+                     * @return ($y is null ? T : list<T>)
+                     */
+                    function one($x, $y = null) {
+                        return $y === null ? $x : [$x, $y];
+                    }
+
+                    final class C {
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @param T|null $y
+                         * @return ($y is null ? T : list<T>)
+                         */
+                        public static function one($x, $y = null) {
+                            return $y === null ? $x : [$x, $y];
+                        }
+                    }
+
+                    $function = one(5);
+                    $function_given = one(5, 6);
+                    $method = C::one(5);
+                    $method_given = C::one(5, 6);',
+                'assertions' => [
+                    '$function===' => '5',
+                    '$function_given===' => 'list<5|6>',
+                    '$method===' => '5',
+                    '$method_given===' => 'list<5|6>',
+                ],
+            ],
             'omittedDefaultOfAFunctionTakingAClosure' => [
                 'code' => '<?php
                     /**
