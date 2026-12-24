@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArrayFunctionArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\ArrayType;
@@ -227,22 +228,20 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
                 : new Union([$first_arg_array]);
         }
 
-        // what takes the items by position reads them in the order of the shape
-        $reversed_properties = array_reverse($first_arg_array->properties, true);
-
-        if ($first_arg_array->is_list) {
+        if ($first_arg_array->is_list && !$first_arg_array->isGenericList()) {
             return new Union([TKeyedArray::make(
-                $reversed_properties,
+                $first_arg_array->properties,
                 null,
                 $first_arg_array->fallback_params,
                 false,
             )]);
         }
 
-        $reversed = $first_arg_array->withItems($reversed_properties, $first_arg_array->fallback_params);
-
+        // the order of several int keys matters to what unpacks the array, or checks that it is a list
         return new Union([
-            $reversed instanceof TKeyedArray && $first_arg_array->isNonEmpty() ? $reversed->setNonEmpty() : $reversed,
+            $first_arg_array->is_list || ArrayAnalyzer::hasSeveralIntKeys($first_arg_array)
+                ? $first_arg_array->getGenericArrayType()
+                : $first_arg_array,
         ]);
     }
 }
