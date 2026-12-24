@@ -196,6 +196,8 @@ final class Populator
             $this->populateFileStorage($file_storage);
         }
 
+        $this->completeDeclaringTables($all_file_storage);
+
         Perf\Collector::step('populate.dependents');
 
         // only the taint analysis reads the descendants of a class from dependent_classlikes, which otherwise
@@ -2516,6 +2518,143 @@ final class Populator
         }
 
         $storage->populated = true;
+    }
+
+    /**
+     * Adds to each file the functions and the constants of the files it reaches, and the functions of the files of
+     * the class-likes it references, until nothing is added.
+     *
+     * populateFileStorage() copies those lists as they are when the file is populated: a file that another file
+     * requires, while the two require each other, has not received all of its own yet. The lists of the files
+     * populated in this call are completed here, whatever the order they were populated in.
+     *
+     * @param array<string, FileStorage> $file_storages
+     */
+    private function completeDeclaringTables(array $file_storages): void
+    {
+        $required_file_paths = [];
+        $classlike_file_paths = [];
+
+        foreach ($file_storages as $storage) {
+            $file_path_lc = strtolower($storage->file_path);
+            $required_file_paths[$file_path_lc] = $storage->required_file_paths;
+            $classlike_file_paths[$file_path_lc] = $this->getReferencedClassLikeFilePaths($storage);
+        }
+
+        $changed = true;
+
+        while ($changed) {
+            $changed = false;
+
+            foreach ($file_storages as $storage) {
+                $file_path_lc = strtolower($storage->file_path);
+
+                foreach ($required_file_paths[$file_path_lc] as $included_file_path => $_) {
+                    $included_file_storage = $this->getFileStorageByPath($included_file_path);
+
+                    if ($included_file_storage === null) {
+                        continue;
+                    }
+
+                    if (self::addMissingIds(
+                        $storage->declaring_function_ids,
+                        $included_file_storage->declaring_function_ids,
+                    )) {
+                        $changed = true;
+                    }
+
+                    if (self::addMissingIds(
+                        $storage->declaring_constants,
+                        $included_file_storage->declaring_constants,
+                    )) {
+                        $changed = true;
+                    }
+                }
+
+                foreach ($classlike_file_paths[$file_path_lc] as $classlike_file_path => $_) {
+                    $included_file_storage = $this->getFileStorageByPath($classlike_file_path);
+
+                    if ($included_file_storage === null) {
+                        continue;
+                    }
+
+                    if (self::addMissingIds(
+                        $storage->declaring_function_ids,
+                        $included_file_storage->declaring_function_ids,
+                    )) {
+                        $changed = true;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The files of the class-likes the file references and of the traits they use
+     *
+     * @return array<lowercase-string, true>
+     */
+    private function getReferencedClassLikeFilePaths(FileStorage $storage): array
+    {
+        $file_paths = [];
+
+        foreach ($storage->referenced_classlikes as $fq_class_name) {
+            try {
+                $classlike_storage = $this->classlike_storage_provider->get($fq_class_name);
+            } catch (InvalidArgumentException) {
+                continue;
+            }
+
+            $included_file_storage = $this->getFileStorageOf($classlike_storage);
+
+            if ($included_file_storage !== null) {
+                $file_paths[strtolower($included_file_storage->file_path)] = true;
+            }
+
+            foreach ($classlike_storage->used_traits as $used_trait) {
+                try {
+                    $trait_storage = $this->classlike_storage_provider->get($used_trait);
+                } catch (InvalidArgumentException) {
+                    continue;
+                }
+
+                $trait_file_storage = $this->getFileStorageOf($trait_storage);
+
+                if ($trait_file_storage !== null) {
+                    $file_paths[strtolower($trait_file_storage->file_path)] = true;
+                }
+            }
+        }
+
+        return $file_paths;
+    }
+
+    /**
+     * @param array<string, string> $ids
+     * @param array<string, string> $add
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function addMissingIds(array &$ids, array $add): bool
+    {
+        $added = false;
+
+        foreach ($add as $id => $declaring_file_path) {
+            if (!isset($ids[$id])) {
+                $ids[$id] = $declaring_file_path;
+                $added = true;
+            }
+        }
+
+        return $added;
+    }
+
+    private function getFileStorageByPath(string $file_path): ?FileStorage
+    {
+        try {
+            return $this->file_storage_provider->get($file_path);
+        } catch (InvalidArgumentException) {
+            return null;
+        }
     }
 
     /**
