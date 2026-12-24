@@ -18,6 +18,7 @@ use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
@@ -134,20 +135,14 @@ final class BuiltinCallArguments
 
         $callables = InternalCallMapHandler::getCallablesFromCallMap($function_id);
 
-        if ($callables === null || count($callables) !== 1) {
+        if ($callables === null) {
             return null;
         }
 
         $positional_args = [];
 
         foreach ($unpacked_args as $i => $arg) {
-            $position = $arg->name === null ? $i : null;
-
-            foreach ($arg->name === null ? [] : $callables[0]->params ?? [] as $offset => $param) {
-                if (!$param->is_variadic && $param->name === $arg->name?->name) {
-                    $position = $offset;
-                }
-            }
+            $position = $arg->name === null ? $i : self::getPositionOfParam($callables, $arg->name->name);
 
             if ($position === null || isset($positional_args[$position])) {
                 return null;
@@ -183,6 +178,33 @@ final class BuiltinCallArguments
         }
 
         return self::takeReferencesToLiterals($function_id, $given_args) ? null : $given_args;
+    }
+
+    /**
+     * The position of the parameter of a name, null if no signature has one or two have it at different positions
+     *
+     * @param non-empty-list<TCallable> $callables the signatures of a builtin
+     * @psalm-mutation-free
+     */
+    private static function getPositionOfParam(array $callables, string $name): ?int
+    {
+        $position = null;
+
+        foreach ($callables as $callable) {
+            foreach ($callable->params ?? [] as $offset => $param) {
+                if ($param->is_variadic || $param->name !== $name) {
+                    continue;
+                }
+
+                if ($position !== null && $position !== $offset) {
+                    return null;
+                }
+
+                $position = $offset;
+            }
+        }
+
+        return $position;
     }
 
     /**
