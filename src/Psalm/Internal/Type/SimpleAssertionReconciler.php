@@ -1347,8 +1347,13 @@ final class SimpleAssertionReconciler extends Reconciler
 
                 array_push($types, ...self::withNarrowedBound($type, $bound, $bound_failed_reconciliation, $redundant));
             } elseif (SimpleNegatedAssertionReconciler::isOfKind($type, $kind)) {
-                // the check proves the kind, and not what a docblock says of the value besides
-                $types[] = $type::class === $kind::class ? $type->setFromDocblock(false) : $type;
+                // the check proves a bool, but not the `true` of a docblock
+                $types[] = $type::class === $kind::class
+                    && !$kind instanceof TScalar
+                    && !$kind instanceof TNumeric
+                    && !$kind instanceof TResource
+                        ? $type->setFromDocblock(false)
+                        : $type;
 
                 // this is a workaround for a possible issue running
                 // is_numeric($a) && is_string($a)
@@ -1413,10 +1418,15 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         $parts = [];
-        // a key-of is an array-key too
-        $kind_parts = AtomicParts::getKindParts($type instanceof TArrayKey ? new TArrayKey() : $type) ?? [];
+        $kind_parts = AtomicParts::getKindParts(match (true) {
+            // e.g. a key-of
+            $type instanceof TArrayKey => new TArrayKey(),
+            // only a docblock may say that a falsy numeric is not an empty string
+            $type instanceof TNumeric => new TNumeric(),
+            default => $type,
+        });
 
-        foreach ($kind_parts as $part) {
+        foreach ($kind_parts ?? [] as $part) {
             if (SimpleNegatedAssertionReconciler::isOfKind($part, $kind)) {
                 $parts[] = $part->setFromDocblock(false);
             } elseif ($kind instanceof TNumeric && $part instanceof TString && !$part instanceof TLiteralString) {
@@ -1430,6 +1440,8 @@ final class SimpleAssertionReconciler extends Reconciler
 
     /**
      * The type with its string replaced by the numeric strings in it
+     *
+     * @psalm-pure
      */
     private static function withNumericString(Union $type): Union
     {
