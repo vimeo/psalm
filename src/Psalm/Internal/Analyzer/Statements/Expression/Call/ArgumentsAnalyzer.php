@@ -522,8 +522,6 @@ final class ArgumentsAnalyzer
             );
         }
 
-        $codebase = $statements_analyzer->codebase;
-
         foreach ($args as $argument_offset => $arg) {
             if ($arg->value instanceof PhpParser\Node\Expr\Closure
                 || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction
@@ -625,7 +623,9 @@ final class ArgumentsAnalyzer
                     $context,
                     $template_result ?? new TemplateResult([], []),
                 );
+            }
 
+            if ($closure_template_result && $param) {
                 self::handleClosureArg(
                     $statements_analyzer,
                     $args,
@@ -655,32 +655,18 @@ final class ArgumentsAnalyzer
             $was_inside_isset = $context->inside_isset;
             $context->inside_isset = false;
 
-            $carry_types = $closure_template_result && $param
-                ? self::getCarryTypes($codebase, $param, $closure_template_result)
-                : [];
-
-            if (($carry_types !== [] && $closure_template_result && $param
-                ? self::analyzeClosureWithCarry(
-                    $statements_analyzer,
-                    $args,
-                    $function_params,
-                    $method_id,
-                    $context,
-                    $closure_template_result,
-                    $argument_offset,
-                    $arg,
-                    $param,
-                    $carry_types,
-                )
-                : ExpressionAnalyzer::analyze(
-                    $statements_analyzer,
-                    $arg->value,
-                    $context,
-                    false,
-                    null,
-                    $high_order_callable_info?->is_analysed_alone ? null : $high_order_template_result,
-                )) === false
-            ) {
+            if (self::analyzeArgumentValue(
+                $statements_analyzer,
+                $args,
+                $function_params,
+                $method_id,
+                $context,
+                $argument_offset,
+                $arg,
+                $param,
+                $closure_template_result,
+                $high_order_callable_info?->is_analysed_alone ? null : $high_order_template_result,
+            ) === false) {
                 $context->inside_isset = $was_inside_isset;
                 $context->inside_call = $was_inside_call;
 
@@ -723,6 +709,8 @@ final class ArgumentsAnalyzer
                 && null !== $param->type
                 && !$arg->unpack
             ) {
+                $codebase = $statements_analyzer->codebase;
+
                 TemplateStandinTypeReplacer::fillTemplateResult(
                     $param->type,
                     $template_result,
@@ -2486,10 +2474,57 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @param ?TemplateResult $closure_template_result what handleClosureArg() typed the closure with, if it did
+     */
+    private static function analyzeArgumentValue(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        array $function_params,
+        ?string $method_id,
+        Context $context,
+        int $argument_offset,
+        PhpParser\Node\Arg $arg,
+        ?FunctionLikeParameter $param,
+        ?TemplateResult $closure_template_result,
+        ?TemplateResult $high_order_template_result,
+    ): bool {
+        if ($closure_template_result && $param) {
+            $carry_types = self::getCarryTypes($statements_analyzer->codebase, $param, $closure_template_result);
+
+            if ($carry_types !== []) {
+                return self::analyzeClosureWithCarry(
+                    $statements_analyzer,
+                    $args,
+                    $function_params,
+                    $method_id,
+                    $context,
+                    $closure_template_result,
+                    $argument_offset,
+                    $arg,
+                    $param,
+                    $carry_types,
+                );
+            }
+        }
+
+        return ExpressionAnalyzer::analyze(
+            $statements_analyzer,
+            $arg->value,
+            $context,
+            false,
+            null,
+            $high_order_template_result,
+        );
+    }
+
+    /**
      * What the other arguments bound the templates to that a callable parameter both takes and returns: the carry of
      * `callable(TCarry, TItem): TCarry`. Those the receiver binds are not inferred by the call.
      *
      * @return array<string, array<string, Union>>
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getCarryTypes(
         Codebase $codebase,
@@ -2546,15 +2581,19 @@ final class ArgumentsAnalyzer
         array $carry_types,
     ): bool {
         $type_variable_tracker = $statements_analyzer->type_variable_tracker;
+        $analyzer = $statements_analyzer->codebase->analyzer;
+        $file_path = $statements_analyzer->getFilePath();
+        $mixed_counts_before = $analyzer->getMixedCountsForFile($file_path);
+        $vars_in_scope_before = $context->vars_in_scope;
 
         for ($attempt = 1;; ++$attempt) {
             $bounds_before = $type_variable_tracker->snapshotBounds();
             $edits_before = FileManipulationBuffer::getEdits();
 
-            IssueBuffer::startRecording();
+            IssueBuffer::startUnrepeatedRecording();
             $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $arg->value, $context);
             $issues = IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
+            IssueBuffer::stopUnrepeatedRecording();
 
             $closure_storage = self::getClosureStorage($statements_analyzer, $arg->value);
             $next_carry_types = $analyzed && $attempt <= 3 && $closure_storage !== null
@@ -2578,7 +2617,10 @@ final class ArgumentsAnalyzer
                 return $analyzed;
             }
 
-            // the next analysis makes the edits and records the bounds and node types again
+            // the next analysis makes the edits, writes the variables captured by reference and records the bounds,
+            // the mixed counts and the node types again
+            $context->vars_in_scope = $vars_in_scope_before;
+            $analyzer->setMixedCountsForFile($file_path, $mixed_counts_before);
             FileManipulationBuffer::restoreEdits($edits_before);
             $type_variable_tracker->discardBoundsRecordedBetween($bounds_before);
             $traverser = new PhpParser\NodeTraverser;
@@ -2658,7 +2700,7 @@ final class ArgumentsAnalyzer
                 $return_type,
                 $argument_offset,
                 $context->self,
-                $context->calling_method_id ?: $context->calling_function_id,
+                $context->calling_method_id ?? $context->calling_function_id,
             );
 
             foreach ($templates as $template_name => $bounds_by_class) {
@@ -2678,7 +2720,17 @@ final class ArgumentsAnalyzer
                         $codebase,
                     );
 
-                    if (UnionTypeComparator::isContainedBy($codebase, $returned_type, $carry_type)) {
+                    $comparison_result = new TypeComparisonResult();
+
+                    // a type for both would be mixed too where the closure returns mixed
+                    if (UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $returned_type,
+                        $carry_type,
+                        false,
+                        false,
+                        $comparison_result,
+                    ) || $comparison_result->type_coerced_from_mixed) {
                         continue;
                     }
 
