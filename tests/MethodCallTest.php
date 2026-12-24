@@ -5855,6 +5855,21 @@ final class MethodCallTest extends TestCase
                         if (is_callable([$service, "set" . $suffix])) {
                             $service->{"set" . $suffix}();
                         }
+                    }
+
+                    /** @param array{object, string}|callable $callable */
+                    function of_a_callable_that_may_be_an_array(array|callable $callable, object $o, string $m): void {
+                        if (is_callable($callable)) {
+                            $o->$m();
+                        }
+                    }
+
+                    class Other {}
+
+                    function of_the_same_name_on_another_object(A $a, Other $other): void {
+                        if (is_callable([$a, "guarded"])) {
+                            $other->guarded();
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['ArgumentTypeCoercion'],

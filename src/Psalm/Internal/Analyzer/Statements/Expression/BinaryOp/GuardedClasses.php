@@ -11,6 +11,8 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
 use function array_diff_key;
@@ -55,7 +57,7 @@ final class GuardedClasses
 
     /**
      * The functions and methods (see Context::$phantom_functions) that exist when the expression evaluates to the
-     * given result
+     * given result, or, for `a || b`, that the code is left to choose from
      *
      * @return array<lowercase-string, true>
      */
@@ -212,6 +214,7 @@ final class GuardedClasses
      *
      * @param array<int, PhpParser\Node\Arg> $args
      * @return array<lowercase-string, true>
+     * @psalm-capabilities read-props
      */
     public static function getCheckedFunctions(
         StatementsAnalyzer $statements_analyzer,
@@ -246,6 +249,9 @@ final class GuardedClasses
                     : [strtolower(ltrim($type->value, '\\')) => true];
             } elseif ($type instanceof TKeyedArray && isset($type->properties[1])) {
                 $functions += self::getMethods($type->properties[1], true);
+            } elseif (!$type instanceof TString && !$type instanceof TNamedObject) {
+                // may be `[$object, $method]`
+                $functions['::$'] = true;
             }
         }
 
@@ -255,6 +261,8 @@ final class GuardedClasses
     /**
      * Whether a method_exists() or is_callable() check that holds here is about a method of that name. The class isn't
      * compared: the check may name a parent class, an interface, a class only known when the code runs...
+     *
+     * @psalm-capabilities read-props
      */
     public static function isMethodChecked(Context $context, PhpParser\Node $name): bool
     {
