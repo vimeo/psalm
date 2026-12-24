@@ -491,6 +491,17 @@ final class ArgumentAnalyzer
 
         if ($arg->unpack) {
             $arg_value_type = ArrayAnalyzer::getUnpackedType($codebase, $arg_value_type);
+
+            // the parameters before the variadic one take all the values
+            if ($function_param->is_variadic
+                && $unpacked_position_known
+                && $arg_value_type->isSingleAtomic()
+                && ($unpacked_shape = $arg_value_type->getSingleAtomic()) instanceof TKeyedArray
+                && ($unpacked_shape = self::getPositionalShape($unpacked_shape, $function_param)) instanceof TKeyedArray
+                && self::getVariadicElements($unpacked_shape, $unpacked_argument_offset, $function_storage) === []
+            ) {
+                return;
+            }
         }
 
         if ($template_result && $template_result->template_types) {
@@ -502,6 +513,7 @@ final class ArgumentAnalyzer
                     $function_param,
                     $arg_value_type,
                     $unpacked_argument_offset,
+                    $function_storage,
                     $unpacked_position_known,
                 );
             }
@@ -577,6 +589,8 @@ final class ArgumentAnalyzer
                     $function_param,
                     $unpacked_type,
                     $unpacked_argument_offset,
+                    $function_storage,
+                    $unpacked_position_known,
                     $arg,
                     $allow_named_args,
                 );
@@ -679,6 +693,7 @@ final class ArgumentAnalyzer
         FunctionLikeParameter $function_param,
         Union $arg_value_type,
         int $unpacked_argument_offset,
+        ?FunctionLikeStorage $function_storage,
         bool $unpacked_position_known,
     ): Union {
         $codebase = $statements_analyzer->codebase;
@@ -703,6 +718,8 @@ final class ArgumentAnalyzer
                         $positional_shape,
                         $function_param,
                         $unpacked_argument_offset,
+                        $function_storage,
+                        $unpacked_position_known,
                     )?->setPossiblyUndefined(false)
                     : null) ?? $arg_atomic_type->getGenericValueType();
             } elseif ($arg_atomic_type instanceof TArray) {
@@ -738,13 +755,16 @@ final class ArgumentAnalyzer
 
     /**
      * The type of the element of an unpacked array that a parameter takes, null if another unpacked argument can give
-     * the parameter its value
+     * the parameter its value. For a variadic parameter, the type of the elements the parameters before it leave, never
+     * if they leave none, or of all the elements where the position of the array is not known.
      */
     private static function getUnpackedElementType(
         StatementsAnalyzer $statements_analyzer,
         TKeyedArray|TArray|TClassStringMap $array,
         FunctionLikeParameter $function_param,
         int $unpacked_argument_offset,
+        ?FunctionLikeStorage $function_storage = null,
+        bool $unpacked_position_known = false,
     ): ?Union {
         if ($array instanceof TArray) {
             return $array->type_params[1];
@@ -757,7 +777,17 @@ final class ArgumentAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         if ($function_param->is_variadic) {
-            return $array->getGenericValueType();
+            if (!$unpacked_position_known) {
+                return $array->getGenericValueType();
+            }
+
+            $element_type = null;
+
+            foreach (self::getVariadicElements($array, $unpacked_argument_offset, $function_storage) as $element) {
+                $element_type = Type::combineUnionTypes($element_type, $element, $codebase);
+            }
+
+            return $element_type?->setPossiblyUndefined(false) ?? Type::getNever();
         }
 
         $property = $codebase->analysis_php_version_id >= 8_00_00 && isset($array->properties[$function_param->name])
@@ -786,6 +816,42 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * The elements of an unpacked shape that the parameters before the variadic one do not take, by position or by name
+     *
+     * @return list<Union>
+     * @psalm-capabilities read-props
+     */
+    private static function getVariadicElements(
+        TKeyedArray $array,
+        int $unpacked_argument_offset,
+        ?FunctionLikeStorage $function_storage,
+    ): array {
+        // the integer keys of other shapes are in no known order
+        $has_positions = $array->is_list || $array->fallback_params === null;
+        $position = 0;
+        $elements = [];
+
+        foreach ($array->properties as $key => $property) {
+            $is_taken = is_int($key)
+                ? $has_positions && $position++ < $unpacked_argument_offset
+                : array_any(
+                    $function_storage->params ?? [],
+                    static fn(FunctionLikeParameter $param): bool => !$param->is_variadic && $param->name === $key,
+                );
+
+            if (!$is_taken) {
+                $elements[] = $property;
+            }
+        }
+
+        if ($array->fallback_params !== null) {
+            $elements[] = $array->fallback_params[1];
+        }
+
+        return $elements;
+    }
+
+    /**
      * The type of the element of an unpacked array that the parameter takes (see getUnpackedElementType())
      */
     private static function analyzeUnpackedArrayArgument(
@@ -794,6 +860,8 @@ final class ArgumentAnalyzer
         FunctionLikeParameter $function_param,
         Union $arg_value_type,
         int $unpacked_argument_offset,
+        ?FunctionLikeStorage $function_storage,
+        bool $unpacked_position_known,
         PhpParser\Node\Arg $arg,
         bool $allow_named_args,
     ): ?Union {
@@ -823,6 +891,8 @@ final class ArgumentAnalyzer
             $unpacked_atomic_array,
             $function_param,
             $unpacked_argument_offset,
+            $function_storage,
+            $unpacked_position_known,
         );
 
         if ($element_type === null) {
