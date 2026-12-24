@@ -13,11 +13,11 @@ use function explode;
  * @psalm-immutable
  * @internal
  */
-final class Repository
+final readonly class Repository
 {
     public function __construct(
-        public readonly string $owner,
-        public readonly string $name,
+        public string $owner,
+        public string $name,
     ) {
     }
 

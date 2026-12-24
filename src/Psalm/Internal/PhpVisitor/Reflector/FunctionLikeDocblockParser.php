@@ -47,7 +47,7 @@ use function trim;
  * @internal
  * @psalm-import-type VariableTag from FunctionDocblockComment
  */
-final class FunctionLikeDocblockParser
+final readonly class FunctionLikeDocblockParser
 {
     /**
      * The assertion target of `PHP_SAPI` and `php_sapi_name()`. The `$` of a parameter target is dropped, so
@@ -55,17 +55,17 @@ final class FunctionLikeDocblockParser
      */
     public const PHP_SAPI_ASSERTION_TARGET = '\\PHP_SAPI';
 
-    private readonly FunctionDocblockComment $info;
+    private FunctionDocblockComment $info;
 
     /**
      * @psalm-capabilities read-props
      */
     private function __construct(
-        private readonly Codebase $codebase,
-        private readonly ParsedDocblock $parsed_docblock,
-        private readonly PhpParser\Comment\Doc $comment,
-        private readonly CodeLocation $code_location,
-        private readonly string $cased_function_id,
+        private Codebase $codebase,
+        private ParsedDocblock $parsed_docblock,
+        private PhpParser\Comment\Doc $comment,
+        private CodeLocation $code_location,
+        private string $cased_function_id,
     ) {
         $this->info = new FunctionDocblockComment();
     }
