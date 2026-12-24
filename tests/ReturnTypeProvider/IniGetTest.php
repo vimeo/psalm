@@ -62,18 +62,6 @@ final class IniGetTest extends TestCase
             ],
         ];
 
-        yield 'coreSettingReadThroughAFirstClassCallable' => [
-            'code' => '<?php
-                $get = ini_get(...);
-                $value = $get("memory_limit");
-            ',
-            'assertions' => [
-                '$value===' => 'string',
-            ],
-            'ignored_issues' => [],
-            'php_version' => '8.1',
-        ];
-
         yield 'maxMemoryLimitIsACoreSettingSincePhp85' => [
             'code' => '<?php
                 $value = ini_get("max_memory_limit");

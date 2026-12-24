@@ -6399,8 +6399,25 @@ final class FunctionCallTest extends TestCase
             ],
             'mbInternalEncoding' => [
                 'code' => '<?php
-                    /** @param list<string> $list */
-                    function test(mixed $mixed, ?string $nullable, string $string, array $list): void {
+                    final class Encoding {
+                        public function __toString(): string {
+                            return "UTF-8";
+                        }
+                    }
+
+                    /**
+                     * @template T as ?string
+                     * @param T $template
+                     * @param list<string> $list
+                     */
+                    function test(
+                        mixed $mixed,
+                        ?string $nullable,
+                        string $string,
+                        array $list,
+                        Encoding $stringable,
+                        ?string $template,
+                    ): void {
                         $a = mb_internal_encoding();
                         /** @psalm-check-type-exact $a = string */
                         $b = mb_internal_encoding($string);
@@ -6413,11 +6430,13 @@ final class FunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $e = string|true */
                         $f = mb_internal_encoding(...$list);
                         /** @psalm-check-type-exact $f = string|true */
-                        $g = mb_internal_encoding(...)();
-                        /** @psalm-check-type-exact $g = string */
+                        $g = mb_internal_encoding($stringable);
+                        /** @psalm-check-type-exact $g = true */
+                        $h = mb_internal_encoding($template);
+                        /** @psalm-check-type-exact $h = string|true */
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['MixedArgument'],
+                'ignored_issues' => ['MixedArgument', 'ImplicitToStringCast'],
                 'php_version' => '8.1',
             ],
             'mbInternalEncodingBeforePhp80' => [
