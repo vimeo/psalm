@@ -158,6 +158,11 @@ final class TaintFlowGraph extends DataFlowGraph
     private const MAX_CLOSURES_OF_ARGUMENT = 32;
 
     /**
+     * How many nodes the copies of a parameter are looked for in (see mayHoldCopyOf())
+     */
+    private const MAX_COPIES_FOLLOWED = 64;
+
+    /**
      * The types of paths made of alternatives of steps taken one after another (see TaintFlowAnnotation)
      */
     private const STEPS_REGEX = '/^array(?:key|value)-(?:fetch|assignment)'
@@ -879,6 +884,47 @@ final class TaintFlowGraph extends DataFlowGraph
             $position_removed_taints,
             $restored_taints,
         );
+    }
+
+    /**
+     * Whether a variable whose nodes are $parent_nodes may hold the value of $node through copies: paths `=` from it,
+     * or from the left of a `??`, within the function-like analysed (see DataFlowNode::mayHoldValueOf())
+     *
+     * @param array<string, DataFlowNode> $parent_nodes
+     * @psalm-mutation-free
+     */
+    public function mayHoldCopyOf(array $parent_nodes, DataFlowNode $node): bool
+    {
+        if (DataFlowNode::mayHoldValueOf($parent_nodes, $node)) {
+            return true;
+        }
+
+        $targets = [];
+
+        foreach ($parent_nodes as $parent_node) {
+            $targets[$parent_node->id] = true;
+            $targets[$parent_node->getNarrowedNodeId() ?? $parent_node->id] = true;
+        }
+
+        $queue = [$node->id];
+        $seen = [$node->id => true];
+
+        for ($i = 0; isset($queue[$i]) && $i < self::MAX_COPIES_FOLLOWED; $i++) {
+            foreach ($this->forward_edges[$queue[$i]] ?? [] as $to_id => $path) {
+                if (($path->type !== '=' && $path->type !== 'coalesce') || isset($seen[$to_id])) {
+                    continue;
+                }
+
+                if (isset($targets[$to_id])) {
+                    return true;
+                }
+
+                $seen[$to_id] = true;
+                $queue[] = $to_id;
+            }
+        }
+
+        return false;
     }
 
     /**

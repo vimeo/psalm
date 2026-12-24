@@ -1106,13 +1106,13 @@ final class FunctionCallReturnTypeFetcher
         $param_nodes = [];
 
         foreach ($storage->params as $offset => $param) {
-            if ($param->name !== $stmt->name->name || $param->location === null) {
+            if ($param->location === null) {
                 continue;
             }
 
-            // the variable may hold what the parameter was given
-            $param_node = DataFlowNode::getForAssignment($var_id, $param->location);
-            if (!DataFlowNode::mayHoldValueOf($var_type->parent_nodes, $param_node)) {
+            // the variable may hold what the parameter was given, also through a copy of it
+            $param_node = DataFlowNode::getForAssignment('$' . $param->name, $param->location);
+            if (!$graph->mayHoldCopyOf($var_type->parent_nodes, $param_node)) {
                 continue;
             }
 
