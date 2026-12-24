@@ -649,6 +649,39 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'assertionOfATemplateWithATypeThatNeverReturns' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert string $x */
+                        public function check(mixed $x): void {
+                            if (!is_string($x)) {
+                                throw new Exception();
+                            }
+                        }
+                    }
+
+                    final class B {
+                        public function check(mixed $x): never {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @template U of B
+                     * @param T $t
+                     * @param A|U $u
+                     */
+                    function f($t, $u, mixed $x, mixed $y): void {
+                        $t->check($x);
+                        /** @psalm-check-type-exact $x = string */;
+                        $u->check($y);
+                        /** @psalm-check-type-exact $y = string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callOnAUnionWithACallableObject' => [
                 'code' => '<?php
                     final class A {
@@ -9157,6 +9190,102 @@ final class AssertAnnotationTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodCallOnATemplateBoundedByAUnionAssertsWhatAnyTypeOfTheBoundAsserts' => [
+                'code' => '<?php
+                    interface Named {}
+
+                    final class A implements Named {
+                        /** @psalm-assert int $x */
+                        public function check(mixed $x): void {
+                            if (!is_int($x)) {
+                                throw new RuntimeException();
+                            }
+                        }
+
+                        /** @psalm-assert-if-true int $x */
+                        public function accepts(mixed $x): bool {
+                            return is_int($x);
+                        }
+                    }
+
+                    final class B implements Named {
+                        /** @psalm-assert string $x */
+                        public function check(mixed $x): void {
+                            if (!is_string($x)) {
+                                throw new RuntimeException();
+                            }
+                        }
+
+                        /** @psalm-assert-if-true string $x */
+                        public function accepts(mixed $x): bool {
+                            return is_string($x);
+                        }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param T $t
+                     */
+                    function ofTemplate($t, mixed $x, int|string|null $y): void {
+                        $t->check($x);
+                        /** @psalm-check-type-exact $x = int|string */;
+                        if ($t->accepts($y)) {
+                            /** @psalm-check-type-exact $y = int|string|null */;
+                        }
+                    }
+
+                    /**
+                     * @template U of A|B|null
+                     * @template T of U
+                     * @param T $t
+                     */
+                    function ofNullableTemplate($t, mixed $x): void {
+                        $t?->check($x);
+                        /** @psalm-check-type-exact $x = mixed */;
+                        if ($t !== null) {
+                            $t->check($x);
+                            /** @psalm-check-type-exact $x = int|string */;
+                        }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param T&Named $t
+                     * @param Named&T $u
+                     */
+                    function ofIntersection($t, $u, mixed $x, mixed $y): void {
+                        $t->check($x);
+                        /** @psalm-check-type-exact $x = int|string */;
+                        $u->check($y);
+                        /** @psalm-check-type-exact $y = int|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodCallOnATemplateBoundedByNullAssertsWhatTheObjectAsserts' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert int $x */
+                        public function check(mixed $x): void {
+                            if (!is_int($x)) {
+                                throw new RuntimeException();
+                            }
+                        }
+                    }
+
+                    /**
+                     * @template T of A|null
+                     * @param T $t
+                     */
+                    function f($t, mixed $x): void {
+                        $t->check($x);
+                        /** @psalm-check-type-exact $x = int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullReference'],
                 'php_version' => '8.0',
             ],
             'methodCallOnANullableTypeAssertsWhatItAsserts' => [
