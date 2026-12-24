@@ -914,7 +914,7 @@ abstract class Atomic implements TypeNode, Stringable
     }
 
     /**
-     * Whether toPhpString() declares exactly the values of the type
+     * Whether the native type is enough, without a docblock. It is for a literal: `5` is declared `int`
      *
      * @psalm-mutation-free
      */
