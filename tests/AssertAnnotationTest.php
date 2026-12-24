@@ -591,6 +591,113 @@ final class AssertAnnotationTest extends TestCase
                     '$true_branch===' => 'I<int|string>',
                 ],
             ],
+            'assertingAParentClassWithNarrowerTypeArgumentsNarrowsThoseOfTheChild' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface I {}
+
+                    /**
+                     * @template T
+                     * @extends I<T>
+                     */
+                    interface Child extends I {}
+
+                    /** @psalm-assert I<string> $i */
+                    function isString(I $i): void {}
+
+                    /** @var Child<int|string> $a */
+                    $a = null;
+                    /** @var Child<mixed> $b */
+                    $b = null;
+                    isString($a);
+                    isString($b);',
+                'assertions' => [
+                    '$a===' => 'Child<string>',
+                    '$b===' => 'Child<string>',
+                ],
+            ],
+            'assertingAParentClassNarrowsTheTypeArgumentsOfTheChildItIsPassedAs' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    abstract class Base {}
+
+                    /**
+                     * @template A
+                     * @template B
+                     * @extends Base<B, A>
+                     */
+                    abstract class Pair extends Base {}
+
+                    /** @psalm-assert Base<string, int> $b */
+                    function isBaseOfStringAndInt(Base $b): void {}
+
+                    /** @psalm-assert Pair<int|float, string|bool> $b */
+                    function isPairOfNumberAndScalar(Base $b): void {}
+
+                    /** @var Pair<int|float, string|bool> $a */
+                    $a = null;
+                    /** @var Base<string, int> $b */
+                    $b = null;
+                    isBaseOfStringAndInt($a);
+                    isPairOfNumberAndScalar($b);',
+                'assertions' => [
+                    '$a===' => 'Pair<int, string>',
+                    '$b===' => 'Pair<int, string>',
+                ],
+            ],
+            'assertingAChildWrittenWithFewerTypeArgumentsThanItHasTemplatesKeepsTheParent' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    interface Base {}
+
+                    /**
+                     * @template A
+                     * @template B
+                     * @extends Base<A, B>
+                     */
+                    interface Child extends Base {}
+
+                    /** @psalm-assert Child<int> $b */
+                    function isChildOfInt(Base $b): void {}
+
+                    /** @var Base<int, string> $b */
+                    isChildOfInt($b);',
+                'assertions' => [
+                    '$b===' => 'Child<int>&Base<int, string>',
+                ],
+                'ignored_issues' => ['MissingTemplateParam', 'MissingTypeArguments'],
+            ],
+            'assertingAParentOfAChildWrittenWithFewerTypeArgumentsThanItHasTemplatesKeepsTheChild' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    interface Base {}
+
+                    /**
+                     * @template A
+                     * @template B
+                     * @extends Base<A, B>
+                     */
+                    interface Child extends Base {}
+
+                    /** @psalm-assert Base<int, string> $c */
+                    function isBase(object $c): void {}
+
+                    /** @var Child<int|float> $c */
+                    isBase($c);',
+                'assertions' => [
+                    '$c===' => 'Child<float|int>&Base<int, string>',
+                ],
+                'ignored_issues' => ['MissingTemplateParam'],
+            ],
             'assertionOfAUnionWithAReceiverThatNeverReturns' => [
                 'code' => '<?php
                     final class A {
