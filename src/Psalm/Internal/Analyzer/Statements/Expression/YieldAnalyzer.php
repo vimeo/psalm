@@ -373,6 +373,7 @@ final class YieldAnalyzer
      * of each class using it (see FunctionLikeAnalyzer::getBodyMethodId())
      *
      * @param FunctionLikeAnalyzer<*> $source
+     * @psalm-capabilities read-props
      */
     private static function getCasedGeneratorId(FunctionLikeAnalyzer $source, Context $context): string
     {

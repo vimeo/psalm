@@ -3330,12 +3330,18 @@ final class AnalysisStopTest extends TestCase
     public function testCodeAPluginDoesNotWantAnalysedIsNotReported(): void
     {
         $plugin = new class implements BeforeStatementAnalysisInterface, AfterStatementAnalysisInterface {
+            /**
+             * @psalm-pure
+             */
             #[Override]
             public static function beforeStatementAnalysis(BeforeStatementAnalysisEvent $event): ?bool
             {
                 return $event->getStmt()->getLine() === 3 ? false : null;
             }
 
+            /**
+             * @psalm-pure
+             */
             #[Override]
             public static function afterStatementAnalysis(AfterStatementAnalysisEvent $event): ?bool
             {

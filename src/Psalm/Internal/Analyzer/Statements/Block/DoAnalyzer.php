@@ -649,6 +649,7 @@ final class DoAnalyzer
     /**
      * @param non-empty-list<PhpParser\Node> $nodes
      * @return array{int, int}
+     * @psalm-pure
      */
     private static function getBounds(array $nodes): array
     {

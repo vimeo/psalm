@@ -84,6 +84,7 @@ final class UnusedAssignmentRemover
 
     /**
      * @param array<PhpParser\Node\Stmt> $stmts
+     * @psalm-capabilities read-props
      */
     private static function findExpressionStatement(array $stmts, int $position): ?PhpParser\Node\Stmt\Expression
     {
@@ -119,6 +120,9 @@ final class UnusedAssignmentRemover
         return !$visitor->hasNonTrivialExpr();
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function getStatementRemoval(
         string $contents,
         PhpParser\Node\Stmt\Expression $stmt,
@@ -144,6 +148,7 @@ final class UnusedAssignmentRemover
      * depends on it: that of `??=` is evaluated only if the variable is null.
      *
      * @return list<FileManipulation>
+     * @psalm-capabilities read-props
      */
     private static function getVariableRemoval(
         string $contents,

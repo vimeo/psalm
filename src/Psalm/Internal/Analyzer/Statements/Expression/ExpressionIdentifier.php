@@ -618,6 +618,8 @@ final class ExpressionIdentifier
     /**
      * What stands for the value of an expression without an id, or for a call known by its name: a key starting with
      * `*` is no variable
+     *
+     * @psalm-pure
      */
     public static function getPositionId(PhpParser\Node $node): string
     {
@@ -742,6 +744,8 @@ final class ExpressionIdentifier
      * The id of a call of a function with only scalar literals and variables as arguments, `strpos($s, 'a')`, or
      * null for any other call. The result of a pure function is the same for the same arguments, so it can be
      * remembered under this id until one of the variables is assigned ({@see self::dependsOnVar()}).
+     *
+     * @psalm-capabilities read-props
      */
     public static function getFunctionCallId(PhpParser\Node\Expr\FuncCall $stmt): ?string
     {
