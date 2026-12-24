@@ -536,6 +536,8 @@ final class TypeComparatorTest extends TestCase
         yield 'scalarIntoLiteralFloat' => ['1.5', 'scalar'];
         yield 'scalarIntoLiteralInt' => ['literal-int', 'scalar'];
         yield 'arrayKeyIntoLiteralString' => ['literal-string', 'array-key'];
+        yield 'numericIntoLiteralString' => ['literal-string', 'numeric'];
+        yield 'intRangeKeysIntoRequiredKeysInIt' => ['array{0: int, 3: int}', 'array<int<0, 5>, int>'];
         yield 'callableStringIntoLowercaseString' => [
             'lowercase-string',
             'callable-string',
@@ -602,6 +604,13 @@ final class TypeComparatorTest extends TestCase
         yield 'trueIntoFalse' => ['string|false', 'true'];
         yield 'boolIntoLiteralInt' => ['literal-int', 'bool'];
         yield 'nonEmptyScalarIntoFalsyLiteral' => ['0', 'non-empty-scalar'];
+        yield 'listIntoShapeThatSkipsAnIndex' => ['array{0: int, 2: int}', 'non-empty-list<int>'];
+        yield 'intRangeKeysIntoRequiredKeyOutsideOfIt' => ['array{0: int, 9: int}', 'array<int<0, 5>, int>'];
+        yield 'unsealedIntRangeKeysIntoRequiredKeyOutsideOfIt' => [
+            'array{a: int, 0: int, 9: int}',
+            'array{a: int, ...<int<0, 5>, int>}',
+        ];
+        yield 'nullableValuesIntoBoolOrString' => ['array<string, bool|string>', 'array<string, null|string|true>'];
         yield 'nonEmptyStringIntoEmptyLiteral' => ["''", 'non-empty-string'];
         yield 'nonFalsyStringIntoFalsyLiterals' => ["''|'0'", 'non-falsy-string'];
         yield 'numericStringIntoNonNumericLiteral' => ["'a'", 'numeric-string'];

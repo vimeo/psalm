@@ -5282,6 +5282,18 @@ final class MethodSignatureTest extends TestCase
                     }',
                 'error_message' => 'MethodSignatureMismatch',
             ],
+            'narrowerBoolParamOfANativeMethod' => [
+                'code' => '<?php
+                    class Date extends DateTime {
+                        /** @param true $absolute */
+                        public function diff(DateTimeInterface $targetObject, bool $absolute = true): DateInterval {
+                            return parent::diff($targetObject, $absolute);
+                        }
+                    }',
+                'error_message' => 'MoreSpecificImplementedParamType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'nativeMysqliRequiresReturnSignature' => [
                 'code' => '<?php
                     final class Connection extends mysqli {

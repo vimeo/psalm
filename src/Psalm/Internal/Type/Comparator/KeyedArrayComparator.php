@@ -136,22 +136,19 @@ final class KeyedArrayComparator
                         return false;
                     }
 
-                    if ($input_fallback_params === null) {
-                        // a sealed array never has a key it doesn't declare, so no value of the input fits
+                    if ($input_fallback_params === null
+                        || !self::canFallbackHaveKey($codebase, $container_type_part, $key, $input_fallback_params[0])
+                    ) {
+                        // the input never has the key, so none of its values fits
                         $atomic_comparison_result->mergeFailedPart(
                             new TypeComparisonResult(),
                             $atomic_comparison_result->mismatch_reasons !== null
                                 ? new MismatchReason(MismatchKind::Missing, $key, $container_type_part)
                                 : null,
                         );
-                    } elseif ($atomic_comparison_result->mismatch_reasons !== null) {
+                    } else {
                         $atomic_comparison_result->addMismatchReason(
-                            self::canFallbackHaveKey(
-                                $codebase,
-                                $container_type_part,
-                                $key,
-                                $input_fallback_params[0],
-                            ) ? MismatchKind::PossiblyUndefined : MismatchKind::Missing,
+                            MismatchKind::PossiblyUndefined,
                             $key,
                             $container_type_part,
                         );
@@ -298,6 +295,14 @@ final class KeyedArrayComparator
             }
 
             return false;
+        }
+
+        // no list has the keys of `array{0: int, 2: int}`, even if some of its keys fit
+        if (!$all_types_contain
+            && $atomic_comparison_result?->type_coerced
+            && !AtomicTypeComparator::listCanHaveTheRequiredKeysOf($codebase, $input_type_part, $container_type_part)
+        ) {
+            $atomic_comparison_result->type_coerced = false;
         }
 
         return $all_types_contain;
@@ -597,7 +602,7 @@ final class KeyedArrayComparator
      * part of the key type is proven to exclude the PHP value of the key: a key too long for a literal type, a class
      * string, a template, key-of<T>… prove nothing.
      */
-    private static function canFallbackHaveKey(
+    public static function canFallbackHaveKey(
         Codebase $codebase,
         TKeyedArray $named_shape,
         int|string $key,

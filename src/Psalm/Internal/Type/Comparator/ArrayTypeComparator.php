@@ -165,6 +165,19 @@ final class ArrayTypeComparator
         );
     }
 
+    private static function canHaveTheRequiredKeysOf(Codebase $codebase, TArray $input, TKeyedArray $shape): bool
+    {
+        foreach ($shape->properties as $key => $property) {
+            if (!$property->possibly_undefined
+                && !KeyedArrayComparator::canFallbackHaveKey($codebase, $shape, $key, $input->type_params[0])
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /**
      * Whether an array that declares no key fits a shape
      */
@@ -220,13 +233,19 @@ final class ArrayTypeComparator
             $atomic_comparison_result,
             $allow_float_int_equality,
         )) {
+            if ($atomic_comparison_result?->type_coerced
+                && !self::canHaveTheRequiredKeysOf($codebase, $input, $container)
+            ) {
+                $atomic_comparison_result->type_coerced = false;
+            }
+
             return false;
         }
 
         // the array isn't known to have the keys the shape requires
         if (array_any($container->properties, static fn(Union $property): bool => !$property->possibly_undefined)) {
             if ($atomic_comparison_result) {
-                $atomic_comparison_result->type_coerced = true;
+                $atomic_comparison_result->type_coerced = self::canHaveTheRequiredKeysOf($codebase, $input, $container);
             }
 
             return false;
