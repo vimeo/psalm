@@ -38,7 +38,7 @@ so the user can answer them up front: suppressions, a baseline, deleting public 
 
 ## Phase 2 — Fix, one file per subagent, in sequence
 
-Fix what Psalter can first ([fixing.md](fixing.md)), except the fixes that delete code (`Unused*`, `PossiblyUnused*`) and
+Fix what Psalter can first ([fixing.md](fixing.md)), for the issue types and paths of the agreed scope only, except the fixes that delete code (`Unused*`, `PossiblyUnused*`) and
 `ClassMustBeFinal`, which need a decision per symbol. Then write `<report>`:
 `<psalm> --no-progress --output-format=count --report=<report>`.
 

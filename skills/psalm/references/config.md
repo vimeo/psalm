@@ -11,7 +11,7 @@ propose one and explain it.
 |---|---|
 | `<projectFiles>` | analysed: issues are reported here |
 | `<projectFiles><ignoreFiles>` | inside the project directories, but not analysed |
-| `<extraFiles>` | scanned for classes and functions, reported only where a project file includes one |
+| `<extraFiles>` | scanned for classes and functions, reported only where a project file includes or inherits from one |
 | Composer `autoload` and `vendor/` | scanned on demand, never reported |
 
 - `UndefinedClass` for code that exists: check the Composer autoloader (`composer dump-autoload`) or add the

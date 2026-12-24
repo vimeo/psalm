@@ -14,8 +14,8 @@ sink, and what doesn't help. The most common ones:
 - `TaintedSql`: bound parameters (`$pdo->prepare('… WHERE name = ?')`, `execute([$name])`); an allowlist for table and
   column names.
 - `TaintedHtml`, `TaintedTextWithQuotes`: `htmlspecialchars($value, ENT_QUOTES)` where the value is put into HTML.
-- `TaintedShell`: `escapeshellarg()` per argument, or an array command with a fixed program for `proc_open()`
-  (not `["bash", "-c", $command]`).
+- `TaintedShell`: `escapeshellarg()` per argument, or an array command for `proc_open()`, unless its program is
+  one that runs its arguments in a shell (`bash -c`, `ssh`, PowerShell).
 - `TaintedFile`: resolve against a fixed directory and check the result, or map input to an allowlist.
 - `TaintedInclude`: map input to an allowlist of files. The check of the directory doesn't clear it.
 - `TaintedSSRF`: a fixed server, or an allowlist for the host.

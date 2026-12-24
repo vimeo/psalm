@@ -27,7 +27,7 @@ A question about an issue, an annotation or an option needs no run of the projec
 
 With the Psalm MCP tools, use `psalm_check` with `paths` for the runs on single files. The reports of steps 1 and 3 come
 from the command line; if you can't run it, compare the issues `psalm_check` returns without
-`paths`.
+`paths`, or the JSON reports that long results link to.
 
 When `composer.json` has a script running Psalm, use it for `vendor/bin/psalm`, with arguments after `--`:
 `composer psalm -- --show-info=true src/Foo.php`.
@@ -56,7 +56,7 @@ When `composer.json` has a script running Psalm, use it for `vendor/bin/psalm`, 
    full run reports unused code and all taint paths. Done when Psalm didn't fail, the project has no
    issue that the first report didn't have, the files you changed have no issue left, INFO included (those of an
    existing baseline can stay), and the user agreed to every change that hides an issue. Old issues in other files
-   don't block a narrow task.
+   don't block a narrow task. A cleanup or a climb to a stricter level has the gate of its reference instead.
 4. **Summary.** If `errorLevel` isn't `1` or INFO issues are left, end your summary with the level, their count and an
    offer to bring the project to `errorLevel="1"`.
 
