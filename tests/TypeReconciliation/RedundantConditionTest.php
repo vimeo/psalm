@@ -603,7 +603,7 @@ final class RedundantConditionTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{string, string}>
+     * @return iterable<string, array{0: string, 1: string, 2?: string}>
      * @psalm-pure
      */
     public static function assignmentOfADocblockOperandProvider(): iterable
@@ -612,17 +612,21 @@ final class RedundantConditionTest extends TestCase
         yield 'addition' => ['int<0, 10>', '$v += 2'];
         yield 'increment' => ['int<0, 10>', '$v++'];
         yield 'decrement' => ['int<0, 10>', '--$v'];
+        yield 'increment of a string' => ['"a"|"b"', '$v++', 'string'];
     }
 
     #[DataProvider('assignmentOfADocblockOperandProvider')]
-    public function testCastAfterAnAssignmentWithADocblockOperand(string $type, string $statement): void
-    {
+    public function testCastAfterAnAssignmentWithADocblockOperand(
+        string $type,
+        string $statement,
+        string $cast = 'int',
+    ): void {
         self::assertSame(['RedundantCastGivenDocblockType'], $this->getTypeCheckIssues(
             '/**
              * @param ' . $type . ' $v
              * @param ' . $type . ' $w
              */
-            function f($v, $w): void { ' . $statement . '; echo (int) $v; }',
+            function f($v, $w): void { ' . $statement . '; echo (' . $cast . ') $v; }',
         ));
     }
 

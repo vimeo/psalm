@@ -1399,7 +1399,7 @@ final class ArithmeticOpAnalyzer
     /**
      * Whether only a docblock says what kind of value an operand is: PHP guarantees that of a cast
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public static function isKindFromDocblock(PhpParser\Node\Expr $operand, Union $type): bool
     {
@@ -1410,7 +1410,7 @@ final class ArithmeticOpAnalyzer
      * Whether an operand gives the kind of the result whatever the other one is: a bitwise operation on a number is
      * an int, and arithmetic on a float is a float
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function settlesKind(Union $operand_type, bool $is_bitwise): bool
     {
