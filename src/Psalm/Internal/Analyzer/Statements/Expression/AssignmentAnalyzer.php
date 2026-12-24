@@ -2320,8 +2320,11 @@ final class AssignmentAnalyzer
         }
 
         if ($lhs_var_id === null || $rhs_var_id === null) {
-            if ($rhs_var_id === null && $stmt->expr instanceof ArrayDimFetch) {
-                self::taintReferencedArrayKey($statements_analyzer, $stmt->expr, $context);
+            if ($rhs_var_id === null
+                && $stmt->expr instanceof ArrayDimFetch
+                && $statements_analyzer->getTaintFlowGraphWithSuppressed()
+            ) {
+                self::taintUnsupportedReferencedArray($statements_analyzer, $stmt->expr, $context);
             }
 
             return false;
@@ -2827,52 +2830,37 @@ final class AssignmentAnalyzer
         return $is_set;
     }
 
-    private static function taintReferencedArrayKey(
+    /**
+     * Propagates key taint for an unsupported array offset reference binding (e.g. a computed key) through the array
+     * assignment path without changing inferred variable types or emitting duplicate issues.
+     */
+    private static function taintUnsupportedReferencedArray(
         StatementsAnalyzer $statements_analyzer,
         ArrayDimFetch $stmt,
         Context $context,
     ): void {
-        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+        $taint_context = clone $context;
+        IssueBuffer::startRecording();
 
-        if (!$graph) {
-            return;
+        try {
+            self::assignArrayItemByRef(
+                $statements_analyzer,
+                $stmt,
+                $statements_analyzer->node_data->getType($stmt) ?? Type::getMixed(),
+                $taint_context,
+            );
+        } finally {
+            IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
         }
 
-        $root = $stmt;
-        while ($root->var instanceof ArrayDimFetch) {
-            $root = $root->var;
+        foreach ($taint_context->vars_in_scope as $var_id => $tainted_type) {
+            if (isset($context->vars_in_scope[$var_id]) && $tainted_type->parent_nodes !== []) {
+                $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]->addParentNodes(
+                    $tainted_type->parent_nodes,
+                );
+            }
         }
-
-        if ($root->dim === null) {
-            return;
-        }
-
-        $key_type = $statements_analyzer->node_data->getType($root->dim);
-        if (!$key_type || $key_type->parent_nodes === []) {
-            return;
-        }
-
-        $root_var_id = ExpressionIdentifier::getExtendedVarId(
-            $root->var,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
-
-        if ($root_var_id === null || !isset($context->vars_in_scope[$root_var_id])) {
-            return;
-        }
-
-        $array_type = $context->vars_in_scope[$root_var_id];
-        if ($array_type->isString()) {
-            return;
-        }
-
-        $location = new CodeLocation($statements_analyzer, $root);
-        $array_node = DataFlowNode::getForAssignment($root_var_id, $location);
-        $graph->addNode($array_node);
-
-        ArrayAssignmentAnalyzer::taintKey($statements_analyzer, $key_type, $array_type, $array_node, $location);
-        $context->vars_in_scope[$root_var_id] = $array_type->addParentNodes([$array_node->id => $array_node]);
     }
 
     /**

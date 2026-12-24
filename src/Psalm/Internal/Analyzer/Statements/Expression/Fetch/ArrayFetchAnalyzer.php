@@ -347,19 +347,18 @@ final class ArrayFetchAnalyzer
                 }
             }
 
-            $tainted_key_type = $used_key_type;
-
             self::taintArrayFetch(
                 $statements_analyzer,
                 $stmt->var,
                 $keyed_array_var_id,
                 $stmt_type,
-                $tainted_key_type,
+                $used_key_type,
                 $context,
                 key_prefix_path_suffix: $statements_analyzer->data_flow_graph
                     ? self::getKeyPrefixPathSuffix($statements_analyzer, $stmt->dim)
                     : null,
                 may_fetch_character: true,
+                taint_key: false,
             );
 
             // what is written through a reference to the item doesn't flow through the array, and what a method of an
@@ -374,6 +373,8 @@ final class ArrayFetchAnalyzer
                     self::callOffsetMethodsOfRememberedItem($statements_analyzer, $stmt, $stmt_var_type, $context),
                 );
             }
+
+            self::setKeyType($statements_analyzer, $stmt->dim, $used_key_type);
 
             $statements_analyzer->node_data->setType(
                 $stmt,
@@ -571,19 +572,18 @@ final class ArrayFetchAnalyzer
             $context->vars_in_scope[$dim_var_id] = $new_offset_type;
         }
 
-        $tainted_key_type = $used_key_type;
-
         self::taintArrayFetch(
             $statements_analyzer,
             $stmt->var,
             $keyed_array_var_id,
             $stmt_type,
-            $tainted_key_type,
+            $used_key_type,
             $context,
             key_prefix_path_suffix: $statements_analyzer->data_flow_graph
                 ? self::getKeyPrefixPathSuffix($statements_analyzer, $stmt->dim)
                 : null,
             may_fetch_character: true,
+            taint_key: false,
         );
 
         // an item of an ArrayAccess object is what the method called for it returns, not a part of the object
@@ -593,9 +593,7 @@ final class ArrayFetchAnalyzer
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
-        if ($stmt->dim && $statements_analyzer->node_data->getType($stmt->dim)) {
-            $statements_analyzer->node_data->setType($stmt->dim, $used_key_type);
-        }
+        self::setKeyType($statements_analyzer, $stmt->dim, $used_key_type);
 
         if ($can_store_result && $keyed_array_var_id !== null) {
             $context->vars_in_scope[$keyed_array_var_id] = $stmt_type;
@@ -734,6 +732,7 @@ final class ArrayFetchAnalyzer
         ?string $key_prefix_path_suffix = null,
         ?string $foreach_marker = null,
         bool $may_fetch_character = false,
+        bool $taint_key = true,
     ): void {
         if ($statements_analyzer->data_flow_graph
             && ($stmt_var_type = $var_type ?? $statements_analyzer->node_data->getType($var))
@@ -777,7 +776,7 @@ final class ArrayFetchAnalyzer
                     ? $offset_type->getSingleIntLiteral()->value
                     : null);
 
-            if ($keyed_array_var_id === null && $dim_value === null) {
+            if ($taint_key && $keyed_array_var_id === null && $dim_value === null) {
                 $array_key_node = DataFlowNode::getForAssignment(
                     'arraykey-fetch',
                     $var_location,
@@ -899,6 +898,23 @@ final class ArrayFetchAnalyzer
         self::taintSuperGlobalFetch($statements_analyzer, $var, $offset_type, $stmt_type);
 
         PropertyBagTaints::taintFetch($statements_analyzer, $var, $offset_type, $stmt_type, $context);
+    }
+
+    /**
+     * Gives the key of a fetch the type it was used with. A key evaluated before the fetch (`??=`, `++`,
+     * by-reference writes) keeps its own type.
+     */
+    private static function setKeyType(
+        StatementsAnalyzer $statements_analyzer,
+        ?PhpParser\Node\Expr $dim,
+        Union $used_key_type,
+    ): void {
+        if ($dim
+            && $statements_analyzer->node_data->getType($dim)
+            && !$statements_analyzer->node_data->isEvaluated($dim)
+        ) {
+            $statements_analyzer->node_data->setType($dim, $used_key_type);
+        }
     }
 
     /**
