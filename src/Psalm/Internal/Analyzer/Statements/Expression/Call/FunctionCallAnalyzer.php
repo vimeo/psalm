@@ -1228,6 +1228,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      *
      * @param CapabilitySet $capabilities
      * @return CapabilitySet
+     * @psalm-capabilities read-props
      */
     private static function getCallableArrayReceiverCapabilities(
         StatementsAnalyzer $statements_analyzer,

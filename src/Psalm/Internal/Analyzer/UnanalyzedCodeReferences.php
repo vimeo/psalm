@@ -225,6 +225,8 @@ final class UnanalyzedCodeReferences
 
     /**
      * The class whose member a dynamic name may be: only the class of the code calls its own private members
+     *
+     * @psalm-capabilities read-props
      */
     private static function getClassOfDynamicReference(
         PhpParser\Node $node,
@@ -260,6 +262,9 @@ final class UnanalyzedCodeReferences
         return $node instanceof Expr\Array_ ? null : $context->self;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function getClassName(
         PhpParser\Node\Name $name,
         StatementsAnalyzer $statements_analyzer,

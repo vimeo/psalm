@@ -152,6 +152,9 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
         return $visitor->writes;
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     #[Override]
     public function enterNode(PhpParser\Node $node): ?int
     {
@@ -174,6 +177,9 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
         return null;
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     #[Override]
     public function leaveNode(PhpParser\Node $node): ?int
     {
@@ -187,6 +193,8 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
     /**
      * An assignment whose value contains the closure (`$x = run(function () use (&$x) {})`) writes the variable once
      * the closure is made, a catch before its body runs
+     *
+     * @psalm-capabilities read-props
      */
     private function runsAfterTheClosureIsMade(PhpParser\Node $node): bool
     {
@@ -194,6 +202,9 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
             > $this->closure_start;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private function isRepeated(PhpParser\Node $node): bool
     {
         if ($node instanceof Stmt\For_
@@ -207,6 +218,9 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
         return $this->isOtherClosureSharingTheVariable($node);
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private function isOtherClosureSharingTheVariable(PhpParser\Node $node): bool
     {
         // the body of the closure itself is analysed with what it writes

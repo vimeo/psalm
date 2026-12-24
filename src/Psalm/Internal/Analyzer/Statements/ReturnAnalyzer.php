@@ -792,6 +792,8 @@ final class ReturnAnalyzer
 
     /**
      * Whether `$this` is the only object the expression may give
+     *
+     * @psalm-capabilities read-props
      */
     private static function isOnlyObjectThis(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): bool
     {
