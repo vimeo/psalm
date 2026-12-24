@@ -1937,6 +1937,59 @@ final class SwitchTypeTest extends TestCase
                         $x->bar();
                     }',
             ],
+            'assignmentThatACaseConditionMaySkipIsNarrowedAfterTheSwitch' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function bar(): void {}
+                    }
+
+                    function foo(): ?Foo {
+                        return random_int(0, 1) ? new Foo : null;
+                    }
+
+                    function c(): bool {
+                        return (bool) random_int(0, 1);
+                    }
+
+                    function f(): void {
+                        $x = new Foo;
+                        switch (true) {
+                            case c() && ($x = foo()) === null:
+                                return;
+                        }
+                        /** @psalm-check-type-exact $x = Foo */;
+                        $x->bar();
+                    }',
+            ],
+            'assignmentThatACaseConditionMaySkipIsNarrowedInLaterCases' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function bar(): void {}
+                    }
+
+                    function foo(): ?Foo {
+                        return random_int(0, 1) ? new Foo : null;
+                    }
+
+                    function c(): bool {
+                        return (bool) random_int(0, 1);
+                    }
+
+                    function f(): void {
+                        $x = new Foo;
+                        switch (true) {
+                            case c() && !($x = foo()):
+                                return;
+                            case c():
+                                /** @psalm-check-type-exact $x = Foo */;
+                                $x->bar();
+                                break;
+                            default:
+                                /** @psalm-check-type-exact $x = Foo */;
+                                $x->bar();
+                        }
+                    }',
+            ],
             'variableDefinedInCaseConditionThatBreaksMayHoldWhatDidNotMatch' => [
                 'code' => '<?php
                     final class Foo {
@@ -5642,6 +5695,57 @@ final class SwitchTypeTest extends TestCase
                         echo $q;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'assignmentThatACaseConditionMaySkipIsNotNarrowedOnFallthrough' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function bar(): void {}
+                    }
+
+                    function foo(): ?Foo {
+                        return random_int(0, 1) ? new Foo : null;
+                    }
+
+                    function c(): bool {
+                        return (bool) random_int(0, 1);
+                    }
+
+                    function f(): void {
+                        $x = new Foo;
+                        switch (true) {
+                            case c() && ($x = foo()) === null:
+                                echo "a";
+                                // fallthrough
+                            case c():
+                                $x->bar();
+                                return;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'assignmentThatACaseConditionMaySkipIsNotNarrowedWhereItsValueIsCompared' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function bar(): void {}
+                    }
+
+                    function foo(): ?Foo {
+                        return random_int(0, 1) ? new Foo : null;
+                    }
+
+                    function c(): bool {
+                        return (bool) random_int(0, 1);
+                    }
+
+                    function f(bool $b): void {
+                        $x = new Foo;
+                        switch ($b) {
+                            case c() && ($x = foo()) === null:
+                                return;
+                        }
+                        $x->bar();
+                    }',
+                'error_message' => 'PossiblyNullReference',
             ],
             'assignmentInCaseConditionAfterFallthroughUndefinedOnFallthrough' => [
                 'code' => '<?php

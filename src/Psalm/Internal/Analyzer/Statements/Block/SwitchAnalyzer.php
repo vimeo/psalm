@@ -561,6 +561,8 @@ final class SwitchAnalyzer
         Context $context,
         SwitchScope $switch_scope,
     ): array {
+        SwitchCaseAnalyzer::narrowVarsWhereNotMatched($statements_analyzer, $switch_scope);
+
         $cond_vars_in_scope = $switch_scope->cond_vars_in_scope;
 
         if (!$cond_vars_in_scope) {

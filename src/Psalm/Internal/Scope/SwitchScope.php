@@ -115,6 +115,14 @@ final class SwitchScope
     public array $cond_vars_in_scope = [];
 
     /**
+     * The types, where the condition of the last case analysed is false, of the variables it may assign. They only
+     * narrow $cond_vars_in_scope for what runs next, as the statements of the case run where the condition is true
+     *
+     * @var array<string, Union>
+     */
+    public array $cond_types_where_false = [];
+
+    /**
      * @var array<string, bool>
      */
     public array $cond_vars_possibly_in_scope = [];
