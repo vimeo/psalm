@@ -4388,6 +4388,82 @@ final class ArrayFunctionCallTest extends TestCase
                     }
                     f([2 => 1, 1 => "a"]);',
             ],
+            'arrayReverseKeepsAShapeWithoutIntKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: string} $sealed
+                     * @param array{a: int, b?: string} $optional
+                     * @param array{a: int, ...<string, bool>} $unsealed
+                     * @param array{a: int, ...} $any_rest
+                     */
+                    function f(array $sealed, array $optional, array $unsealed, array $any_rest, bool $keep): void {
+                        $r1 = array_reverse($sealed);
+                        /** @psalm-check-type-exact $r1 = array{a: int, b: string} */
+                        $r2 = array_reverse($optional);
+                        /** @psalm-check-type-exact $r2 = array{a: int, b?: string} */
+                        $r3 = array_reverse($unsealed);
+                        /** @psalm-check-type-exact $r3 = array{a: int, ...<string, bool>} */
+                        $r4 = array_reverse($any_rest);
+                        /** @psalm-check-type-exact $r4 = array{a: int, ...<array-key, mixed>} */
+                        $r5 = array_reverse($sealed, $keep);
+                        /** @psalm-check-type-exact $r5 = array{a: int, b: string} */
+                    }',
+            ],
+            'arrayReversePreserveKeysKeepsAShapeWithIntKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{1: int, a?: string} $a
+                     * @param array{5: int, ...<int, string>} $b
+                     */
+                    function f(array $a, array $b): void {
+                        $r1 = array_reverse($a, true);
+                        /** @psalm-check-type-exact $r1 = array{1: int, a?: string} */
+                        $r2 = array_reverse($b, true);
+                        /** @psalm-check-type-exact $r2 = array{5: int, ...<int, string>} */
+                    }',
+            ],
+            'arrayReverseRenumbersTheIntKeysOfAShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array{5: int, a: string} $a
+                     * @param array{5: int, ...} $b
+                     * @param array{a: int, ...<int, string>} $c
+                     */
+                    function f(array $a, array $b, array $c): void {
+                        $r1 = array_reverse($a);
+                        /** @psalm-check-type-exact $r1 = non-empty-array<\'a\'|int<0, max>, int|string> */
+                        $r2 = array_reverse($b);
+                        /** @psalm-check-type-exact $r2 = non-empty-array<array-key, mixed> */
+                        $r3 = array_reverse($c);
+                        /** @psalm-check-type-exact $r3 = non-empty-array<\'a\'|int<0, max>, int|string> */
+                    }',
+            ],
+            'arrayReversePreserveKeysOfAListOrAShapeIsNotAList' => [
+                'code' => '<?php
+                    /** @var list{int, int}|array{a: string} $a */
+                    $r = array_reverse($a, true);',
+                'assertions' => [
+                    '$a===' => 'array{a: string}|list{int, int}',
+                    '$r===' => 'non-empty-array{0?: int, 1?: int, a?: string}',
+                ],
+            ],
+            'arrayReverseThenImplodeDoesNotGuessTheOrder' => [
+                'code' => '<?php
+                    $parts = ["a" => "x", "b" => "y"];
+                    $s1 = implode(",", array_reverse($parts));
+                    $s2 = implode(",", array_reverse(["x", "y"], true));
+                    $first = array_key_first(array_reverse($parts));
+                    $r = array_reverse($parts);
+                    $value = reset($r);
+                    $s3 = implode(",", array_reverse(["x", "y"]));',
+                'assertions' => [
+                    '$s1===' => 'literal-string&non-falsy-string',
+                    '$s2===' => 'literal-string&non-falsy-string',
+                    '$first===' => "'a'|'b'",
+                    '$value===' => "'x'|'y'",
+                    '$s3===' => "'y,x'",
+                ],
+            ],
             'arrayReverseGenericIntKeysDontPreserveKey' => [
                 'code' => '<?php
                     /** @var array<1|2, string> $a */
@@ -10885,6 +10961,104 @@ final class ArrayFunctionCallTest extends TestCase
                     /** @psalm-check-type-exact $r = array<'bar'|'foo', int> */
                     PHP,
                 'assertions' => [],
+            ],
+            'arrayIntersectKeyKeepsTheShapeOfTheFirstArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: string, c?: bool} $x
+                     * @param array{a: true, b?: true, c: true, d: true} $o
+                     */
+                    function f(array $x, array $o): void {
+                        $one = array_intersect_key($x, ["a" => true]);
+                        /** @psalm-check-type-exact $one = array{a: int} */
+                        $optional = array_intersect_key($x, $o);
+                        /** @psalm-check-type-exact $optional = array{a: int, b?: string, c?: bool} */
+                        $several = array_intersect_key($x, $o, ["b" => 1, "c" => 1]);
+                        /** @psalm-check-type-exact $several = array{b?: string, c?: bool} */
+                        $none = array_intersect_key($x, ["d" => true]);
+                        /** @psalm-check-type-exact $none = array<never, never> */
+                        $empty = array_intersect_key($x, []);
+                        /** @psalm-check-type-exact $empty = array<never, never> */
+                    }',
+            ],
+            'arrayIntersectKeyOfAnUnsealedShapeWithASealedShape' => [
+                'code' => '<?php
+                    /** @param array{a: int, ...<string, bool>} $x */
+                    function f(array $x): void {
+                        $r = array_intersect_key($x, ["a" => 1, "b" => 1, 5 => 1], ["a" => 1, "b" => 1, "c" => 1, 5 => 1]);
+                        /** @psalm-check-type-exact $r = array{a: int, b?: bool, 5?: bool} */
+                        $only_rest = array_intersect_key($x, ["b" => 1]);
+                        /** @psalm-check-type-exact $only_rest = array{b?: bool} */
+                    }
+
+                    /** @param array{a: int, ...<int, bool>} $x */
+                    function g(array $x): void {
+                        $r = array_intersect_key($x, ["a" => 1, "b" => 1, 5 => 1]);
+                        /** @psalm-check-type-exact $r = array{a: int, 5?: bool} */
+                    }',
+            ],
+            'arrayIntersectKeyOfAShapeWithUnknownKeysMakesItsKeysOptional' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: string} $x
+                     * @param array{a: int, ...<string, bool>} $rest
+                     * @param array<string, int> $strings
+                     * @param array<int, int> $ints
+                     * @param array{b: int, ...} $unsealed
+                     * @param array{a: 1}|array<int, string>|null $union
+                     */
+                    function f(array $x, array $rest, array $strings, array $ints, array $unsealed, ?array $union): void {
+                        $r1 = array_intersect_key($x, $strings);
+                        /** @psalm-check-type-exact $r1 = array{a?: int, b?: string} */
+                        $r2 = array_intersect_key($x, $ints);
+                        /** @psalm-check-type-exact $r2 = array<never, never> */
+                        $r3 = array_intersect_key($x, $unsealed);
+                        /** @psalm-check-type-exact $r3 = array{a?: int, b: string} */
+                        $r4 = array_intersect_key($rest, $unsealed);
+                        /** @psalm-check-type-exact $r4 = array{a?: int, ...<string, bool>} */
+                        /** @psalm-suppress PossiblyNullArgument */
+                        $r5 = array_intersect_key($x, $union);
+                        /** @psalm-check-type-exact $r5 = array{a?: int, b?: string} */
+                    }',
+            ],
+            'arrayIntersectKeyOfAListKeepsAListOnlyWithoutAGap' => [
+                'code' => '<?php
+                    /**
+                     * @param list{int, string, bool} $l
+                     * @param list<string> $cells
+                     * @param list{0: int, 1?: int} $two
+                     * @param array{1?: true, 2: true} $gap
+                     */
+                    function f(array $l, array $cells, array $two, array $gap): void {
+                        $r1 = array_intersect_key($l, $two);
+                        /** @psalm-check-type-exact $r1 = list{0: int, 1?: string} */
+                        $r2 = array_intersect_key($l, $cells);
+                        /** @psalm-check-type-exact $r2 = list{0?: int, 1?: string, 2?: bool} */
+                        $r3 = array_intersect_key($cells, [1, 2]);
+                        /** @psalm-check-type-exact $r3 = list{0?: string, 1?: string} */
+                        $r4 = array_intersect_key($l, $gap);
+                        /** @psalm-check-type-exact $r4 = array{1?: string, 2: bool} */
+                        $r5 = array_intersect_key($cells, ["0" => 1, "5" => 1]);
+                        /** @psalm-check-type-exact $r5 = array{0?: string, 5?: string} */
+                    }',
+            ],
+            'arrayIntersectKeyKeepsTheClassStringKeysOfTheShape' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /** @return array<class-string, int> */
+                    function f(): array {
+                        return array_intersect_key([Foo::class => 1, Bar::class => 2], [Foo::class => true]);
+                    }
+
+                    /**
+                     * @param array{a: int, ...<class-string, int>} $x
+                     * @return array<class-string, int>
+                     */
+                    function g(array $x): array {
+                        return array_intersect_key($x, [Foo::class => true]);
+                    }',
             ],
             'arrayIntersectKeyOfMergedDefaultsIsStringKeyed' => [
                 'code' => <<<'PHP'
