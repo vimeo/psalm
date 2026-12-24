@@ -20,6 +20,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Provider\Providers;
+use Psalm\Internal\Scanner\FileScanner;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\DynamicFunctionStorage;
 use Psalm\Plugin\EventHandler\AfterClassLikeAnalysisInterface;
@@ -4870,6 +4871,112 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->expectExceptionMessageMatches('/TaintedHtml/');
 
         $this->analyzeFile($file_path, new Context());
+    }
+
+    /**
+     * @return array<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function providerConstantFlagsOfJsonEncode(): array
+    {
+        $plugin = '<plugins><plugin filename="examples/plugins/StringChecker.php" /></plugins>';
+        $class_constant = 'final class JsonFlags {
+                    public const HEX = \\JSON_HEX_TAG | \\JSON_HEX_AMP;
+                }';
+
+        return [
+            'classConstantWithAPluginFile' => [$plugin, $class_constant, 'JsonFlags::HEX'],
+            'globalConstantWithAPluginFile' => [$plugin, 'const HEX = \\JSON_HEX_TAG | \\JSON_HEX_AMP;', 'HEX'],
+            'classConstantWithTheScannerOfAnExtension' => [
+                '<fileExtensions>
+                    <extension name=".php" />
+                    <extension name=".tpl" scanner="examples/TemplateScanner.php" />
+                </fileExtensions>',
+                $class_constant,
+                'JsonFlags::HEX',
+            ],
+            'classConstantWithTheCheckerOfAnExtension' => [
+                '<fileExtensions>
+                    <extension name=".php" />
+                    <extension name=".tpl" checker="examples/TemplateChecker.php" />
+                </fileExtensions>',
+                $class_constant,
+                'JsonFlags::HEX',
+            ],
+        ];
+    }
+
+    #[DataProvider('providerConstantFlagsOfJsonEncode')]
+    public function testAFilePluginKeepsTheEscapeOfConstantFlags(
+        string $plugin,
+        string $declaration,
+        string $flags,
+    ): void {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="6"
+                    runTaintAnalysis="true"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    ' . $plugin . '
+                </psalm>',
+            ),
+        );
+
+        // keeps what loading the plugin queues for scanning, as a run does
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php // --taint-analysis
+            ' . $declaration . '
+
+            /** @psalm-taint-source input */
+            function userInput(): string {
+                return "";
+            }
+
+            /** @psalm-taint-sink html $html */
+            function render(string|false $html): void {}
+
+            render(json_encode(userInput(), ' . $flags . '));
+            ',
+        );
+
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testTheScannerOfAnExtensionMustExtendFileScanner(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('This plugin must extend ' . FileScanner::class);
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <fileExtensions>
+                        <extension name=".php" />
+                        <extension name=".tpl" scanner="examples/TemplateChecker.php" />
+                    </fileExtensions>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
     }
 
     public function testTaintStoreOfPlugin(): void
