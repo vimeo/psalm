@@ -60,13 +60,13 @@ use Psalm\Type\Union;
 use function array_any;
 use function array_values;
 use function count;
-use function in_array;
 use function preg_match;
 use function rtrim;
 use function str_replace;
+use function str_starts_with;
+use function strcspn;
 use function strlen;
 use function strpbrk;
-use function strtolower;
 use function substr;
 
 /**
@@ -133,9 +133,7 @@ final class ConcatAnalyzer
 
     /**
      * Whether the left operand of the concatenation is a value in a string literal: a literal leaving a string
-     * literal open (`"[@id='" . $id`, not `"[@a='x'" . $id`), followed by a value that isn't built here from other
-     * parts, which could hold quotes of their own, and doesn't start with one. A string the concatenation is put after
-     * is assumed to leave no literal open, and a value a quote of the code is in the middle of isn't told apart.
+     * literal open followed by a value (see isQuotedValue())
      */
     public static function isQuotedOperand(
         StatementsAnalyzer $statements_analyzer,
@@ -143,55 +141,88 @@ final class ConcatAnalyzer
     ): bool {
         $left = $stmt->left;
 
-        if (!$left instanceof PhpParser\Node\Expr\BinaryOp\Concat
-            || $left->right instanceof PhpParser\Node\Expr\BinaryOp\Concat
-            || $left->right instanceof PhpParser\Node\Scalar\InterpolatedString
-            || ($left->right instanceof PhpParser\Node\Expr\FuncCall
-                && $left->right->name instanceof PhpParser\Node\Name
-                && in_array(
-                    strtolower($left->right->name->toString()),
-                    ['sprintf', 'vsprintf', 'implode', 'join', 'str_replace', 'strtr', 'substr_replace'],
-                    true,
-                ))
-        ) {
+        if (!$left instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
             return false;
         }
 
         $opening_type = $statements_analyzer->node_data->getType($left->left);
-        $value_type = $statements_analyzer->node_data->getType($left->right);
 
-        if (!$opening_type
-            || !$opening_type->allStringLiterals()
-            || $opening_type->isFromTypeVariable()
-            || !$value_type
-            || $value_type->allStringLiterals()
+        return $opening_type
+            && $opening_type->allStringLiterals()
+            && !$opening_type->isFromTypeVariable()
+            && self::isQuotedValue($statements_analyzer, self::getLiteralValues($opening_type), $left->right);
+    }
+
+    /**
+     * Whether $value, already analyzed, is in a string literal that all of $openings, the literal strings that can be
+     * before it, leave open (`"[@id='" . $id`, not `"[@a='x'" . $id`). A value built here from other parts could hold
+     * quotes of their own, or start with one. A value a quote of the code is in the middle of isn't told apart.
+     *
+     * @param list<string> $openings
+     */
+    public static function isQuotedValue(
+        StatementsAnalyzer $statements_analyzer,
+        array $openings,
+        PhpParser\Node\Expr $value,
+    ): bool {
+        if ($value instanceof PhpParser\Node\Expr\BinaryOp\Concat
+            || $value instanceof PhpParser\Node\Scalar\InterpolatedString
+            || ($value instanceof PhpParser\Node\Expr\FuncCall
+                && $value->name instanceof PhpParser\Node\Name
+                && $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                    $value->name,
+                    $statements_analyzer,
+                    ['sprintf', 'vsprintf', 'implode', 'join', 'str_replace', 'strtr', 'substr_replace'],
+                ) !== null)
         ) {
             return false;
         }
 
-        foreach (self::getLiteralValues($opening_type) as $opening) {
+        $value_type = $statements_analyzer->node_data->getType($value);
+
+        if (!$value_type || $value_type->allStringLiterals()) {
+            return false;
+        }
+
+        foreach ($openings as $opening) {
             if (self::getOpenLiteralQuote($opening) === null) {
                 return false;
             }
         }
 
         // a value starting with a quote of its own (`$value = "' or @b=" . $id`) ends the literal
-        $start = TaintStore::getKnownStart($statements_analyzer, $left->right);
+        $start = TaintStore::getKnownStart($statements_analyzer, $value);
 
         return $start === null || strpbrk($start, '\'"') === false;
     }
 
     /**
-     * The quote of the string literal the text leaves open, if any
+     * The quote of the XPath string literal the text leaves open, if any. The first quote of the text may end a literal
+     * opened before it (`"' and @b="`, `"-x' and @b="`): it only opens one after an operator, a parenthesis or a
+     * bracket, or at the start of the text, and if what follows it can't be what follows a literal.
      *
      * @psalm-pure
      */
     private static function getOpenLiteralQuote(string $text): ?string
     {
+        $offset = strcspn($text, '\'"');
+        $before = rtrim(substr($text, 0, $offset));
+        $after = substr($text, $offset + 1);
+
+        // no literal is open before the start of a query
+        if ((!str_starts_with($text, '//')
+                && preg_match('~^(?:\s*[)\]]|\s+(?:and|or|div|mod)\b)~', $after) === 1)
+            || ($before === ''
+                ? preg_match('~^(?:\s*[=<>!|+*,]|\s+-|(?:and|or)\b)~', $after) === 1
+                : preg_match('~(?:[=<>(\[,+*-]|(?:^|[\s)\]])(?:and|or|div|mod))$~', $before) !== 1)
+        ) {
+            return null;
+        }
+
         $quote = null;
         $length = strlen($text);
 
-        for ($offset = 0; $offset < $length; $offset++) {
+        for (; $offset < $length; $offset++) {
             $character = $text[$offset];
 
             if ($quote === null && ($character === '\'' || $character === '"')) {

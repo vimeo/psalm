@@ -59,17 +59,14 @@ final class McpServer
     public const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
     private const INSTRUCTIONS = <<<'TXT'
-    Psalm, the static analyzer of this PHP project. After editing PHP files, call psalm_check with the files you changed
-    and fix what it reports; before you finish, call psalm_check without paths, which checks the whole project like CI
-    does. Its INFO issues are bugs as much as its errors: the errorLevel of psalm.xml only downgrades them. Fix
-    those of the files you change, and offer the user to bring the project to errorLevel 1. To see the type Psalm infers
-    for a variable or an expression, or what a name refers to and where it is declared, call psalm_inspect.
-    psalm_references lists where a class, function, method, property or constant is used, psalm_symbols finds one by a
-    part of its name, psalm_members lists what a type offers, and psalm_implementations lists what extends a class or
-    overrides a method: use them instead of searching the text. psalm_trace shows the path of each taint issue from its
-    source to its sink. psalm_explain prints the documentation of an issue type, with how to fix it. psalm_fix,
-    psalm_rename and psalm_move show the diff of a change and write nothing: psalm_apply writes it. Paths are relative
-    to the project root. Lines and columns start at 1.
+    Psalm, the static analyzer of this PHP project. After editing PHP files, call psalm_check with the files you
+    changed and fix what it reports; before you finish, call it without paths, which checks the whole project like
+    CI does: your change must not add issues there. INFO issues are bugs too, which the errorLevel of psalm.xml only
+    downgrades: fix those of the files you change, and offer the user to bring the project to errorLevel 1. A
+    @psalm-suppress, a baseline entry or a higher errorLevel hides issues: propose it, and wait for the user's yes.
+    For types, symbols, their uses, members and overrides, use psalm_inspect, psalm_references, psalm_symbols,
+    psalm_members and psalm_implementations instead of searching the text. psalm_trace shows the path of a taint
+    issue, psalm_explain how to fix an issue type.
     TXT;
 
     /**
@@ -709,8 +706,8 @@ final class McpServer
                     'properties' => [
                         'issue' => [
                             'type' => 'string',
-                            'description' => 'The issue type (`PossiblyNullReference`), its shortcode (`78`) or its'
-                                . ' link (`https://psalm.dev/078`)',
+                            'description' => 'The issue type (`PossiblyNullReference`), its shortcode (`83`) or its'
+                                . ' link (`https://psalm.dev/083`)',
                         ],
                     ],
                     'required' => ['issue'],
