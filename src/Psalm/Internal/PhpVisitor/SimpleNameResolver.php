@@ -278,6 +278,8 @@ final class SimpleNameResolver extends NodeVisitorAbstract
     /**
      * The name the code gives the method, which `__FUNCTION__` and `__METHOD__` hold: the one of its node is
      * `__construct` for `__Construct`
+     *
+     * @psalm-capabilities read-props
      */
     public static function getWrittenMethodName(Stmt\ClassMethod $method): string
     {

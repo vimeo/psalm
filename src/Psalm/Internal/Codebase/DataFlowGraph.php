@@ -123,7 +123,7 @@ abstract class DataFlowGraph
     public const OVERWRITE_PREFIX = 'arrayvalue-overwrite-';
 
     /**
-     * The key of an array value assigned under any integer key >= $min (see keysMayBeEqual())
+     * The key of an array value assigned under any key but the integers < $min (see keysMayBeEqual())
      *
      * @psalm-pure
      */
@@ -339,12 +339,12 @@ abstract class DataFlowGraph
             );
         }
 
-        // only assigned in a command literal, whose sinks fetch a literal integer key or any value
         if (str_starts_with($assigned_key, self::INT_KEY_FROM_PREFIX)) {
-            $min = (int) substr($assigned_key, strlen(self::INT_KEY_FROM_PREFIX));
+            $value = self::getKeyValue($fetched_key);
 
             return $fetched_key !== ''
-                && (!str_starts_with($fetched_key, "'") || (int) self::getKeyValue($fetched_key) >= $min);
+                && ((string) (int) $value !== $value
+                    || (int) $value >= (int) substr($assigned_key, strlen(self::INT_KEY_FROM_PREFIX)));
         }
 
         if ($assigned_key === self::INTEGER_KEY || $fetched_key === self::INTEGER_KEY) {

@@ -286,6 +286,7 @@ final class SwitchAnalyzer
      *
      * @return array{list<array{PhpParser\Node\Stmt\Case_, string, list<string>}>, bool} the cases with their exit type
      *     and their control actions, and whether one that is not the last falls through
+     * @psalm-capabilities read-props
      */
     private static function getCaseExits(
         StatementsAnalyzer $statements_analyzer,
@@ -313,6 +314,7 @@ final class SwitchAnalyzer
      * @param Context $context the one the switch is in
      * @param bool $is_analysed whether the statements of the case are analysed: which calls never return is then known
      * @return list<string> the control actions of the case
+     * @psalm-capabilities read-props
      */
     public static function getCaseActions(
         StatementsAnalyzer $statements_analyzer,

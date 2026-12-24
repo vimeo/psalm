@@ -1267,6 +1267,8 @@ final class InstancePropertyAssignmentAnalyzer
     /**
      * Whether the constructor has already initialised the property of `$this` that it writes, on every path to the
      * write: writing a readonly one again throws
+     *
+     * @psalm-capabilities read-props
      */
     private static function isInitializedInConstructor(
         StatementsAnalyzer $statements_analyzer,
@@ -2020,6 +2022,7 @@ final class InstancePropertyAssignmentAnalyzer
             return null;
         }
 
+        $lhs_type_part = $codebase->classlikes->withRequiredParentClass($lhs_type_part);
         $intersection_types = $lhs_type_part->getIntersectionTypes() ?: [];
 
         $fq_class_name = $lhs_type_part->value;

@@ -193,13 +193,11 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 $mapping_return_type = $closure_return_type->addParentNodes(
                     self::getCallableReturnNodes($statements_source, $event, $function_call_type),
                 );
-            } elseif ($function_call_arg->value instanceof PhpParser\Node\Scalar\String_
-                || $function_call_arg->value instanceof PhpParser\Node\Expr\Array_
-                || $function_call_arg->value instanceof PhpParser\Node\Expr\BinaryOp\Concat
-            ) {
-                $mapping_function_ids = CallAnalyzer::getFunctionIdsFromCallableArg(
+            } else {
+                $mapping_function_ids = CallAnalyzer::getFunctionIdsFromCallable(
                     $statements_source,
                     $function_call_arg->value,
+                    $function_call_type,
                 );
 
                 if ($mapping_function_ids) {
@@ -210,6 +208,12 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                         $function_call_arg,
                         array_slice($call_args, 1),
                     );
+                } else {
+                    $return_nodes = self::getCallableReturnNodes($statements_source, $event, $function_call_type);
+
+                    if ($return_nodes !== []) {
+                        $mapping_return_type = Type::getMixed()->addParentNodes($return_nodes);
+                    }
                 }
 
                 if ($function_call_arg->value instanceof PhpParser\Node\Expr\Array_
@@ -238,12 +242,6 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                             break;
                         }
                     }
-                }
-            } else {
-                $return_nodes = self::getCallableReturnNodes($statements_source, $event, $function_call_type);
-
-                if ($return_nodes !== []) {
-                    $mapping_return_type = Type::getMixed()->addParentNodes($return_nodes);
                 }
             }
         }

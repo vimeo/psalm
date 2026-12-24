@@ -40,6 +40,9 @@ final class ParamReplacementVisitor extends PhpParser\NodeVisitorAbstract
     ) {
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     #[Override]
     public function enterNode(PhpParser\Node $node): ?int
     {
