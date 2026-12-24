@@ -220,6 +220,7 @@ final class RedundantConditionTest extends TestCase
         yield 'truthy string, other type' => ['string', '$v && $v !== 5'];
         yield 'truthy range, bound' => ['int<0, 10>', '$v && $v > 0'];
         yield 'not an empty string, truthy' => ['string', '$v !== "" && $v && is_string($v)'];
+        yield 'truthy, other type excluded' => ['array<string>|string', '$v && !is_string($v) && is_array($v)'];
         yield 'string offset' => ['array<string>', 'isset($v["x"]) && is_array($v)'];
         yield 'unknown offset' => ['array<string>', 'isset($v[$k]) && is_array($v)'];
         yield 'offset of a string' => ['string', 'isset($v[$k]) && is_string($v)'];
@@ -370,6 +371,19 @@ final class RedundantConditionTest extends TestCase
             function takesTruthy(string $s): void {}
             /** @param ' . $type . ' $v */
             function f($v): void { ' . $statement . ' }',
+        ));
+    }
+
+    public function testImpossibleTrueAfterANarrowingOfADocblockTypeIsReportedAsOneType(): void
+    {
+        self::assertSame(['DocblockTypeContradiction'], $this->getTypeCheckIssues(
+            '/** @param array<string> $v */
+            function f($v): void {
+                if ($v) {
+                    if (true === $v) {}
+                    if ($v === true) {}
+                }
+            }',
         ));
     }
 
