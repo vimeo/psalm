@@ -11,6 +11,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\ConditionIssueFactory;
 use Psalm\Internal\Analyzer\ExtensionRequirementAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
@@ -45,8 +46,6 @@ use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\DocblockTypeContradiction;
 use Psalm\Issue\PsalmInternalError;
-use Psalm\Issue\RedundantCondition;
-use Psalm\Issue\RedundantConditionGivenDocblockType;
 use Psalm\Issue\RedundantPropertyInitializationCheck;
 use Psalm\Issue\TypeDoesNotContainNull;
 use Psalm\Issue\TypeDoesNotContainType;
@@ -3235,17 +3234,16 @@ class Reconciler
             . $array_type->getId() . ' for ' . $array_key . ' has no key ' . $offset;
         $dupe_key = $array_type->getId() . ' ' . $offset;
 
-        if ($redundant !== $negated) {
-            $issue = $array_type->from_docblock
-                ? new RedundantConditionGivenDocblockType($message, $code_location, $dupe_key)
-                : new RedundantCondition($message, $code_location, $dupe_key);
-        } else {
-            $issue = $array_type->from_docblock
-                ? new DocblockTypeContradiction($message, $code_location, $dupe_key)
-                : new TypeDoesNotContainType($message, $code_location, $dupe_key);
-        }
-
-        IssueBuffer::maybeAdd($issue, $suppressed_issues);
+        IssueBuffer::maybeAdd(
+            ConditionIssueFactory::create(
+                $redundant !== $negated,
+                $array_type->from_docblock,
+                $message,
+                $code_location,
+                $dupe_key,
+            ),
+            $suppressed_issues,
+        );
     }
 
     private static function getStaticPropertyType(
@@ -3687,68 +3685,26 @@ class Reconciler
                         $suppressed_issues,
                     );
                 }
-            } elseif ($from_docblock) {
-                IssueBuffer::maybeAdd(
-                    new RedundantConditionGivenDocblockType(
-                        'Docblock-defined type ' . $old_var_type_string
-                        . ' for ' . $key
-                        . ' is ' . ($not ? 'never ' : 'always ') . $described_assertion,
-                        $code_location,
-                        $old_var_type_string . ' ' . $assertion_string,
-                    ),
-                    $suppressed_issues,
-                );
-            } else {
-                IssueBuffer::maybeAdd(
-                    new RedundantCondition(
-                        'Type ' . $old_var_type_string
-                        . ' for ' . $key
-                        . ' is ' . ($not ? 'never ' : 'always ') . $described_assertion,
-                        $code_location,
-                        $old_var_type_string . ' ' . $assertion_string,
-                    ),
-                    $suppressed_issues,
-                );
-            }
-        } else {
-            if ($from_docblock) {
-                IssueBuffer::maybeAdd(
-                    new DocblockTypeContradiction(
-                        'Docblock-defined type ' . $old_var_type_string
-                            . ' for ' . $key
-                            . ' is ' . ($not ? 'always ' : 'never ') . $described_assertion,
-                        $code_location,
-                        $old_var_type_string . ' ' . $assertion_string,
-                    ),
-                    $suppressed_issues,
-                );
-            } else {
-                if ($assertion_string === 'null' && !$not) {
-                    $issue = new TypeDoesNotContainNull(
-                        'Type ' . $old_var_type_string
-                            . ' for ' . $key
-                            . ' is never ' . $assertion_string,
-                        $code_location,
-                        $old_var_type_string . ' ' . $assertion_string,
-                    );
-                } else {
-                    $issue = new TypeDoesNotContainType(
-                        'Type ' . $old_var_type_string
-                            . ' for ' . $key
-                            . ' is ' . ($not
-                                ? 'always ' . $described_assertion . ', so its negation can never be true'
-                                : 'never ' . $described_assertion),
-                        $code_location,
-                        $old_var_type_string . ' ' . $assertion_string,
-                    );
-                }
-
-                IssueBuffer::maybeAdd(
-                    $issue,
-                    $suppressed_issues,
-                );
+                return;
             }
         }
+
+        $message = ($from_docblock ? 'Docblock-defined type ' : 'Type ') . $old_var_type_string
+            . ' for ' . $key
+            . ' is ' . ($redundant === $not ? 'never ' : 'always ') . $described_assertion;
+        $dupe_key = $old_var_type_string . ' ' . $assertion_string;
+
+        if (!$redundant && !$from_docblock && !$not && $assertion_string === 'null') {
+            $issue = new TypeDoesNotContainNull($message, $code_location, $dupe_key);
+        } else {
+            if (!$redundant && !$from_docblock && $not) {
+                $message .= ', so its negation can never be true';
+            }
+
+            $issue = ConditionIssueFactory::create($redundant, $from_docblock, $message, $code_location, $dupe_key);
+        }
+
+        IssueBuffer::maybeAdd($issue, $suppressed_issues);
     }
 
     /**
