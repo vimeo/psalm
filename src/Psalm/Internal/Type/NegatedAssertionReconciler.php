@@ -704,6 +704,7 @@ final class NegatedAssertionReconciler extends Reconciler
                     $below = new TIntRange(
                         $type->min_bound,
                         $value - 1,
+                        $type->from_docblock,
                         dependent_list_key: $type->dependent_list_key,
                     );
                     $types[$below->getKey()] = $below;
@@ -713,6 +714,7 @@ final class NegatedAssertionReconciler extends Reconciler
                     $above = new TIntRange(
                         $value + 1,
                         $type->max_bound,
+                        $type->from_docblock,
                         dependent_list_key: $type->dependent_list_key,
                     );
                     $types[$above->getKey()] = $above;
@@ -765,7 +767,7 @@ final class NegatedAssertionReconciler extends Reconciler
                 continue;
             }
 
-            $refined_type = StringRefinement::getType($refinements | $refinement);
+            $refined_type = StringRefinement::getType($refinements | $refinement, $type->from_docblock);
 
             if ($refined_type !== null) {
                 unset($types[$key]);
@@ -850,7 +852,9 @@ final class NegatedAssertionReconciler extends Reconciler
             unset($types[$key]);
 
             if ($type::class === TBool::class) {
-                $other_bool = $loosely_equal[0] instanceof TTrue ? new TFalse() : new TTrue();
+                $other_bool = $loosely_equal[0] instanceof TTrue
+                    ? new TFalse($type->from_docblock)
+                    : new TTrue($type->from_docblock);
                 $types[$other_bool->getKey()] = $other_bool;
             }
         }
