@@ -10462,6 +10462,22 @@ final class FunctionTemplateTest extends TestCase
                     '$by_ref===' => '5|string',
                 ],
             ],
+            'keyOfANonEmptyArrayOrMixedIsNotNull' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $m
+                     * @param array<string> $names
+                     */
+                    function f($m, array $names): void {
+                        $x = rand(0, 1) ? $m : $names;
+                        if (count($x) === 1) {
+                            $k = key($x);
+                            /** @psalm-check-type-exact $k = array-key */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'MixedAssignment'],
+            ],
             'typeCheckOfATemplateBoundedByAUnionWithAnotherTemplate' => [
                 'code' => '<?php
                     /**
