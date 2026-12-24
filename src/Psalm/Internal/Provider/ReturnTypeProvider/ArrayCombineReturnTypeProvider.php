@@ -12,6 +12,7 @@ use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Union;
@@ -58,6 +59,7 @@ final class ArrayCombineReturnTypeProvider implements FunctionReturnTypeProvider
         }
 
         $keys = $keys_type->getArray();
+        $is_order_known = self::isOrderKnown($keys);
         if ($keys instanceof TArray && $keys->isEmptyArray()) {
             $keys = [];
         } elseif (!$keys instanceof TKeyedArray || $keys->fallback_params) {
@@ -74,6 +76,7 @@ final class ArrayCombineReturnTypeProvider implements FunctionReturnTypeProvider
         }
 
         $values = $values_type->getArray();
+        $is_order_known = $is_order_known && self::isOrderKnown($values);
         if ($values instanceof TArray && $values->isEmptyArray()) {
             $values = [];
         } elseif (!$values instanceof TKeyedArray || $values->fallback_params) {
@@ -127,6 +130,10 @@ final class ArrayCombineReturnTypeProvider implements FunctionReturnTypeProvider
                 : Type::getFalse();
         }
 
+        if (!$is_order_known) {
+            return null;
+        }
+
         $result = array_combine(
             $keys_array,
             $values,
@@ -137,5 +144,15 @@ final class ArrayCombineReturnTypeProvider implements FunctionReturnTypeProvider
         }
 
         return new Union([TKeyedArray::make($result, null, null, $is_list)]);
+    }
+
+    /**
+     * A shape of several keys that is not a list doesn't fix their order
+     *
+     * @psalm-pure
+     */
+    private static function isOrderKnown(Atomic $array): bool
+    {
+        return !$array instanceof TKeyedArray || $array->is_list || count($array->properties) === 1;
     }
 }
