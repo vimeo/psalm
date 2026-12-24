@@ -10239,6 +10239,161 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'omittedDefaultOfAFunctionParamBindsTheTemplateAnArgumentBinds' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array<string, T> $a
+                     * @param T $b
+                     * @return T
+                     */
+                    function get(array $a, string $k, $b = false) {
+                        return $a[$k] ?? $b;
+                    }
+
+                    /** @var array<string, int> $l */
+                    $l = [];
+                    $omitted = get($l, "a");
+                    $given = get($l, "a", false);
+                    $given_string = get($l, "a", "b");
+                    $named = get(k: "a", a: $l);
+                    if ($omitted === false) {
+                        echo "missing";
+                    }',
+                'assertions' => [
+                    '$omitted===' => 'false|int',
+                    '$given===' => 'false|int',
+                    '$given_string===' => "'b'|int",
+                    '$named===' => 'false|int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'omittedDefaultsOfAFunctionWithSeveralTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template D
+                     * @param array<string, T> $a
+                     * @param D $d
+                     * @param T $t
+                     * @return array{T, D}
+                     */
+                    function pair(array $a, $d = null, $t = false): array {
+                        return [$a["x"] ?? $t, $d];
+                    }
+
+                    /** @var array<string, int> $l */
+                    $l = [];
+                    $both_omitted = pair($l);
+                    $one_omitted = pair($l, "d");
+                    $given = pair($l, "d", 1.5);',
+                'assertions' => [
+                    '$both_omitted===' => 'list{false|int, null}',
+                    '$one_omitted===' => "list{false|int, 'd'}",
+                    '$given===' => "list{float(1.5)|int, 'd'}",
+                ],
+            ],
+            'omittedDefaultOfAFunctionDecidesItsConditionalReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T> $a
+                     * @param T $b
+                     * @return (T is int ? "int" : "other")
+                     */
+                    function kind(array $a, $b = false): string {
+                        return is_int($a[0] ?? $b) ? "int" : "other";
+                    }
+
+                    /** @var list<int> $l */
+                    $l = [];
+                    $omitted = kind($l);
+                    $given = kind($l, 1);',
+                'assertions' => [
+                    '$omitted===' => "'int'|'other'",
+                    '$given===' => "'int'",
+                ],
+            ],
+            'omittedNullDefaultOfAFunctionParamThatIsATemplateOrNullDoesNotBindTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array<string, T> $a
+                     * @param T|null $b
+                     * @return T
+                     */
+                    function get(array $a, string $k, $b = null) {
+                        return $a[$k] ?? $b ?? throw new Exception();
+                    }
+
+                    /** @var array<string, int> $l */
+                    $l = [];
+                    $omitted = get($l, "a");',
+                'assertions' => [
+                    '$omitted===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'omittedDefaultOfAFunctionTakingAClosure' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template R
+                     * @param list<T> $a
+                     * @param callable(T): R $f
+                     * @param R $b
+                     * @return R
+                     */
+                    function mapFirst(array $a, callable $f, $b = false) {
+                        return $a === [] ? $b : $f($a[0]);
+                    }
+
+                    /** @var list<int> $l */
+                    $l = [];
+                    $omitted = mapFirst($l, fn($i) => [$i]);
+                    $given = mapFirst($l, fn($i) => [$i], null);',
+                'assertions' => [
+                    '$omitted===' => 'false|list{int}',
+                    '$given===' => 'list{int}|null',
+                ],
+            ],
+            'spreadAndByReferenceArgumentsOfAFunctionBindItsTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $first
+                     * @param T ...$rest
+                     * @return T
+                     */
+                    function last($first, ...$rest) {
+                        return $rest === [] ? $first : end($rest);
+                    }
+
+                    /**
+                     * @template T
+                     * @param list<T> $a
+                     * @param T $v
+                     * @return T
+                     * @param-out list<T> $a
+                     */
+                    function push(array &$a, $v) {
+                        $a[] = $v;
+                        return $a[0];
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    /** @var list<string> $strings */
+                    $strings = [];
+                    $spread = last("n", ...$ints);
+                    $by_ref = push($strings, 5);',
+                'assertions' => [
+                    '$spread===' => "'n'|int",
+                    '$by_ref===' => '5|string',
+                ],
+            ],
             'typeCheckOfATemplateBoundedByAUnionWithAnotherTemplate' => [
                 'code' => '<?php
                     /**
