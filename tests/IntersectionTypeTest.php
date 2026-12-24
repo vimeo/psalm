@@ -128,6 +128,38 @@ final class IntersectionTypeTest extends TestCase
                     '$inLoop===' => 'A&Data|null',
                 ],
             ],
+            'staticNarrowedToAnInterfaceInALoopIsStillStatic' => [
+                'code' => '<?php
+                    interface ManyToMany {}
+
+                    abstract class Mapping {
+                        final public function __construct() {}
+
+                        /** @param array<string, string|null> $a */
+                        public static function fromArray(array $a): static
+                        {
+                            $mapping = new static();
+
+                            foreach ($a as $key => $value) {
+                                if ($key === "joinTable") {
+                                    assert($mapping instanceof ManyToMany);
+
+                                    if ($value === null) {
+                                        continue;
+                                    }
+
+                                    if (!$mapping instanceof OwningSide) {
+                                        throw new Exception();
+                                    }
+                                }
+                            }
+
+                            return $mapping;
+                        }
+                    }
+
+                    final class OwningSide extends Mapping implements ManyToMany {}',
+            ],
             'objectShapesOfAnIntersectionAreMerged' => [
                 'code' => '<?php
                     class Card {}
