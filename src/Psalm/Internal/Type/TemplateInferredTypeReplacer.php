@@ -720,11 +720,11 @@ final class TemplateInferredTypeReplacer
             throw new UnexpectedValueException('This array should be full');
         }
 
-        return $union->setTypes(
+        return IntMask::forgetUnfitBits($union->setTypes(
             count($atomic_types) === 1
                 ? $atomic_types
                 : TypeCombiner::combine($atomic_types, $codebase)->getAtomicTypes(),
-        )->setProperties([
+        ))->setProperties([
             'from_array_key' => $from_array_key || $union->from_array_key,
         ]);
     }
