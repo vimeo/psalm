@@ -175,6 +175,7 @@ final class Psalm
         'use-baseline:',
         'use-ini-defaults',
         'test::',
+        'test-receipt:',
         'version',
         'php-version:',
         'generate-json-map:',
@@ -385,7 +386,7 @@ final class Psalm
             );
         }
 
-        $receipt_path = self::initTest($options, $args, $paths_to_check !== null, $overlay_cwd);
+        $receipt_path = self::initTest($options, $paths_to_check !== null, $overlay_cwd);
 
         if ($paths_to_check !== null && isset($options['min-type-coverage'])) {
             fwrite(STDERR, 'Cannot check the minimum type coverage when checking specific files' . PHP_EOL);
@@ -759,21 +760,22 @@ final class Psalm
     /**
      * @param array<string, false|list<false|string>|string> $options
      * @param-out array<string, false|list<false|string>|string> $options
-     * @param list<string> $args
-     * @return ?string the absolute path of the receipt that `--test=PATH` asks for
+     * @return ?string the absolute path of the receipt that `--test-receipt=PATH` asks for
      */
-    private static function initTest(array &$options, array $args, bool $has_paths, string $cwd): ?string
+    private static function initTest(array &$options, bool $has_paths, string $cwd): ?string
     {
-        // the option parser drops an empty value: that run would check nothing
-        $receipt = in_array('--test=', $args, true) ? '' : $options['test'] ?? null;
+        $test = $options['test'] ?? null;
+        $receipt = $options['test-receipt'] ?? null;
 
-        if ($receipt === null) {
+        if ($test === null && $receipt === null) {
             return null;
         }
 
-        $path = is_string($receipt) && $receipt !== '' ? Path::makeAbsolute($receipt, $cwd) : null;
+        $path = is_string($receipt) ? Path::makeAbsolute($receipt, $cwd) : null;
         $error = match (true) {
-            $path === null && $receipt !== false => '--test takes one path, that of the receipt to create',
+            $test === null => '--test-receipt needs --test',
+            $test !== false => '--test takes no value',
+            $path === null && $receipt !== null => '--test-receipt takes one path',
             $path !== null && file_exists($path) => $path . ' already exists',
             $has_paths || isset($options['set-baseline']) || isset($options['update-baseline'])
                 || isset($options['clear-cache']) || isset($options['clear-global-cache'])
@@ -1729,10 +1731,13 @@ final class Psalm
                 Add --include-php-versions to also include a list of PHP extension versions
 
         Testing:
-            --test[=RECEIPT]
+            --test
                 Test a plugin or stubs: check the `// error: IssueType "text"` comments and the
                 Psalm\Testing\assertType() calls in fixtures/ next to the config.
-                Exits with 0 if they hold, 2 if not, 255 if not all was analyzed. Writes RECEIPT (JSON)
+                Exits with 0 if they hold, 2 if not, 255 if not all was analyzed.
+
+            --test-receipt=PATH
+                With --test: write what Psalm found to the new file PATH, as JSON for test runners.
 
         Plugins:
             --plugin=PATH

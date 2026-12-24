@@ -57,8 +57,13 @@ final class FixtureTestingEndToEndTest extends TestCase
                 final class SuitePlugin implements
                     Psalm\Plugin\PluginEntryPointInterface,
                     Psalm\Plugin\EventHandler\AfterFileAnalysisInterface,
-                    Psalm\Plugin\EventHandler\AfterAnalysisInterface
+                    Psalm\Plugin\EventHandler\AfterAnalysisInterface,
+                    Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface
                 {
+                    public static function getFunctionIds(): array { return ['provided']; }
+                    public static function getFunctionReturnType($event): ?Psalm\Type\Union {
+                        return Psalm\Type::getInt(false, 42);
+                    }
                     public function __invoke($registration, $config = null): void {
                         $registration->registerHooksFromClass(self::class);
                     }
@@ -153,7 +158,7 @@ final class FixtureTestingEndToEndTest extends TestCase
             generic(1);
             PHP;
         $this->write([
-            'Extra.php' => self::USE . "assertType('int', 1);\nLibrary::nope(); // error: UndefinedMethod",
+            'Extra.php' => "<?php\nids(); // error: UndefinedMethod",
             'fixtures/Loop.php' => self::USE . <<<'PHP'
                 $last = null;
                 foreach (ids() as $id) {
@@ -185,8 +190,7 @@ final class FixtureTestingEndToEndTest extends TestCase
                 . '</UndefinedMethod></file></files>',
         ]);
         $issues = <<<TXT
-            ERROR Extra.php:4:1 UndefinedMethod: Method Library::nope does not exist
-            ERROR Extra.php:3:1 AssertTypeMismatch: Expected int, actual 1
+            ERROR Extra.php:2:8 ErrorCommentMismatch: Line 2 has no (other) error: UndefinedMethod
             ERROR fixtures/Loop.php:5:5 AssertTypeMismatch: Expected null, actual int|null
             ERROR fixtures/Markers.php:3:1 UndefinedMethod: Method Library::nope does not exist
             ERROR fixtures/Markers.php:9:1 UndefinedDocblockClass: Docblock-defined class, interface or enum named Missing does not exist
@@ -211,10 +215,10 @@ final class FixtureTestingEndToEndTest extends TestCase
         $cold = $this->dir . '/cold.json';
         $warm = $this->dir . '/warm.json';
 
-        $this->assertRun(2, $issues, $this->runTests(['--threads=1', '--test=' . $cold]));
+        $this->assertRun(2, $issues, $this->runTests(['--threads=1', '--test', '--test-receipt=' . $cold]));
         // a SARIF report makes an ordinary taint analysis in GitHub Actions successful
         $this->assertRun(2, $issues, $this->runTests(
-            ['--threads=4', '--test=warm.json', '--report=report.sarif'],
+            ['--threads=4', '--test', '--test-receipt=warm.json', '--report=report.sarif'],
             env: ['GITHUB_WORKFLOW' => 'test'],
         ));
         $this->assertFileEquals($cold, $warm);
@@ -226,19 +230,31 @@ final class FixtureTestingEndToEndTest extends TestCase
         );
         $this->assertNull($receipt['failed_policy']);
         $this->assertCount(6, $receipt['analyzed']);
-        $this->assertCount(9, $receipt['issues']);
+        $this->assertCount(8, $receipt['issues']);
         $calls = $receipt['calls'][$this->dir . strtr('/fixtures/Types.php', '/', DIRECTORY_SEPARATOR)];
         $this->assertSame([[
             'line' => 6,
             'expected' => '?',
             'actual' => 'SplQueue<1>',
             'mismatch' => '"?" is not a type (Unexpected token ?), actual SplQueue<1>',
-            'bless' => 'SplQueue<1>',
+            'suggested_type' => 'SplQueue<1>',
         ]], $calls[strpos($types, "assertType('?'")] ?? null);
 
-        $process = $this->runTests(['--test=' . $cold]);
+        $process = $this->runTests(['--test', '--test-receipt=' . $cold]);
         $this->assertStringEndsWith('/cold.json already exists', trim($process->getErrorOutput()));
         $this->assertSame(1, $process->getExitCode());
+    }
+
+    public function testAMismatchAloneFailsTheRun(): void
+    {
+        $this->write([
+            'fixtures/A.php' => self::USE . "function provided(): int { return 1; }\nassertType('int', provided());",
+        ]);
+        $issues = "ERROR fixtures/A.php:4:1 AssertTypeMismatch: Expected int, actual 42\n";
+
+        $this->assertRun(2, $issues, $this->runTests(['--test']));
+        $this->assertRun(255, $issues, $this->runTests(['--test', '--test-receipt=a.json', '--report=a.json']));
+        $this->assertStringContainsString('"AssertTypeMismatch"', (string) file_get_contents($this->dir . '/a.json'));
     }
 
     /**
@@ -249,8 +265,8 @@ final class FixtureTestingEndToEndTest extends TestCase
     {
         $this->write($files);
 
-        // workers would leave this process with the contents Changed.php had before
-        $this->assertRun(255, $issues, $this->runTests(['--threads=1', '--test']));
+        // with workers this process doesn't see that Changed.php changes
+        $this->assertRun(255, $issues, $this->runTests(['--threads=4', '--test']));
     }
 
     /**
@@ -268,8 +284,10 @@ final class FixtureTestingEndToEndTest extends TestCase
                     assertType('1', 1); // error: UnevaluatedCode
                     PHP,
                 'fixtures/B.php' => "<?php\nnamespace Psalm\\Testing;\nexit;\nassertType('1', 1); // error: UnevaluatedCode",
+                'Extra.php' => self::USE . "exit;\nassertType('1', 1); // error: UnevaluatedCode",
             ],
             <<<'TXT'
+                ERROR Extra.php:4:1 UncheckedTest: Psalm did not analyze this assertType() call
                 ERROR fixtures/A.php:3:1 AssertTypeMismatch: Expected int, actual 1
                 ERROR fixtures/A.php:4:14 UncheckedTest: Psalm did not analyze this assertType() call
                 ERROR fixtures/A.php:6:1 UncheckedTest: Psalm did not analyze this assertType() call
@@ -279,18 +297,21 @@ final class FixtureTestingEndToEndTest extends TestCase
         ];
         yield 'files' => [
             [
-                'fixtures/A.php' => "<?php\nrequire __DIR__ . '/../support/Included.php';",
+                'Included.php' => self::USE . "assertType('int', 1);",
+                'fixtures/A.php' => "<?php\nrequire __DIR__ . '/../support/Included.php';\nrequire __DIR__ . '/../Included.php';",
                 'fixtures/B.php' => "<?php\nuse A\\B;\nfinal class B {} // error: ParseError, UnusedClass",
                 'fixtures/Changed.php' => "<?php\n",
-                'fixtures/Ignored.php' => "<?php\n",
+                'fixtures/Ignored.inc' => "<?php\n",
                 'support/Included.php' => "<?php\n",
             ],
             <<<'TXT'
+                ERROR Included.php:3:1 AssertTypeMismatch: Expected int, actual 1
+                ERROR Included.php:1:1 UncheckedTest: Psalm did not analyze all of this file, or it changed since
                 ERROR fixtures/B.php:3:13 ParseError: Class name B clashes with a use statement alias
                 ERROR fixtures/B.php:3:18 ErrorCommentMismatch: Line 3 has no (other) error: ParseError
                 ERROR fixtures/B.php:1:1 UncheckedTest: Psalm did not analyze all of this file, or it changed since
                 ERROR fixtures/Changed.php:1:1 UncheckedTest: Psalm did not analyze all of this file, or it changed since
-                ERROR fixtures/Ignored.php:1:1 UncheckedTest: Psalm did not analyze all of this file, or it changed since
+                ERROR fixtures/Ignored.inc:1:1 UncheckedTest: Psalm did not analyze all of this file, or it changed since
                 ERROR support/Included.php:1:1 UncheckedTest: Psalm did not analyze all of this file, or it changed since
 
                 TXT,
@@ -302,7 +323,7 @@ final class FixtureTestingEndToEndTest extends TestCase
     {
         $issues = "ERROR psalm.xml:1:1 UncheckedTest: There is no PHP file in fixtures/ next to the config\n";
 
-        $this->assertRun(255, $issues, $this->runTests(['--test=receipt.json']));
+        $this->assertRun(255, $issues, $this->runTests(['--test', '--test-receipt=receipt.json']));
         $this->assertStringContainsString('"calls":{}', (string) file_get_contents($this->dir . '/receipt.json'));
     }
 
@@ -311,7 +332,7 @@ final class FixtureTestingEndToEndTest extends TestCase
         $this->write(['fixtures/A.php' => self::USE . "assertType('1', 1);\n\$a = json_decode('1');\necho gettype(\$a);"]);
 
         $attributes = 'errorLevel="2" minTypeCoverage="100" throwExceptionOnError="true"';
-        $process = $this->runTests(['--test=receipt.json'], $attributes);
+        $process = $this->runTests(['--test', '--test-receipt=receipt.json'], $attributes);
 
         $this->assertRun(2, '', $process);
         $this->assertStringStartsWith(
@@ -338,7 +359,8 @@ final class FixtureTestingEndToEndTest extends TestCase
      */
     public static function provideRefusedArguments(): iterable
     {
-        yield 'an empty path' => [['--test='], '--test takes one path'];
+        yield 'a value' => [['--test=fixtures/A.php'], '--test takes no value'];
+        yield 'a receipt alone' => [['--test-receipt=a.json'], '--test-receipt needs --test'];
         yield 'files' => [['--test', __FILE__], '--test cannot be combined'];
         yield 'a run that only clears the cache' => [['--test', '--clear-cache'], '--test cannot be combined'];
     }
@@ -362,11 +384,12 @@ final class FixtureTestingEndToEndTest extends TestCase
     {
         $this->write(['psalm.xml' => <<<XML
             <psalm $attributes allFunctionsGlobal="true" cacheDirectory="cache" errorBaseline="baseline.xml">
+                <fileExtensions><extension name=".php"/><extension name=".inc"/></fileExtensions>
                 <projectFiles>
                     <directory name="fixtures"/>
                     <file name="support/functions.php"/>
                     <file name="Extra.php"/>
-                    <ignoreFiles allowMissingFiles="true"><file name="fixtures/Ignored.php"/></ignoreFiles>
+                    <ignoreFiles allowMissingFiles="true"><file name="fixtures/Ignored.inc"/></ignoreFiles>
                 </projectFiles>
                 <plugins><pluginClass class="SuitePlugin"/></plugins>
                 <issueHandlers><UndefinedGlobalVariable errorLevel="info"/></issueHandlers>

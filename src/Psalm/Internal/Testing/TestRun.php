@@ -22,7 +22,7 @@ use function array_reverse;
 use function array_unique;
 use function count;
 use function dirname;
-use function file_put_contents;
+use function fopen;
 use function fwrite;
 use function implode;
 use function is_dir;
@@ -32,6 +32,7 @@ use function preg_match;
 use function preg_match_all;
 use function register_shutdown_function;
 use function str_contains;
+use function str_starts_with;
 use function strlen;
 use function strrchr;
 use function strtolower;
@@ -44,15 +45,16 @@ use const PREG_SET_ORDER;
 use const PSALM_VERSION;
 use const STDERR;
 use const T_COMMENT;
+use const T_DOC_COMMENT;
 use const T_INLINE_HTML;
 
 /**
- * A `--test` run: checks the `// error:` markers and the assertType() calls in fixtures/ and support/ next to the
- * config against the issues and the witnesses of the analysis
+ * A `--test` run: checks the `// error:` markers and the assertType() calls of the analyzed files, and of all files in
+ * fixtures/ and support/ next to the config, against the issues and the witnesses of the analysis
  *
  * @internal
  * @psalm-type Marker = array{type: string, text: ?string, line: int, comment: PhpToken}
- * @psalm-type Seen = array{line: int, expected: ?string, actual: ?string, mismatch: ?string, bless: ?string}
+ * @psalm-type Seen = array{line: int, expected: ?string, actual: ?string, mismatch: ?string, suggested_type: ?string}
  */
 final class TestRun
 {
@@ -112,18 +114,18 @@ final class TestRun
 
         $config_path = (string) $this->codebase->config->source_filename;
         $fixtures = $this->getFiles(dirname($config_path) . '/fixtures');
-        $files = array_unique([...$fixtures, ...$this->getFiles(dirname($config_path) . '/support')]);
+        $files = [...$fixtures, ...$this->getFiles(dirname($config_path) . '/support'), ...array_keys($this->analyzed)];
 
         if ($fixtures === []) {
             $this->report(UncheckedTest::class, 'There is no PHP file in fixtures/ next to the config', $config_path);
         }
 
-        foreach ($files as $path) {
-            $this->checkMarkers($path, $this->codebase->file_provider->getContents($path));
-        }
-
         foreach (array_unique([...$files, ...array_keys($this->calls)]) as $path) {
-            $this->checkCalls($path, $this->codebase->file_provider->getContents($path));
+            // a worker may have seen other contents than this process
+            $this->codebase->file_provider->forgetContents($path);
+            $contents = $this->codebase->file_provider->getContents($path);
+            $this->checkMarkers($path, $contents);
+            $this->checkCalls($path, $contents);
 
             if (!isset($this->analyzed[$path]) || $this->codebase->scanner->changedSinceScan($path)) {
                 $message = 'Psalm did not analyze all of this file, or it changed since';
@@ -155,7 +157,10 @@ final class TestRun
                 'failed_policy' => $failed_policy,
             ]);
 
-            if (@file_put_contents($this->receipt_path, $receipt) !== strlen($receipt)) {
+            // not over a file that another option of this run has written
+            $file = @fopen($this->receipt_path, 'x');
+
+            if ($file === false || fwrite($file, $receipt) !== strlen($receipt)) {
                 fwrite(STDERR, 'Could not write ' . $this->receipt_path . PHP_EOL);
                 $exit_code = 255;
             }
@@ -170,7 +175,9 @@ final class TestRun
      */
     private function getFiles(string $directory): array
     {
-        return is_dir($directory) ? $this->codebase->file_provider->getFilesInDir($directory, ['php']) : [];
+        $extensions = $this->codebase->config->getFileExtensions();
+
+        return is_dir($directory) ? $this->codebase->file_provider->getFilesInDir($directory, $extensions) : [];
     }
 
     /**
@@ -182,17 +189,21 @@ final class TestRun
         $next_line = 0;
 
         foreach (array_reverse(PhpToken::tokenize($contents)) as $token) {
-            if ($token->id === T_COMMENT && preg_match('~^(?://|#)\s*error:(.*)~s', $token->text, $comment)) {
+            if ($token->is([T_COMMENT, T_DOC_COMMENT])
+                && preg_match('~^(//|#|/\*+)\s*(error):(.*)~si', $token->text, $comment)
+            ) {
                 // a comment alone on its line is about the next line of code
                 $before = (string) strrchr("\n" . substr($contents, 0, $token->pos), "\n");
                 $line = trim($before) === '' ? $next_line : $token->line;
 
-                if (!preg_match('/^' . self::ITEM . '(?:,' . self::ITEM . ')*$/s', $comment[1])) {
+                if (str_starts_with($comment[1], '/*') || $comment[2] !== 'error'
+                    || !preg_match('/^' . self::ITEM . '(?:,' . self::ITEM . ')*$/s', $comment[3])
+                ) {
                     $markers[] = ['type' => '', 'text' => null, 'line' => 0, 'comment' => $token];
                     continue;
                 }
 
-                preg_match_all('/' . self::ITEM . '(?:,|$)/s', $comment[1], $items, PREG_SET_ORDER);
+                preg_match_all('/' . self::ITEM . '(?:,|$)/s', $comment[3], $items, PREG_SET_ORDER);
 
                 foreach (array_reverse($items) as $item) {
                     $item = ['type' => $item[1] ?? '', 'text' => $item[2] ?? null];

@@ -126,13 +126,13 @@ nope(
 );
 ```
 
-- Each item takes one error. The text in quotes is a part of its message.
+- Each item takes one error. The text in quotes is a part of its message, without escapes: quote a shorter part if it holds `",`.
 - An item without an error is an [ErrorCommentMismatch](issues/ErrorCommentMismatch.md). An error without an item fails the run too.
 - Suppressed issues and info issues don't count. A `ParseError` can't be expected.
 
 ### Expected types
 
-`assertType($expected, $value)` compares the exact type and returns the value. It only exists with `--test`:
+`assertType($expected, $value)` compares the exact type and returns the value. Only `psalm --test` knows it: there is no PHP function to run.
 
 ```php
 $one = assertType('1', 1);
@@ -146,19 +146,20 @@ assertType('int', $one); // AssertTypeMismatch: Expected int, actual 1
 ### Files and options
 
 - Declarations the fixtures share go into `support/` next to `fixtures/`. Add it to `<projectFiles>` too.
+- Comments and `assertType()` calls count in every file of `<projectFiles>`. In `fixtures/` and `support/`, a file Psalm didn't analyze fails the run.
 - The baseline isn't used, the scan caches are. Add `--no-cache` if a hook that runs during the scan is outside the directory of the plugin class.
 - File paths and the options that write a baseline, or clear or consolidate the cache, are refused with exit status `1`.
 
 ### JSON receipt
 
-`--test=PATH` also writes a receipt for test runners. `PATH` must not exist yet. A run that crashes leaves no receipt.
+`--test --test-receipt=PATH` also writes what Psalm found, for test runners. `PATH` must not exist yet. A run that crashes leaves no receipt. For the verdicts, add `--report=report.json`.
 
 | Key | Value |
 |---|---|
 | `version` | `1`. New keys may be added to this version |
 | `psalm`, `exit_code`, `plugins` | The version, the exit status and the plugin classes of the run |
 | `analyzed` | The files Psalm analyzed to their end |
-| `calls` | By file and byte offset, what each analysis of an `assertType()` call saw: `line`, `expected`, `actual`, `mismatch` (why they differ, or `null`) and `bless` (the actual type as you can write it there, or `null`) |
+| `calls` | By file and byte offset, what each analysis of an `assertType()` call saw: `line`, `expected`, `actual`, `mismatch` (why they differ, or `null`) and `suggested_type` (the actual type as you can write it there, or `null`) |
 | `issues` | Every issue as in the JSON report, before the expectations are applied |
 | `failed_policy` | Why the run fails without an issue, such as the type coverage, or `null` |
 

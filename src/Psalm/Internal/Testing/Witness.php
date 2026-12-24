@@ -89,7 +89,7 @@ final class Witness extends CodeIssue implements AfterFileAnalysisInterface
             'actual' => $actual?->getId(),
             'mismatch' => self::getMismatch($source, $expected, $actual),
             // the actual type as it is written in this scope, if it can be
-            'bless' => self::getMismatch($source, $written, $actual) === null ? $written : null,
+            'suggested_type' => self::getMismatch($source, $written, $actual) === null ? $written : null,
         ]), new CodeLocation($source, $event->getStmt())));
 
         return $value === null || $value->isNever() ? Type::getMixed() : $value;

@@ -1,7 +1,7 @@
 # ErrorCommentMismatch
 
 Emitted by [`psalm --test`](../command_line_usage.md#testing-what-psalm-reports) when an `// error:` comment expects an
-error that its line doesn't have, or when the comment is malformed.
+error that its line doesn't have, or when the comment is malformed, such as `// Error: X` or `/* error: X */`.
 
 ```php
 <?php // fixtures/Example.php

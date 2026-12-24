@@ -42,7 +42,7 @@ final class TestRunTest extends TestCase
         ];
         yield 'a text with quotes and commas' => ['f(); // error: A "b, "c" d"', [[2, 'A', 'b, "c" d']]];
         yield 'a list' => ['f(); // error: A, B "c, d" , E', [[2, 'A', null], [2, 'B', 'c, d'], [2, 'E', null]]];
-        yield 'other comments' => ["/* error: A */ f('// error: A'); // an error: A\n/** error: A */", []];
+        yield 'no marker' => ["f('// error: A', \"// error: A \$a\"); // an error: A\n/* an error: A */", []];
 
         // line 0
         yield 'no code follows' => ["f();\n// error: A", [[0, 'A', null]]];
@@ -52,6 +52,8 @@ final class TestRunTest extends TestCase
         yield 'an empty text' => ['f(); // error: A ""', [[0, '', null]]];
         yield 'an empty item' => ['f(); // error: A, , B', [[0, '', null]]];
         yield 'a comma at the end' => ['f(); // error: A,', [[0, '', null]]];
+        yield 'a capital letter' => ['f(); // Error: A', [[0, '', null]]];
+        yield 'block comments' => ["f(); /* error: A */\n/** error: A */", [[0, '', null], [0, '', null]]];
     }
 
     /**
