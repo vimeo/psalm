@@ -1856,6 +1856,27 @@ final class ArrayAssignmentAnalyzer
 
         $adds_offset = $has_unwritten_array || (!$has_matching_objectlike_property && !$has_matching_string);
 
+        if ($had_null && !$item_may_be_missing && $has_several_keys && $write_below) {
+            // $current_type holds what is under each of the keys, the array made of null only what is written
+            return self::addArrayOfTheWrittenOffsets(
+                $codebase,
+                $adds_offset
+                    ? self::addArrayOfTheWrittenOffsets(
+                        $codebase,
+                        $child_stmt_type,
+                        $current_type,
+                        $key_values,
+                        true,
+                        false,
+                    )
+                    : $child_stmt_type,
+                $write_below(Type::getNull()) ?? $current_type,
+                $key_values,
+                false,
+                true,
+            );
+        }
+
         return $adds_offset || $had_null
             ? self::addArrayOfTheWrittenOffsets(
                 $codebase,
@@ -3488,8 +3509,11 @@ final class ArrayAssignmentAnalyzer
                 $new_child_type->possibly_missing_offset = false;
                 $new_child_type = $new_child_type->freeze();
             }
-            // an object that may be missing is replaced by an array where it is, as one that may be null
-            $child_stmt_type = self::writeMakesAnArrayOf($child_stmt_type) || $items_may_be_missing[$i]
+            // an object that may be missing is replaced by an array where it is, as one that may be null, unless the
+            // key is an object, which an array doesn't take
+            $child_stmt_type = self::writeMakesAnArrayOf($child_stmt_type)
+                || ($items_may_be_missing[$i]
+                    && !($current_dim && $statements_analyzer->node_data->getType($current_dim)?->isObjectType()))
                 ? $new_child_type
                 : $child_stmt_type->setPossiblyUndefined(false);
             $statements_analyzer->node_data->setType($child_stmt, $child_stmt_type);
