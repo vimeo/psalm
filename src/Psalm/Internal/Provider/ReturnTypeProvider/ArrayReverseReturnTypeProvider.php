@@ -12,7 +12,6 @@ use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
-use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
@@ -213,6 +212,9 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
         return new Union([$generic_array->setTypeParams([$new_key_type, $value_type])]);
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function reverseWithPreservingKeys(
         TArray|TKeyedArray $first_arg_array,
         Union $first_arg_type,
@@ -225,26 +227,22 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
                 : new Union([$first_arg_array]);
         }
 
+        // what takes the items by position reads them in the order of the shape
+        $reversed_properties = array_reverse($first_arg_array->properties, true);
+
         if ($first_arg_array->is_list) {
             return new Union([TKeyedArray::make(
-                $first_arg_array->properties,
+                $reversed_properties,
                 null,
                 $first_arg_array->fallback_params,
                 false,
             )]);
         }
 
-        if (array_any(
-            $first_arg_array->getDisjointMembers(),
-            static fn(Atomic $member): bool => $member instanceof TKeyedArray && $member->is_list,
-        )) {
-            // that list is no longer one
-            $combined_shape = $first_arg_array->setDisjointShapes([]);
+        $reversed = $first_arg_array->withItems($reversed_properties, $first_arg_array->fallback_params);
 
-            return new Union([$first_arg_array->isNonEmpty() ? $combined_shape->setNonEmpty() : $combined_shape]);
-        }
-
-        // a shape that is not a list doesn't fix the order of its keys
-        return new Union([$first_arg_array]);
+        return new Union([
+            $reversed instanceof TKeyedArray && $first_arg_array->isNonEmpty() ? $reversed->setNonEmpty() : $reversed,
+        ]);
     }
 }
