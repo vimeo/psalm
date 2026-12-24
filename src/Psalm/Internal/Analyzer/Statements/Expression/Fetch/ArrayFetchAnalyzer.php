@@ -1322,7 +1322,11 @@ final class ArrayFetchAnalyzer
                             $statements_analyzer->getSuppressedIssues(),
                         );
 
-                        $array_access_type = new Union([new TNever]);
+                        // the array the write makes of the null doesn't have the item
+                        $array_access_type = Type::combineUnionTypes(
+                            $array_access_type,
+                            Type::getNever()->setPossiblyUndefined(true),
+                        );
                     }
                 } else {
                     if (!$context->inside_isset
