@@ -8,6 +8,7 @@ use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Issue\LooseEqualityComparison;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\BeforeAddIssueInterface;
@@ -54,7 +55,7 @@ final class LooseEqualityComparisonTest extends TestCase
         $this->assertSame(
             $expected,
             array_map(
-                static fn($issue): string => $issue->type === 'LooseEqualityComparison'
+                static fn(IssueData $issue): string => $issue->type === 'LooseEqualityComparison'
                     ? $issue->line_from . ':' . $issue->column_from . ' ' . $issue->message
                     : $issue->type . ' ' . $issue->line_from,
                 IssueBuffer::getIssuesDataForFile($file_path),
