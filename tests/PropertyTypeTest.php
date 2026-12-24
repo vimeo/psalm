@@ -16960,6 +16960,36 @@ final class PropertyTypeTest extends TestCase
                 'error_levels' => ['UninitializedProperty'],
                 'php_version' => '8.0',
             ],
+            'uninitializedPropertyAsAnOffsetOfAnObjectMayBeNull' => [
+                'code' => '<?php
+                    final class A {
+                        public string $foo;
+
+                        /** @param ArrayAccess<string, string> $bag */
+                        public function __construct(ArrayAccess $bag) {
+                            echo $bag[$this->foo];
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['UninitializedProperty'],
+                'php_version' => '8.0',
+            ],
+            'uninitializedPropertyWrittenToAnOffsetOfAnObjectMayBeNull' => [
+                'code' => '<?php
+                    final class A {
+                        public string $foo;
+
+                        /** @param ArrayAccess<string, string> $bag */
+                        public function __construct(ArrayAccess $bag) {
+                            $bag["x"] = $this->foo;
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['UninitializedProperty'],
+                'php_version' => '8.0',
+            ],
             'uninitializedObjectProperty' => [
                 'code' => '<?php
                     class Foo {

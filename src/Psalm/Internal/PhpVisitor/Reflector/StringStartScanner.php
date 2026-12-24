@@ -28,6 +28,7 @@ use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Stmt;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\ClassMethod;
+use PhpParser\Node\Stmt\Class_;
 use PhpParser\Node\Stmt\Expression;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\Node\Stmt\Return_;
@@ -38,10 +39,13 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\SimpleNameResolver;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
+use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionStorage;
 use ReflectionProperty;
 
+use function array_values;
 use function count;
 use function explode;
 use function implode;
@@ -226,6 +230,23 @@ final class StringStartScanner
     }
 
     /**
+     * Records what a call written outside classes gives the constructor it runs, as for those of a class
+     */
+    public static function scanCall(CallLike $call, FileStorage $storage, Aliases $aliases): void
+    {
+        $target = self::getConstructedClass($aliases, '', null, $call);
+        if ($target === null) {
+            return;
+        }
+
+        $key = 'new:' . $target;
+        $arguments = self::getNewArguments($aliases, '', $call);
+        $storage->string_starts[$key] = isset($storage->string_starts[$key])
+            ? $storage->string_starts[$key] . self::START_SEPARATOR . $arguments
+            : $arguments;
+    }
+
+    /**
      * The start of what the method returns (of the items of the list it returns), null if the scan didn't record it
      */
     public static function getMethodStart(Codebase $codebase, string $class, string $method): ?string
@@ -316,8 +337,7 @@ final class StringStartScanner
     }
 
     /**
-     * What the arguments the constructor of the class is given by the `new` of the classes scanned start with, null if
-     * no `new` calls it
+     * What the arguments the constructor of the class is given in the code scanned start with, null if nothing calls it
      */
     private static function getConstructorArgumentStart(Codebase $codebase, string $class, int $offset): ?string
     {
@@ -381,8 +401,8 @@ final class StringStartScanner
     }
 
     /**
-     * The `new` of the class in the classes scanned: the class making each, and the starts of its arguments (see
-     * getNewArguments())
+     * The calls of the constructor the class declares or inherits in the code scanned: the class making each (none
+     * outside classes), and the starts of its arguments (see getNewArguments())
      *
      * @return list<array{string, string}>
      */
@@ -390,14 +410,23 @@ final class StringStartScanner
     {
         if ($codebase->constructor_argument_starts === null) {
             $news = [];
-            foreach (ClassLikeStorageProvider::getAll() as $storage) {
+            $classes = ClassLikeStorageProvider::getAll();
+            foreach ([...array_values($classes), ...array_values(FileStorageProvider::getAll())] as $storage) {
                 foreach ($storage->string_starts as $key => $calls) {
                     if (strpos($key, 'new:') !== 0) {
                         continue;
                     }
 
+                    $class_created = substr($key, 4);
+                    $constructor = ($classes[$class_created] ?? null)?->declaring_method_ids['__construct'] ?? null;
+                    $declaring_class = strtolower($constructor->fq_class_name ?? $class_created);
+                    $self = $storage instanceof ClassLikeStorage ? $storage->name : '';
+
                     foreach (explode(self::START_SEPARATOR, $calls) as $call) {
-                        $news[substr($key, 4)][] = [$storage->name, $call];
+                        $news[$class_created][] = [$self, $call];
+                        if ($declaring_class !== $class_created) {
+                            $news[$declaring_class][] = [$self, $call];
+                        }
                     }
                 }
             }
@@ -558,14 +587,12 @@ final class StringStartScanner
             }
         }
 
+        $parent = $class instanceof Class_ ? $class->extends : null;
         $arguments = [];
         $news = [];
         foreach ($nodes->calls as $call) {
-            if ($call instanceof New_ && $call->class instanceof Name) {
-                $is_self = in_array($call->class->toLowerString(), ['self', 'static'], true);
-                $target = strtolower(
-                    $is_self ? $self : ClassLikeAnalyzer::getFQCLNFromNameObject($call->class, $aliases),
-                );
+            $target = self::getConstructedClass($aliases, $self, $parent, $call);
+            if ($target !== null) {
                 $news[$target][] = self::getNewArguments($aliases, $self, $call);
                 continue;
             }
@@ -607,6 +634,38 @@ final class StringStartScanner
         }
 
         return $encoded;
+    }
+
+    /**
+     * The class (lowercase) whose constructor the call runs: a `new`, that of a class without a constructor of its own
+     * included, or `parent::__construct()`. Null if it runs none, or if the scan can't tell.
+     */
+    private static function getConstructedClass(Aliases $aliases, string $self, ?Name $parent, CallLike $call): ?string
+    {
+        $class = null;
+        if ($call instanceof New_) {
+            $class = $call->class instanceof Class_ && $call->class->getMethod('__construct') === null
+                ? $call->class->extends
+                : $call->class;
+        } elseif ($call instanceof StaticCall
+            && $call->name instanceof Identifier
+            && $call->name->toLowerString() === '__construct'
+        ) {
+            $class = $call->class;
+        }
+
+        if (!$class instanceof Name) {
+            return null;
+        }
+
+        $name = $class->toLowerString();
+        if ($name === 'self' || $name === 'static') {
+            return $self === '' ? null : strtolower($self);
+        }
+
+        $class = $name === 'parent' ? $parent : $class;
+
+        return $class === null ? null : strtolower(ClassLikeAnalyzer::getFQCLNFromNameObject($class, $aliases));
     }
 
     /**
@@ -660,10 +719,10 @@ final class StringStartScanner
     }
 
     /**
-     * The starts of the arguments of the `new`, separated by ARGUMENT_SEPARATOR, or UNKNOWN_CALL when the scan can't
-     * tell which parameters they are given to
+     * The starts of the arguments of the `new` or of the call of the constructor, separated by ARGUMENT_SEPARATOR, or
+     * UNKNOWN_CALL when the scan can't tell which parameters they are given to
      */
-    private static function getNewArguments(Aliases $aliases, string $self, New_ $call): string
+    private static function getNewArguments(Aliases $aliases, string $self, CallLike $call): string
     {
         if ($call->isPartialFunctionApplication()) {
             return self::UNKNOWN_CALL;
