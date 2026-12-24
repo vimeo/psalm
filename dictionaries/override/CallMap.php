@@ -311,8 +311,8 @@ return array (
   'apcu_add\'1' => 
   array (
     0 => 'array<string, int>',
-    'values' => 'array<string, mixed>',
-    'unused=' => 'mixed',
+    'key' => 'array<string, mixed>',
+    'value=' => 'mixed',
     'ttl=' => 'int',
   ),
   'apcu_cache_info' => 
@@ -368,7 +368,7 @@ return array (
   'apcu_exists\'1' => 
   array (
     0 => 'array<array-key, mixed>',
-    'keys' => 'array<array-key, string>',
+    'key' => 'array<array-key, string>',
   ),
   'apcu_fetch' => 
   array (
@@ -410,8 +410,8 @@ return array (
   'apcu_store\'1' => 
   array (
     0 => 'array<array-key, mixed>',
-    'values' => 'array<array-key, mixed>',
-    'unused=' => 'mixed',
+    'key' => 'array<array-key, mixed>',
+    'value=' => 'mixed',
     'ttl=' => 'int',
   ),
   'apcuiterator::__construct' => 
@@ -4280,7 +4280,7 @@ return array (
   'count_chars\'1' => 
   array (
     0 => 'string',
-    'input' => 'string',
+    'string' => 'string',
     'mode=' => '3|4',
   ),
   'countable::count' => 
@@ -5569,8 +5569,8 @@ return array (
   'dateperiod::__construct\'2' => 
   array (
     0 => 'void',
-    'iso' => 'string',
-    'options=' => 'int',
+    'start' => 'string',
+    'interval=' => 'int',
   ),
   'dateperiod::__wakeup' => 
   array (
@@ -5597,7 +5597,7 @@ return array (
   'datetime::__construct\'1' => 
   array (
     0 => 'void',
-    'time' => 'null|string',
+    'datetime' => 'null|string',
     'timezone' => 'DateTimeZone|null',
   ),
   'datetime::__wakeup' => 
@@ -28817,7 +28817,7 @@ return array (
     'string1' => 'string',
     'string2' => 'string',
     'insertion_cost' => 'int',
-    'repetition_cost' => 'int',
+    'replacement_cost' => 'int',
     'deletion_cost' => 'int',
   ),
   'libxml_clear_errors' => 
@@ -42198,14 +42198,14 @@ return array (
   array (
     0 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_column' => 'int',
+    'fetchMode' => 'int',
     'colno=' => 'int',
   ),
   'pdo::query\'2' => 
   array (
     0 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_class' => 'int',
+    'fetchMode' => 'int',
     'classname' => 'string',
     'constructorArgs' => 'array<array-key, mixed>',
   ),
@@ -42213,7 +42213,7 @@ return array (
   array (
     0 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_into' => 'int',
+    'fetchMode' => 'int',
     'object' => 'object',
   ),
   'pdo::quote' => 
@@ -47569,7 +47569,7 @@ return array (
   'reflectionmethod::__construct\'1' => 
   array (
     0 => 'void',
-    'class_method' => 'string',
+    'objectOrMethod' => 'string',
   ),
   'reflectionmethod::__tostring' => 
   array (
@@ -48158,7 +48158,7 @@ return array (
   'reflectionproperty::setvalue\'1' => 
   array (
     0 => 'void',
-    'value' => 'mixed',
+    'objectOrValue' => 'mixed',
   ),
   'reflectiontype::__clone' => 
   array (
@@ -50456,7 +50456,7 @@ return array (
   'session_set_cookie_params\'1' => 
   array (
     0 => 'bool',
-    'options' => 'array{domain?: null|string, httponly?: bool|null, lifetime?: int|null, path?: null|string, samesite?: null|string, secure?: bool|null}',
+    'lifetime_or_options' => 'array{domain?: null|string, httponly?: bool|null, lifetime?: int|null, path?: null|string, samesite?: null|string, secure?: bool|null}',
   ),
   'session_set_save_handler' => 
   array (
@@ -50639,7 +50639,7 @@ return array (
     0 => 'bool',
     'name' => 'string',
     'value=' => 'string',
-    'options=' => 'array<array-key, mixed>',
+    'expires_or_options=' => 'array<array-key, mixed>',
   ),
   'setleftfill' => 
   array (
@@ -50692,7 +50692,7 @@ return array (
     0 => 'bool',
     'name' => 'string',
     'value=' => 'string',
-    'options=' => 'array<array-key, mixed>',
+    'expires_or_options=' => 'array<array-key, mixed>',
   ),
   'setrightfill' => 
   array (
@@ -68835,7 +68835,7 @@ return array (
   array (
     0 => 'bool',
     'namespace' => 'string',
-    'options' => 'array<array-key, mixed>',
+    'name' => 'array<array-key, mixed>',
   ),
   'xsltprocessor::setprofiling' => 
   array (

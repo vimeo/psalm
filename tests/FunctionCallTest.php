@@ -9121,6 +9121,20 @@ final class FunctionCallTest extends TestCase
                     '$a===' => 'string',
                 ],
             ],
+            'builtinCalledWithNamedArgumentsRemembersWhatTheConditionTold' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        if (strpos(haystack: $s, needle: "a") !== false) {
+                            $position = strpos(haystack: $s, needle: "a");
+                            $reordered = strpos(needle: "a", haystack: $s);
+                            /** @psalm-check-type-exact $position = int<0, max> */;
+                            /** @psalm-check-type-exact $reordered = int<0, max> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'pureFunctionCalledWithLiteralsRemembersAnEarlyReturnGuard' => [
                 'code' => '<?php
                     /** @psalm-pure */
