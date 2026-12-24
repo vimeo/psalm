@@ -10,8 +10,8 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
-use function array_slice;
 use function count;
 use function in_array;
 use function is_int;
@@ -115,64 +115,33 @@ final class InterpreterArguments
     }
 
     /**
-     * Whether an interpreter may run one of the items, for a list whose type may not tell where they are: the option
-     * may be anywhere after the interpreter, and a program that isn't known may be an interpreter too
+     * Whether the list is the command of an interpreter running a script, which gets all of the next arguments
      *
-     * @param list<Union|null> $items null for unpacked items that aren't known
      * @psalm-pure
      */
-    public static function mayRunItems(array $items): bool
+    public static function runsScript(TKeyedArray $list): bool
     {
-        foreach ($items as $offset => $item) {
-            if ($item === null) {
-                continue;
-            }
+        $program = $list->properties[0] ?? null;
+        $script = $list->properties[1] ?? null;
 
-            $next_item = $items[$offset + 1] ?? null;
-            $names = self::getProgramNames($item);
-
-            if ($offset === 0 && $names === [] && $next_item !== null) {
-                foreach ([...self::SHELLS, ...self::INTERPRETERS] as $option) {
-                    if (self::hasMatch($next_item, $option)) {
-                        return true;
-                    }
-                }
-            }
-
-            foreach ($names as $name) {
-                if ($name === 'ssh' || $name === 'powershell') {
-                    return true;
-                }
-
-                $option = self::SHELLS[$name] ?? self::INTERPRETERS[$name] ?? null;
-
-                if ($option === null) {
-                    continue;
-                }
-
-                $takes_script = $may_be_script = !in_array($name, self::WITHOUT_SCRIPT, true);
-
-                foreach (array_slice($items, $offset + 1) as $argument) {
-                    if ($argument !== null && self::hasMatch($argument, $option)) {
-                        return true;
-                    }
-
-                    // a script gets the next arguments; past an option, a literal may be the value of it
-                    if ($may_be_script
-                        && $argument !== null
-                        && !$argument->possibly_undefined
-                        && $argument->allStringLiterals()
-                        && !self::hasMatch($argument, '/^[-+]/')
-                    ) {
-                        break;
-                    }
-
-                    $may_be_script = $takes_script && $argument === null;
-                }
-            }
+        if ($program === null
+            || $script === null
+            || $program->possibly_undefined
+            || $script->possibly_undefined
+            || self::mayMatch($list, 1, '/^[-+]/')
+        ) {
+            return false;
         }
 
-        return false;
+        $names = self::getProgramNames($program);
+
+        return count($names) === count($program->getAtomicTypes())
+            && array_all(
+                $names,
+                static fn(string $name): bool => (isset(self::SHELLS[$name]) || isset(self::INTERPRETERS[$name]))
+                    && !in_array($name, self::WITHOUT_SCRIPT, true),
+            )
+            && self::getSinks($list) === [];
     }
 
     /**
@@ -247,17 +216,8 @@ final class InterpreterArguments
      */
     private static function mayMatch(TKeyedArray $list, int $offset, string $pattern): bool
     {
-        return isset($list->properties[$offset]) && self::hasMatch($list->properties[$offset], $pattern);
-    }
-
-    /**
-     * @param non-empty-string $pattern
-     * @psalm-pure
-     */
-    private static function hasMatch(Union $element, string $pattern): bool
-    {
-        return array_any(
-            $element->getAtomicTypes(),
+        return isset($list->properties[$offset]) && array_any(
+            $list->properties[$offset]->getAtomicTypes(),
             static fn($atomic): bool => $atomic instanceof TLiteralString
                 && preg_match($pattern, $atomic->value) === 1,
         );
