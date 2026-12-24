@@ -21,7 +21,7 @@ higher level, a suppression or a baseline is the user's call.
 | `strictBinaryOperands`, `disableSuppressAll`, `ensureOverrideAttribute`, `sealAllMethods`, `sealAllProperties`, `findUnusedCode`, `findUnusedBaselineEntry`, `findUnusedIssueHandlerSuppression` | on |
 | `findUnusedPsalmSuppress`, `ensureArrayStringOffsetsExist`, `ensureArrayIntOffsetsExist`, `ensureStringOffsetsExist`, `strictNullableComparison`, `restrictReturnTypes`, `disallowLiteralKeysOnUnshapedArrays`, `checkForThrowsDocblock`, `reportMissingIterableValueType` | off |
 | `reportMixedIssues` | on at `errorLevel` 1 and 2 |
-| `findUnusedVariablesAndParams` | copies `findUnusedCode` when that is set; otherwise on at `errorLevel="1"` unless `reportMixedIssues="false"` |
+| `findUnusedVariablesAndParams` | copies `findUnusedCode` |
 
 The last row is the trap: `findUnusedCode="false"`, common in libraries, also turns unused variables and
 parameters off at every level — set `findUnusedVariablesAndParams="true"` to keep them.
@@ -110,9 +110,10 @@ Fix in this order and rerun the preview between the steps: each step removes iss
    `array_search()` and `array_keys()`: `true` for `===`, `false` where it relies on `==`. Matching types don't make
    them equivalent: `==` compares numeric strings as numbers, so `in_array('1e1', ['10'])` is `true` and becomes
    `false` with `true`.
-7. `LooseEqualityComparison` (level 1): Psalter has replaced the `==`, `!=` and `<>` whose result can't change.
-   Replace the others with `===`/`!==` where the code means it; where it relies on `==` (numeric strings, arrays in
-   another key order, objects compared by value), keep it with `@psalm-suppress LooseEqualityComparison` and say why.
+7. `LooseEqualityComparison` (level 1): Psalter has replaced the `==`, `!=` and `<>` that give the same result for
+   the types Psalm infers (its exceptions: `--explain=LooseEqualityComparison`). Replace the others with `===`/`!==` where the code means it; where it relies on `==` (numeric strings, arrays in
+   another key order, objects compared by value), convert the operand, or propose to keep it with
+   `@psalm-suppress LooseEqualityComparison` and the reason, and wait for a yes.
    List classes compared by value in `<classesComparedByValue>` (see config.md).
 
 One type at a time: `php scripts/summary.php <report> --type=<Type> --snippets`.

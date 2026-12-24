@@ -1332,39 +1332,26 @@ final class TypeExpander
             }
         } elseif ($return_type instanceof TKeyedArray) {
             $properties = $return_type->properties;
-            $changed = false;
             foreach ($properties as $k => $property_type) {
-                $property_type = $this->expand($property_type);
-                if ($property_type !== $properties[$k]) {
-                    $changed = true;
-                    $properties[$k] = $property_type;
+                $expanded_type = $this->expand($property_type);
+                // an array written to is copied
+                if ($expanded_type !== $property_type) {
+                    $properties[$k] = $expanded_type;
                 }
             }
             $fallback_params = $return_type->fallback_params;
             if ($fallback_params) {
                 foreach ($fallback_params as $k => $property_type) {
-                    $property_type = $this->expand($property_type);
+                    $expanded_type = $this->expand($property_type);
                     if ($k === 0) {
-                        $property_type = ArrayAnalyzer::castArrayKeyType($property_type);
+                        $expanded_type = ArrayAnalyzer::castArrayKeyType($expanded_type);
                     }
-                    if ($property_type !== $fallback_params[$k]) {
-                        $changed = true;
-                        $fallback_params[$k] = $property_type;
+                    if ($expanded_type !== $property_type) {
+                        $fallback_params[$k] = $expanded_type;
                     }
                 }
             }
-            if ($changed) {
-                $expanded = TKeyedArray::make(
-                    $properties,
-                    $return_type->class_strings,
-                    $fallback_params,
-                    $return_type->is_list,
-                    $return_type->from_docblock,
-                );
-                $return_type = $expanded instanceof TKeyedArray
-                    ? $expanded->keepFlagsOf($return_type)
-                    : $expanded;
-            }
+            $return_type = $return_type->withItems($properties, $fallback_params);
         }
 
         if ($return_type instanceof TObjectWithProperties) {

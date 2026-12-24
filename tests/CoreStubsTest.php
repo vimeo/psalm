@@ -341,6 +341,43 @@ final class CoreStubsTest extends TestCase
             'ignored_issues' => ['DeprecatedMethod'],
             'php_version' => '8.0',
         ];
+        yield 'DatePeriod has no end with a number of recurrences, and no current date before the iteration' => [
+            'code' => '<?php
+            $period = new DatePeriod(new DateTimeImmutable("2026-01-01"), new DateInterval("P1D"), 3);
+            $end = $period->end;
+            $current = $period->current;
+            ',
+            'assertions' => [
+                '$end' => 'DateTimeInterface|null',
+                '$current' => 'DateTimeInterface|null',
+            ],
+        ];
+        yield 'ReflectionClassConstant::getValue() of an enum case' => [
+            'code' => '<?php
+            enum Status { case Active; }
+            $value = (new ReflectionClassConstant(Status::class, "Active"))->getValue();
+            if ($value instanceof Status) {
+                echo $value->name;
+            }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
+        yield 'DOMElement::getAttributeNodeNS() of an attribute that is not there' => [
+            'code' => '<?php
+            function hasLang(DOMElement $element): bool {
+                return $element->getAttributeNodeNS("urn:x", "lang") !== null;
+            }
+
+            function appendsNodes(DOMDocument $document, DOMElement $element): void {
+                $document->append($element);
+            }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
         yield 'DatePeriod implements only Traversable on PHP 7' => [
             'code' => '<?php
 

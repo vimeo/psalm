@@ -6,11 +6,11 @@ namespace Psalm\Tests;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PhpParser\Comment\Doc;
-use PhpParser\Node\Stmt\Class_;
-use Psalm\Aliases;
 use Psalm\Internal\PhpVisitor\Reflector\ClassLikeDocblockParser;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\TemplateVariance;
 
+use function array_column;
 use function array_values;
 
 final class ClassLikeDocblockParserTest extends TestCase
@@ -22,11 +22,79 @@ final class ClassLikeDocblockParserTest extends TestCase
  *
  */
 ';
-        $node = new Class_(null);
         $php_parser_doc = new Doc($doc);
-        $class_docblock = ClassLikeDocblockParser::parse($node, $php_parser_doc, new Aliases());
+        $class_docblock = ClassLikeDocblockParser::parse($php_parser_doc);
 
         $this->assertSame('Some Description', $class_docblock->description);
+    }
+
+    /**
+     * @param non-empty-string $message
+     */
+    #[DataProvider('providerMalformedTag')]
+    public function testMalformedTagLeavesTheOtherTags(string $tag, string $message): void
+    {
+        $class_docblock = ClassLikeDocblockParser::parse(new Doc('/**
+ * ' . $tag . '
+ * @template T
+ * @extends A<T>
+ * @implements B<T>
+ * @mixin C
+ * @property int $p
+ * @method int m()
+ * @psalm-import-type Row from D
+ * @psalm-immutable
+ * @psalm-suppress MixedReturnStatement
+ */'));
+
+        $this->assertCount(1, $class_docblock->errors);
+        $this->assertStringStartsWith($message, $class_docblock->errors[0]->getMessage());
+
+        $this->assertSame(['T'], array_column($class_docblock->templates, 0));
+        $this->assertSame(['A<T>'], $class_docblock->template_extends);
+        $this->assertSame(['B<T>'], $class_docblock->template_implements);
+        $this->assertSame(['C'], $class_docblock->mixins);
+        $this->assertSame([['name' => '$p', 'type' => 'int', 'tag' => 'property']], $class_docblock->properties);
+        $this->assertSame(['int m()'], array_column($class_docblock->methods, 'entry'));
+        $this->assertSame([['Row', 'from', 'D']], array_column($class_docblock->imported_types, 'parts'));
+        $this->assertSame(Capabilities::MUTATION_FREE, $class_docblock->capabilities);
+        $this->assertSame(['MixedReturnStatement'], array_values($class_docblock->suppressed_issues));
+    }
+
+    /**
+     * @return iterable<string, array{string, non-empty-string}>
+     * @psalm-pure
+     */
+    public static function providerMalformedTag(): iterable
+    {
+        yield 'extends' => ['@extends A<int]>', 'Invalid string'];
+        yield 'implements' => ['@implements A<int]>', 'Invalid string'];
+        yield 'requireExtends' => ['@psalm-require-extends A<int]>', 'Invalid string'];
+        yield 'requireImplements' => ['@psalm-require-implements A<int]>', 'Invalid string'];
+        yield 'yield' => ['@psalm-yield A<int]>', 'Invalid string'];
+        yield 'inheritors' => ['@psalm-inheritors A<int]>', 'Invalid string'];
+        yield 'mixin' => ['@mixin', '@mixin annotation used without specifying class'];
+        yield 'importType' => ['@psalm-import-type A<int]>', 'Invalid string'];
+        yield 'property' => ['@property array<int]> $q', 'Invalid string'];
+        yield 'propertyWithoutName' => ['@property int', 'Badly-formatted @property'];
+        yield 'propertyRead' => ['@psalm-property-read int $1', 'Badly-formatted @property name'];
+        yield 'internal' => ['@psalm-internal', 'psalm-internal annotation used without'];
+        yield 'taintPropertyBag' => ['@psalm-taint-property-bag properties', '@psalm-taint-property-bag "properties"'];
+        yield 'namedArguments' => [
+            "@no-named-arguments\n * @arguments-by-name",
+            '@no-named-arguments and @arguments-by-name cannot be used together',
+        ];
+    }
+
+    public function testMalformedPropertyDoesNotSealTheProperties(): void
+    {
+        $sealed = ClassLikeDocblockParser::parse(new Doc("/**\n * @property int \$p\n */"));
+        $this->assertTrue($sealed->sealed_properties);
+
+        $unreadable = ClassLikeDocblockParser::parse(
+            new Doc("/**\n * @property int \$p\n * @property array<int]> \$q\n */"),
+        );
+        $this->assertNull($unreadable->sealed_properties);
     }
 
     public function testPreferPsalmPrefixedAnnotationsOverPhpstanOnes(): void
@@ -36,9 +104,8 @@ final class ClassLikeDocblockParserTest extends TestCase
  * @phpstan-template T of int
  */
 ';
-        $node = new Class_(null);
         $php_parser_doc = new Doc($doc);
-        $class_docblock = ClassLikeDocblockParser::parse($node, $php_parser_doc, new Aliases());
+        $class_docblock = ClassLikeDocblockParser::parse($php_parser_doc);
         $this->assertSame(
             [['T', 'of', 'string', TemplateVariance::Covariant, 33]],
             $class_docblock->templates,
@@ -56,9 +123,8 @@ final class ClassLikeDocblockParserTest extends TestCase
  * @template TE of string
  */
 ';
-        $node = new Class_(null);
         $php_parser_doc = new Doc($doc, 10);
-        $class_docblock = ClassLikeDocblockParser::parse($node, $php_parser_doc, new Aliases());
+        $class_docblock = ClassLikeDocblockParser::parse($php_parser_doc);
 
         $this->assertSame(
             [
@@ -93,8 +159,7 @@ final class ClassLikeDocblockParserTest extends TestCase
              * @template TF of string
              */
             DOC;
-        $node = new Class_(null);
-        $class_docblock = ClassLikeDocblockParser::parse($node, new Doc($doc, 10), new Aliases());
+        $class_docblock = ClassLikeDocblockParser::parse(new Doc($doc, 10));
 
         $this->assertSame(
             [

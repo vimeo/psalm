@@ -709,8 +709,8 @@ final class McpServer
                     'properties' => [
                         'issue' => [
                             'type' => 'string',
-                            'description' => 'The issue type (`PossiblyNullReference`), its shortcode (`78`) or its'
-                                . ' link (`https://psalm.dev/078`)',
+                            'description' => 'The issue type (`PossiblyNullReference`), its shortcode (`83`) or its'
+                                . ' link (`https://psalm.dev/083`)',
                         ],
                     ],
                     'required' => ['issue'],

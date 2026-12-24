@@ -35,6 +35,7 @@ use Psalm\Plugin\EventHandler\Event\AfterClassLikeExistenceCheckEvent;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeAddIssueEvent;
 use Psalm\PluginRegistrationSocket;
+use Psalm\Storage\AttributeArg;
 use Psalm\Type;
 
 use function array_keys;
@@ -376,6 +377,63 @@ final class CodebaseTest extends TestCase
 
         self::assertEquals($methods['f']->params[0]->type, $methods['g']->params[0]->type);
         self::assertNotSame($methods['f']->params[0]->type, $methods['g']->params[0]->type);
+    }
+
+    #[Test]
+    public function attributeArgTypeResolvesConstants(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace Psalm\CurrentTest;
+
+                #[Attr(
+                    "literal",
+                    Names::METHOD,
+                    ChildNames::METHOD,
+                    [Names::class, Names::METHOD],
+                    PHP_VERSION_ID > 80500 ? Names::METHOD : Names::NUMBER,
+                    Names::CIRCULAR,
+                    Names::MISSING,
+                    Missing::METHOD,
+                    name: self::OWN,
+                )]
+                class A {
+                    const OWN = Names::NUMBER;
+                }
+
+                class Names {
+                    const METHOD = "format";
+                    const NUMBER = 1 + 1;
+                    const CIRCULAR = self::CIRCULAR;
+                }
+
+                class ChildNames extends Names {}
+
+                #[\Attribute]
+                class Attr {}
+            ',
+        );
+        $this->codebase->scanner->addFileToDeepScan('somefile.php');
+        $this->codebase->scanFiles();
+
+        $args = $this->codebase->classlike_storage_provider->get('psalm\\currenttest\\a')->attributes[0]->args;
+
+        self::assertSame(
+            [
+                "'literal'",
+                "'format'",
+                "'format'",
+                "list{Psalm\\CurrentTest\\Names::class, 'format'}",
+                "'format'|2",
+                'mixed',
+                'mixed',
+                'mixed',
+                '2',
+            ],
+            array_map(fn(AttributeArg $arg): string => $this->codebase->getAttributeArgType($arg)->getId(), $args),
+        );
+        self::assertSame('name', $args[8]->name);
     }
 
     #[Test]

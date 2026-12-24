@@ -82,6 +82,7 @@ final class OrAnalyzer
         $pre_phantom_classes = $context->phantom_classes;
 
         $post_leaving_if_context = null;
+        $if_conditional_scope = null;
 
         $context->calculateClauseNegations();
         $pre_left_clauses = $context->clauses;
@@ -217,19 +218,28 @@ final class OrAnalyzer
 
         $right_context = clone $context;
 
+        if ($if_conditional_scope !== null) {
+            IfConditionalAnalyzer::narrowVarsWhereFalse($statements_analyzer, $if_conditional_scope, $right_context);
+        }
+
         // the classes the right side is only reached for when they exist, and those of checks on the left whose
         // result GuardedClasses doesn't follow, which every check adds (the left context no longer has those of a
         // negated check: they are missing where the left holds)
         $right_context->phantom_classes = [
             ...$pre_phantom_classes,
             ...GuardedClasses::notCheckedIn(
+                $statements_analyzer,
                 array_diff_key($context->phantom_classes + $left_context->phantom_classes, $pre_phantom_classes),
                 $stmt->left,
             ),
-            ...GuardedClasses::unknownWhenResult($stmt->left, false, $codebase),
+            ...GuardedClasses::unknownWhenResult($statements_analyzer, $stmt->left, false),
         ];
 
-        $right_context->phantom_functions += GuardedClasses::functionsWhenResult($stmt->left, false);
+        $right_context->phantom_functions += GuardedClasses::functionsWhenResult(
+            $statements_analyzer,
+            $stmt->left,
+            false,
+        );
 
         // the classes checked with class_exists() on the left are checked after the condition too
         $context->phantom_classes = array_merge($context->phantom_classes, $left_context->phantom_classes);
@@ -293,11 +303,9 @@ final class OrAnalyzer
 
         $pre_right_remove_vars = $right_context->parent_remove_vars;
 
-        if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->right, $right_context) === false) {
+        if (!self::analyzeRight($statements_analyzer, $stmt->right, $right_context)) {
             return false;
         }
-
-        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right, $right_context);
 
         $context->phantom_classes = array_merge($context->phantom_classes, $right_context->phantom_classes);
 
@@ -320,51 +328,14 @@ final class OrAnalyzer
             $codebase,
         );
 
-        $clauses_for_right_analysis = Context::removeReconciledClauses(
+        self::reportRightAssertions(
+            $statements_analyzer,
+            $stmt,
+            $context,
+            $right_context,
             $clauses_for_right_analysis,
-            $right_assigned_var_ids,
-        )[0];
-
-        $combined_right_clauses = Algebra::simplifyCNF(
-            [...$clauses_for_right_analysis, ...$right_clauses],
+            $right_clauses,
         );
-
-        $active_right_type_assertions = [];
-
-        $right_type_assertions = Algebra::getTruthsFromFormula(
-            $combined_right_clauses,
-            $right_cond_id,
-            $right_referenced_var_ids,
-            $active_right_type_assertions,
-        );
-
-        // the reconciliation only reports the assertions of the right side: its types are not used
-        if (array_intersect_key($active_right_type_assertions, $right_referenced_var_ids)
-            || self::hasNestedAssertions($right_type_assertions)
-        ) {
-            [$right_type_assertions, $active_right_type_assertions] = self::withoutExcludedLiterals(
-                $statements_analyzer->node_data->getNegatedLeftReconciliation($stmt),
-                $right_type_assertions,
-                $active_right_type_assertions,
-                $right_context->vars_in_scope,
-            );
-
-            $right_changed_var_ids = [];
-
-            Reconciler::reconcileKeyedTypes(
-                $right_type_assertions,
-                $active_right_type_assertions,
-                $right_context->vars_in_scope,
-                $right_context->references_in_scope,
-                $right_changed_var_ids,
-                $right_referenced_var_ids,
-                $statements_analyzer,
-                [],
-                $context->inside_loop,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->right),
-                $context->inside_negation,
-            );
-        }
 
         $lasting_left_clauses = self::getLastingClauses(
             $left_clauses,
@@ -416,6 +387,94 @@ final class OrAnalyzer
         ];
 
         return true;
+    }
+
+    private static function analyzeRight(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $right,
+        Context $right_context,
+    ): bool {
+        $pre_vars_in_scope = $right_context->vars_in_scope;
+        $pre_remove_vars = $right_context->parent_remove_vars;
+
+        if (ExpressionAnalyzer::analyze($statements_analyzer, $right, $right_context) === false) {
+            return false;
+        }
+
+        AndAnalyzer::recordPropertiesForgottenBy(
+            $statements_analyzer,
+            $right,
+            $right_context,
+            $pre_vars_in_scope,
+            $pre_remove_vars,
+        );
+
+        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $right, $right_context);
+
+        return true;
+    }
+
+    /**
+     * Reports the assertions of the right operand that are redundant or never hold where the left one is false
+     *
+     * @param list<Clause> $clauses_for_right_analysis
+     * @param list<Clause> $right_clauses
+     */
+    private static function reportRightAssertions(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\BinaryOp $stmt,
+        Context $context,
+        Context $right_context,
+        array $clauses_for_right_analysis,
+        array $right_clauses,
+    ): void {
+        $right_referenced_var_ids = $right_context->cond_referenced_var_ids;
+
+        $clauses_for_right_analysis = Context::removeReconciledClauses(
+            $clauses_for_right_analysis,
+            $right_context->assigned_var_ids,
+        )[0];
+
+        $combined_right_clauses = Algebra::simplifyCNF(
+            [...$clauses_for_right_analysis, ...$right_clauses],
+        );
+
+        $active_right_type_assertions = [];
+
+        $right_type_assertions = Algebra::getTruthsFromFormula(
+            $combined_right_clauses,
+            spl_object_id($stmt->right),
+            $right_referenced_var_ids,
+            $active_right_type_assertions,
+        );
+
+        // the reconciliation only reports the assertions of the right side: its types are not used
+        if (array_intersect_key($active_right_type_assertions, $right_referenced_var_ids)
+            || self::hasNestedAssertions($right_type_assertions)
+        ) {
+            [$right_type_assertions, $active_right_type_assertions] = self::withoutExcludedLiterals(
+                $statements_analyzer->node_data->getNegatedLeftReconciliation($stmt),
+                $right_type_assertions,
+                $active_right_type_assertions,
+                $right_context->vars_in_scope,
+            );
+
+            $right_changed_var_ids = [];
+
+            Reconciler::reconcileKeyedTypes(
+                $right_type_assertions,
+                $active_right_type_assertions,
+                $right_context->vars_in_scope,
+                $right_context->references_in_scope,
+                $right_changed_var_ids,
+                $right_referenced_var_ids,
+                $statements_analyzer,
+                [],
+                $context->inside_loop,
+                new CodeLocation($statements_analyzer->getSource(), $stmt->right),
+                $context->inside_negation,
+            );
+        }
     }
 
     /**
@@ -881,7 +940,7 @@ final class OrAnalyzer
      * @param array<string, int>|null $var_ids
      * @return array<string, bool> the variables whose type changed
      */
-    private static function applyClauses(
+    public static function applyClauses(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         array $clauses,

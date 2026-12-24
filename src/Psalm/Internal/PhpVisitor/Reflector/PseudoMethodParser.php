@@ -9,6 +9,7 @@ use PhpParser\Comment\Doc;
 use PhpParser\Node;
 use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\Node\Stmt\Class_;
+use PhpParser\NodeFinder;
 use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Exception\DocblockParseException;
@@ -27,18 +28,18 @@ use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
 use function array_filter;
-use function array_shift;
 use function count;
 use function implode;
+use function ltrim;
 use function preg_match;
 use function preg_replace;
 use function rtrim;
-use function str_replace;
+use function stripos;
 use function strlen;
-use function strpos;
 use function strrpos;
 use function strtolower;
 use function substr;
@@ -51,13 +52,15 @@ use function trim;
  */
 final class PseudoMethodParser
 {
+    private const METHOD_NAME = '[a-zA-Z_\x80-\xff][\w\x80-\xff]*';
+
     /**
      * @param array<string, array<string, Union>> $purity_template_map the purity templates of the class
      * @param array<string, mixed> $param_template_map the templates the parameter types may use
      * @param array<string, true> $type_alias_names the type aliases of the class, which are known once the class is
      *                                              scanned: they are printed back as written (`Row['id']`), to be
      *                                              read there
-     * @param Doc $node_doc_comment the docblock of $node
+     * @param Doc $comment the docblock of $node
      * @param int $offset the position in the file of the text of the tag, in $comment
      * @throws DocblockParseException
      */
@@ -65,119 +68,286 @@ final class PseudoMethodParser
         Codebase $codebase,
         Aliases $aliases,
         Node $node,
-        Doc $node_doc_comment,
         Doc $comment,
         string $method_entry,
         int $offset,
         array $purity_template_map,
         array $param_template_map,
-        array $type_alias_names = [],
+        array $type_alias_names,
     ): ClassMethod {
-        $method_entry = (string) preg_replace('/[ \t]+/', ' ', trim($method_entry));
-
-        $docblock_lines = [];
+        // the tag on one line, without its comments and the `*` margin of its lines
+        $method_entry = trim((string) preg_replace(
+            [
+                '/' . CommentAnalyzer::QUOTED_LITERAL . '|\/\/[^\n]*/s',
+                '/' . CommentAnalyzer::QUOTED_LITERAL . '|(?:\s*\n[ \t]*\*?)+\s*|[ \t]+/s',
+            ],
+            ['', ' '],
+            $method_entry,
+        ));
 
         $is_static = false;
 
-        $has_return = false;
-
-        $doc_line_parts = CommentAnalyzer::splitDocLine($method_entry);
-
-        if (count($doc_line_parts) > 2
-            && $doc_line_parts[0] === 'static'
-            && !strpos($doc_line_parts[1], '(')
-        ) {
+        if (preg_match('/^static (?![|&]|' . self::METHOD_NAME . '\()(?=\S+ \S)/', $method_entry)) {
             $is_static = true;
-            array_shift($doc_line_parts);
-            $method_entry = implode(' ', $doc_line_parts);
-            $doc_line_parts = CommentAnalyzer::splitDocLine($method_entry);
+            $method_entry = substr($method_entry, strlen('static '));
         }
 
-        // `static` before the name is either the return type or, if the method has a
-        // return type after its parameters (`static foo(): int`), the modifier
-        $leading_static = false;
+        // the type before the name
+        $written_return_type = null;
 
-        if (!preg_match('/^([a-z_A-Z][a-z_0-9A-Z]+) *\(/', $method_entry, $matches)) {
-            if (count($doc_line_parts) > 1) {
-                $leading_static = $doc_line_parts[0] === 'static';
-                $docblock_lines[] = '@return ' . array_shift($doc_line_parts);
-                $has_return = true;
+        if (!preg_match('/^' . self::METHOD_NAME . ' *\(/', $method_entry)) {
+            $first_type = CommentAnalyzer::splitDocLine($method_entry)[0];
+            $after_type = ltrim(substr($method_entry, strlen($first_type)));
 
-                $method_entry = implode(' ', $doc_line_parts);
+            if ($after_type !== '') {
+                $written_return_type = $first_type;
+                $method_entry = $after_type;
             }
         }
 
-        $method_entry = trim((string) preg_replace('/\/\/.*/', '', $method_entry));
+        [$signature, $defaults, $after_params] = self::extractDefaults($method_entry);
 
-        $method_entry = (string) preg_replace(
-            '/array\(([0-9a-zA-Z_\'\" ]+,)*([0-9a-zA-Z_\'\" ]+)\)/',
-            '[]',
-            $method_entry,
-        );
+        $signature = self::removeSpaces($signature);
+        // for the error messages
+        $method_entry = self::removeSpaces(substr($method_entry, 0, strlen($method_entry) - strlen($after_params)));
 
-        // Find the method's closing parenthesis by tracking nesting depth,
-        // so parenthesized union types like ('a'|'b') don't terminate the scan early.
-        $method_open_paren = strpos($method_entry, '(');
-        if ($method_open_paren !== false) {
-            $depth = 0;
-            $method_close_paren = null;
-            for ($i = $method_open_paren, $len = strlen($method_entry); $i < $len; ++$i) {
-                $char = $method_entry[$i];
-                if ($char === "'" || $char === '"') {
-                    $close = strpos($method_entry, $char, $i + 1);
-                    if ($close !== false) {
-                        $i = $close;
-                    }
-                    continue;
-                }
-                if ($char === '(') {
-                    ++$depth;
-                } elseif ($char === ')') {
-                    --$depth;
-                    if ($depth === 0) {
-                        $method_close_paren = $i;
-                        break;
-                    }
-                }
-            }
-
-            if ($method_close_paren !== null) {
-                $after_paren = substr($method_entry, $method_close_paren + 1);
-                $method_entry = substr($method_entry, 0, $method_close_paren + 1);
-
-                // Optionally consume return type annotation after the closing paren, which
-                // is a whole type (`: Closure[pure](): int`), and may be followed by a description
-                if (preg_match('/^ ?: ?(\S.*)$/s', $after_paren, $return_matches)) {
-                    $return_type = rtrim(CommentAnalyzer::splitDocLine($return_matches[1])[0], ';');
-                    if ($return_type !== '') {
-                        $method_entry .= ':' . CommentAnalyzer::sanitizeDocblockType($return_type);
-                    }
-                }
+        // the return type after the parameters is a whole type (`: Closure[pure](): int`), and may be followed by a
+        // description
+        if (preg_match('/^ ?: ?(\S.*)$/s', $after_params, $return_matches)) {
+            $return_type = rtrim(CommentAnalyzer::splitDocLine($return_matches[1])[0], ';');
+            if ($return_type !== '') {
+                $return_type = ':' . CommentAnalyzer::sanitizeDocblockType($return_type);
+                $signature .= $return_type;
+                $method_entry .= $return_type;
             }
         }
 
-        $method_entry = str_replace([', ', '( '], [',', '('], $method_entry);
-        $method_entry = (string) preg_replace('/ (?!(\$|\.\.\.|&))/', '', trim($method_entry));
-
-        // empty the arrays of defaults, whose commas would end the parameter, but not the brackets after the end of a
-        // type: purity (`Closure[pure]`) or an offset (`array{a: int}['a']`, `list<int>[0]`)
-        $method_entry = (string) preg_replace(
-            '/(?<![\w)}\]])(?<![^=]>)\[([0-9a-zA-Z_\'\" ]+,)*([0-9a-zA-Z_\'\" ]+)\]/',
-            '[]',
-            $method_entry,
-        );
-
-        if (!$method_entry) {
+        if ($method_entry === '') {
             throw new DocblockParseException('No @method entry specified');
         }
 
+        [$method_name, $method_tree] = self::createTree(
+            $signature,
+            $method_entry,
+            $aliases,
+            $node,
+            $purity_template_map,
+            $param_template_map,
+            $type_alias_names,
+        );
+
+        $get_type = static fn(ParseTree $tree): Atomic|Union => TypeParser::getTypeFromTree(
+            $tree,
+            $codebase,
+            self::getTemplateMap($tree, $purity_template_map, $param_template_map, $type_alias_names),
+        );
+
+        $return_tree = null;
+
+        if ($method_tree instanceof MethodWithReturnTypeTree) {
+            $return_tree = $method_tree->children[1] ?? null;
+            $method_tree = $method_tree->children[0] ?? null;
+        }
+
+        if (!$method_tree instanceof MethodTree) {
+            throw new DocblockParseException($method_entry . ' is not a valid method');
+        }
+
+        // `static` before the name is the modifier if the method has a return type after its parameters
+        // (`static foo(): int`), and its return type otherwise
+        if ($return_tree !== null && $written_return_type === 'static') {
+            $is_static = true;
+            $written_return_type = null;
+        }
+
+        if ($return_tree !== null && $written_return_type === null) {
+            try {
+                $return_type = $get_type($return_tree);
+            } catch (TypeParseTreeException $e) {
+                throw new DocblockParseException(
+                    $method_entry . ' is not a valid method: ' . $e->getMessage(),
+                    0,
+                    $e,
+                );
+            }
+
+            $written_return_type = self::printReturnType($return_type, $aliases, $param_template_map);
+        }
+
+        $docblock_lines = $written_return_type !== null ? ['@return ' . $written_return_type] : [];
+        $args = [];
+
+        foreach ($method_tree->children as $method_tree_child) {
+            if (!$method_tree_child instanceof MethodParamTree) {
+                throw new DocblockParseException($method_entry . ' is not a valid method');
+            }
+
+            $args[] = ($method_tree_child->byref ? '&' : '')
+                . ($method_tree_child->variadic ? '...' : '')
+                . $method_tree_child->name
+                . ($method_tree_child->default !== '' ? ' = ' . $defaults[(int) $method_tree_child->default] : '');
+
+            if ($method_tree_child->children) {
+                try {
+                    $param_type = $get_type($method_tree_child->children[0]);
+                } catch (Exception $e) {
+                    throw new DocblockParseException(
+                        'Badly-formatted @method string ' . $method_entry . ' - ' . $e->getMessage(),
+                        0,
+                        $e,
+                    );
+                }
+
+                $param_type_string = $param_type->toNamespacedString('\\', [], null, false);
+                $docblock_lines[] = '@param ' . $param_type_string . ' '
+                    . ($method_tree_child->variadic ? '...' : '')
+                    . $method_tree_child->name;
+            }
+        }
+
+        $method = self::parseMethod(
+            self::getImports($aliases, $defaults)
+                . 'class A { '
+                . ($docblock_lines !== [] ? "/**\n * " . implode("\n * ", $docblock_lines) . "\n*/\n" : '')
+                . ' public ' . ($is_static ? 'static ' : '') . 'function ' . ($method_name ?? $method_tree->value)
+                . '(' . implode(', ', $args) . '){} }',
+            $codebase->analysis_php_version_id,
+        );
+
+        if ($method === null) {
+            throw new DocblockParseException('Badly-formatted @method string ' . $method_entry);
+        }
+
+        $tag_position = (int) strrpos(substr($comment->getText(), 0, $offset - $comment->getStartFilePos()), '@');
+        $tag_line = DocblockParser::getTagLineNumber($comment, $offset);
+
+        foreach ([$method, $method->name, ...$method->params] as $method_part) {
+            $method_part->setAttribute('startLine', $tag_line);
+            $method_part->setAttribute('startFilePos', $comment->getStartFilePos() + $tag_position);
+            $method_part->setAttribute('endFilePos', (int) $node->getAttribute('startFilePos'));
+        }
+
+        $doc_comment = $method->getDocComment();
+
+        if ($doc_comment !== null) {
+            $method->setDocComment(new Doc($doc_comment->getText(), $tag_line, $comment->getStartFilePos()));
+        }
+
+        return $method;
+    }
+
+    /**
+     * Cuts an entry after its parameters and takes their defaults out of it: they are PHP expressions, which the
+     * tokenizer of types can't read. In the signature, a default is its offset in the list of defaults.
+     *
+     * @return array{string, list<string>, string} the signature, the defaults and the text after the signature
+     * @throws DocblockParseException if the parameter list isn't closed
+     * @psalm-pure
+     */
+    private static function extractDefaults(string $entry): array
+    {
+        $signature = '';
+        $defaults = [];
+        $default_start = null;
+        $copied = 0;
+        $parentheses = 0;
+        $brackets = 0;
+
+        for ($i = 0, $length = strlen($entry); $i < $length; ++$i) {
+            $char = $entry[$i];
+
+            if ($char === "'" || $char === '"') {
+                $i = TypeTokenizer::findClosingQuote($entry, $i);
+            } elseif ($char === '[' || $char === '{') {
+                ++$brackets;
+            } elseif ($char === ']' || $char === '}') {
+                --$brackets;
+            } elseif ($char === '(') {
+                ++$parentheses;
+            } elseif ($char === ')' && $parentheses > 1) {
+                --$parentheses;
+            } elseif ($parentheses === 1) {
+                if ($char === '=' && $default_start === null) {
+                    // the `=` of `callable<T = int>(T)` isn't the one of a default
+                    if (preg_match('/\$[\w\x80-\xff]+\s*$/D', substr($entry, 0, $i))) {
+                        $default_start = $i + 1;
+                        $brackets = 0;
+                    }
+                } elseif ($char === ')' || ($char === ',' && $brackets === 0)) {
+                    if ($default_start !== null) {
+                        $default = trim(substr($entry, $default_start, $i - $default_start));
+                        $signature .= substr($entry, $copied, $default_start - $copied);
+
+                        if ($default !== '') {
+                            $signature .= count($defaults);
+                            $defaults[] = $default;
+                        }
+
+                        $copied = $i;
+                        $default_start = null;
+                    }
+
+                    if ($char === ')') {
+                        return [
+                            $signature . substr($entry, $copied, $i + 1 - $copied),
+                            $defaults,
+                            substr($entry, $i + 1),
+                        ];
+                    }
+                }
+            }
+        }
+
+        if ($parentheses > 0) {
+            throw new DocblockParseException(
+                self::removeSpaces($entry) . ' is not a valid method: Unterminated method',
+                0,
+                new TypeParseTreeException('Unterminated method'),
+            );
+        }
+
+        return [$entry, [], ''];
+    }
+
+    /**
+     * Only the space before the name of a parameter that has a type separates tokens
+     *
+     * @psalm-pure
+     */
+    private static function removeSpaces(string $entry): string
+    {
+        return (string) preg_replace(
+            '/' . CommentAnalyzer::QUOTED_LITERAL . '|(?<=[,(]) | (?!\$|\.\.\.|&)/s',
+            '',
+            $entry,
+        );
+    }
+
+    /**
+     * @param string $signature the entry without its defaults, see extractDefaults()
+     * @param string $method_entry the entry as the error messages show it
+     * @param array<string, array<string, Union>> $purity_template_map
+     * @param array<string, mixed> $param_template_map
+     * @param array<string, true> $type_alias_names
+     * @return array{?string, ParseTree} the name of the method, if it is one PHP accepts, and the tree of the entry
+     * @throws DocblockParseException
+     */
+    private static function createTree(
+        string $signature,
+        string $method_entry,
+        Aliases $aliases,
+        Node $node,
+        array $purity_template_map,
+        array $param_template_map,
+        array $type_alias_names,
+    ): array {
         // the name of the method isn't a type, even when it reads like one (`callable()`)
         $method_name = null;
-        $tokenized_entry = $method_entry;
+        $tokenized_entry = $signature;
 
-        if (preg_match('/^([a-zA-Z_]\w*)(?= ?\()/', $method_entry, $name_matches)) {
-            $method_name = $name_matches[1];
-            $tokenized_entry = 'psalm_method_name' . substr($method_entry, strlen($method_name));
+        if (preg_match('/^' . self::METHOD_NAME . '(?=\()/', $signature, $name_matches)) {
+            $method_name = $name_matches[0];
+            $tokenized_entry = 'psalm_method_name' . substr($signature, strlen($method_name));
         }
 
         $parent_fqcln = $node instanceof Class_ && $node->extends !== null
@@ -206,170 +376,92 @@ final class PseudoMethodParser
                 );
             }
 
-            $parse_tree_creator = new ParseTreeCreator($method_tokens);
-
-            $method_tree = $parse_tree_creator->create();
+            return [$method_name, (new ParseTreeCreator($method_tokens))->create()];
         } catch (TypeParseTreeException $e) {
             throw new DocblockParseException(
-                $method_entry . ' is not a valid method: '
-                . $e->getMessage(),
+                $method_entry . ' is not a valid method: ' . $e->getMessage(),
                 0,
                 $e,
             );
         }
+    }
 
-        if (!$method_tree instanceof MethodWithReturnTypeTree
-            && !$method_tree instanceof MethodTree) {
-            throw new DocblockParseException($method_entry . ' is not a valid method');
+    /**
+     * The return type written after the parameters, as the docblock of the class would write it: the namespace and
+     * the imports apply to it
+     *
+     * @param array<string, mixed> $param_template_map the templates of the class
+     * @psalm-capabilities read-props
+     */
+    private static function printReturnType(
+        Atomic|Union $return_type,
+        Aliases $aliases,
+        array $param_template_map,
+    ): string {
+        // an import named like a template of the class stays the imported class here, and a class that would be
+        // written as the name of a template is written in full
+        $aliased_classes = array_filter(
+            $aliases->uses_flipped,
+            static fn(string $alias): bool => !isset($param_template_map[$alias]),
+        );
+
+        foreach ($param_template_map as $template_name => $_) {
+            $aliased_classes[strtolower($template_name)] = '\\' . $template_name;
+
+            $class_name = $aliases->namespace !== null && $aliases->namespace !== ''
+                ? $aliases->namespace . '\\' . $template_name
+                : $template_name;
+            $aliased_classes[strtolower($class_name)] = '\\' . $class_name;
         }
 
-        if ($method_tree instanceof MethodWithReturnTypeTree) {
-            if ($leading_static) {
-                $is_static = true;
-                $has_return = false;
-                $docblock_lines = [];
-            }
+        return $return_type->toNamespacedString($aliases->namespace, $aliased_classes, null, false);
+    }
 
-            if (!$has_return) {
-                try {
-                    $return_type = TypeParser::getTypeFromTree(
-                        $method_tree->children[1],
-                        $codebase,
-                        self::getTemplateMap(
-                            $method_tree->children[1],
-                            $purity_template_map,
-                            $param_template_map,
-                            $type_alias_names,
-                        ),
-                    );
-                } catch (TypeParseTreeException $e) {
-                    throw new DocblockParseException(
-                        $method_entry . ' is not a valid method: ' . $e->getMessage(),
-                        0,
-                        $e,
-                    );
-                }
-
-                // an import named like a template of the class stays the imported class here, and a class that would be
-                // written as the name of a template is written in full
-                $aliased_classes = array_filter(
-                    $aliases->uses_flipped,
-                    static fn(string $alias): bool => !isset($param_template_map[$alias]),
-                );
-
-                foreach ($param_template_map as $template_name => $_) {
-                    $aliased_classes[strtolower($template_name)] = '\\' . $template_name;
-
-                    $class_name = $aliases->namespace !== null && $aliases->namespace !== ''
-                        ? $aliases->namespace . '\\' . $template_name
-                        : $template_name;
-                    $aliased_classes[strtolower($class_name)] = '\\' . $class_name;
-                }
-
-                $docblock_lines[] = '@return '
-                    . $return_type->toNamespacedString($aliases->namespace, $aliased_classes, null, false);
-            }
-
-            $method_tree = $method_tree->children[0];
+    /**
+     * The namespace of the docblock and the imports of the classes the defaults may name, for the parser to resolve
+     * them as in the defaults of a method. Constants are resolved later, with the aliases.
+     *
+     * @param list<string> $defaults
+     * @psalm-mutation-free
+     */
+    private static function getImports(Aliases $aliases, array $defaults): string
+    {
+        if ($defaults === []) {
+            return '';
         }
 
-        if (!$method_tree instanceof MethodTree) {
-            throw new DocblockParseException($method_entry . ' is not a valid method');
-        }
+        $imports = $aliases->namespace !== null && $aliases->namespace !== ''
+            ? 'namespace ' . $aliases->namespace . '; '
+            : '';
 
-        $args = [];
+        $text = implode(' ', $defaults);
 
-        foreach ($method_tree->children as $method_tree_child) {
-            if (!$method_tree_child instanceof MethodParamTree) {
-                throw new DocblockParseException($method_entry . ' is not a valid method');
-            }
-
-            $args[] = ($method_tree_child->byref ? '&' : '')
-                . ($method_tree_child->variadic ? '...' : '')
-                . $method_tree_child->name
-                . ($method_tree_child->default !== '' ? ' = ' . $method_tree_child->default : '');
-
-
-            if ($method_tree_child->children) {
-                try {
-                    $param_type = TypeParser::getTypeFromTree(
-                        $method_tree_child->children[0],
-                        $codebase,
-                        self::getTemplateMap(
-                            $method_tree_child->children[0],
-                            $purity_template_map,
-                            $param_template_map,
-                            $type_alias_names,
-                        ),
-                    );
-                } catch (Exception $e) {
-                    throw new DocblockParseException(
-                        'Badly-formatted @method string ' . $method_entry . ' - ' . $e->getMessage(),
-                        0,
-                        $e,
-                    );
-                }
-
-                $param_type_string = $param_type->toNamespacedString('\\', [], null, false);
-                $docblock_lines[] = '@param ' . $param_type_string . ' '
-                    . ($method_tree_child->variadic ? '...' : '')
-                    . $method_tree_child->name;
+        foreach ($aliases->uses as $alias => $class) {
+            if (stripos($text, $alias) !== false) {
+                $imports .= 'use ' . $class . ' as ' . $alias . '; ';
             }
         }
 
-        $function_string = 'function ' . ($method_name ?? $method_tree->value)
-            . '(' . implode(', ', $args) . ')';
+        return $imports;
+    }
 
-        if ($is_static) {
-            $function_string = 'static ' . $function_string;
-        }
-
-        $function_docblock = $docblock_lines ? "/**\n * " . implode("\n * ", $docblock_lines) . "\n*/\n" : "";
-
-        $php_string = '<?php class A { ' . $function_docblock . ' public ' . $function_string . '{} }';
-
-        try {
-            $statements = StatementsProvider::parseStatements(
-                $php_string,
-                $codebase->analysis_php_version_id,
-            );
-        } catch (Exception $e) {
-            throw new DocblockParseException('Badly-formatted @method string ' . $method_entry, 0, $e);
-        }
-
-        if (!$statements
-            || !$statements[0] instanceof Class_
-            || !isset($statements[0]->stmts[0])
-            || !$statements[0]->stmts[0] instanceof ClassMethod
-        ) {
-            throw new DocblockParseException('Badly-formatted @method string ' . $method_entry);
-        }
-
-        $tag_position = (int) strrpos(substr($comment->getText(), 0, $offset - $comment->getStartFilePos()), '@');
-
-        $statements[0]->stmts[0]->setAttribute('startLine', DocblockParser::getTagLineNumber($comment, $offset));
-        $statements[0]->stmts[0]->setAttribute('startFilePos', $comment->getStartFilePos() + $tag_position);
-        $statements[0]->stmts[0]->setAttribute('endFilePos', (int) $node->getAttribute('startFilePos'));
-
-        if ($doc_comment = $statements[0]->stmts[0]->getDocComment()) {
-            $statements[0]->stmts[0]->setDocComment(
-                new Doc(
-                    $doc_comment->getText(),
-                    DocblockParser::getTagLineNumber($comment, $offset),
-                    $node_doc_comment->getStartFilePos(),
-                ),
-            );
-        }
-
-        return $statements[0]->stmts[0];
+    /**
+     * The method of the only class of $code, or null if its syntax is wrong
+     */
+    private static function parseMethod(string $code, int $php_version_id): ?ClassMethod
+    {
+        return (new NodeFinder())->findFirstInstanceOf(
+            StatementsProvider::parseStatements('<?php ' . $code, $php_version_id),
+            ClassMethod::class,
+        );
     }
 
     /**
      * The tokens of a `@method` entry, with the templates of the class left unqualified in its parameter types:
      * those are printed fully qualified into the docblock of a pseudo-method parsed in the class's template scope,
-     * where only an unqualified name is read back as the template. The defaults (PHP expressions) and the return
-     * type (printed against the namespace and the imports) keep their qualified names, as an unqualified template
-     * there would be read as a same-named import alias. A name in the return type that is not imported is read as the
+     * where only an unqualified name is read back as the template. The return type (printed against the namespace and
+     * the imports) keeps its qualified names, as an unqualified template there would be read as a same-named import
+     * alias. A name in the return type that is not imported is read as the
      * template it names, as the return type is parsed with them and prints a template by its name.
      *
      * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $tokens
@@ -387,10 +479,8 @@ final class PseudoMethodParser
         array $imports,
     ): array {
         $depth = 0;
-        $in_default = false;
         $in_return_type = false;
 
-        // in a default, `<` and `>` are operators
         foreach ($tokens as $i => [$token]) {
             if ($in_return_type) {
                 if (isset($template_map[$template_tokens[$i][0]])
@@ -398,14 +488,12 @@ final class PseudoMethodParser
                 ) {
                     $tokens[$i] = $template_tokens[$i];
                 }
-            } elseif ($token === '(' || $token === '{' || $token === '[' || ($token === '<' && !$in_default)) {
+            } elseif ($token === '(' || $token === '{' || $token === '[' || $token === '<') {
                 ++$depth;
-            } elseif ($token === ')' || $token === '}' || $token === ']' || ($token === '>' && !$in_default)) {
+            } elseif ($token === ')' || $token === '}' || $token === ']' || $token === '>') {
                 // the end of the parameter list
                 $in_return_type = --$depth === 0;
-            } elseif ($depth === 1 && ($token === '=' || $token === ',')) {
-                $in_default = $token === '=';
-            } elseif ($depth > 0 && !$in_default) {
+            } elseif ($depth > 0) {
                 $tokens[$i] = $template_tokens[$i];
             }
         }
