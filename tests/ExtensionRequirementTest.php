@@ -132,6 +132,128 @@ final class ExtensionRequirementTest extends TestCase
                     }
                 ',
             ],
+            'interfaceRequirementGivesTheMembersOfTheRequiredClass' => [
+                'code' => '<?php
+                    abstract class Model {
+                        public int $id = 0;
+
+                        public function save(): bool {
+                            return true;
+                        }
+                    }
+
+                    /** @psalm-require-extends Model */
+                    interface SoftDeletes {}
+
+                    interface Archivable extends SoftDeletes {}
+
+                    final class Post extends Model implements Archivable {}
+
+                    function delete(SoftDeletes $model): bool {
+                        $model->id = 0;
+                        return $model->save();
+                    }
+
+                    function archive(Archivable $model): int {
+                        return $model->id;
+                    }
+
+                    /**
+                     * @template T of SoftDeletes
+                     * @param T $model
+                     */
+                    function restore(SoftDeletes $model): bool {
+                        return $model->save();
+                    }
+
+                    function maybeDelete(object $o): bool {
+                        return $o instanceof SoftDeletes && $o->save();
+                    }
+
+                    $saved = delete(new Post());',
+                'assertions' => [
+                    '$saved===' => 'bool',
+                ],
+            ],
+            'interfaceInheritingSeveralRequirementsGivesTheMembersOfTheMostSpecificClass' => [
+                'code' => '<?php
+                    abstract class Model {}
+
+                    abstract class User extends Model {
+                        public string $email = "";
+
+                        public function notify(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @psalm-require-extends Model */
+                    interface SoftDeletes {}
+
+                    /** @psalm-require-extends User */
+                    interface Notifiable {}
+
+                    interface Both extends SoftDeletes, Notifiable {}
+
+                    /** @psalm-require-extends Model */
+                    interface Own extends Notifiable {}
+
+                    function both(Both $b): int {
+                        $b->email = "a";
+                        return $b->notify();
+                    }
+
+                    function own(Own $o): int {
+                        $o->email = "a";
+                        return $o->notify();
+                    }',
+            ],
+            'propertyOfAMixinOfAnInterfaceThatRequiresAClassIsReadFromTheMixin' => [
+                'code' => '<?php
+                    abstract class Model {
+                        public int $id = 0;
+                    }
+
+                    final class Builder {
+                        public string $table = "";
+                    }
+
+                    /**
+                     * @mixin Builder
+                     * @psalm-require-extends Model
+                     */
+                    interface Queryable {}
+
+                    function table(Queryable $q): string {
+                        return $q->table;
+                    }
+
+                    function id(Queryable $q): int {
+                        return $q->id;
+                    }
+
+                    function writtenByHand(Queryable&Model $q): string {
+                        return $q->table;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'interfaceRequirementMetThroughAParentClass' => [
+                'code' => '<?php
+                    abstract class Model {}
+
+                    abstract class Entity extends Model {}
+
+                    /** @psalm-require-extends Model */
+                    interface SoftDeletes {}
+
+                    abstract class SoftDeletingEntity extends Entity implements SoftDeletes {}
+
+                    final class Post extends SoftDeletingEntity {}
+
+                    final class Model2 extends Model implements SoftDeletes {}',
+            ],
             'genericRequirementWithTheSameTypeArgument' => [
                 'code' => '<?php
                     use ExtensionRequirements\Generic\GenericBase;
@@ -274,6 +396,44 @@ final class ExtensionRequirementTest extends TestCase
                     }
                 ',
                 'error_message' => 'requires using class to extend ExtensionRequirements\Generic\GenericBase',
+            ],
+            'classImplementingAnInterfaceThatRequiresAClassItDoesNotExtend' => [
+                'code' => '<?php
+                    abstract class Model {}
+
+                    /** @psalm-require-extends Model */
+                    interface SoftDeletes {}
+
+                    final class Invalid implements SoftDeletes {}',
+                'error_message' => 'ExtensionRequirementViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 -'
+                    . ' SoftDeletes requires implementing class to extend Model, but Invalid does not',
+            ],
+            'classImplementingAChildOfAnInterfaceThatRequiresAClassItDoesNotExtend' => [
+                'code' => '<?php
+                    abstract class Model {}
+
+                    /** @psalm-require-extends Model */
+                    interface SoftDeletes {}
+
+                    interface Archivable extends SoftDeletes {}
+
+                    abstract class Invalid implements Archivable {}',
+                'error_message' => 'ExtensionRequirementViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36 -'
+                    . ' SoftDeletes requires implementing class to extend Model, but Invalid does not',
+            ],
+            'protectedPropertyOfTheClassAnInterfaceRequiresIsInaccessible' => [
+                'code' => '<?php
+                    abstract class Model {
+                        protected int $id = 0;
+                    }
+
+                    /** @psalm-require-extends Model */
+                    interface SoftDeletes {}
+
+                    function delete(SoftDeletes $model): int {
+                        return $model->id;
+                    }',
+                'error_message' => 'InaccessibleProperty',
             ],
             'unparseableExtensionRequirementIsAnIssue' => [
                 'code' => '<?php
