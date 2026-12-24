@@ -158,10 +158,13 @@ final class ArrayIntersectKeyReturnTypeProvider implements FunctionReturnTypePro
             $from_docblock = $from_docblock || $other?->from_docblock;
         }
 
+        // the only known item of a `list<T>` is not known apart from the others once the list may have gaps
+        if ($fallback_params !== null && ($properties === [] || (!$is_list && $array->isGenericList()))) {
+            return new Union([new TArray($fallback_params, $from_docblock)]);
+        }
+
         if ($properties === []) {
-            return $fallback_params === null
-                ? Type::getEmptyArray()
-                : new Union([new TArray($fallback_params, $from_docblock)]);
+            return Type::getEmptyArray();
         }
 
         return new Union([TKeyedArray::make(
