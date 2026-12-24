@@ -263,11 +263,8 @@ final class FunctionDocblockManipulator extends DocblockManipulator
             // `static` is only allowed in return types, so a native param type
             // containing it anywhere (`?static`, `static|int`, `A&static`) must
             // be dropped entirely and kept in the docblock only
-            foreach (self::normalizePhpType($php_type) as $member) {
-                if (in_array('static', explode('&', ltrim($member, '?')), true)) {
-                    $php_type = '';
-                    break;
-                }
+            if (self::containsStatic($php_type)) {
+                $php_type = '';
             }
         }
         if ($php_type) {
