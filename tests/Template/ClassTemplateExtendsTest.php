@@ -9187,11 +9187,31 @@ final class ClassTemplateExtendsTest extends TestCase
                      */
                     interface FooReader extends Reader {}
 
+                    /**
+                     * @template K of array
+                     * @extends Reader<key-of<K>>
+                     */
+                    interface KeyReader extends Reader {}
+
+                    /**
+                     * @template K of array = array{a: int}
+                     * @extends Reader<key-of<K>>
+                     */
+                    interface DefaultKeyReader extends Reader {}
+
                     abstract class Both implements Unbound, FooReader {}
 
-                    function f(Both $both): void {
+                    abstract class KeyBoth implements KeyReader, FooReader {}
+
+                    abstract class DefaultKeyBoth implements DefaultKeyReader, FooReader {}
+
+                    function f(Both $both, KeyBoth $key, DefaultKeyBoth $default_key): void {
                         $a = $both->read();
                         /** @psalm-check-type-exact $a = Foo */
+                        $b = $key->read();
+                        /** @psalm-check-type-exact $b = Foo */
+                        $c = $default_key->read();
+                        /** @psalm-check-type-exact $c = Foo */
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MissingTemplateParam'],
