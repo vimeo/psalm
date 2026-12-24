@@ -871,6 +871,8 @@ final class IfConditionalAnalyzer
     /**
      * Returns statements that are definitely evaluated before any statements after the end of the
      * if/elseif/else blocks, or before any statements inside the if block
+     *
+     * @psalm-capabilities read-props
      */
     private static function getDefinitelyEvaluatedExpression(
         PhpParser\Node\Expr $stmt,

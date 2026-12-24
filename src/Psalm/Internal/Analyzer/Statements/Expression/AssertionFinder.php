@@ -1715,6 +1715,8 @@ final class AssertionFinder
 
     /**
      * The class named by a string literal or a `Foo::class` constant.
+     *
+     * @psalm-capabilities read-props
      */
     public static function getLiteralClassName(PhpParser\Node\Expr $expr): ?string
     {
@@ -2284,6 +2286,7 @@ final class AssertionFinder
 
     /**
      * @return list<Assertion>
+     * @psalm-capabilities read-props
      */
     private static function getInstanceOfAssertions(
         PhpParser\Node\Expr\Instanceof_ $stmt,

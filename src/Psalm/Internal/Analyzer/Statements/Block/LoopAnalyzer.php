@@ -3487,6 +3487,7 @@ final class LoopAnalyzer
      *
      * @param array<CodeIssue> $issues
      * @return array<int, list<CodeIssue>>
+     * @psalm-capabilities read-props
      */
     private static function getIssuesAtStop(StatementsAnalyzer $statements_analyzer, array $issues): array
     {
@@ -3515,6 +3516,7 @@ final class LoopAnalyzer
      * @param list<CodeIssue> $issues_at_stop the issues of the first pass that stopped there
      * @param array<CodeIssue> $issues
      * @return list<CodeIssue>
+     * @psalm-capabilities read-props
      */
     private static function mergeIssuesAtStop(
         array $issues_at_stop,
@@ -3552,6 +3554,9 @@ final class LoopAnalyzer
             || $issue instanceof MissingDependency;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function isIssueIn(CodeIssue $issue, PhpParser\Node $node): bool
     {
         return $issue->code_location->raw_file_start >= $node->getStartFilePos()

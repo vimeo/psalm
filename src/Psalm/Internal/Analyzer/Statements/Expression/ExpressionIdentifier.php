@@ -622,6 +622,8 @@ final class ExpressionIdentifier
     /**
      * What stands for the value of an expression without an id, or for a call known by its name: a key starting with
      * `*` is no variable
+     *
+     * @psalm-pure
      */
     public static function getPositionId(PhpParser\Node $node): string
     {
@@ -748,6 +750,7 @@ final class ExpressionIdentifier
      * remembered under this id until one of the variables is assigned ({@see self::dependsOnVar()}).
      *
      * @param array<int, FunctionLikeParameter> $function_params
+     * @psalm-capabilities read-props
      */
     public static function getFunctionCallId(PhpParser\Node\Expr\FuncCall $stmt, array $function_params): ?string
     {
