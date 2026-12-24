@@ -6,6 +6,8 @@ namespace Psalm\Tests\FileManipulation;
 
 use Override;
 
+use function str_replace;
+
 final class UnusedPsalmSuppressManipulationTest extends FileManipulationTestCase
 {
     /**
@@ -83,6 +85,96 @@ final class UnusedPsalmSuppressManipulationTest extends FileManipulationTestCase
                     function two(): int {
                         return 2;
                     }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedPsalmSuppress'],
+                'safe_types' => true,
+            ],
+            'keepTheTextAfterTheTagOfACrlfFile' => [
+                'input' => str_replace("\n", "\r\n", '<?php
+                    /**
+                     * @psalm-suppress InvalidReturnType
+                     *   it used to return a string
+                     *
+                     * Important documentation of the function.
+                     * Second line.
+                     */
+                    function one(): int {
+                        return 1;
+                    }'),
+                'output' => str_replace("\n", "\r\n", '<?php
+                    /**
+                     *
+                     * Important documentation of the function.
+                     * Second line.
+                     */
+                    function one(): int {
+                        return 1;
+                    }'),
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedPsalmSuppress'],
+                'safe_types' => true,
+            ],
+            'removeTheEmptyLineLeftAtTheEndOfTheDocblockOfACrlfFile' => [
+                'input' => str_replace("\n", "\r\n", '<?php
+                    /**
+                     * Returns one.
+                     *
+                     * @psalm-suppress InvalidReturnType
+                     */
+                    function one(): int {
+                        return 1;
+                    }'),
+                'output' => str_replace("\n", "\r\n", '<?php
+                    /**
+                     * Returns one.
+                     */
+                    function one(): int {
+                        return 1;
+                    }'),
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedPsalmSuppress'],
+                'safe_types' => true,
+            ],
+            'removeADocblockThatOnlySuppressesInVainInACrlfFile' => [
+                'input' => str_replace("\n", "\r\n", '<?php
+                    /** @psalm-suppress InvalidReturnType */
+                    function one(): int {
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-suppress InvalidReturnType
+                     */
+                    function two(): int {
+                        return 1;
+                    }'),
+                'output' => str_replace("\n", "\r\n", '<?php
+                    function one(): int {
+                        return 1;
+                    }
+
+                    function two(): int {
+                        return 1;
+                    }'),
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedPsalmSuppress'],
+                'safe_types' => true,
+            ],
+            'keepTheLineBreakAfterATagOnTheFirstLineOfACrlfFile' => [
+                'input' => str_replace("\n", "\r\n", '<?php
+                    /** @psalm-suppress InvalidReturnType
+                     * Returns one.
+                     */
+                    function one(): int {
+                        return 1;
+                    }'),
+                'output' => str_replace("\n", "\r\n", '<?php
+                    /**
+                     * Returns one.
+                     */
+                    function one(): int {
+                        return 1;
+                    }'),
                 'php_version' => '8.0',
                 'issues_to_fix' => ['UnusedPsalmSuppress'],
                 'safe_types' => true,
