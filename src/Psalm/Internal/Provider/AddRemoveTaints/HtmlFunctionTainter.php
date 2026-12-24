@@ -7,7 +7,6 @@ namespace Psalm\Internal\Provider\AddRemoveTaints;
 use Override;
 use PhpParser;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\RemoveTaintsInterface;
@@ -16,7 +15,6 @@ use Psalm\Type\Union;
 
 use function array_any;
 use function count;
-use function strtolower;
 
 use const ENT_QUOTES;
 
@@ -40,14 +38,11 @@ final class HtmlFunctionTainter implements RemoveTaintsInterface
             || $item->isFirstClassCallable()
             || !$item->name instanceof PhpParser\Node\Name
             || count($item->getArgs()) === 0
-        ) {
-            return 0;
-        }
-
-        $function_id = strtolower($item->name->getLast());
-
-        if (($function_id !== 'htmlentities' && $function_id !== 'htmlspecialchars')
-            || !FunctionCallAnalyzer::callsGlobalFunction($statements_analyzer, $item->name, $function_id)
+            || $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                $item->name,
+                $statements_analyzer,
+                ['htmlentities', 'htmlspecialchars'],
+            ) === null
         ) {
             return 0;
         }

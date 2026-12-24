@@ -82,6 +82,7 @@ final class OrAnalyzer
         $pre_phantom_classes = $context->phantom_classes;
 
         $post_leaving_if_context = null;
+        $if_conditional_scope = null;
 
         $context->calculateClauseNegations();
         $pre_left_clauses = $context->clauses;
@@ -217,19 +218,28 @@ final class OrAnalyzer
 
         $right_context = clone $context;
 
+        if ($if_conditional_scope !== null) {
+            IfConditionalAnalyzer::narrowVarsWhereFalse($statements_analyzer, $if_conditional_scope, $right_context);
+        }
+
         // the classes the right side is only reached for when they exist, and those of checks on the left whose
         // result GuardedClasses doesn't follow, which every check adds (the left context no longer has those of a
         // negated check: they are missing where the left holds)
         $right_context->phantom_classes = [
             ...$pre_phantom_classes,
             ...GuardedClasses::notCheckedIn(
+                $statements_analyzer,
                 array_diff_key($context->phantom_classes + $left_context->phantom_classes, $pre_phantom_classes),
                 $stmt->left,
             ),
-            ...GuardedClasses::unknownWhenResult($stmt->left, false, $codebase),
+            ...GuardedClasses::unknownWhenResult($statements_analyzer, $stmt->left, false),
         ];
 
-        $right_context->phantom_functions += GuardedClasses::functionsWhenResult($stmt->left, false);
+        $right_context->phantom_functions += GuardedClasses::functionsWhenResult(
+            $statements_analyzer,
+            $stmt->left,
+            false,
+        );
 
         // the classes checked with class_exists() on the left are checked after the condition too
         $context->phantom_classes = array_merge($context->phantom_classes, $left_context->phantom_classes);
