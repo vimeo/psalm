@@ -49,6 +49,7 @@ use function in_array;
 use function is_string;
 use function preg_match;
 use function str_contains;
+use function str_ends_with;
 use function strtolower;
 
 use const PHP_INT_MAX;
@@ -715,6 +716,7 @@ final class TryAnalyzer
      * A catch is entered from anywhere in the body: the variables may also hold what they held before the try
      *
      * @param array<string, int> $newly_assigned_var_ids
+     * @param array<string, mixed> $reassigned_var_ids
      */
     private static function addVarsBeforeTryToCatch(
         Context $catch_context,
@@ -1620,7 +1622,7 @@ final class TryAnalyzer
     }
 
     /**
-     * @param array<string, bool> $var_ids
+     * @param array<string, mixed> $var_ids
      * @psalm-pure
      */
     private static function dependsOnAnyVarId(string $key, array $var_ids): bool
