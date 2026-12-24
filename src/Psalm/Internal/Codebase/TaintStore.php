@@ -15,7 +15,6 @@ use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\InterpolatedStringPart;
 use PhpParser\Node\Name;
-use PhpParser\Node\Name\FullyQualified;
 use PhpParser\Node\Scalar\InterpolatedString;
 use PhpParser\Node\Scalar\MagicConst\Function_;
 use PhpParser\Node\Scalar\MagicConst\Method;
@@ -41,6 +40,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
 use function array_filter;
@@ -522,7 +522,10 @@ final class TaintStore
         }
 
         if ($expr instanceof FuncCall && $expr->name instanceof Name && !$expr->isFirstClassCallable()) {
-            $function = self::getCalledFunctionId($statements_analyzer, $expr->name);
+            $function = $statements_analyzer->codebase->functions->getCalledFunctionId(
+                $expr->name,
+                $statements_analyzer,
+            );
             if ($function === 'sprintf') {
                 return self::getKnownStartOfSprintf($statements_analyzer, $expr->getArgs());
             }
@@ -891,30 +894,6 @@ final class TaintStore
     }
 
     /**
-     * The lowercase id of the function a call of $name calls: the function of the namespace, or the global one if the
-     * namespace has none
-     *
-     * @return non-empty-lowercase-string
-     */
-    public static function getCalledFunctionId(StatementsAnalyzer $statements_analyzer, Name $name): string
-    {
-        if ($name instanceof FullyQualified) {
-            return strtolower($name->toString());
-        }
-
-        $function_id = strtolower(
-            $statements_analyzer->codebase->functions->getFullyQualifiedFunctionNameFromString(
-                $name->toString(),
-                $statements_analyzer,
-            ),
-        );
-
-        return self::hasFunctionStorage($statements_analyzer, $function_id)
-            ? $function_id
-            : strtolower($name->toString());
-    }
-
-    /**
      * Whether the function is declared in the files the file includes, or registered globally (autoloaded files, ...)
      */
     private static function hasFunctionStorage(StatementsAnalyzer $statements_analyzer, string $function_id): bool
@@ -997,6 +976,18 @@ final class TaintStore
         foreach ($type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TLiteralClassString) {
                 $atomic_names = self::getClassAndDescendants($codebase, $atomic->value, $atomic->definite_class);
+            } elseif ($atomic instanceof TTemplateParamClass
+                && ($bound_objects = $atomic->getBoundNamedObjects()) !== null
+            ) {
+                $atomic_names = [];
+                foreach ($bound_objects as $bound_object) {
+                    $part_names = self::getClassAndDescendants($codebase, $bound_object->value, false);
+                    if ($part_names === null) {
+                        $atomic_names = null;
+                        break;
+                    }
+                    $atomic_names = [...$atomic_names, ...$part_names];
+                }
             } elseif ($atomic instanceof TClassString && $atomic->as_type instanceof TNamedObject) {
                 $atomic_names = self::getClassAndDescendants($codebase, $atomic->as_type->value, false);
             } elseif ($atomic instanceof TLiteralString || $atomic instanceof TLiteralInt) {

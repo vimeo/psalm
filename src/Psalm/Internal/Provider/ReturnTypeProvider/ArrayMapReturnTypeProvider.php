@@ -54,6 +54,7 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
@@ -136,7 +137,8 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             // an invokable object maps through its __invoke, unless the arguments are yet to bind its return type
             if ($function_call_type->isSingleAtomic()
                 && (($callback = $function_call_type->getSingleAtomic()) instanceof TNamedObject
-                    || $callback instanceof TCallableObject)
+                    || $callback instanceof TCallableObject
+                    || $callback instanceof TObjectWithProperties)
                 && !$callback instanceof TClosure
                 && ($invoke = CallableTypeComparator::getCallableFromAtomic(
                     $statements_source->getCodebase(),
@@ -191,13 +193,11 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 $mapping_return_type = $closure_return_type->addParentNodes(
                     self::getCallableReturnNodes($statements_source, $event, $function_call_type),
                 );
-            } elseif ($function_call_arg->value instanceof PhpParser\Node\Scalar\String_
-                || $function_call_arg->value instanceof PhpParser\Node\Expr\Array_
-                || $function_call_arg->value instanceof PhpParser\Node\Expr\BinaryOp\Concat
-            ) {
-                $mapping_function_ids = CallAnalyzer::getFunctionIdsFromCallableArg(
+            } else {
+                $mapping_function_ids = CallAnalyzer::getFunctionIdsFromCallable(
                     $statements_source,
                     $function_call_arg->value,
+                    $function_call_type,
                 );
 
                 if ($mapping_function_ids) {
@@ -208,6 +208,12 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                         $function_call_arg,
                         array_slice($call_args, 1),
                     );
+                } else {
+                    $return_nodes = self::getCallableReturnNodes($statements_source, $event, $function_call_type);
+
+                    if ($return_nodes !== []) {
+                        $mapping_return_type = Type::getMixed()->addParentNodes($return_nodes);
+                    }
                 }
 
                 if ($function_call_arg->value instanceof PhpParser\Node\Expr\Array_
@@ -236,12 +242,6 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                             break;
                         }
                     }
-                }
-            } else {
-                $return_nodes = self::getCallableReturnNodes($statements_source, $event, $function_call_type);
-
-                if ($return_nodes !== []) {
-                    $mapping_return_type = Type::getMixed()->addParentNodes($return_nodes);
                 }
             }
         }

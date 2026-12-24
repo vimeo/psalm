@@ -850,6 +850,106 @@ final class MatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'matchWithBuiltinsImportedUnderAnotherName' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function count as size;
+                    use function gettype as typeName;
+
+                    function double(int|string $value): int {
+                        return match (typeName($value)) {
+                            "integer" => $value * 2,
+                            "string" => \strlen($value),
+                        };
+                    }
+
+                    /**
+                     * @param list<int> $values
+                     * @return non-empty-list<int>
+                     */
+                    function filled(array $values): array {
+                        return match (size($values)) {
+                            0 => [1],
+                            default => $values,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchOnTheTypeOfAVariableKeptInAnother' => [
+                'code' => '<?php
+                    final class A { public int $a = 1; }
+                    final class B { public string $b = ""; }
+
+                    function viaGettype(int|string|null $value): string {
+                        $type = gettype($value);
+
+                        return match ($type) {
+                            "string" => $value,
+                            "integer" => str_repeat("a", $value),
+                            default => "",
+                        };
+                    }
+
+                    function viaGetDebugType(int|string|null $value): string {
+                        $type = get_debug_type($value);
+
+                        return match ($type) {
+                            "string" => $value,
+                            "int" => str_repeat("a", $value),
+                            default => "",
+                        };
+                    }
+
+                    function viaGetClass(A|B $value): int|string {
+                        $class = get_class($value);
+
+                        return match ($class) {
+                            A::class => $value->a,
+                            B::class => $value->b,
+                        };
+                    }
+
+                    function ofSeveralTypes(int|string|array $value): int|string {
+                        $type = gettype($value);
+
+                        return match ($type) {
+                            "integer", "string" => $value,
+                            default => count($value),
+                        };
+                    }
+
+                    /** @return "string"|null */
+                    function keepsTheName(int|string $value): ?string {
+                        $type = gettype($value);
+
+                        return match ($type) {
+                            "string" => $type,
+                            default => null,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchWithAFunctionOfTheNamespaceNamedAsABuiltin' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function gettype(int|string $value): bool { return $value === 1; }
+
+                    function f(int|string $value): int {
+                        return match (gettype($value)) {
+                            true => 1,
+                            false => 2,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'MatchWithCount' => [
                 'code' => '<?php
                     /**
@@ -1716,6 +1816,36 @@ final class MatchTest extends TestCase
                         return match (gettype($holder->value)) { "integer" => 1 };
                     }',
                 'error_message' => 'This match expression is not exhaustive',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'matchOnTheTypeOfAVariableReassignedSince' => [
+                'code' => '<?php
+                    function f(int|string $value, int|string $other): string {
+                        $type = gettype($value);
+                        $value = $other;
+
+                        return match ($type) {
+                            "string" => $value,
+                            default => "",
+                        };
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'matchOnATypeReassignedSince' => [
+                'code' => '<?php
+                    function f(int|string $value, int|string $other): string {
+                        $type = gettype($value);
+                        $type = gettype($other);
+
+                        return match ($type) {
+                            "string" => $value,
+                            default => "",
+                        };
+                    }',
+                'error_message' => 'InvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

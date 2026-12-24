@@ -15,6 +15,7 @@ use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\LanguageServer\LanguageServer;
 use Psalm\Internal\MethodIdentifier;
@@ -28,6 +29,7 @@ use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\ProjectCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Provider\StatementsProvider;
+use Psalm\Internal\Testing\TestRun;
 use Psalm\Issue\ClassMustBeFinal;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidFalsableReturnType;
@@ -141,6 +143,8 @@ final class ProjectAnalyzer
     public bool $dry_run = false;
 
     public bool $show_diff = false;
+
+    public ?TestRun $test_run = null;
 
     /**
      * Whether the run analysed every project file. A diff run and a run of some paths do not.
@@ -535,6 +539,10 @@ final class ProjectAnalyzer
 
     private function finishScan(): void
     {
+        if (Deadline::hasStopped()) {
+            return;
+        }
+
         Perf\Collector::step('stubs');
         $this->config->visitStubFiles($this->codebase, $this->progress);
 
@@ -768,7 +776,8 @@ final class ProjectAnalyzer
             $destination_parts = explode('::', $destination);
 
             if (count($source_parts) === 1
-                ? !$this->codebase->classlikes->hasFullyQualifiedClassName($source_parts[0])
+                ? !$this->codebase->classlikes->classOrInterfaceOrEnumExists($source_parts[0])
+                    && !$this->codebase->classlikes->hasFullyQualifiedTraitName($source_parts[0])
                 : !$this->codebase->classlike_storage_provider->has($source_parts[0])
             ) {
                 throw new RefactorException(
@@ -854,6 +863,14 @@ final class ProjectAnalyzer
 
         $source_class_storage = $this->codebase->classlike_storage_provider->get($source);
 
+        // the names in the code of a trait are resolved for the classes using it, not for its own namespace
+        if ($source_class_storage->is_trait) {
+            throw new RefactorException(
+                'Cannot rename the trait ' . $source_class_storage->name . ' into ' . $destination
+                    . ': only classes, interfaces and enums can be renamed',
+            );
+        }
+
         $destination_ns = implode('\\', explode('\\', $destination, -1));
         $destination_name = ClassLikes::getShortName($destination);
         $import = $source_class_storage->aliases?->uses[strtolower($destination_name)] ?? null;
@@ -878,6 +895,22 @@ final class ProjectAnalyzer
                 throw new RefactorException(
                     'Cannot rename ' . $source . ' into the global namespace:'
                     . ' its file declares several namespaces',
+                );
+            }
+        }
+
+        // a class of a braced global namespace gets a "namespace X;" statement, which cannot mix with the braces
+        if ($destination_ns !== '' && $source_class_storage->namespace_name_location === null) {
+            $file_path = $source_class_storage->location?->file_path;
+            $file_namespaces = $file_path === null ? [] : array_filter(
+                $this->codebase->getStatementsForFile($file_path),
+                static fn(Stmt $stmt): bool => $stmt instanceof Namespace_,
+            );
+
+            if ($file_namespaces !== []) {
+                throw new RefactorException(
+                    'Cannot rename ' . $source . ' into ' . $destination . ': it is in the global namespace'
+                    . ' of a file with bracketed namespaces',
                 );
             }
         }
