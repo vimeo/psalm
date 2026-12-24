@@ -1853,10 +1853,12 @@ final class SwitchCaseAnalyzer
         }
 
         if ($switch_scope->cond_vars_in_scope) {
-            $case_context->vars_in_scope = [
-                ...$case_context->vars_in_scope,
-                ...$switch_scope->cond_vars_in_scope,
-            ];
+            // one by one, which writes the references to them too
+            foreach ($switch_scope->cond_vars_in_scope as $cond_var_id => $cond_type) {
+                $case_context->vars_in_scope[$cond_var_id] = $cond_type;
+                $case_context->possibly_assigned_var_ids[$cond_var_id] = true;
+            }
+
             $case_context->vars_possibly_in_scope = [
                 ...$case_context->vars_possibly_in_scope,
                 ...$switch_scope->cond_vars_possibly_in_scope,
@@ -1865,10 +1867,6 @@ final class SwitchCaseAnalyzer
                 ...$case_context->assigned_var_ids,
                 ...$switch_scope->cond_assigned_var_ids,
             ];
-
-            foreach ($switch_scope->cond_vars_in_scope as $cond_var_id => $_) {
-                $case_context->possibly_assigned_var_ids[$cond_var_id] = true;
-            }
         }
 
         $negated_truths = $has_condition ? Algebra::getTruthsFromFormula($entry_formula) : [];
@@ -1915,6 +1913,9 @@ final class SwitchCaseAnalyzer
         }
 
         foreach ($cond_assigned_var_ids as $var_id => $_) {
+            // the last one written comes last: it is the value of the references to the same variable
+            unset($switch_scope->cond_vars_in_scope[$var_id]);
+
             if (isset($case_context->vars_in_scope[$var_id])) {
                 $switch_scope->cond_vars_in_scope[$var_id] = $case_context->vars_in_scope[$var_id];
             }
@@ -2018,5 +2019,37 @@ final class SwitchCaseAnalyzer
         }
 
         $switch_scope->vars_changed_by_conditions += $changed_var_ids;
+
+        self::updateVarsAssignedByEarlierConditions($switch_scope, $case_context, $changed_var_ids);
+    }
+
+    /**
+     * A condition may change what an earlier one assigned out of sight: `$this->reset()` after `$this->foo = null`
+     *
+     * @param array<string, true> $changed_var_ids
+     */
+    private static function updateVarsAssignedByEarlierConditions(
+        SwitchScope $switch_scope,
+        Context $case_context,
+        array $changed_var_ids,
+    ): void {
+        $changed_var_ids = array_intersect_key($changed_var_ids, $switch_scope->cond_vars_in_scope);
+
+        if (!$changed_var_ids) {
+            return;
+        }
+
+        foreach ($changed_var_ids as $var_id => $_) {
+            if (isset($case_context->vars_in_scope[$var_id])) {
+                $switch_scope->cond_vars_in_scope[$var_id] = $case_context->vars_in_scope[$var_id];
+            } else {
+                unset($switch_scope->cond_vars_in_scope[$var_id]);
+            }
+        }
+
+        $switch_scope->negated_clauses = array_values(array_filter(
+            $switch_scope->negated_clauses,
+            static fn(Clause $clause): bool => !FormulaGenerator::mentionsAnyAssigned($clause, $changed_var_ids),
+        ));
     }
 }
