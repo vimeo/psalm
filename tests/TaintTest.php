@@ -13729,6 +13729,31 @@ final class TaintTest extends TestCase
 
                     f(...[safe(), (string) $_GET["x"]]);',
             ],
+            'variadicParameterTakesNoTaintOfTheUnpackedElementAnotherParameterTakes' => [
+                'code' => '<?php // --taint-analysis
+                    function f(string $first, string ...$rest): void {
+                        foreach ($rest as $value) {
+                            echo $value;
+                        }
+                    }
+
+                    f(...[(string) $_GET["x"], "safe"]);',
+            ],
+            'variadicParameterTakesNoTaintOfAnUnpackedShapeTheOtherParametersUseUp' => [
+                'code' => '<?php // --taint-analysis
+                    function f(string $first, string ...$rest): void {
+                        foreach ($rest as $value) {
+                            echo $value;
+                        }
+                    }
+
+                    /** @param array{first: string} $args */
+                    function named(array $args): void {
+                        f(...$args);
+                    }
+
+                    named(["first" => (string) filter_input(INPUT_GET, "x")]);',
+            ],
             'guardAnOverrideParameterTakesNoTaintOfAnotherUnpackedElement' => [
                 'code' => '<?php // --taint-analysis
                     function safe(): string {
@@ -28023,6 +28048,17 @@ final class TaintTest extends TestCase
                     /** @var list<string> */
                     $parts = $_GET["parts"];
                     echo joined(...$parts);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedElementAfterTheOtherParametersTaintsTheVariadicParameter' => [
+                'code' => '<?php
+                    function f(string $first, string ...$rest): void {
+                        foreach ($rest as $value) {
+                            echo $value;
+                        }
+                    }
+
+                    f(...["safe", (string) $_GET["x"]]);',
                 'error_message' => 'TaintedHtml',
             ],
             'unpackedTaintedShapeTaintsTheParameters' => [
