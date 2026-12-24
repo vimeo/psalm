@@ -67,10 +67,11 @@ final class AssignmentMapVisitorTest extends TestCase
             => ['if (f()) { return $a; } echo $b; f($c); $a = $b = $c = 1;', ['$a', '$b', '$c']];
         yield 'variableOnlyWrittenDoesNotFeed' => ['$a = 1; $b[] = 1; $c .= "s"; [$d, $e[0]] = f(); $i++;', []];
         yield 'variableNestedInItselfDoesNotFeed'
-            => ['$a = f() ? ["a" => $a] : [[$a["b"] ?? null]]; $b[1] = [$b[1] ?? $b];', []];
+            => ['$a = f() ? ["a" => $a] : [[$a["b"] ?? null]]; $b[1] = [$b[1] ?? $b];'
+                . '$c = match (f()) { 1 => [$c], default => [1] + [$c] };', []];
         yield 'variableReadToComputeItselfFeeds' => ['$a = $a ? 1 : 2; $b = f($b); [$c] = [$c];', ['$a', '$b', '$c']];
         yield 'variableWhoseOldValueIsUsedFeeds'
-            => ['$x = $a++; $x = $b ??= 1; f($c .= "s"); $a = $b = $c = 1;', ['$a', '$b', '$c']];
+            => ['$x = $a++; $x = $b ??= 1; f($c .= "s"); $x = ($d = $d ?? 1); $a = $b = $c = $d = 1;', ['$a', '$b', '$c', '$d']];
         yield 'variableNamedInCompactFeeds' => ['$x = compact("a"); $a = 1;', ['$a']];
         yield 'variableWrittenInALoopLeftByABreakFeeds' => ['if (f()) { break; } $a = 1;', ['$a']];
         yield 'variableWrittenBeforeTheBreakDoesNotFeed' => ['$a = 1; if (f()) { break; } $b = 1; break;', ['$b']];
