@@ -2228,11 +2228,13 @@ final class ArgumentAnalyzer
                             }
 
                             // of an intersection, one of the types having the method is enough
-                            if ($context->check_methods
-                                && $non_existent_method_ids
+                            if ($non_existent_method_ids
                                 && count($non_existent_method_ids) === count($function_id_parts)
                                 && !$param_type->hasString()
                                 && !$param_type->hasArray()
+                                // is_callable() and method_exists() may guard the callable a variable holds
+                                && ($context->check_methods
+                                    || CallAnalyzer::getFunctionIdsFromCallableArg($statements_analyzer, $input_expr))
                             ) {
                                 if (MethodAnalyzer::checkMethodExists(
                                     $codebase,
