@@ -142,7 +142,7 @@ final class TypeChecker extends TypeVisitor
         private readonly StatementsSource $source,
         private readonly CodeLocation $code_location,
         private readonly array $suppressed_issues,
-        private array $phantom_classes = [],
+        private readonly array $phantom_classes = [],
         private readonly bool $inferred = true,
         private readonly bool $inherited = false,
         private ?TemplateVariance $position = null,

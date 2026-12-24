@@ -538,7 +538,7 @@ final class DocumentationTest extends TestCase
     {
         return new class ($inner) extends Constraint
         {
-            private Constraint $inner;
+            private readonly Constraint $inner;
 
             /**
              * @psalm-mutation-free
