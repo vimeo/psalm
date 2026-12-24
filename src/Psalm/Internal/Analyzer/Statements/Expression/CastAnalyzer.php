@@ -336,7 +336,7 @@ final class CastAnalyzer
      * Whether the value can't exist, which a cast of it can't either: not a `never` from a type variable, which stands
      * for any value a function the object was passed to may have added (see Atomic::$from_type_variable)
      *
-     * @psalm-assert-if-true Union $type
+     * @psalm-assert-if-true =Union $type
      * @psalm-pure
      */
     public static function cantExist(?Union $type): bool
