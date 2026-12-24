@@ -48460,6 +48460,43 @@ final class TaintTest extends TestCase
                 'error_message' => 'TaintedHtml',
                 'php_version' => '8.4',
             ],
+            'taintSourceOnAPropertyOfAnInterfaceReadInAnAbstractClass' => [
+                'code' => '<?php
+                    interface Person {
+                        /** @psalm-taint-source html */
+                        public string $bio { get; }
+                    }
+
+                    abstract class Page implements Person {
+                        public function show(): void {
+                            echo $this->bio;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.4',
+            ],
+            'taintedInterfacePropertyWrittenThroughAnAbstractClass' => [
+                'code' => '<?php
+                    interface Person {
+                        public string $bio { get; set; }
+                    }
+
+                    abstract class Page implements Person {}
+
+                    final class Author extends Page {
+                        public string $bio = "";
+
+                        public function show(): void {
+                            echo $this->bio;
+                        }
+                    }
+
+                    function fill(Page $page): void {
+                        $page->bio = (string) $_GET["bio"];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.4',
+            ],
             'taintSourceOnAPropertyOfAnAliasedInterface' => [
                 'code' => '<?php
                     interface Person {
