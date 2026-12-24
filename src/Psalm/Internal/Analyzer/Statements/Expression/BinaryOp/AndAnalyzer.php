@@ -646,8 +646,8 @@ final class AndAnalyzer
         array $vars_in_scope_after,
         array $assigned_var_ids,
     ): void {
-        foreach ($assigned_var_ids as $assigned_var_id => $_) {
-            $context->forgetTypesDependingOn($assigned_var_id);
+        foreach ($assigned_var_ids as $assigned_var_id => $stamp) {
+            $context->forgetTypesMadeStale($assigned_var_id, $stamp);
 
             foreach ($context->vars_in_scope as $var_id => $_) {
                 if (!isset($vars_in_scope_after[$var_id])

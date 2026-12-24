@@ -3205,11 +3205,11 @@ final class SwitchTypeTest extends TestCase
             ],
             'getClassResultAfterReassignment' => [
                 'code' => '<?php
-                    $x = new DateTime();
+                    $x = new ArrayObject();
                     $t = get_class($x);
                     $x = new stdClass();',
                 'assertions' => [
-                    '$t===' => 'class-string<DateTime>',
+                    '$t===' => 'class-string',
                 ],
             ],
             'switchTruthy' => [

@@ -33,7 +33,6 @@ use Psalm\Internal\TypeVisitor\KeyOfListFinder;
 use Psalm\Internal\TypeVisitor\KeyOfListReleaser;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
-use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\DependentType;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TDependentGetClass;
@@ -48,7 +47,6 @@ use Psalm\Type\Union;
 use ReflectionReference;
 use RuntimeException;
 
-use function array_all;
 use function array_any;
 use function array_diff_assoc;
 use function array_diff_key;
@@ -646,6 +644,14 @@ final class Context
     public array $arrays_before_item_writes = [];
 
     private static int $clause_removal_count = 0;
+
+    /**
+     * The variables whose type was read by gettype(), get_class() or get_debug_type(), which may still be kept in
+     * another variable: a write to one is stamped with `#type <variable id>` in $parent_remove_vars
+     *
+     * @var array<string, true>
+     */
+    private static array $vars_with_type_read = [];
 
     /**
      * @internal
@@ -2001,36 +2007,48 @@ final class Context
         return true;
     }
 
+    /**
+     * @param bool $is_written whether the variable was written here, not only narrowed or changed in a nested scope,
+     *                         which tells what it wrote with a stamp of its own
+     */
     public function removeVarFromConflictingClauses(
         string $remove_var_id,
         ?Union $new_type = null,
         ?StatementsAnalyzer $statements_analyzer = null,
+        bool $is_written = true,
     ): void {
-        $this->parent_remove_vars[$remove_var_id] = ++self::$clause_removal_count;
+        $this->markChanged($remove_var_id, ++self::$clause_removal_count);
 
         if (self::isChangeStampId($remove_var_id)) {
             return;
         }
 
         $this->clauses = self::filterClauses($remove_var_id, $this->clauses, $new_type, $statements_analyzer);
-        $this->forgetTypesDependingOn($remove_var_id);
+
+        if ($is_written) {
+            $this->forgetTypeReadFrom($remove_var_id);
+        }
 
         foreach ($this->getVarsBoundTo($remove_var_id) as $bound_var_id) {
-            $this->forgetTypesDependingOn($bound_var_id);
+            if ($is_written) {
+                $this->forgetTypeReadFrom($bound_var_id);
+            }
+
             $this->clauses = self::filterClauses($bound_var_id, $this->clauses, $new_type, $statements_analyzer);
             $this->parent_remove_vars[$bound_var_id] = ++self::$clause_removal_count;
         }
     }
 
     /**
-     * Whether an id of $parent_remove_vars stamps an unset() (`#unset ...`) or the release of the keys of a list
-     * (`#key ...`, `#keys ...`): no variable or clause has such an id
+     * Whether an id of $parent_remove_vars stamps an unset() (`#unset ...`), the release of the keys of a list
+     * (`#key ...`, `#keys ...`) or a write that makes a kept type stale (`#type ...`): no variable or clause has such
+     * an id
      *
      * @psalm-pure
      */
     private static function isChangeStampId(string $id): bool
     {
-        return str_starts_with($id, '#unset ') || str_starts_with($id, '#key');
+        return str_starts_with($id, '#unset ') || str_starts_with($id, '#key') || str_starts_with($id, '#type ');
     }
 
     /**
@@ -2436,15 +2454,16 @@ final class Context
                 }
 
                 if ($this->inside_conditional) {
-                    $this->parent_remove_vars[$var_id] = $stamp;
+                    $this->markChanged($var_id, $stamp);
                 } elseif ($statements_analyzer) {
                     $this->removeVarFromConflictingClauses(
                         $var_id,
                         $nested_context->vars_in_scope[$var_id] ?? null,
                         $statements_analyzer,
+                        false,
                     );
                 } else {
-                    $this->removeVarFromConflictingClauses($var_id);
+                    $this->removeVarFromConflictingClauses($var_id, is_written: false);
                 }
             }
         }
@@ -2462,12 +2481,36 @@ final class Context
         foreach ($parent_remove_vars as $var_id => $stamp) {
             if ($stamp > ($this->parent_remove_vars[$var_id] ?? 0)) {
                 if ($this->inside_conditional) {
-                    $this->parent_remove_vars[$var_id] = $stamp;
+                    $this->markChanged($var_id, $stamp);
                 } else {
-                    $this->removeVarFromConflictingClauses($var_id);
+                    $this->removeVarFromConflictingClauses($var_id, is_written: false);
                 }
             }
         }
+    }
+
+    /**
+     * Marks what a nested scope changed as changed here, without dropping the clauses about it
+     *
+     * @internal
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function markVarsChangedIn(Context $nested_context): void
+    {
+        foreach ($nested_context->parent_remove_vars as $var_id => $stamp) {
+            if (($this->parent_remove_vars[$var_id] ?? null) !== $stamp) {
+                $this->markChanged($var_id, $stamp);
+            }
+        }
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function markChanged(string $var_id, int $stamp): void
+    {
+        $this->parent_remove_vars[$var_id] = $stamp;
+        $this->forgetTypesMadeStale($var_id, $stamp);
     }
 
     /**
@@ -2484,7 +2527,7 @@ final class Context
         foreach ($this->parent_remove_vars as $var_id => $stamp) {
             // the keys of a list are released where the list changes
             if (($parent_remove_vars[$var_id] ?? null) !== $stamp && !str_starts_with($var_id, '#key')) {
-                $this->removeVarFromConflictingClauses($var_id);
+                $this->removeVarFromConflictingClauses($var_id, is_written: false);
             }
         }
     }
@@ -2620,6 +2663,7 @@ final class Context
         Union $existing_type,
         ?Union $new_type = null,
         ?StatementsAnalyzer $statements_analyzer = null,
+        bool $is_written = true,
     ): void {
         $this->removeVarFromConflictingClauses(
             $remove_var_id,
@@ -2628,6 +2672,7 @@ final class Context
                 ? null
                 : $new_type,
             $statements_analyzer,
+            $is_written,
         );
 
         foreach ($this->arrays_before_item_writes as $item_var_id => [,, $array_var_id]) {
@@ -2656,12 +2701,38 @@ final class Context
     }
 
     /**
-     * With `$type = gettype($a)`, `$type` is no longer the type of `$a` once `$a` is written
+     * `gettype($a)`, `get_class($a)` or `get_debug_type($a)` is evaluated
      *
      * @internal
      */
-    public function forgetTypesDependingOn(string $written_var_id): void
+    public static function addVarWithTypeRead(string $var_id): void
     {
+        self::$vars_with_type_read[$var_id] = true;
+    }
+
+    private function forgetTypeReadFrom(string $written_var_id): void
+    {
+        if (isset(self::$vars_with_type_read[$written_var_id])) {
+            $this->markChanged('#type ' . $written_var_id, ++self::$clause_removal_count);
+        }
+    }
+
+    /**
+     * With `$type = gettype($a)`, `$type` is no longer the type of `$a` once `$a` is written
+     *
+     * @param string $changed_id an id of $parent_remove_vars, with its stamp: only `#type ...` makes a type stale
+     * @internal
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function forgetTypesMadeStale(string $changed_id, int $stamp): void
+    {
+        if (!str_starts_with($changed_id, '#type ')) {
+            return;
+        }
+
+        $this->parent_remove_vars[$changed_id] = $stamp;
+        $written_var_id = substr($changed_id, 6);
+
         foreach ($this->vars_in_scope as $var_id => $type) {
             $independent_type = self::getTypeIndependentOf($type, $written_var_id);
 
@@ -2674,10 +2745,11 @@ final class Context
     /**
      * The type of a value such as `gettype($a)` once `$a` is no longer the variable it was read from
      *
+     * @param bool $keep_class whether the result of `get_class($a)` is still a `class-string<A>`
      * @internal
      * @psalm-pure
      */
-    public static function getTypeIndependentOf(Union $type, string $var_id): Union
+    public static function getTypeIndependentOf(Union $type, string $var_id, bool $keep_class = false): Union
     {
         $builder = null;
 
@@ -2689,17 +2761,18 @@ final class Context
             $builder ??= $type->getBuilder();
             $builder->removeType($atomic_type->getKey());
 
-            $object_types = $atomic_type instanceof TDependentGetClass ? $atomic_type->as_type->getAtomicTypes() : [];
-
-            if ($object_types === []
-                || !array_all($object_types, static fn(Atomic $object): bool => $object instanceof TNamedObject)
-            ) {
+            if (!$keep_class || !$atomic_type instanceof TDependentGetClass) {
                 $builder->addType($atomic_type->getReplacement());
                 continue;
             }
 
-            foreach ($object_types as $object_type) {
-                $builder->addType(new TClassString($object_type->value, $object_type));
+            foreach ($atomic_type->as_type->getAtomicTypes() as $object_type) {
+                $builder->addType(
+                    $object_type instanceof TNamedObject
+                        // an instance created from the class has type parameters of its own
+                        ? new TClassString($object_type->value, new TNamedObject($object_type->value))
+                        : $atomic_type->getReplacement(),
+                );
             }
         }
 

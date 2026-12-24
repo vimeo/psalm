@@ -4412,7 +4412,7 @@ final class AssertionFinder
             return null;
         }
 
-        $value = $assertion->type;
+        $value = $assertion->getAtomicType();
 
         // not being identical to a variable excludes none of the values the variable may have
         if (!$value instanceof TLiteralString || ($negated && $assertion->comparand !== null)) {

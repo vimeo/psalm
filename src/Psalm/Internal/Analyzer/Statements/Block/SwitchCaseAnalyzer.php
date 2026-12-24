@@ -221,6 +221,7 @@ final class SwitchCaseAnalyzer
                 $statements_analyzer,
                 $switch_scope,
                 $case->cond,
+                $context,
                 $original_context,
                 $case_context,
             );
@@ -1836,6 +1837,7 @@ final class SwitchCaseAnalyzer
         StatementsAnalyzer $statements_analyzer,
         SwitchScope $switch_scope,
         PhpParser\Node\Expr $condition,
+        Context $context,
         Context $original_context,
         Context $case_context,
     ): void {
@@ -1844,6 +1846,9 @@ final class SwitchCaseAnalyzer
         foreach ($case_context->parent_remove_vars as $var_id => $stamp) {
             if (($original_context->parent_remove_vars[$var_id] ?? null) !== $stamp) {
                 $changed_var_ids[$var_id] = true;
+                // the next cases and what follows the switch come after the condition too
+                $original_context->forgetTypesMadeStale($var_id, $stamp);
+                $context->forgetTypesMadeStale($var_id, $stamp);
             }
         }
 
