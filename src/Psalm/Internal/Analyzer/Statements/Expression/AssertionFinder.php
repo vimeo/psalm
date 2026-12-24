@@ -5014,15 +5014,15 @@ final class AssertionFinder
             return [];
         }
 
+        $flags = 0;
         if ($flags_arg !== null) {
             $flags_type = $source->node_data->getType($flags_arg->value);
 
-            if ($flags_type === null
-                || !$flags_type->isSingleIntLiteral()
-                || $flags_type->getSingleIntLiteral()->value !== 0
-            ) {
+            if ($flags_type === null || !$flags_type->isSingleIntLiteral()) {
                 return [];
             }
+
+            $flags = $flags_type->getSingleIntLiteral()->value;
         }
 
         $matches_var_id = ExpressionIdentifier::getExtendedVarId($matches_arg->value, $this_class_name, $source);
@@ -5031,7 +5031,7 @@ final class AssertionFinder
             return [];
         }
 
-        $matches = PatternGroups::getMatches($pattern);
+        $matches = PatternGroups::getMatches($pattern, $flags);
 
         return $matches === null
             ? []
