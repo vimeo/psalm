@@ -67,6 +67,7 @@ use Psalm\Report\ReportOptions;
 use Psalm\StatementsSource;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Tests\Config\Plugin\FixableIssuePlugin;
+use Psalm\Tests\Config\Plugin\NotAFileScanner;
 use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
@@ -84,6 +85,7 @@ use function array_map;
 use function array_unique;
 use function array_values;
 use function basename;
+use function class_exists;
 use function dirname;
 use function get_class;
 use function getcwd;
@@ -4955,11 +4957,8 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
-    public function testTheScannerOfAnExtensionMustExtendFileScanner(): void
+    public function testTheScannerOfAnExtensionMustExtendFileScannerAndIsNotLoadedOtherwise(): void
     {
-        $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('This plugin must extend ' . FileScanner::class);
-
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
             TestConfig::loadFromXML(
                 dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
@@ -4970,13 +4969,20 @@ final class PluginTest extends DeferredAnalyzerTestCase
                     </projectFiles>
                     <fileExtensions>
                         <extension name=".php" />
-                        <extension name=".tpl" scanner="examples/TemplateChecker.php" />
+                        <extension name=".tpl" scanner="tests/Config/Plugin/NotAFileScanner.php" />
                     </fileExtensions>
                 </psalm>',
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        try {
+            $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+            $this->fail('A scanner that does not extend FileScanner is accepted');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('This plugin must extend ' . FileScanner::class, $e->getMessage());
+        }
+
+        $this->assertFalse(class_exists(NotAFileScanner::class, false));
     }
 
     public function testTaintStoreOfPlugin(): void
