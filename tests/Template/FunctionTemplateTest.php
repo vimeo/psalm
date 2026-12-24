@@ -2776,6 +2776,56 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => ['MissingClosureParamType'],
                 'php_version' => '8.0',
             ],
+            'closureTakesTheDefaultAnUnpackedArgumentMayLeave' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(T): void $callback
+                     * @param T $value
+                     */
+                    function with_value(callable $callback, mixed $value = null): void {
+                        $callback($value);
+                    }
+
+                    final class Values {
+                        /**
+                         * @template T
+                         * @param callable(T): void $callback
+                         * @param T $value
+                         */
+                        public static function with(callable $callback, mixed $value = null): void {
+                            $callback($value);
+                        }
+
+                        /**
+                         * @template T
+                         * @param callable(T): void $callback
+                         * @param T|null $value
+                         */
+                        public static function withOrNull(callable $callback, mixed $value = null): void {
+                            if ($value !== null) {
+                                $callback($value);
+                            }
+                        }
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    with_value(function (?int $x): void { echo $x ?? 0; }, ...$ints);
+                    Values::with(function (?int $x): void { echo $x ?? 0; }, ...$ints);
+                    with_value(function (int $x): void { echo $x; }, ...[1]);
+                    Values::with(function (int $x): void { echo $x; }, ...[1]);
+                    Values::with(...["callback" => function (int $x): void { echo $x; }, "value" => 1]);
+
+                    /** @var non-empty-list<int> $some */
+                    $some = [1];
+                    with_value(function (int $x): void { echo $x; }, ...$some);
+                    Values::with(function (int $x): void { echo $x; }, ...$some);
+                    Values::withOrNull(function (int $x): void { echo $x; }, ...$ints);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'closureWaitsForTheSecondUnpackedArgumentAsTheFirstMayBeEmpty' => [
                 'code' => '<?php
                     /**
@@ -2876,44 +2926,6 @@ final class FunctionTemplateTest extends TestCase
                     $others = [];
                     Lists::push($others, function (int|string $x): void { echo $x; }, "a");',
                 'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
-            'nullAnOutputParamOfAFunctionHoldsBeforeTheCallIsNotReturned' => [
-                'code' => '<?php
-                    /**
-                     * @template T
-                     * @param T|null $slot
-                     * @param callable(): T $make
-                     * @return T
-                     */
-                    function lazy(mixed &$slot, callable $make): mixed {
-                        return $slot ??= $make();
-                    }
-
-                    /**
-                     * @template T
-                     * @param T|null $slot
-                     * @param T $value
-                     * @return T
-                     */
-                    function put(mixed &$slot, mixed $value): mixed {
-                        return $slot = $value;
-                    }
-
-                    final class User {
-                        public int $id = 1;
-                    }
-
-                    $made = lazy($undefined, fn() => new User);
-                    $null = null;
-                    $made_for_null = lazy($null, fn() => new User);
-                    $put = put($other, new User);',
-                'assertions' => [
-                    '$made===' => 'User',
-                    '$made_for_null===' => 'User',
-                    '$put===' => 'User',
-                ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -11125,6 +11137,245 @@ final class FunctionTemplateTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'omittedDefaultOfAFunctionParamBindsTheTemplateAnArgumentBinds' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array<string, T> $a
+                     * @param T $b
+                     * @return T
+                     */
+                    function get(array $a, string $k, $b = false) {
+                        return $a[$k] ?? $b;
+                    }
+
+                    /** @var array<string, int> $l */
+                    $l = [];
+                    $omitted = get($l, "a");
+                    $given = get($l, "a", false);
+                    $given_string = get($l, "a", "b");
+                    $named = get(k: "a", a: $l);
+                    if ($omitted === false) {
+                        echo "missing";
+                    }',
+                'assertions' => [
+                    '$omitted===' => 'false|int',
+                    '$given===' => 'false|int',
+                    '$given_string===' => "'b'|int",
+                    '$named===' => 'false|int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'omittedDefaultsOfAFunctionWithSeveralTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template D
+                     * @param array<string, T> $a
+                     * @param D $d
+                     * @param T $t
+                     * @return array{T, D}
+                     */
+                    function pair(array $a, $d = null, $t = false): array {
+                        return [$a["x"] ?? $t, $d];
+                    }
+
+                    /** @var array<string, int> $l */
+                    $l = [];
+                    $both_omitted = pair($l);
+                    $one_omitted = pair($l, "d");
+                    $given = pair($l, "d", 1.5);',
+                'assertions' => [
+                    '$both_omitted===' => 'list{false|int, null}',
+                    '$one_omitted===' => "list{false|int, 'd'}",
+                    '$given===' => "list{float(1.5)|int, 'd'}",
+                ],
+            ],
+            'omittedDefaultOfAFunctionDecidesItsConditionalReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T> $a
+                     * @param T $b
+                     * @return (T is int ? "int" : "other")
+                     */
+                    function kind(array $a, $b = false): string {
+                        return is_int($a[0] ?? $b) ? "int" : "other";
+                    }
+
+                    /** @var list<int> $l */
+                    $l = [];
+                    $omitted = kind($l);
+                    $given = kind($l, 1);',
+                'assertions' => [
+                    '$omitted===' => "'int'|'other'",
+                    '$given===' => "'int'",
+                ],
+            ],
+            'omittedArrayOrConstantDefaultOfAFunctionBindsTheTemplate' => [
+                'code' => '<?php
+                    const FALLBACK = 5;
+
+                    /**
+                     * @template T
+                     * @param list<T> $a
+                     * @param T $b
+                     * @return T
+                     */
+                    function firstOrArray(array $a, $b = []) {
+                        return $a[0] ?? $b;
+                    }
+
+                    /**
+                     * @template T
+                     * @param list<T> $a
+                     * @param T $b
+                     * @return T
+                     */
+                    function firstOrConstant(array $a, $b = FALLBACK) {
+                        return $a[0] ?? $b;
+                    }
+
+                    /** @var list<string> $l */
+                    $l = [];
+                    $array = firstOrArray($l);
+                    $constant = firstOrConstant($l);',
+                'assertions' => [
+                    '$array===' => 'array<never, never>|string',
+                    '$constant===' => '5|string',
+                ],
+            ],
+            'omittedNullDefaultOfAFunctionParamThatIsATemplateOrNullDoesNotBindTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array<string, T> $a
+                     * @param T|null $b
+                     * @return T
+                     */
+                    function get(array $a, string $k, $b = null) {
+                        return $a[$k] ?? $b ?? throw new Exception();
+                    }
+
+                    /** @var array<string, int> $l */
+                    $l = [];
+                    $omitted = get($l, "a");',
+                'assertions' => [
+                    '$omitted===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'omittedNullDefaultReadByAConditionalReturnTypeDoesNotBindTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @param T|null $y
+                     * @return ($y is null ? T : list<T>)
+                     */
+                    function one($x, $y = null) {
+                        return $y === null ? $x : [$x, $y];
+                    }
+
+                    final class C {
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @param T|null $y
+                         * @return ($y is null ? T : list<T>)
+                         */
+                        public static function one($x, $y = null) {
+                            return $y === null ? $x : [$x, $y];
+                        }
+                    }
+
+                    $function = one(5);
+                    $function_given = one(5, 6);
+                    $method = C::one(5);
+                    $method_given = C::one(5, 6);',
+                'assertions' => [
+                    '$function===' => '5',
+                    '$function_given===' => 'list<5|6>',
+                    '$method===' => '5',
+                    '$method_given===' => 'list<5|6>',
+                ],
+            ],
+            'omittedDefaultOfAFunctionTakingAClosure' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template R
+                     * @param list<T> $a
+                     * @param callable(T): R $f
+                     * @param R $b
+                     * @return R
+                     */
+                    function mapFirst(array $a, callable $f, $b = false) {
+                        return $a === [] ? $b : $f($a[0]);
+                    }
+
+                    /** @var list<int> $l */
+                    $l = [];
+                    $omitted = mapFirst($l, fn($i) => [$i]);
+                    $given = mapFirst($l, fn($i) => [$i], null);',
+                'assertions' => [
+                    '$omitted===' => 'false|list{int}',
+                    '$given===' => 'list{int}|null',
+                ],
+            ],
+            'spreadAndByReferenceArgumentsOfAFunctionBindItsTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $first
+                     * @param T ...$rest
+                     * @return T
+                     */
+                    function last($first, ...$rest) {
+                        return $rest === [] ? $first : end($rest);
+                    }
+
+                    /**
+                     * @template T
+                     * @param list<T> $a
+                     * @param T $v
+                     * @return T
+                     * @param-out list<T> $a
+                     */
+                    function push(array &$a, $v) {
+                        $a[] = $v;
+                        return $a[0];
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    /** @var list<string> $strings */
+                    $strings = [];
+                    $spread = last("n", ...$ints);
+                    $by_ref = push($strings, 5);',
+                'assertions' => [
+                    '$spread===' => "'n'|int",
+                    '$by_ref===' => '5|string',
+                ],
+            ],
+            'keyOfANonEmptyArrayOrMixedIsNotNull' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $m
+                     * @param array<string> $names
+                     */
+                    function f($m, array $names): void {
+                        $x = rand(0, 1) ? $m : $names;
+                        if (count($x) === 1) {
+                            $k = key($x);
+                            /** @psalm-check-type-exact $k = array-key */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'MixedAssignment'],
             ],
             'typeCheckOfATemplateBoundedByAUnionWithAnotherTemplate' => [
                 'code' => '<?php

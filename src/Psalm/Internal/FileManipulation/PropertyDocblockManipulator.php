@@ -44,15 +44,8 @@ final class PropertyDocblockManipulator extends DocblockManipulator
         string $file_path,
         Property $stmt,
     ): self {
-        if (isset(self::$manipulators[$file_path][$stmt->getLine()])) {
-            return self::$manipulators[$file_path][$stmt->getLine()];
-        }
-
-        $manipulator
-            = self::$manipulators[$file_path][$stmt->getLine()]
-            = new self($project_analyzer, $stmt, $file_path);
-
-        return $manipulator;
+        return self::$manipulators[$file_path][(int) $stmt->getAttribute('startFilePos')]
+            ??= new self($project_analyzer, $stmt, $file_path);
     }
 
     private function __construct(
@@ -71,7 +64,11 @@ final class PropertyDocblockManipulator extends DocblockManipulator
         $stmt_start = (int)$stmt->getAttribute('startFilePos');
         $preceding_newline_pos = strrpos($file_contents, "\n", $stmt_start - strlen($file_contents));
 
-        if ($preceding_newline_pos !== false && !$stmt->getDocComment()) {
+        if ($preceding_newline_pos !== false
+            && !$stmt->getDocComment()
+            // the property is the first of its line
+            && $preceding_newline_pos + 1 + strlen($this->indentation) === $stmt_start
+        ) {
             $preceding_semicolon_pos = strrpos($file_contents, ";", $preceding_newline_pos - strlen($file_contents));
 
             if ($preceding_semicolon_pos) {

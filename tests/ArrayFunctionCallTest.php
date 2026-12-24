@@ -4388,6 +4388,201 @@ final class ArrayFunctionCallTest extends TestCase
                     }
                     f([2 => 1, 1 => "a"]);',
             ],
+            'arrayReverseKeepsAShapeWithoutIntKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: string} $sealed
+                     * @param array{a: int, b?: string} $optional
+                     * @param array{a: int, ...<string, bool>} $unsealed
+                     * @param array{a: int, ...} $any_rest
+                     */
+                    function f(array $sealed, array $optional, array $unsealed, array $any_rest, bool $keep): void {
+                        $r1 = array_reverse($sealed);
+                        /** @psalm-check-type-exact $r1 = array{a: int, b: string} */
+                        $r2 = array_reverse($optional);
+                        /** @psalm-check-type-exact $r2 = array{a: int, b?: string} */
+                        $r3 = array_reverse($unsealed);
+                        /** @psalm-check-type-exact $r3 = array{a: int, ...<string, bool>} */
+                        $r4 = array_reverse($any_rest);
+                        /** @psalm-check-type-exact $r4 = array{a: int, ...<array-key, mixed>} */
+                        $r5 = array_reverse($sealed, $keep);
+                        /** @psalm-check-type-exact $r5 = array{a: int, b: string} */
+                    }',
+            ],
+            'arrayReversePreserveKeysKeepsAShapeWithIntKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{1: int, a?: string} $a
+                     * @param array{5: int, ...<int, string>} $b
+                     */
+                    function f(array $a, array $b): void {
+                        $r1 = array_reverse($a, true);
+                        /** @psalm-check-type-exact $r1 = array{1: int, a?: string} */
+                        $r2 = array_reverse($b, true);
+                        /** @psalm-check-type-exact $r2 = array{5: int, ...<int, string>} */
+                    }',
+            ],
+            'arrayReverseRenumbersTheIntKeysOfAShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array{5: int, a: string} $a
+                     * @param array{5: int, ...} $b
+                     * @param array{a: int, ...<int, string>} $c
+                     */
+                    function f(array $a, array $b, array $c): void {
+                        $r1 = array_reverse($a);
+                        /** @psalm-check-type-exact $r1 = non-empty-array<\'a\'|int<0, max>, int|string> */
+                        $r2 = array_reverse($b);
+                        /** @psalm-check-type-exact $r2 = non-empty-array<array-key, mixed> */
+                        $r3 = array_reverse($c);
+                        /** @psalm-check-type-exact $r3 = non-empty-array<\'a\'|int<0, max>, int|string> */
+                    }',
+            ],
+            'arrayReversePreserveKeysOfAListOrAShapeIsNotAList' => [
+                'code' => '<?php
+                    /** @var list{int, int}|array{a: string} $a */
+                    $r = array_reverse($a, true);',
+                'assertions' => [
+                    '$a===' => 'array{a: string}|list{int, int}',
+                    '$r===' => 'non-empty-array<\'a\'|0|1, int|string>',
+                ],
+            ],
+            'arrayReverseOfAShapeDoesNotFixTheOrderOfItsItems' => [
+                'code' => '<?php
+                    function f(bool $desc): void {
+                        $x = ["a" => "x", "b" => "y"];
+                        $reversed = array_combine(array_reverse($x), [1, 2]);
+                        if ($reversed["x"] === 2) {}
+
+                        if ($desc) {
+                            $x = array_reverse($x);
+                        }
+                        $keys = array_combine($x, [1, 2]);
+                        if ($keys["x"] === 2) {}
+                        $values = array_combine([1, 2], $x);
+                        if ($values[1] === "y") {}
+                        $zipped = array_map(null, $x, [1, 2]);
+                        if ($zipped[0][0] === "y") {}
+                    }
+
+                    function g(bool $desc): void {
+                        $l = [5, "a", true];
+                        $sorted = array_reverse($l, true);
+                        ksort($sorted);
+                        if (array_is_list($sorted)) {}
+                        $either = $desc ? array_reverse($l, true) : $l;
+                        if (array_is_list($either)) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayCombineAndZipOfAShapeWhoseOrderIsNotKnown' => [
+                'code' => '<?php
+                    function combine(bool $last_name_first): void {
+                        $name = $last_name_first ? ["last" => "Doe", "first" => "John"] : ["first" => "John", "last" => "Doe"];
+                        $positions = array_combine($name, [1, 2]);
+                        if ($positions["John"] === 1) {}
+                    }
+
+                    function zip(bool $last_name_first): void {
+                        $name = $last_name_first ? ["last" => "Doe", "first" => "John"] : ["first" => "John", "last" => "Doe"];
+                        $rows = array_map(null, $name, [1, 2]);
+                        if ($rows[0][0] === "John") {}
+                    }',
+            ],
+            'arrayCombineOfAShapeWhoseOrderIsNotKnownKeepsTheKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: int} $p
+                     * @return array{x: int, y: int}
+                     */
+                    function renameKeys(array $p): array {
+                        return array_combine(["x", "y"], $p);
+                    }
+                    $keys = array_combine(["a" => "x", "b" => "y"], [1, 2]);
+                    $list = array_combine([0, 1], ["a" => 1, "b" => "c"]);
+                    $not_a_list = array_combine(["a" => 0, "b" => 1], [1, "c"]);
+                    echo $keys["x"];',
+                'assertions' => [
+                    '$keys===' => 'array{x: 1|2, y: 1|2}',
+                    '$list===' => "list{'c'|1, 'c'|1}",
+                    '$not_a_list===' => "array{0: 'c'|1, 1: 'c'|1}",
+                ],
+            ],
+            'arrayMapZipOfShapesWhoseOrderIsNotKnownKeepsTheNumberOfRows' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: int} $p
+                     * @param array{a: int, b: int} $q
+                     */
+                    function dot(array $p, array $q): int {
+                        $sum = 0;
+                        foreach (array_map(null, $p, $q) as [$i, $j]) {
+                            $sum += $i * $j;
+                        }
+                        return $sum;
+                    }',
+            ],
+            'arrayCombineOfShapesOfOneKeyKeepsTheShape' => [
+                'code' => '<?php
+                    $combined = array_combine(["a" => "x"], ["b" => 1]);',
+                'assertions' => [
+                    '$combined===' => 'array{x: 1}',
+                ],
+            ],
+            'arrayReverseKeepsTheShapesOfAUnionApart' => [
+                'code' => '<?php
+                    /** @param array{t: 1, x: int}|array{t: 2, y: string} $a */
+                    function f(array $a): void {
+                        $r = array_reverse($a);
+                        /** @psalm-check-type-exact $r = array{t: 1, x: int}|array{t: 2, y: string} */
+                        if ($r["t"] === 1) {
+                            echo $r["x"];
+                        }
+                    }',
+            ],
+            'arrayReversePreserveKeysOfAGenericListHasNoKnownKey' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $l
+                     * @param non-empty-list<string> $non_empty
+                     */
+                    function f(array $l, array $non_empty): void {
+                        $r1 = array_reverse($l, true);
+                        /** @psalm-check-type-exact $r1 = array<int<0, max>, string> */
+                        echo $r1[0];
+                        $r2 = array_reverse($non_empty, true);
+                        /** @psalm-check-type-exact $r2 = non-empty-array<int<0, max>, string> */
+                    }',
+            ],
+            'arrayReverseOfAShapeInALoop' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: string} $a */
+                    function f(array $a): void {
+                        for ($i = 0; $i < 3; $i++) {
+                            $a = array_reverse($a);
+                        }
+                        /** @psalm-check-type-exact $a = array{a: int, b: string} */
+                    }',
+            ],
+            'arrayReverseThenImplodeDoesNotGuessTheOrder' => [
+                'code' => '<?php
+                    $parts = ["a" => "x", "b" => "y"];
+                    $s1 = implode(",", array_reverse($parts));
+                    $s2 = implode(",", array_reverse(["x", "y"], true));
+                    $first = array_key_first(array_reverse($parts));
+                    $r = array_reverse($parts);
+                    $value = reset($r);
+                    $s3 = implode(",", array_reverse(["x", "y"]));',
+                'assertions' => [
+                    '$s1===' => 'literal-string&non-falsy-string',
+                    '$s2===' => 'literal-string&non-falsy-string',
+                    '$first===' => "'a'|'b'",
+                    '$value===' => "'x'|'y'",
+                    '$s3===' => "'y,x'",
+                ],
+            ],
             'arrayReverseGenericIntKeysDontPreserveKey' => [
                 'code' => '<?php
                     /** @var array<1|2, string> $a */
@@ -10886,6 +11081,122 @@ final class ArrayFunctionCallTest extends TestCase
                     PHP,
                 'assertions' => [],
             ],
+            'arrayIntersectKeyKeepsTheShapeOfTheFirstArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: string, c?: bool} $x
+                     * @param array{a: true, b?: true, c: true, d: true} $o
+                     */
+                    function f(array $x, array $o): void {
+                        $one = array_intersect_key($x, ["a" => true]);
+                        /** @psalm-check-type-exact $one = array{a: int} */
+                        $optional = array_intersect_key($x, $o);
+                        /** @psalm-check-type-exact $optional = array{a: int, b?: string, c?: bool} */
+                        $several = array_intersect_key($x, $o, ["b" => 1, "c" => 1]);
+                        /** @psalm-check-type-exact $several = array{b?: string, c?: bool} */
+                        $none = array_intersect_key($x, ["d" => true]);
+                        /** @psalm-check-type-exact $none = array<never, never> */
+                        $empty = array_intersect_key($x, []);
+                        /** @psalm-check-type-exact $empty = array<never, never> */
+                    }',
+            ],
+            'arrayIntersectKeyOfAnUnsealedShapeWithASealedShape' => [
+                'code' => '<?php
+                    /** @param array{a: int, ...<string, bool>} $x */
+                    function f(array $x): void {
+                        $r = array_intersect_key($x, ["a" => 1, "b" => 1, 5 => 1], ["a" => 1, "b" => 1, "c" => 1, 5 => 1]);
+                        /** @psalm-check-type-exact $r = array{a: int, b?: bool, 5?: bool} */
+                        $only_rest = array_intersect_key($x, ["b" => 1]);
+                        /** @psalm-check-type-exact $only_rest = array{b?: bool} */
+                    }
+
+                    /** @param array{a: int, ...<int, bool>} $x */
+                    function g(array $x): void {
+                        $r = array_intersect_key($x, ["a" => 1, "b" => 1, 5 => 1]);
+                        /** @psalm-check-type-exact $r = array{a: int, 5?: bool} */
+                    }',
+            ],
+            'arrayIntersectKeyOfAShapeWithUnknownKeysMakesItsKeysOptional' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: string} $x
+                     * @param array{a: int, ...<string, bool>} $rest
+                     * @param array<string, int> $strings
+                     * @param array<int, int> $ints
+                     * @param array{b: int, ...} $unsealed
+                     * @param array{a: 1}|array<int, string>|null $union
+                     */
+                    function f(array $x, array $rest, array $strings, array $ints, array $unsealed, ?array $union): void {
+                        $r1 = array_intersect_key($x, $strings);
+                        /** @psalm-check-type-exact $r1 = array{a?: int, b?: string} */
+                        $r2 = array_intersect_key($x, $ints);
+                        /** @psalm-check-type-exact $r2 = array<never, never> */
+                        $r3 = array_intersect_key($x, $unsealed);
+                        /** @psalm-check-type-exact $r3 = array{a?: int, b: string} */
+                        $r4 = array_intersect_key($rest, $unsealed);
+                        /** @psalm-check-type-exact $r4 = array{a?: int, ...<string, bool>} */
+                        /** @psalm-suppress PossiblyNullArgument */
+                        $r5 = array_intersect_key($x, $union);
+                        /** @psalm-check-type-exact $r5 = array{a?: int, b?: string} */
+                    }',
+            ],
+            'arrayIntersectKeyOfAListKeepsAListOnlyWithoutAGap' => [
+                'code' => '<?php
+                    /**
+                     * @param list{int, string, bool} $l
+                     * @param list<string> $cells
+                     * @param list{0: int, 1?: int} $two
+                     * @param array{1?: true, 2: true} $gap
+                     */
+                    function f(array $l, array $cells, array $two, array $gap): void {
+                        $r1 = array_intersect_key($l, $two);
+                        /** @psalm-check-type-exact $r1 = list{0: int, 1?: string} */
+                        $r2 = array_intersect_key($l, $cells);
+                        /** @psalm-check-type-exact $r2 = list{0?: int, 1?: string, 2?: bool} */
+                        $r3 = array_intersect_key($cells, [1, 2]);
+                        /** @psalm-check-type-exact $r3 = list{0?: string, 1?: string} */
+                        $r4 = array_intersect_key($l, $gap);
+                        /** @psalm-check-type-exact $r4 = array{1?: string, 2: bool} */
+                        $r5 = array_intersect_key($cells, ["0" => 1, "5" => 1]);
+                        /** @psalm-check-type-exact $r5 = array{0?: string, 5?: string} */
+                    }',
+            ],
+            'arrayIntersectKeyOfAGenericListWithUnknownKeysHasNoKnownKey' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $l
+                     * @param non-empty-list<string> $non_empty
+                     * @param array<int, bool> $ints
+                     * @param list<bool> $other
+                     */
+                    function f(array $l, array $non_empty, array $ints, array $other): void {
+                        $r1 = array_intersect_key($l, $ints);
+                        /** @psalm-check-type-exact $r1 = array<int<0, max>, string> */
+                        echo $r1[0];
+                        $r2 = array_intersect_key($non_empty, $ints);
+                        /** @psalm-check-type-exact $r2 = array<int<0, max>, string> */
+                        $r3 = array_intersect_key($non_empty, $other);
+                        /** @psalm-check-type-exact $r3 = list<string> */
+                    }',
+            ],
+            'arrayIntersectKeyKeepsTheClassStringKeysOfTheShape' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /** @return array<class-string, int> */
+                    function f(): array {
+                        return array_intersect_key([Foo::class => 1, Bar::class => 2], [Foo::class => true]);
+                    }
+
+                    /**
+                     * @param array{a: int, ...<class-string, int>} $x
+                     * @return array<class-string, int>
+                     */
+                    function g(array $x): array {
+                        return array_intersect_key($x, [Foo::class => true]);
+                    }',
+            ],
             'arrayIntersectKeyOfMergedDefaultsIsStringKeyed' => [
                 'code' => <<<'PHP'
                     <?php
@@ -12555,6 +12866,32 @@ final class ArrayFunctionCallTest extends TestCase
                     }',
                 'error_message' => 'UndefinedVariable',
             ],
+            'arrayShiftReportsTheNullOfAnItemWhenTheOneOfAnEmptyArrayIsIgnored' => [
+                'code' => '<?php
+                    /** @param list<?string> $list */
+                    function f(array $list): int {
+                        return strlen(array_shift($list));
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'endReportsTheFalseOfAnItemWhenTheOneOfAnEmptyArrayIsIgnored' => [
+                'code' => '<?php
+                    /** @param list<string|false> $list */
+                    function f(array $list): int {
+                        return strlen(end($list));
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+            ],
+            'arrayFindReportsTheNullOfAnElementWhenTheOneOfNoMatchIsIgnored' => [
+                'code' => '<?php
+                    /** @param list<?string> $list */
+                    function f(array $list): int {
+                        return strlen(array_find($list, fn (?string $v): bool => $v !== "x"));
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'arrayShiftKeepsTheKeysATemplateMayMakeStrings' => [
                 'code' => '<?php
                     /**
@@ -13039,6 +13376,19 @@ final class ArrayFunctionCallTest extends TestCase
                 'code' => '<?php
                     array_combine(["a", "b"], [1, 2, 3]);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'arrayReversePreserveKeysUnpackedInAnotherOrder' => [
+                'code' => '<?php
+                    function takes(int $i, string $s): void {}
+
+                    /** @param array{1: int, 2: string} $a */
+                    function f(array $a, bool $desc): void {
+                        if ($desc) {
+                            $a = array_reverse($a, true);
+                        }
+                        takes(...$a);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
             ],
             'arrayCombineNotMatchingPHP8' => [
                 'code' => '<?php

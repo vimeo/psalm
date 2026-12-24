@@ -2247,6 +2247,39 @@ final class ReturnTypeTest extends TestCase
                     '$blah' => 'null|string',
                 ],
             ],
+            'nullableReturnTypeOfAnEndlessLoopWithInvalidReturnTypeSuppressed' => [
+                'code' => '<?php
+                    function foo(): ?int {
+                        while (true) {
+                            echo "a";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidReturnType'],
+                'php_version' => '8.1',
+            ],
+            'nullableReturnTypeOfAnEndlessLoopWithInvalidReturnTypeSuppressedInTheDocblock' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidReturnType */
+                    function foo(): ?int {
+                        while (true) {
+                            echo "a";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'returnTypeOfAnEmptyBodyWithInvalidReturnTypeSuppressed' => [
+                'code' => '<?php
+                    function foo(): string {}
+
+                    class A {
+                        public function bar(): string {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidReturnType'],
+            ],
             'overrideReturnTypeInGrandparent' => [
                 'code' => '<?php
                     abstract class A {
@@ -5523,6 +5556,42 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'MissingReturnType',
             ],
+            'missingReturnTypeWithInvalidReturnTypeSuppressed' => [
+                'code' => '<?php
+                    function fooFoo() {
+                        return rand(0, 5) ? "hello" : null;
+                    }',
+                'error_message' => 'MissingReturnType',
+                'error_levels' => ['InvalidReturnType'],
+            ],
+            'missingReturnTypeOfAMethodWithInvalidReturnTypeSuppressed' => [
+                'code' => '<?php
+                    class A {
+                        public function fooFoo() {
+                            return rand(0, 5) ? "hello" : null;
+                        }
+                    }',
+                'error_message' => 'MissingReturnType',
+                'error_levels' => ['InvalidReturnType'],
+            ],
+            'invalidNullableReturnTypeWithInvalidReturnTypeSuppressed' => [
+                'code' => '<?php
+                    function fooFoo(): string {
+                        return rand(0, 5) ? "hello" : null;
+                    }',
+                'error_message' => 'InvalidNullableReturnType',
+                'error_levels' => ['InvalidReturnType', 'NullableReturnStatement'],
+            ],
+            'invalidNullableReturnTypeOfAMethodWithInvalidReturnTypeSuppressed' => [
+                'code' => '<?php
+                    class A {
+                        public function fooFoo(): string {
+                            return rand(0, 5) ? "hello" : null;
+                        }
+                    }',
+                'error_message' => 'InvalidNullableReturnType',
+                'error_levels' => ['InvalidReturnType', 'NullableReturnStatement'],
+            ],
             'mixedInferredReturnStatement' => [
                 'code' => '<?php
                     function fooFoo(array $arr): string {
@@ -5657,6 +5726,16 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'LessSpecificReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:49 - The inferred return type',
             ],
+            'lessSpecificReturnTypeWithInvalidReturnTypeSuppressed' => [
+                'code' => '<?php
+                    final class Repository {
+                        public function find(): ?string {
+                            return "a";
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnType',
+                'error_levels' => ['InvalidReturnType'],
+            ],
             'lessSpecificReturnTypeOfAFinalMethod' => [
                 'code' => '<?php
                     abstract class Repository {
@@ -5748,6 +5827,17 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'LessSpecificImplementedReturnType',
             ],
+            'moreSpecificReturnTypeWithInvalidReturnTypeSuppressed' => [
+                'code' => '<?php
+                    class A {}
+                    class B extends A {}
+
+                    function f(A $a): B {
+                        return $a;
+                    }',
+                'error_message' => 'MoreSpecificReturnType',
+                'error_levels' => ['InvalidReturnType', 'LessSpecificReturnStatement'],
+            ],
             'returnTypehintRequiresExplicitReturn' => [
                 'code' => '<?php
                     function foo(): ?string {
@@ -5815,6 +5905,16 @@ final class ReturnTypeTest extends TestCase
                         return $a;
                     }',
                 'error_message' => 'MixedReturnTypeCoercion',
+            ],
+            'mixedReturnTypeCoercionWithInvalidReturnTypeSuppressed' => [
+                'code' => '<?php
+                    /** @return string[] */
+                    function foo(array $a) : array {
+                        /** @psalm-suppress MixedReturnTypeCoercion */
+                        return $a;
+                    }',
+                'error_message' => 'MixedReturnTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33',
+                'error_levels' => ['InvalidReturnType'],
             ],
             'detectMagicMethodBadReturnType' => [
                 'code' => '<?php
@@ -6811,6 +6911,15 @@ final class ReturnTypeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
+            'invalidFalsableReturnTypeWithInvalidReturnTypeSuppressed' => [
+                'code' => '<?php
+                    function f(int|false $i): int {
+                        return $i;
+                    }',
+                'error_message' => 'InvalidFalsableReturnType',
+                'error_levels' => ['InvalidReturnType', 'FalsableReturnStatement'],
+                'php_version' => '8.0',
+            ],
             'possiblyFalseReturnedForTrueOrInt' => [
                 'code' => '<?php
                     function f(int|false $i): true|int {
@@ -6885,6 +6994,21 @@ final class ReturnTypeTest extends TestCase
                         return $s;
                     }',
                 'error_message' => 'ImplicitToStringCast',
+            ],
+            'implicitToStringCastWithInvalidReturnTypeSuppressed' => [
+                'code' => '<?php
+                    final class S {
+                        public function __toString(): string {
+                            return "s";
+                        }
+                    }
+
+                    /** @return string */
+                    function f(S $s) {
+                        return $s;
+                    }',
+                'error_message' => 'ImplicitToStringCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33',
+                'error_levels' => ['InvalidReturnType'],
             ],
         ];
     }

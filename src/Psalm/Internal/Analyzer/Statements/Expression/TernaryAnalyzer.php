@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -292,6 +293,14 @@ final class TernaryAnalyzer
             $pre_cond_remove_vars,
             $pre_cond_assigned_var_ids,
         );
+
+        if ($if_exits !== $else_exits) {
+            $context->phantom_functions += GuardedClasses::functionsWhenResult(
+                $statements_analyzer,
+                $stmt->cond,
+                $else_exits,
+            );
+        }
 
         self::setResultType($statements_analyzer, $stmt, $context);
 

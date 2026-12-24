@@ -333,6 +333,14 @@ final class TaintFlowResolution
     private array $unwalked_nodes = [];
 
     /**
+     * The nodes with edges in $walk_edges of what a specialized call gives a function-like, whose flows enter its body
+     * too: a `@psalm-flow` from a parameter says where it goes besides what the body does with it
+     *
+     * @var array<string, true>
+     */
+    private array $entering_nodes = [];
+
+    /**
      * Node id => row, for the nodes not registered in the graph (see getRow())
      *
      * @var array<string, string|DataFlowNode|null>
@@ -1253,6 +1261,17 @@ final class TaintFlowResolution
             if ($row !== null && !$this->isWalkedFrom($row)) {
                 $this->unwalked_nodes[$from_id] = true;
             }
+
+            if ($row !== null && str_contains($from_id, TaintFlowGraph::SPECIALIZATION_SEPARATOR)) {
+                $unspecialized_id = $this->table->getUnspecializedId($from_id, $row);
+
+                if ($unspecialized_id !== null
+                    && isset($this->forward_edges[$unspecialized_id])
+                    && DataFlowNode::isGivenToBody($unspecialized_id)
+                ) {
+                    $this->entering_nodes[$from_id] = true;
+                }
+            }
         }
 
         $this->forward_edges = [];
@@ -1311,6 +1330,7 @@ final class TaintFlowResolution
         $this->call_entries_reaching = [];
         $this->reported_pointers = [];
         $this->unwalked_nodes = [];
+        $this->entering_nodes = [];
         $this->copy_positions = [];
         $this->filter_ids = [];
         $this->entry_conditions = [];
@@ -2904,8 +2924,8 @@ final class TaintFlowResolution
     }
 
     /**
-     * Follows the flows of a state: through the edges of its node, or else into the body of the call it
-     * enters, or out of the body it leaves.
+     * Follows the flows of a state: through the edges of its node, or else out of the body it leaves, and into the
+     * body of the call it enters (see $entering_nodes).
      */
     private function walk(int $state): void
     {
@@ -2957,11 +2977,15 @@ final class TaintFlowResolution
                 if (!$this->revealHiddenTaints($state)) {
                     $this->enterConvergence($state, $id);
                 }
-            } else {
-                $this->walkEdges($state, $id);
+
+                return;
             }
 
-            return;
+            $this->walkEdges($state, $id);
+
+            if (!isset($this->entering_nodes[$id])) {
+                return;
+            }
         }
 
         $row = $this->getRow($id);

@@ -125,6 +125,7 @@ use function strtolower;
 use function strtoupper;
 use function substr;
 
+use const ARRAY_FILTER_USE_KEY;
 use const PHP_INT_MAX;
 
 /**
@@ -726,18 +727,7 @@ final class ArgumentsAnalyzer
                 $arg_type = Type::getNull();
             }
 
-            // what an output parameter (`T|null &$result`) holds before the call is no value of the template
-            if ($arg_type !== null
-                && isset($arg_type->getAtomicTypes()['null'], $param->type?->getAtomicTypes()['null'])
-            ) {
-                if ($arg_type->isNull()) {
-                    return;
-                }
-
-                $builder = $arg_type->getBuilder();
-                $builder->removeType('null');
-                $arg_type = $builder->freeze();
-            }
+            $arg_type = self::withoutNullOfOutputParam($param, $arg_type);
         }
 
         if ($arg_type === null) {
@@ -750,18 +740,103 @@ final class ArgumentsAnalyzer
             $function_params,
             $argument_offset,
             $arg_type,
-        ) as [$param_type, $passed_type]) {
-            TemplateStandinTypeReplacer::fillTemplateResult(
-                $param_type,
-                $template_result,
-                $statements_analyzer->codebase,
-                $statements_analyzer,
-                $passed_type,
-                $argument_offset,
-                $context->self,
-                $context->calling_method_id ?: $context->calling_function_id,
-            );
+        ) as $param_offset => [$param_type, $passed_type]) {
+            $default_type = $arg->unpack
+                ? self::getDefaultLeftByUnpackedArg(
+                    $statements_analyzer,
+                    $args,
+                    $function_params,
+                    $argument_offset,
+                    $param_offset,
+                )
+                : null;
+
+            foreach ($default_type ? [$passed_type, $default_type] : [$passed_type] as $type) {
+                TemplateStandinTypeReplacer::fillTemplateResult(
+                    $param_type,
+                    $template_result,
+                    $statements_analyzer->codebase,
+                    $statements_analyzer,
+                    $type,
+                    $argument_offset,
+                    $context->self,
+                    $context->calling_method_id ?: $context->calling_function_id,
+                );
+            }
         }
+    }
+
+    /**
+     * What an output parameter (`T|null &$result`) is given, for binding its templates: the null it holds before the
+     * call is no value of them. Null when nothing is left.
+     *
+     * @psalm-pure
+     */
+    private static function withoutNullOfOutputParam(FunctionLikeParameter $param, ?Union $arg_type): ?Union
+    {
+        if (!isset($arg_type?->getAtomicTypes()['null'], $param->type?->getAtomicTypes()['null'])) {
+            return $arg_type;
+        }
+
+        if ($arg_type->isNull()) {
+            return null;
+        }
+
+        $builder = $arg_type->getBuilder();
+        $builder->removeType('null');
+
+        return $builder->freeze();
+    }
+
+    /**
+     * The default a parameter keeps when the unpacked argument that may pass it holds too few values
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter> $function_params
+     */
+    private static function getDefaultLeftByUnpackedArg(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        array $function_params,
+        int $argument_offset,
+        int $param_offset,
+    ): ?Union {
+        $param = $function_params[$param_offset] ?? null;
+
+        if (!$param || !$param->is_optional || $param->is_variadic) {
+            return null;
+        }
+
+        $node_data = $statements_analyzer->node_data;
+        $args_so_far = array_filter(
+            $args,
+            static fn(int $offset): bool => $offset <= $argument_offset,
+            ARRAY_FILTER_USE_KEY,
+        );
+
+        if (self::getLeastArgCount($args_so_far, $node_data) > $param_offset) {
+            return null;
+        }
+
+        $arg_atomics = $node_data->getType($args[$argument_offset]->value)?->getAtomicTypes() ?? [];
+
+        if (array_all(
+            $arg_atomics,
+            static fn(Atomic $atomic): bool => $atomic instanceof TKeyedArray
+                && ($atomic->properties[$param->name] ?? null)?->possibly_undefined === false,
+        )) {
+            return null;
+        }
+
+        $default_type = $param->resolveDefaultType($statements_analyzer->codebase->classlikes, $statements_analyzer);
+
+        // a default that is one of the own atomic types of the parameter (`null` for `T|null`) is no value of the
+        // template the unpacked argument binds
+        return $default_type?->isSingleAtomic()
+            && $param->type?->isSingleAtomic() === false
+            && isset($param->type->getAtomicTypes()[$default_type->getSingleAtomic()->getKey()])
+            ? null
+            : $default_type;
     }
 
     private static function handleArrayMapFilterArrayArg(
@@ -960,7 +1035,7 @@ final class ArgumentsAnalyzer
      *
      * @param array<int, PhpParser\Node\Arg> $args
      * @param array<int, FunctionLikeParameter> $function_params
-     * @return list<array{Union, Union}>
+     * @return array<int, array{Union, Union}> by the offset of the parameter
      */
     public static function getTypesPassedToParams(
         StatementsAnalyzer $statements_analyzer,
@@ -970,9 +1045,10 @@ final class ArgumentsAnalyzer
         Union $arg_type,
     ): array {
         if (!$args[$argument_offset]->unpack) {
-            $param_type = self::getParamOfArg($function_params, $args[$argument_offset], $argument_offset)?->type;
+            $offset = self::getParamOffsetOfArg($function_params, $args[$argument_offset], $argument_offset);
+            $param_type = $offset === null ? null : $function_params[$offset]->type;
 
-            return $param_type ? [[$param_type, $arg_type]] : [];
+            return $param_type ? [$offset => [$param_type, $arg_type]] : [];
         }
 
         $param_offset = 0;
@@ -1001,11 +1077,12 @@ final class ArgumentsAnalyzer
             $unpacked_count,
         ) as $offset => $function_param) {
             if ($function_param->type) {
-                $types[] = [$function_param->type, ArgumentAnalyzer::getUnpackedTemplateArgType(
+                $types[$offset] = [$function_param->type, ArgumentAnalyzer::getUnpackedTemplateArgType(
                     $statements_analyzer,
                     $function_param,
                     $unpacked_type,
                     $offset - $param_offset,
+                    $function_params,
                     $param_offset_known,
                 )];
             }
@@ -3700,10 +3777,9 @@ final class ArgumentsAnalyzer
         $templates = [];
 
         foreach ($function_params as $offset => $param) {
-            $param_template = $param->type?->isSingleAtomic() ? $param->type->getSingleAtomic() : null;
+            $param_template = $param->type !== null ? self::getGeneratedTemplate($param->type) : null;
 
-            if (!$param_template instanceof TTemplateParam
-                || !str_starts_with($param_template->param_name, 'TGeneratedFromParam')
+            if ($param_template === null
                 || $param->is_variadic
                 || !$param_template->as->isSingleAtomic()
             ) {
@@ -3749,6 +3825,21 @@ final class ArgumentsAnalyzer
         }
 
         return $templates;
+    }
+
+    /**
+     * The template a conditional return type reads a parameter of this type through
+     *
+     * @psalm-pure
+     */
+    private static function getGeneratedTemplate(Union $param_type): ?TTemplateParam
+    {
+        $param_template = $param_type->isSingleAtomic() ? $param_type->getSingleAtomic() : null;
+
+        return $param_template instanceof TTemplateParam
+            && str_starts_with($param_template->param_name, 'TGeneratedFromParam')
+            ? $param_template
+            : null;
     }
 
     /**
@@ -4207,6 +4298,7 @@ final class ArgumentsAnalyzer
                     $in_call_map,
                     $static_is_called_class,
                     $param_offsets_known[$argument_offset],
+                    $function_params,
                 );
 
                 // a template only the branches a decision dropped name falls back to its constraint, as the check of
@@ -6140,14 +6232,19 @@ final class ArgumentsAnalyzer
                 $default_type = $param->resolveDefaultType($codebase->classlikes, $statements_analyzer);
 
                 if ($default_type) {
+                    // the template a conditional return type reads the parameter through stands for the argument
+                    // itself: the default still binds it
+                    $param_template = self::getGeneratedTemplate($param->type);
+                    $declared_type = $param_template->as ?? $param->type;
+
                     // a default that is one of the own atomic types of the parameter (`null` for `T|null`) says
                     // nothing about a template that an argument bound already, and that has no default of its own
                     // to fall back to
                     if ($default_type->isSingleAtomic()
-                        && !$param->type->isSingleAtomic()
-                        && isset($param->type->getAtomicTypes()[$default_type->getSingleAtomic()->getKey()])
+                        && !$declared_type->isSingleAtomic()
+                        && isset($declared_type->getAtomicTypes()[$default_type->getSingleAtomic()->getKey()])
                         && array_all(
-                            $param->type->getTemplateTypes(),
+                            $declared_type->getTemplateTypes(),
                             static fn(TTemplateParam $template_type): bool
                                 => !isset($function_storage->template_defaults[$template_type->param_name])
                                 && isset(
@@ -6157,6 +6254,12 @@ final class ArgumentsAnalyzer
                                 ),
                         )
                     ) {
+                        if ($param_template !== null) {
+                            $template_result->lower_bounds[$param_template->param_name][
+                                $param_template->defining_class
+                            ][] = new TemplateBound($default_type, 0, $i);
+                        }
+
                         continue;
                     }
 
