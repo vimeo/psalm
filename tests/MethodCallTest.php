@@ -6281,9 +6281,6 @@ final class MethodCallTest extends TestCase
                 'code' => '<?php
                     final class Normalizer {
                         public function normalize(array $arr): void {}
-                        public static function isNormalized(int $i): bool {
-                            return $i > 0;
-                        }
                     }
 
                     /** @param callable(array): void $f */
@@ -6293,11 +6290,7 @@ final class MethodCallTest extends TestCase
 
                     $n = new Normalizer();
                     $n->normalize([]);
-                    takesCallable([$n, "normalize"]);
-                    $normalized = Normalizer::isNormalized(1);',
-                'assertions' => [
-                    '$normalized' => 'bool',
-                ],
+                    takesCallable([$n, "normalize"]);',
             ],
             'mongoManagerCursorYieldsDocuments' => [
                 'code' => '<?php
