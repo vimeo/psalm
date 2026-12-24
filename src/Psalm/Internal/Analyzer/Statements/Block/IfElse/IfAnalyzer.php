@@ -263,15 +263,18 @@ final class IfAnalyzer
             $if_scope->post_leaving_if_context?->addConstantsOf($outer_context);
 
             // If we're assigning inside
-            if ($if_conditional_scope->assigned_in_conditional_var_ids
-                && $if_scope->post_leaving_if_context
-            ) {
+            if ($if_scope->post_leaving_if_context) {
                 self::addConditionallyAssignedVarsToContext(
                     $statements_analyzer,
                     $stmt->cond,
                     $if_scope->post_leaving_if_context,
                     $outer_context,
-                    $if_conditional_scope->assigned_in_conditional_var_ids,
+                    // the variables only some paths through the condition assign may have changed too
+                    FormulaGenerator::getAssignedVarIds(
+                        $stmt->cond,
+                        $outer_context->self,
+                        $statements_analyzer->node_data,
+                    ) + $if_conditional_scope->assigned_in_conditional_var_ids,
                     false,
                 );
             }
@@ -460,7 +463,7 @@ final class IfAnalyzer
      * Gives $post_if_context the types that the variables the condition assigns have where it has $cond_result: every
      * expression that ran there is asserted in turn, from the context before the condition
      *
-     * @param array<string, int> $assigned_in_conditional_var_ids
+     * @param array<string, int|true> $assigned_in_conditional_var_ids
      * @param bool $keeps_mixed_assignments see NodeDataProvider::startTrial()
      */
     public static function addConditionallyAssignedVarsToContext(

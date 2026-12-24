@@ -138,6 +138,11 @@ final class IfConditionalAnalyzer
 
         $internally_applied_if_cond_expr = self::getDefinitelyEvaluatedExpression($cond, false);
 
+        // any operand of `!($a && $b)` may be the last one evaluated before the body, as before the code after the if
+        if (self::isNegatedAnd($cond)) {
+            $externally_applied_if_cond_expr = $internally_applied_if_cond_expr = $cond;
+        }
+
         $pre_condition_vars_in_scope = $outer_context->vars_in_scope;
 
         $referenced_var_ids = $outer_context->cond_referenced_var_ids;
@@ -261,15 +266,6 @@ final class IfConditionalAnalyzer
                 $first_cond_assigned_var_ids,
                 $if_conditional_context->assigned_var_ids,
             );
-        }
-
-        // the analysis of a negated `&&` tells the body nothing of what the operands wrote (0 marks what isn't written)
-        foreach (array_filter($assigned_in_conditional_var_ids) as $var_id => $_) {
-            if (isset($if_context->vars_in_scope[$var_id], $post_if_context->vars_in_scope[$var_id])
-                && $if_context->vars_in_scope[$var_id] === ($pre_condition_vars_in_scope[$var_id] ?? null)
-            ) {
-                $if_context->vars_in_scope[$var_id] = $post_if_context->vars_in_scope[$var_id];
-            }
         }
 
         // an assignment the condition may skip (the right of an `&&`) leaves the earlier type possible
@@ -810,6 +806,21 @@ final class IfConditionalAnalyzer
         }
 
         return count(FormulaGenerator::getExprsEvaluatedWhere($cond, true)) > 1;
+    }
+
+    /**
+     * Whether the condition is true where an `&&` is false
+     *
+     * @psalm-mutation-free
+     */
+    private static function isNegatedAnd(PhpParser\Node\Expr $cond): bool
+    {
+        [[$expr, $result]] = $evaluated = FormulaGenerator::getExprsEvaluatedWhere($cond, true);
+
+        return !$result
+            && count($evaluated) === 1
+            && ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+                || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd);
     }
 
     /**
