@@ -2635,8 +2635,8 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * The object of a non-final class or of an interface that a callable may be (a child or an implementation may
-     * declare __invoke()), or null if one of the types isn't a callable and the other such an object
+     * The object of a shape, of a non-final class or of an interface that a callable may be (a child or an
+     * implementation may declare __invoke()), or null if one of the types isn't a callable and the other such an object
      *
      * @psalm-capabilities read-props
      */
@@ -2645,11 +2645,15 @@ final class AssertionReconciler extends Reconciler
         Atomic $type_1,
         Atomic $type_2,
         bool $objects_only = false,
-    ): ?TNamedObject {
+    ): TNamedObject|TObjectWithProperties|null {
         foreach ([[$type_1, $type_2], [$type_2, $type_1]] as [$callable, $object]) {
             if ((!$objects_only || $callable instanceof TCallableObject)
                 && AtomicTypeComparator::mayBeTheSameCallableObject($codebase, $callable, $object)
             ) {
+                if ($object instanceof TObjectWithProperties && $object->isCallableType()) {
+                    return $object;
+                }
+
                 // a callable object keeps its signature
                 return $object->addIntersectionType(
                     $callable instanceof TCallableObject && !$callable->extra_types

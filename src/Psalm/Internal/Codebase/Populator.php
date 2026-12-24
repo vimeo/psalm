@@ -1714,6 +1714,17 @@ final class Populator
         $this->inheritMethodsFromParent($storage, $trait_storage);
         $this->inheritPropertiesFromParent($storage, $trait_storage);
 
+        $constructor_id = $storage->declaring_method_ids['__construct'] ?? null;
+
+        // the class has the final constructor of the trait as if it declared it
+        if ($constructor_id !== null
+            && !isset($storage->methods['__construct'])
+            && $storage_provider->get($constructor_id->fq_class_name)
+                ->methods[$constructor_id->method_name]->final
+        ) {
+            $storage->preserve_constructor_signature = true;
+        }
+
         // the visibility a trait gives to the methods it uses from another one, unless the class changes it again,
         // declares the method itself or uses the one of another trait for it
         $trait_name_lc = strtolower($trait_storage->name);
@@ -2774,7 +2785,11 @@ final class Populator
                         ?? $declaring_method_storage?->visibility;
 
                     if (($declaring_method_storage === null
-                            || $declaring_visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE)
+                            || $declaring_visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                            // a final constructor cannot be overridden even when it is private, unlike other methods
+                            || ($method_name_lc === '__construct'
+                                && $declaring_method_storage->final
+                                && !$declaring_method_storage->final_from_docblock))
                         && !(isset($storage->methods[$method_name_lc])
                             && self::isNativeMethodOfLaterVersion($declaring_class_storage, $declaring_method_id))
                     ) {

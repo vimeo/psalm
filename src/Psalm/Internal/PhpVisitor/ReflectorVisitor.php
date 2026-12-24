@@ -19,6 +19,7 @@ use Psalm\Exception\CodeException;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\FileSource;
+use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -1170,8 +1171,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         } elseif ($node instanceof PhpParser\Node\ArrayItem && $node->byRef) {
             $targets[] = $node->value;
         } elseif (($node instanceof PhpParser\Node\Stmt\Foreach_
-                && ($node->byRef || self::bindsItemsByReference($node->valueVar)))
-            || ($node instanceof PhpParser\Node\Expr\Assign && self::bindsItemsByReference($node->var))
+                && ($node->byRef || FormulaGenerator::bindsItemByReference($node->valueVar)))
+            || ($node instanceof PhpParser\Node\Expr\Assign && FormulaGenerator::bindsItemByReference($node->var))
         ) {
             $targets[] = new PhpParser\Node\Expr\ArrayDimFetch($node->expr);
         } elseif ($node instanceof PhpParser\Node\Expr\FuncCall
@@ -1185,26 +1186,6 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         foreach ($targets as $target) {
             $this->recordWrite($target);
         }
-    }
-
-    /**
-     * Whether a destructuring binds an item to a reference: `[&$a]`, `[[$a, &$b]]`
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function bindsItemsByReference(PhpParser\Node\Expr $target): bool
-    {
-        if (!$target instanceof PhpParser\Node\Expr\List_ && !$target instanceof PhpParser\Node\Expr\Array_) {
-            return false;
-        }
-
-        foreach ($target->items as $item) {
-            if ($item !== null && ($item->byRef || self::bindsItemsByReference($item->value))) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

@@ -162,6 +162,14 @@ final class NodeDataProvider implements NodeTypeProvider
     /**
      * @psalm-mutation-free
      */
+    public function isTrialInProgress(): bool
+    {
+        return $this->trial_starts !== [];
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
     public function keepsMixedAssignments(): bool
     {
         return in_array(true, $this->trials_keep_mixed_assignments, true);

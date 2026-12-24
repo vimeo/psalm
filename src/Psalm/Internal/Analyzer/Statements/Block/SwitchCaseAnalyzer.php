@@ -43,7 +43,6 @@ use Psalm\Node\Scalar\VirtualInt;
 use Psalm\Node\Stmt\VirtualIf;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualArrayItem;
-use Psalm\Node\VirtualName;
 use Psalm\Type;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TDependentGetDebugType;
@@ -1099,7 +1098,7 @@ final class SwitchCaseAnalyzer
             }
 
             $type_statements[] = new VirtualFuncCall(
-                new VirtualName([$function_name]),
+                new VirtualFullyQualified([$function_name]),
                 [
                     new VirtualArg(
                         new VirtualVariable(substr($type->typeof, 1), $attributes),
