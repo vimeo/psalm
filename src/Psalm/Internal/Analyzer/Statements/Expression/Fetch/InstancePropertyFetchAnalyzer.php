@@ -420,12 +420,10 @@ final class InstancePropertyFetchAnalyzer
             && ($short_circuit_null || !$context->inside_isset)
             && $stmt_type
         ) {
-            $stmt_type = $stmt_type->getBuilder()->addType(new TNull);
-
-            if ($stmt_var_type->ignore_nullable_issues) {
-                $stmt_type->ignore_nullable_issues = true;
-            }
-            $stmt_type = $stmt_type->freeze();
+            $stmt_type = Type::combineUnionTypes(
+                $stmt_type,
+                new Union([new TNull()], ['ignore_nullable_issues' => $stmt_var_type->ignore_nullable_issues]),
+            );
             $statements_analyzer->node_data->setType($stmt, $stmt_type);
         }
 
