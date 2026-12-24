@@ -9189,6 +9189,11 @@ final class FunctionCallTest extends TestCase
                     if (lookup(a: "test") !== null) {
                         $b = lookup(b: "test");
                         /** @psalm-check-type-exact $b = string|null */;
+                    }
+
+                    if (lookup("test") === null) {
+                        $names = lookup(names: "test");
+                        /** @psalm-check-type-exact $names = string|null */;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
