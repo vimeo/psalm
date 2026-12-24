@@ -214,6 +214,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
     /**
      * @param PhpParser\Node\Stmt\Class_|PhpParser\Node\Stmt\Enum_ $class
+     * @psalm-capabilities read-props
      */
     public function __construct(PhpParser\Node\Stmt $class, SourceAnalyzer $source, ?string $fq_class_name)
     {
@@ -235,7 +236,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
     }
 
-    /** @return non-empty-string */
+    /**
+     * @return non-empty-string
+     * @psalm-capabilities read-props
+     */
     public static function getAnonymousClassName(
         PhpParser\Node\Stmt\Class_ $class,
         Aliases $aliases,
@@ -2012,7 +2016,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             // in its class, a template intersected with an array is the template, with a narrower bound, and an
             // offset access of the templates is read at their bounds
-            $fleshed_out_type = TypeParser::narrowIntersectedTemplates($fleshed_out_type, $codebase);
+            $fleshed_out_type = AtomicPropertyFetchAnalyzer::evaluateUndecidedConditionals(
+                $codebase,
+                TypeParser::narrowIntersectedTemplates($fleshed_out_type, $codebase),
+            );
 
             if ($property_storage->is_static) {
                 $property_id = $fq_class_name . '::$' . $property_name;
@@ -2678,6 +2685,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $stmts = $constructor->getStmts() ?? [];
 
+        /** @psalm-capabilities read-props */
         $reaches_this = static function (PhpParser\Node $node) use ($storage, $fq_class_name_lc): bool {
             if ($node instanceof PhpParser\Node\Expr\Variable) {
                 return !is_string($node->name) || $node->name === 'this';
@@ -4041,6 +4049,27 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     ),
                     $suppressed_issues,
                 );
+            }
+
+            // reported where the interface is implemented, not again for each child of that class
+            if ($interface_storage->extension_requirement !== null
+                && ($storage->parent_class === null
+                    || !$codebase->classImplements($storage->parent_class, $fq_interface_name))
+            ) {
+                $required_class = $codebase->classlikes->getUnAliasedName($interface_storage->extension_requirement);
+
+                if (strtolower($required_class) !== strtolower($fq_class_name)
+                    && !isset($storage->parent_classes[strtolower($required_class)])
+                ) {
+                    IssueBuffer::maybeAdd(
+                        new ExtensionRequirementViolation(
+                            $interface_storage->name . ' requires implementing class to extend ' . $required_class
+                                . ', but ' . $storage->name . ' does not',
+                            $code_location,
+                        ),
+                        $suppressed_issues,
+                    );
+                }
             }
 
             if (($fq_interface_name_lc === 'unitenum'

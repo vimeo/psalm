@@ -648,6 +648,30 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'namedArgumentsOfABuiltinWithSeveralSignatures' => [
+                'code' => '<?php
+                    /**
+                     * @param 0|3 $mode
+                     * @param list<string> $list
+                     */
+                    function f(int $mode, array $list): void {
+                        $chars = count_chars(string: "foo", mode: $mode);
+                        $imploded = implode(separator: ",", array: ["a", "b"]);
+                        $reordered = implode(array: ["a", "b"], separator: ",");
+                        $replaced = str_replace(search: "a", replace: "b", subject: "aa");
+                        array_walk(array: $list, callback: static function (string $value, $key): void {
+                            /** @psalm-check-type-exact $key = int<0, max> */
+                            echo $key . $value;
+                        });
+                        /** @psalm-check-type-exact $chars = array<int, int>|string */;
+                        /** @psalm-check-type-exact $imploded = "a,b" */;
+                        /** @psalm-check-type-exact $reordered = "a,b" */;
+                        /** @psalm-check-type-exact $replaced = "bb" */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'arrayMultisortMovesTheValuesOfAllItsArrays' => [
                 'code' => '<?php
                     $a = ["b", rand()];
@@ -1020,6 +1044,204 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $shape = array{a: mixed, b: mixed} */;
                         $mapped = array_map($name, $list);
                         /** @psalm-check-type-exact $mapped = non-empty-list<mixed> */;
+                    }',
+            ],
+            'arrayMapWithACallableHeldByAVariableMapsLikeTheCallableWrittenInTheCall' => [
+                'code' => '<?php
+                    namespace App;
+
+                    const TO_INT = "intval";
+
+                    function shout(string $s): string { return $s . "!"; }
+
+                    class Box {
+                        public static function make(int $i): Box { return new Box($i); }
+
+                        final public function __construct(private int $i) {}
+
+                        public function add(int $j): int { return $this->i + $j; }
+
+                        /** @param non-empty-list<int> $list */
+                        public function addAll(array $list): void {
+                            $callback = [$this, "secret"];
+                            $secrets = array_map($callback, $list);
+                            /** @psalm-check-type-exact $secrets = non-empty-list<float> */;
+                        }
+
+                        private function secret(int $j): float { return (float) ($this->i + $j); }
+                    }
+
+                    /**
+                     * @template T of Box
+                     * @param T $template
+                     * @param non-empty-list<int> $list
+                     * @param "add"|"make" $method
+                     */
+                    function f(array $list, Box $box, Box $template, ?Box $nullable, string $method, bool $b): void {
+                        $callback = "intval";
+                        $ints = array_map($callback, ["1"]);
+                        /** @psalm-check-type-exact $ints = list{1} */;
+
+                        $callback = "\\App\\shout";
+                        $strings = array_map($callback, ["a"]);
+                        /** @psalm-check-type-exact $strings = list{string} */;
+
+                        $ints = array_map(TO_INT, ["1"]);
+                        /** @psalm-check-type-exact $ints = list{1} */;
+
+                        $callback = [$box, "add"];
+                        $ints = array_map($callback, $list);
+                        /** @psalm-check-type-exact $ints = non-empty-list<int> */;
+
+                        $callback = [Box::class, "make"];
+                        $boxes = array_map($callback, $list);
+                        /** @psalm-check-type-exact $boxes = non-empty-list<Box> */;
+
+                        $callback = "App\\Box::make";
+                        $boxes = array_map($callback, $list);
+                        /** @psalm-check-type-exact $boxes = non-empty-list<Box> */;
+
+                        $callback = [$template, "add"];
+                        $ints = array_map($callback, $list);
+                        /** @psalm-check-type-exact $ints = non-empty-list<int> */;
+
+                        $callback = [$nullable, "add"];
+                        $ints = array_map($callback, $list);
+                        /** @psalm-check-type-exact $ints = non-empty-list<int> */;
+
+                        $callback = [$box, $method];
+                        $both = array_map($callback, $list);
+                        /** @psalm-check-type-exact $both = non-empty-list<Box|int> */;
+
+                        $both = array_map([$box, $method], $list);
+                        /** @psalm-check-type-exact $both = non-empty-list<Box|int> */;
+
+                        $callback = $b ? [$box, "add"] : "strval";
+                        $both = array_map($callback, $list);
+                        /** @psalm-check-type-exact $both = non-empty-list<decimal-int-string|int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayMapWithACallableHeldByAVariableThatMayBeAnotherOneIsMixed' => [
+                'code' => '<?php
+                    final class A {
+                        public function m(int $i): int { return $i; }
+                    }
+
+                    final class B {
+                        public static function n(int $i): int { return $i; }
+                    }
+
+                    /**
+                     * @param callable-string $name
+                     * @param non-empty-list<int> $list
+                     */
+                    function f(string $name, array $list, bool $b): void {
+                        $callback = $b ? "intval" : $name;
+                        $mapped = array_map($callback, $list);
+                        /** @psalm-check-type-exact $mapped = non-empty-list<mixed> */;
+
+                        $callback = $b ? [new A(), "m"] : $name;
+                        $mapped = array_map($callback, $list);
+                        /** @psalm-check-type-exact $mapped = non-empty-list<mixed> */;
+
+                        $callback = $b ? [new A(), "m"] : [B::class, "n"];
+                        $mapped = array_map($callback, $list);
+                        /** @psalm-check-type-exact $mapped = non-empty-list<mixed> */;
+                    }',
+            ],
+            'callablesHeldByAVariableAreGuardedByFunctionExists' => [
+                'code' => '<?php
+                    function call(callable $callback): void { $callback(); }
+
+                    /** @param list<int> $list */
+                    function f(array $list): array {
+                        if (function_exists("maybe_defined")) {
+                            $callback = "maybe_defined";
+                            call($callback);
+                            usort($list, $callback);
+
+                            return array_map($callback, $list);
+                        }
+
+                        return [];
+                    }',
+            ],
+            'callablesHeldByAVariableAreGuardedByIsCallableAndMethodExists' => [
+                'code' => '<?php
+                    class Handler {}
+
+                    function call(callable $callback): void { $callback(); }
+
+                    /** @param list<int> $list */
+                    function f(Handler $handler, array $list): array {
+                        $callback = [$handler, "handle"];
+
+                        if (!is_callable($callback)) {
+                            return [];
+                        }
+
+                        call($callback);
+                        usort($list, $callback);
+
+                        return array_map($callback, $list);
+                    }
+
+                    /** @param "on"|"off" $method */
+                    function g(Handler $handler, string $method): void {
+                        if (is_callable([$handler, $method])) {
+                            call([$handler, $method]);
+                        }
+
+                        if (method_exists($handler, $method)) {
+                            call([$handler, $method]);
+                        }
+                    }',
+            ],
+            'classOnlyAStringHeldByAVariableNamesMayExist' => [
+                'code' => '<?php
+                    function call(callable $callback): void { $callback(); }
+
+                    /** @param list<int> $list */
+                    function f(array $list): array {
+                        $callback = "Vendor\\Helper::run";
+                        call($callback);
+                        usort($list, $callback);
+
+                        return array_map($callback, array_filter($list, $callback));
+                    }',
+            ],
+            'arrayMapWithAMethodOfAnIntersectedTemplateHeldByAVariable' => [
+                'code' => '<?php
+                    interface Foo {}
+                    interface Bar {
+                        public function bar(int $i): int;
+                    }
+
+                    /**
+                     * @template T of Foo
+                     * @param T&Bar $x
+                     */
+                    function f($x): array {
+                        $callback = [$x, "bar"];
+                        $mapped = array_map($callback, [1]);
+                        /** @psalm-check-type-exact $mapped = list{int} */;
+
+                        return $mapped;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T&Bar $x
+                     */
+                    function g($x): array {
+                        $callback = [$x, "bar"];
+                        $mapped = array_map($callback, [1]);
+                        /** @psalm-check-type-exact $mapped = list{int} */;
+
+                        return $mapped;
                     }',
             ],
             'arrayFilterWithTheArrayPassedByPositionNameOrUnpackingIsNotTooFewArguments' => [
@@ -2710,7 +2932,7 @@ final class ArrayFunctionCallTest extends TestCase
                     /** @param array<string, A|B|C> $items */
                     function filter(bool $b, array $items, CheckA|CheckB $checker): void {
                         $two = array_filter($items, $b ? "isA" : "isB");
-                        /** @psalm-check-type-exact $two = array<string, A|B|C> */;
+                        /** @psalm-check-type-exact $two = array<string, A|B> */;
 
                         $predicate = $b ? "isA" : "isB";
                         $variable = array_filter($items, $predicate);
@@ -2737,6 +2959,36 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'arrayFilterWithAMethodHeldByAVariableNarrowsTheValues' => [
+                'code' => '<?php
+                    final class Check {
+                        /** @psalm-assert-if-true int $v */
+                        public static function isInt(mixed $v): bool { return is_int($v); }
+
+                        /** @psalm-assert-if-true string $v */
+                        public function isString(mixed $v): bool { return is_string($v); }
+
+                        public function isAny(mixed $_v): bool { return rand(0, 1) === 1; }
+                    }
+
+                    /** @param array<string, int|string> $items */
+                    function f(array $items, Check $check, bool $b): void {
+                        $callback = [Check::class, "isInt"];
+                        $ints = array_filter($items, $callback);
+                        /** @psalm-check-type-exact $ints = array<string, int> */;
+
+                        $callback = [$check, "isString"];
+                        $strings = array_filter($items, $callback);
+                        /** @psalm-check-type-exact $strings = array<string, string> */;
+
+                        $callback = $b ? [$check, "isString"] : [$check, "isAny"];
+                        $all = array_filter($items, $callback);
+                        /** @psalm-check-type-exact $all = array<string, int|string> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'arrayFilterWithAPossiblePredicateOfATemplateKeepsTheType' => [
                 'code' => '<?php
@@ -4059,7 +4311,7 @@ final class ArrayFunctionCallTest extends TestCase
                 'code' => '<?php
                     $d = array_reverse(["a", "b", 1, "d" => 4]);',
                 'assertions' => [
-                    '$d' => 'non-empty-array<int|string, int|string>',
+                    '$d' => 'non-empty-array<int<0, max>|string, int|string>',
                 ],
             ],
             'arrayReverseListDontPreserveKey' => [
@@ -4106,7 +4358,7 @@ final class ArrayFunctionCallTest extends TestCase
                 'code' => '<?php
                     $d = array_reverse(["a", "b", 1, "d" => 4], false);',
                 'assertions' => [
-                    '$d' => 'non-empty-array<int|string, int|string>',
+                    '$d' => 'non-empty-array<int<0, max>|string, int|string>',
                 ],
             ],
             'arrayReversePreserveKey' => [
@@ -4114,6 +4366,128 @@ final class ArrayFunctionCallTest extends TestCase
                     $d = array_reverse(["a", "b", 1], true);',
                 'assertions' => [
                     '$d' => 'array{0: string, 1: string, 2: int}',
+                ],
+            ],
+            'arrayReverseNonListIntKeysDontPreserveKey' => [
+                'code' => '<?php
+                    $a = ["a", "b", "c"];
+                    unset($a[0]);
+                    $r = array_reverse($a);
+                    $first = $r[0];',
+                'assertions' => [
+                    '$r===' => "list{'b'|'c', 'b'|'c'}",
+                    '$first===' => "'b'|'c'",
+                ],
+            ],
+            'arrayReverseNonListShapeDoesntFixItsOrder' => [
+                'code' => '<?php
+                    /** @param array{1: string, 2: int} $a */
+                    function f(array $a): string {
+                        $r = array_reverse($a);
+                        return is_string($r[0]) ? $r[0] : "int";
+                    }
+                    f([2 => 1, 1 => "a"]);',
+            ],
+            'arrayReverseGenericIntKeysDontPreserveKey' => [
+                'code' => '<?php
+                    /** @var array<1|2, string> $a */
+                    $r1 = array_reverse($a);
+                    /** @var non-empty-array<1|2, string> $b */
+                    $r2 = array_reverse($b);
+                    $r3 = array_reverse($a, true);',
+                'assertions' => [
+                    '$r1===' => 'list<string>',
+                    '$r2===' => 'non-empty-list<string>',
+                    '$r3===' => 'array<1|2, string>',
+                ],
+            ],
+            'arrayReverseMixedIntAndStringKeysDontPreserveKey' => [
+                'code' => '<?php
+                    /** @var non-empty-array<int|"a", string> $a */
+                    $r = array_reverse($a);',
+                'assertions' => [
+                    '$r===' => "non-empty-array<'a'|int<0, max>, string>",
+                ],
+            ],
+            'arrayReverseArrayKeyDontPreserveKey' => [
+                'code' => '<?php
+                    /** @var array<array-key, string> $a */
+                    $r = array_reverse($a);
+                    /**
+                     * @template K of positive-int
+                     * @param non-empty-array<K, string> $b
+                     */
+                    function g(array $b): string {
+                        return array_reverse($b)[0];
+                    }',
+                'assertions' => [
+                    '$r===' => 'array<array-key, string>',
+                ],
+            ],
+            'arrayReverseTemplateKeyThatMayBeIntDontPreserveKey' => [
+                'code' => '<?php
+                    /**
+                     * @template TArrayKey of array-key
+                     * @template TIntOrString of int|string
+                     * @template TString of string
+                     * @param array<TArrayKey, string> $a
+                     * @param array<TIntOrString, string> $b
+                     * @param array<TString, string> $c
+                     */
+                    function f(array $a, array $b, array $c): void {
+                        $ra = array_reverse($a);
+                        /** @psalm-check-type-exact $ra = array<int<0, max>|TArrayKey, string> */
+                        $rb = array_reverse($b);
+                        /** @psalm-check-type-exact $rb = array<int<0, max>|TIntOrString, string> */
+                        $rc = array_reverse($c);
+                        /** @psalm-check-type-exact $rc = array<TString, string> */
+                    }',
+            ],
+            'arrayReverseKeepsCountWithUnknownPreserveKey' => [
+                'code' => '<?php
+                    /** @param array<int|"tag", string> $a */
+                    function f(array $a, bool $keep): int {
+                        if (count($a) >= 2) {
+                            return count(array_reverse($a, $keep)) >= 3 ? 1 : 0;
+                        }
+                        return 0;
+                    }
+                    /** @param array<int|"tag", string> $a */
+                    function g(array $a, bool $keep): void {
+                        if (count($a) === 2) {
+                            $count = count(array_reverse($a, $keep));
+                            /** @psalm-check-type-exact $count = 2 */
+                        }
+                    }',
+            ],
+            'arrayReverseKeepsCountOfIntKeyedArray' => [
+                'code' => '<?php
+                    /** @param array<int, string> $a */
+                    function f(array $a): void {
+                        if (count($a) === 2) {
+                            $r = array_reverse($a);
+                            /** @psalm-check-type-exact $r = list{string, string} */
+                        }
+                    }',
+            ],
+            'arrayReverseAlwaysTruthyPreserveKey' => [
+                'code' => '<?php
+                    /**
+                     * @template TKeep of true
+                     * @param array<1|2, string> $a
+                     * @param TKeep $keep
+                     * @return array<1|2, string>
+                     */
+                    function f(array $a, bool $keep): array {
+                        return array_reverse($a, $keep);
+                    }',
+            ],
+            'arrayReverseUnknownPreserveKey' => [
+                'code' => '<?php
+                    /** @var bool $p */
+                    $r = array_reverse([1, "a"], $p);',
+                'assertions' => [
+                    '$r===' => "array{0: 1, 1: 'a'}|list{'a', 1}",
                 ],
             ],
             'arrayDiff' => [
@@ -11211,6 +11585,18 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'arrayReverseTemplateKeyThatMayBeIntIsNotPreserved' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @param array<K, string> $a
+                     * @return array<K, string>
+                     */
+                    function f(array $a): array {
+                        return array_reverse($a);
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'arrayMergeOfShapesTooBigToKeepWithAGenericArrayKeepsTheirValues' => [
                 'code' => '<?php
                     /** @param list<float> $c */

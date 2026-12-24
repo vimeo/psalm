@@ -2669,7 +2669,7 @@ final class IntRangeTest extends TestCase
                             if (is_float($sum)) {}
                         }
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'negatedFloatCheckOnBoundedAdditionIsRedundant' => [
                 'code' => '<?php
@@ -2680,7 +2680,7 @@ final class IntRangeTest extends TestCase
                         $sum = getSmall() + getSmall();
                         if (!is_float($sum)) {}
                     }',
-                'error_message' => 'RedundantCondition',
+                'error_message' => 'RedundantConditionGivenDocblockType',
             ],
             'truthinessOfIntRangesWithGapsAndNullIsRisky' => [
                 'code' => '<?php
@@ -2784,7 +2784,7 @@ final class IntRangeTest extends TestCase
                         }
                         return $s;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'negationOfABoundedSumCannotOverflowToFloat' => [
                 'code' => '<?php
@@ -2798,7 +2798,7 @@ final class IntRangeTest extends TestCase
                         }
                         return $s;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'negationOfANonNegativeIntCannotOverflowToFloat' => [
                 'code' => '<?php
@@ -2810,7 +2810,7 @@ final class IntRangeTest extends TestCase
                         }
                         return $t;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'negationOfALowerBoundedIntCannotOverflowToFloat' => [
                 'code' => '<?php
@@ -2822,7 +2822,7 @@ final class IntRangeTest extends TestCase
                         }
                         return $t;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'unaryPlusOfAnIntCannotOverflowToFloat' => [
                 'code' => '<?php
@@ -2848,7 +2848,7 @@ final class IntRangeTest extends TestCase
                         }
                         return $p;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'powOfABoundNotOverflowingCannotOverflowToFloat' => [
                 'code' => '<?php
@@ -2860,7 +2860,7 @@ final class IntRangeTest extends TestCase
                         }
                         return $p;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'oddPowOfABoundedNegativeIntRangeCannotOverflowToFloat' => [
                 'code' => '<?php
@@ -2872,7 +2872,7 @@ final class IntRangeTest extends TestCase
                         }
                         return $p;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'evenPowOfABoundedIntRangeOfBothSignsCannotOverflowToFloat' => [
                 'code' => '<?php
@@ -2884,7 +2884,7 @@ final class IntRangeTest extends TestCase
                         }
                         return $p;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'powWithAnExponentOfOneCannotOverflowToFloat' => [
                 'code' => '<?php
@@ -2896,7 +2896,7 @@ final class IntRangeTest extends TestCase
                         }
                         return $p;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'powFunctionWithAnExponentOfOneCannotOverflowToFloat' => [
                 'code' => '<?php
@@ -2908,7 +2908,7 @@ final class IntRangeTest extends TestCase
                         }
                         return $p;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'castOfANegatedLowerBoundedIntIsRedundant' => [
                 'code' => '<?php
@@ -2916,7 +2916,7 @@ final class IntRangeTest extends TestCase
                     function f(int $i): int {
                         return (int) -$i;
                     }',
-                'error_message' => 'RedundantCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Redundant cast',
+                'error_message' => 'RedundantCastGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Redundant cast',
             ],
             'castOfASubtractionFromAPositiveIntIsRedundant' => [
                 'code' => '<?php
@@ -2924,7 +2924,7 @@ final class IntRangeTest extends TestCase
                     function f(int $n): int {
                         return (int) ($n - 1);
                     }',
-                'error_message' => 'RedundantCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Redundant cast',
+                'error_message' => 'RedundantCastGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Redundant cast',
             ],
             'castOfAnAdditionToANonPositiveIntIsRedundant' => [
                 'code' => '<?php
@@ -2932,7 +2932,7 @@ final class IntRangeTest extends TestCase
                     function f(int $n): int {
                         return (int) ($n + 1);
                     }',
-                'error_message' => 'RedundantCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Redundant cast',
+                'error_message' => 'RedundantCastGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Redundant cast',
             ],
             'castOfASumOfAPositiveAndANegativeIntIsRedundant' => [
                 'code' => '<?php
@@ -2943,7 +2943,7 @@ final class IntRangeTest extends TestCase
                     function f(int $a, int $b): int {
                         return (int) ($a + $b);
                     }',
-                'error_message' => 'RedundantCast',
+                'error_message' => 'RedundantCastGivenDocblockType',
             ],
             'castOfAProductOfANonNegativeIntAndABitIsRedundant' => [
                 'code' => '<?php
@@ -2954,7 +2954,7 @@ final class IntRangeTest extends TestCase
                     function f(int $a, int $b): int {
                         return (int) ($a * $b);
                     }',
-                'error_message' => 'RedundantCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Redundant cast',
+                'error_message' => 'RedundantCastGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Redundant cast',
             ],
             'evenPowerOfANonNegativeIntIsNotPositive' => [
                 'code' => '<?php

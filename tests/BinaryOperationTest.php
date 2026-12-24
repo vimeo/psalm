@@ -6352,7 +6352,7 @@ final class BinaryOperationTest extends TestCase
                         $t = $p - 1;
                         return (int) $t;
                     }',
-                'error_message' => 'RedundantCast',
+                'error_message' => 'RedundantCastGivenDocblockType',
             ],
             'possiblyNullOperandShowsTheRefinedType' => [
                 'code' => '<?php

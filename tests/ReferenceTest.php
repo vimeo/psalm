@@ -1920,6 +1920,115 @@ final class ReferenceTest extends TestCase
                         return $tree;
                     }',
             ],
+            'aReferenceWalkingDownAnArrayInAForeachMayHoldSomethingElseThanAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array{message: string, context: array<mixed>} $record
+                     * @param list<string> $keys
+                     */
+                    function remove(array $record, array $keys): array {
+                        $node = &$record;
+                        $last_key = end($keys);
+                        foreach ($keys as $key) {
+                            if (!is_array($node) || !isset($node[$key])) {
+                                break;
+                            }
+                            if ($last_key === $key) {
+                                unset($node[$key]);
+                                break;
+                            }
+                            $node = &$node[$key];
+                        }
+                        return $record;
+                    }',
+            ],
+            'aReferenceWalkingDownAnArrayInAWhileMayHoldSomethingElseThanAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array{message: string, context: array<mixed>} $record
+                     * @param list<string> $keys
+                     */
+                    function walk(array $record, array $keys): void {
+                        $node = &$record;
+                        while ($key = array_shift($keys)) {
+                            if (!is_array($node)) {
+                                break;
+                            }
+                            $node = &$node[$key];
+                        }
+                    }',
+            ],
+            'aReferenceWalkingDownAnArrayMayHoldSomethingElseThanAnArrayInATernary' => [
+                'code' => '<?php
+                    /**
+                     * @param array{message: string, context: array<mixed>} $record
+                     * @param list<string> $keys
+                     */
+                    function walk(array $record, array $keys): void {
+                        $node = &$record;
+                        foreach ($keys as $key) {
+                            echo is_array($node) ? "array" : "other";
+                            $node = &$node[$key];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'aReferenceUnsetInATryDoesNotShareWhatTheFinallyChecks' => [
+                'code' => '<?php
+                    function mayThrow(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(int|string|null $record): void {
+                        $node = &$record;
+                        try {
+                            unset($node);
+                            mayThrow();
+                        } finally {
+                            if (is_int($record)) {
+                                echo "int";
+                            }
+                            if (is_string($record)) {
+                                echo "string";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'aReferenceReboundInATryWithAFinallyKeepsWhatACatchChecks' => [
+                'code' => '<?php
+                    function mayThrow(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(int|string $record, ?int $other): int {
+                        $node = &$record;
+                        try {
+                            if (rand(0, 1)) {
+                                $node = &$other;
+                            }
+                            mayThrow();
+                        } catch (Exception $e) {
+                            if (is_int($record)) {
+                                return 0;
+                            }
+                            return strlen($record);
+                        } finally {
+                            echo "done";
+                        }
+                        return 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'referenceReboundInEveryBranchDoesNotWriteToTheVariableItWasBoundTo' => [
                 'code' => '<?php
                     $a = 1;
@@ -4518,6 +4627,20 @@ final class ReferenceTest extends TestCase
                     . 'Variable $data is limited to values of type array<string, mixed> because it is passed by '
                     . 'reference, array<string, mixed>|string type found',
                 'error_levels' => ['MixedArrayAccess'],
+            ],
+            'aVariableWhoseReferenceIsUnsetInALoopStaysAnArray' => [
+                'code' => '<?php
+                    /** @param list<string> $keys */
+                    function walk(array $record, array $keys): void {
+                        foreach ($keys as $_) {
+                            $node = &$record;
+                            unset($node);
+                            if (!is_array($record)) {
+                                break;
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'referenceThatWasOneBeforeTheLoopIsReboundBeforeABreakAndWrittenToAfterIt' => [
                 'code' => '<?php

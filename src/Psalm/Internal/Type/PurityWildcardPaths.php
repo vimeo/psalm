@@ -381,6 +381,8 @@ final class PurityWildcardPaths
 
     /**
      * A native type as written, if it is one a docblock type can be made from.
+     *
+     * @psalm-capabilities read-props
      */
     public static function getNativeTypeString(Node $type): ?string
     {

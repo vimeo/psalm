@@ -8,11 +8,13 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
+use Psalm\Internal\Codebase\InterpreterArguments;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -58,6 +60,7 @@ use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_filter;
 use function array_map;
 use function array_push;
@@ -69,6 +72,7 @@ use function ctype_digit;
 use function filter_var;
 use function is_int;
 use function is_string;
+use function preg_match;
 use function substr;
 
 use const FILTER_VALIDATE_INT;
@@ -104,8 +108,17 @@ final class ArrayAnalyzer
         // the array built with each shape kept apart in the arrays unpacked, once one has such shapes
         $shape_creation_infos = null;
 
-        foreach ($stmt->items as $item) {
+        foreach ($stmt->items as $offset => $item) {
             if ($item->unpack) {
+                if ($offset > 1 && isset($stmt->items[1]) && !$array_creation_info->is_command) {
+                    $array_creation_info->is_command = self::runsScript(
+                        $statements_analyzer,
+                        $array_creation_info,
+                        $stmt->items[0],
+                        $stmt->items[1],
+                    );
+                }
+
                 $shape_creation_infos = self::analyzeUnpackedArrayItem(
                     $statements_analyzer,
                     $context,
@@ -141,6 +154,39 @@ final class ArrayAnalyzer
         );
 
         return true;
+    }
+
+    /**
+     * Whether the array is the command of an interpreter running a script, given to a call or not: its next arguments
+     * aren't run
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function runsScript(
+        StatementsAnalyzer $statements_analyzer,
+        ArrayCreationInfo $array_creation_info,
+        PhpParser\Node\ArrayItem $program,
+        PhpParser\Node\ArrayItem $script,
+    ): bool {
+        $items = $array_creation_info->property_types;
+
+        if (!$statements_analyzer->getTaintFlowGraphWithSuppressed()
+            || $program->unpack
+            || $program->key
+            || $script->unpack
+            || $script->key
+            || !isset($items[0], $items[1])
+            || array_any(
+                ConcatAnalyzer::getLiteralPrefixes($statements_analyzer, $script->value),
+                static fn(string $prefix): bool => preg_match('/^[-+]/', $prefix) === 1,
+            )
+        ) {
+            return false;
+        }
+
+        $list = TKeyedArray::make($items, null, [Type::getInt(), Type::getMixed()]);
+
+        return $list instanceof TKeyedArray && InterpreterArguments::runsScript($list);
     }
 
     /**
@@ -609,7 +655,8 @@ final class ArrayAnalyzer
         if ($statements_analyzer->data_flow_graph) {
             $array_creation_info->unpacked_nodes[] = [
                 DataFlowNode::getForAssignment(
-                    'array',
+                    // a literal analyzed more than once, as in a `finally`, has a node for each lowest key
+                    $min_int_key !== null ? 'array[' . DataFlowGraph::getIntKeyFrom($min_int_key) . ']' : 'array',
                     new CodeLocation($statements_analyzer, $item->value),
                 ),
                 $unpacked_array_type->parent_nodes,

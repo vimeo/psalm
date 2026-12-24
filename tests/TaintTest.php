@@ -2939,6 +2939,9 @@ final class TaintTest extends TestCase
             'unlink(keep(conf() . substr(encode($x), 0, 8)));' => [],
             'unlink(rtrim(strtr(base64_encode($x), ["+" => "-", "/" => "_"]), "="));' => [],
             'unlink(str_replace(["+", "/", "="], ["-", "_", ""], base64_encode($x)));' => [],
+            'unlink(rtrim(strtr(string: base64_encode($x), from: "+/", to: "-_"), "="));' => [],
+            'unlink(rtrim(characters: "=", string: strtr(to: "-_", string: base64_encode($x), from: "+/")));' => [],
+            'unlink(rtrim(strtr(string: base64_encode($x), from: "+/", to: "./"), "="));' => $file,
             'unlink(strtr(rtrim(base64_encode($x), "="), "+/", "-_"));' => [],
             'header("Location: https://a.com/" . encode($x));' => [],
             $url . 'encode($x));' => [],
@@ -2994,6 +2997,7 @@ final class TaintTest extends TestCase
         }
 
         $this->addFile($file_path, $code);
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
         $this->project_analyzer->trackTaintedInputs();
 
         $this->analyzeFile($file_path, new Context(), false);
@@ -3306,6 +3310,9 @@ final class TaintTest extends TestCase
         $codebase = $this->project_analyzer->getCodebase();
         $socket = new PluginRegistrationSocket($codebase->config, $codebase);
         $socket->registerHooksFromClass((new class implements RemoveTaintsInterface {
+            /**
+             * @psalm-capabilities read-props
+             */
             #[Override]
             public static function removeTaints(AddRemoveTaintsEvent $event): int
             {
@@ -11500,6 +11507,72 @@ final class TaintTest extends TestCase
                     );',
                 'php_version' => '8.0',
             ],
+            'procOpenEscapesUnpackedArgumentsOfAReturnedCommand' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(string $script, array $args): array {
+                        return [\\PHP_BINARY, $script, ...$args];
+                    }
+                    proc_open(command("script.php", array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
+            ],
+            'procOpenEscapesAnOptionAfterTheScriptOfAReturnedCommand' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $options
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $options, string $config): array {
+                        return [\\PHP_BINARY, "script.php", ...$options, "-r", $config];
+                    }
+                    proc_open(command([], (string) ($_GET["x"] ?? "")), [], $pipes);',
+            ],
+            'procOpenEscapesTheItemAppendedAfterAnUnpackInAReturnedCommand' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $options
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $options, string $file): array {
+                        return [\\PHP_BINARY, "script.php", ...$options, $file];
+                    }
+                    proc_open(command([], (string) ($_GET["x"] ?? "")), [], $pipes);',
+            ],
+            'procOpenEscapesUnpackedArgumentsOfACommandInAVariable' => [
+                'code' => '<?php // --taint-analysis
+                    $command = [\\PHP_BINARY, "script.php", ...array_slice($_SERVER["argv"] ?? [], 1)];
+                    $command[] = "-v";
+                    proc_open($command, [], $pipes);',
+            ],
+            'procOpenEscapesUnpackedArgumentsOfACommandGivenToAMethodRunningIt' => [
+                'code' => '<?php // --taint-analysis
+                    class Runner {
+                        public static int $count = 0;
+                        /** @param non-empty-list<string> $command */
+                        public function run(array $command): void {
+                            self::$count++;
+                            proc_open($command, [], $pipes);
+                        }
+                    }
+                    (new Runner())->run([\\PHP_BINARY, "script.php", ...array_slice($_SERVER["argv"] ?? [], 1)]);',
+            ],
+            'procOpenEscapesUnpackedArgumentsOfACommandInAProperty' => [
+                'code' => '<?php // --taint-analysis
+                    class Runner {
+                        /** @var non-empty-list<string> */
+                        private array $command;
+                        /** @param list<string> $args */
+                        public function __construct(array $args) {
+                            $this->command = [\\PHP_BINARY, "script.php", ...$args];
+                        }
+                        public function run(): void {
+                            proc_open($this->command, [], $pipes);
+                        }
+                    }
+                    (new Runner(array_slice($_SERVER["argv"] ?? [], 1)))->run();',
+            ],
             'procOpenEscapesTheArgumentsOfAScriptOfAnInterpreterWithAnOptionOfIt' => [
                 'code' => '<?php // --taint-analysis
                     proc_open(["python3", "/app/script.py", "-c", (string) $_GET["input"]], [], $pipes);',
@@ -15087,6 +15160,112 @@ final class TaintTest extends TestCase
                     }
 
                     echo store_get("pf");
+                    echo store_get("other");',
+            ],
+            'keyedStoreNamedConstructorArgumentStartDoesNotReachOtherKeys' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    final class Prefixed {
+                        public function __construct(private string $suffix = "", private string $prefix = "pfx_all_") {}
+
+                        public function write(string $id, string $value): void {
+                            store_set($this->prefix . $id . $this->suffix, $value);
+                        }
+                    }
+
+                    final class Writer {
+                        public static function write(): void {
+                            (new Prefixed(prefix: "pfx_", suffix: "_a"))->write((string) $_GET["id"], (string) $_GET["x"]);
+                            (new Prefixed(suffix: "other"))->write((string) $_GET["id"], (string) $_GET["x"]);
+                        }
+                    }
+
+                    echo store_get("pf");
+                    echo store_get("other");',
+            ],
+            'keyedStoreInheritedConstructorArgumentStartDoesNotReachOtherKeys' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    class Prefixed {
+                        public function __construct(private string $prefix) {}
+
+                        public function write(string $id, string $value): void {
+                            store_set($this->prefix . $id, $value);
+                        }
+                    }
+
+                    final class Writer {
+                        public static function make(): Prefixed {
+                            return new Prefixed(prefix: "pfx_");
+                        }
+                    }
+
+                    final class Sub extends Prefixed {}
+
+                    final class Other extends Prefixed {
+                        public function __construct() {
+                            parent::__construct("pfx_o");
+                        }
+                    }
+
+                    (new Sub("pfx_s"))->write((string) $_GET["id"], (string) $_GET["x"]);
+                    (new Other())->write((string) $_GET["id"], (string) $_GET["x"]);
+
+                    echo store_get("pf");
+                    echo store_get("other");',
+            ],
+            'keyedStoreKeyStartOfAClassIsNotThatOfTheParentOfAClassInIt' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    class Prefixed {
+                        public function __construct(private string $prefix) {}
+
+                        public function write(string $id, string $value): void {
+                            store_set($this->prefix . $id, $value);
+                        }
+                    }
+
+                    final class Writer {
+                        public static function make(): Prefixed {
+                            return new Prefixed("pfx_");
+                        }
+                    }
+
+                    class Other {
+                        public function __construct(public string $name) {}
+                    }
+
+                    final class Sub extends Prefixed {
+                        public function __construct() {
+                            parent::__construct("pfx_");
+                        }
+
+                        public function other(): Other {
+                            return new class extends Other {
+                                public function __construct() {
+                                    parent::__construct("other");
+                                }
+                            };
+                        }
+                    }
+
+                    (new Sub())->write((string) $_GET["id"], (string) $_GET["x"]);
+
                     echo store_get("other");',
             ],
             'keyedStoreKeyStartsOfAppendedItemsDoNotReachOtherKeys' => [
@@ -19486,6 +19665,27 @@ final class TaintTest extends TestCase
                     $exported = var_export($_GET["x"], true);
                     $printed = print_r($_GET["x"], true);
                     $named = print_r(value: $_GET["x"], return: true);',
+            ],
+            'dontTaintNamedArgumentsOfABuiltinWithSeveralSignatures' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    $input = (string) $_GET["a"];
+                    redirectTo(str_replace(search: " ", replace: "%20", subject: "https://example.com/?x=" . $input));
+
+                    /** @psalm-cli-only */
+                    function import(): void {
+                        print_r(value: (string) $_GET["file"]);
+                    }',
+            ],
+            'dontTaintAUrlWhoseStartIsCheckedWithNamedArguments' => [
+                'code' => '<?php // --taint-analysis
+                    $url = (string) $_GET["url"];
+                    if (str_starts_with(needle: "https://", haystack: $url)) {
+                        echo "<a href=\"" . htmlspecialchars($url) . "\">";
+                    }',
+                'php_version' => '8.1',
             ],
             'dontTaintAClosureMadeFromAClosure' => [
                 'code' => '<?php
@@ -25216,6 +25416,50 @@ final class TaintTest extends TestCase
                     $loaded = ["a" => ""];
                     $_ok = rand(0, 1) === 1 && load($loaded["a"]);
                     echo implode("", $loaded);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheVariableTheKeyOfAnArrayItemWritesByReference' => [
+                'code' => '<?php
+                    $out = [];
+                    $out[(int) preg_match("/(a)/", (string) $_GET["s"], $m)] = $m[1] ?? "";
+                    echo implode($out);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnItemAssignedIfNotSet' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function f(array $a): void {
+                        $a[trim((string) $_GET["k"])] ??= "v";
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnItemAssignedWithAnOperator' => [
+                'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function f(array $a): void {
+                        $a[trim((string) $_GET["k"])] += 1;
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnIncrementedItem' => [
+                'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function f(array $a): void {
+                        $a[trim((string) $_GET["k"])]++;
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyWithAnIncrementOfAnItemAssignedIfNotSet' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function f(array $a): void {
+                        $i = 0;
+                        $a[trim((string) $_GET["k"]) . $i++] ??= "v";
+                        echo implode(array_keys($a));
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'taintTheVariableOneOfTheMethodsOfCallUserFuncArrayWritesByReference' => [
@@ -39381,6 +39625,253 @@ final class TaintTest extends TestCase
                     }
 
                     echo store_get("pfx_9");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreKeyStartFromNamedConstructorArguments' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    final class Prefixed {
+                        public function __construct(private string $suffix = "", private string $prefix = "all_") {}
+
+                        public function write(string $id, string $value): void {
+                            store_set($this->prefix . $id . $this->suffix, $value);
+                        }
+                    }
+
+                    final class Writer {
+                        public static function write(): void {
+                            // the key starts with the default of $prefix
+                            (new Prefixed(suffix: "pfx_"))->write((string) $_GET["id"], (string) $_GET["x"]);
+                        }
+                    }
+
+                    echo store_get("all_1");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreKeyStartFromAConstructorArgumentGivenOutsideClasses' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    final class Prefixed {
+                        public function __construct(private string $prefix) {}
+
+                        public function write(string $id, string $value): void {
+                            store_set($this->prefix . $id, $value);
+                        }
+                    }
+
+                    final class Writer {
+                        public static function make(): Prefixed {
+                            return new Prefixed("pfx_");
+                        }
+                    }
+
+                    (new Prefixed("all_"))->write((string) $_GET["id"], (string) $_GET["x"]);
+
+                    echo store_get("all_1");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreKeyStartFromAnInheritedConstructorArgument' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    class Prefixed {
+                        public function __construct(private string $prefix) {}
+
+                        public function write(string $id, string $value): void {
+                            store_set($this->prefix . $id, $value);
+                        }
+                    }
+
+                    final class Writer {
+                        public static function make(): Prefixed {
+                            return new Prefixed("pfx_");
+                        }
+                    }
+
+                    final class All extends Prefixed {}
+
+                    (new All("all_"))->write((string) $_GET["id"], (string) $_GET["x"]);
+
+                    echo store_get("all_1");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreKeyStartFromAParentConstructorArgument' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    class Prefixed {
+                        public function __construct(private string $prefix) {}
+
+                        public function write(string $id, string $value): void {
+                            store_set($this->prefix . $id, $value);
+                        }
+                    }
+
+                    final class Writer {
+                        public static function make(): Prefixed {
+                            return new Prefixed("pfx_");
+                        }
+                    }
+
+                    final class All extends Prefixed {
+                        public function __construct() {
+                            parent::__construct("all_");
+                        }
+                    }
+
+                    (new All())->write((string) $_GET["id"], (string) $_GET["x"]);
+
+                    echo store_get("all_1");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreKeyStartFromAParentConstructorArgumentInATrait' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    class Prefixed {
+                        public function __construct(private string $prefix) {}
+
+                        public function write(string $id, string $value): void {
+                            store_set($this->prefix . $id, $value);
+                        }
+                    }
+
+                    final class Writer {
+                        public static function make(): Prefixed {
+                            return new Prefixed("pfx_");
+                        }
+                    }
+
+                    trait InnerTrait {
+                        public function __construct() {
+                            parent::__construct("all_");
+                        }
+                    }
+
+                    trait OuterTrait {
+                        use InnerTrait;
+                    }
+
+                    final class All extends Prefixed {
+                        use OuterTrait;
+                    }
+
+                    (new All())->write((string) $_GET["id"], (string) $_GET["x"]);
+
+                    echo store_get("all_1");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreKeyStartFromAConstructorArgumentOfSelfInATrait' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    class Prefixed {
+                        use Makes;
+
+                        public function __construct(private string $prefix) {}
+
+                        public function write(string $id, string $value): void {
+                            store_set($this->prefix . $id, $value);
+                        }
+                    }
+
+                    final class Writer {
+                        public static function make(): Prefixed {
+                            return new Prefixed("pfx_");
+                        }
+                    }
+
+                    trait Makes {
+                        public static function all(): self {
+                            return new self("all_");
+                        }
+                    }
+
+                    Prefixed::all()->write((string) $_GET["id"], (string) $_GET["x"]);
+
+                    echo store_get("all_1");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreKeyStartFromAConstructorArgumentOfAClassAlias' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    class Prefixed {
+                        public function __construct(private string $prefix) {}
+
+                        public function write(string $id, string $value): void {
+                            store_set($this->prefix . $id, $value);
+                        }
+                    }
+
+                    final class Writer {
+                        public static function make(): Prefixed {
+                            return new Prefixed("pfx_");
+                        }
+                    }
+
+                    class_alias(Prefixed::class, "PrefixedAlias");
+
+                    (new PrefixedAlias("all_"))->write((string) $_GET["id"], (string) $_GET["x"]);
+
+                    echo store_get("all_1");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreKeyStartFromAnAnonymousClassConstructorArgument' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    class Prefixed {
+                        public function __construct(private string $prefix) {}
+
+                        public function write(string $id, string $value): void {
+                            store_set($this->prefix . $id, $value);
+                        }
+                    }
+
+                    final class Writer {
+                        public static function make(): Prefixed {
+                            return new Prefixed("pfx_");
+                        }
+                    }
+
+                    (new class("all_") extends Prefixed {})->write((string) $_GET["id"], (string) $_GET["x"]);
+
+                    echo store_get("all_1");',
                 'error_message' => 'TaintedHtml',
             ],
             'keyedStoreListOfKeys' => [
@@ -53872,6 +54363,14 @@ final class TaintTest extends TestCase
                     $query("SELECT * FROM users WHERE name = " . (string) $_GET["name"]);',
                 'error_message' => 'TaintedSql',
             ],
+            'pgEscapeStringWithNamedArguments' => [
+                'code' => '<?php
+                    function show(PgSql\Connection $connection): void {
+                        echo pg_escape_string(connection: $connection, string: (string) $_GET["name"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
             'taintSinkWithComments' => [
                 'code' => '<?php
 
@@ -55593,6 +56092,164 @@ final class TaintTest extends TestCase
                 'code' => '<?php // --taint-analysis
                     proc_open(["bash", "-c", ...array_slice($_SERVER["argv"] ?? [], 1)], [], $pipes);',
                 'error_message' => 'TaintedShell',
+            ],
+            'unpackedProgramOfAReturnedCommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $args): array {
+                        return [...$args, "-v"];
+                    }
+                    proc_open(command(array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedScriptOfAShellInACommandInAVariableIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    $command = ["bash", "-c", ...array_slice($_SERVER["argv"] ?? [], 1)];
+                    proc_open($command, [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedScriptOfAShellInAReturnedCommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $args): array {
+                        return ["bash", "-c", ...$args];
+                    }
+                    proc_open(command(array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'scriptOfAShellWithItsOptionAfterAnUnpackInAReturnedCommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $options
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $options, string $script): array {
+                        return ["sudo", ...$options, "bash", "-c", $script];
+                    }
+                    proc_open(command([], (string) ($_GET["x"] ?? "")), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedOptionsOfAnInterpreterInAReturnedCommandAreTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $args): array {
+                        return [\\PHP_BINARY, ...$args];
+                    }
+                    proc_open(command(array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedPackageOfBunInAReturnedCommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $args): array {
+                        return ["bun", "x", ...$args];
+                    }
+                    proc_open(command(array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedArgumentsAfterAnOptionBuiltInAReturnedCommandAreTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(string $limit, array $args): array {
+                        return [\\PHP_BINARY, "-dmemory_limit={$limit}", ...$args];
+                    }
+                    proc_open(command((string) ini_get("memory_limit"), array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedScriptOfAnUnknownShellInAReturnedCommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(string $shell, array $args): array {
+                        return [$shell, "-c", ...$args];
+                    }
+                    proc_open(command("zsh", array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'scriptOfAShellAfterAnUnpackInAReturnedCommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $options
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $options, string $script): array {
+                        return ["bash", "-c", ...$options, $script];
+                    }
+                    proc_open(command([], (string) ($_GET["x"] ?? "")), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedProgramOfACommandInAFinallyIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param list<string> $args */
+                    function run(array $args): void {
+                        $prefix = [];
+                        try {
+                            if (rand(0, 1)) {
+                                return;
+                            }
+                            $prefix = ["php", "script.php"];
+                        } finally {
+                            proc_open([...$prefix, ...$args], [], $pipes);
+                        }
+                    }
+                    run(array_slice($_SERVER["argv"] ?? [], 1));',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedProgramOfAReturnedCommandWithoutItsFirstItemsIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $args): array {
+                        return [\\PHP_BINARY, "script.php", ...$args];
+                    }
+                    proc_open(array_slice(command(array_slice($_SERVER["argv"] ?? [], 1)), 2), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedProgramOfAReturnedCommandShiftedIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $args): array {
+                        return [\\PHP_BINARY, "script.php", ...$args];
+                    }
+                    $command = command(array_slice($_SERVER["argv"] ?? [], 1));
+                    array_shift($command);
+                    array_shift($command);
+                    proc_open($command, [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'itemUnpackedUnderAStringKeyInACommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param array<string, string> $options */
+                    function run(array $options): void {
+                        $command = [\\PHP_BINARY, "script.php", ...$options];
+                        proc_open($command, [], $pipes);
+                        echo $command["name"] ?? "";
+                    }
+                    run(["name" => (string) ($_GET["name"] ?? "")]);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
         ];
     }

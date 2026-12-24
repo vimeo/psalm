@@ -178,7 +178,9 @@ final class CastAnalyzer
 
             $statements_analyzer->node_data->setType($stmt, self::stripCastTaints(
                 $statements_analyzer,
-                self::cantExist($resolved_type) ? Type::getNever() : self::getBoolCastType($resolved_type),
+                self::cantExist($resolved_type)
+                    ? self::getNeverFrom($resolved_type)
+                    : self::getBoolCastType($resolved_type),
                 $stmt,
                 $maybe_type->parent_nodes ?? [],
                 'bool',
@@ -238,7 +240,7 @@ final class CastAnalyzer
 
             $type = match (true) {
                 $stmt_expr_type === null => Type::getObject(),
-                self::cantExist($stmt_expr_type) => Type::getNever(),
+                self::cantExist($stmt_expr_type) => self::getNeverFrom($stmt_expr_type),
                 default => self::getObjectCastType($stmt_expr_type),
             };
 
@@ -272,7 +274,7 @@ final class CastAnalyzer
             $type = self::getArrayCastType($statements_analyzer, $stmt_expr_type, $stmt);
 
             if (self::cantExist($stmt_expr_type)) {
-                $type = Type::getNever()->setParentNodes($type->parent_nodes);
+                $type = self::getNeverFrom($stmt_expr_type)->setParentNodes($type->parent_nodes);
             }
 
             $statements_analyzer->node_data->setType($stmt, $type);
@@ -334,6 +336,7 @@ final class CastAnalyzer
      * Whether the value can't exist, which a cast of it can't either: not a `never` from a type variable, which stands
      * for any value a function the object was passed to may have added (see Atomic::$from_type_variable)
      *
+     * @psalm-assert-if-true =Union $type
      * @psalm-pure
      */
     public static function cantExist(?Union $type): bool
@@ -342,10 +345,22 @@ final class CastAnalyzer
     }
 
     /**
+     * The never of an expression whose operand can't exist, which only a docblock says where it does of the operand
+     *
+     * @psalm-pure
+     */
+    public static function getNeverFrom(Union $operand_type): Union
+    {
+        return $operand_type->kind_from_docblock
+            ? Type::getNever()->setProperties(['kind_from_docblock' => true])
+            : Type::getNever();
+    }
+
+    /**
      * The types a value of a template is, as it is one of its bound and every type it is intersected with
      * (`T&Stringable` of a `T as object` is a `Stringable`)
      *
-     * @return list<Atomic>
+     * @return non-empty-list<Atomic>
      * @psalm-pure
      */
     public static function getTemplateBoundAtomics(TTemplateParam $template): array
@@ -561,7 +576,7 @@ final class CastAnalyzer
         $stmt_type = self::resolveOperandType($stmt_type, $codebase);
 
         if (self::cantExist($stmt_type)) {
-            return Type::getNever()->setParentNodes($stmt_type->parent_nodes);
+            return self::getNeverFrom($stmt_type)->setParentNodes($stmt_type->parent_nodes);
         }
 
         $atomic_types = $stmt_type->getAtomicTypes();
@@ -873,7 +888,7 @@ final class CastAnalyzer
         $stmt_type = self::resolveOperandType($stmt_type, $codebase);
 
         if (self::cantExist($stmt_type)) {
-            return Type::getNever()->setParentNodes($stmt_type->parent_nodes);
+            return self::getNeverFrom($stmt_type)->setParentNodes($stmt_type->parent_nodes);
         }
 
         $atomic_types = $stmt_type->getAtomicTypes();
@@ -1592,7 +1607,7 @@ final class CastAnalyzer
         };
 
         if ($type !== null && !$type->isNull() && self::cantExist($operand_type)) {
-            $type = Type::getNever()->setParentNodes($type->parent_nodes);
+            $type = self::getNeverFrom($operand_type)->setParentNodes($type->parent_nodes);
         }
 
         if ($type === null || $type->parent_nodes === [] || !($graph = $statements_analyzer->data_flow_graph)) {
@@ -1710,7 +1725,7 @@ final class CastAnalyzer
         };
         $message = 'Redundant cast (' . $cast . ') applied to ' . $maybe_type->getId();
 
-        if ($maybe_type->from_docblock) {
+        if ($maybe_type->from_docblock || $maybe_type->kind_from_docblock) {
             $issue = new RedundantCastGivenDocblockType(
                 $message . ' given docblock-provided type',
                 new CodeLocation($statements_analyzer, $stmt),
