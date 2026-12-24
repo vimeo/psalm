@@ -37,10 +37,7 @@ final class TTemplateParam extends Atomic
         parent::__construct($from_docblock);
     }
 
-    /**
-     * @return static
-     */
-    public function replaceAs(Union $as): self
+    public function replaceAs(Union $as): static
     {
         if ($as === $this->as) {
             return $this;
@@ -213,14 +210,11 @@ final class TTemplateParam extends Atomic
         return ['as', 'extra_types'];
     }
 
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithArgTypes(
         TemplateResult $template_result,
         ?Codebase $codebase,
-    ): self {
+    ): static {
         $intersection = $this->replaceIntersectionTemplateTypesWithArgTypes($template_result, $codebase);
         if ($intersection === null) {
             return $this;

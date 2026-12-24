@@ -84,10 +84,7 @@ final class TIterable extends Atomic
         return $iterable;
     }
 
-    /**
-     * @return static
-     */
-    public function setPurity(Union $purity): self
+    public function setPurity(Union $purity): static
     {
         if ($this->purity === $purity) {
             return $this;
@@ -195,11 +192,8 @@ final class TIterable extends Atomic
         return ['type_params', 'extra_types', 'purity'];
     }
 
-    /**
-     * @return static
-     */
     #[Override]
-    public function replaceTemplateTypesWithArgTypes(TemplateResult $template_result, ?Codebase $codebase): self
+    public function replaceTemplateTypesWithArgTypes(TemplateResult $template_result, ?Codebase $codebase): static
     {
         $type_params = $this->replaceTypeParamsTemplateTypesWithArgTypes(
             $template_result,
@@ -222,9 +216,6 @@ final class TIterable extends Atomic
         );
     }
 
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithStandins(
         TemplateResult $template_result,
@@ -237,7 +228,7 @@ final class TIterable extends Atomic
         bool $replace = true,
         bool $add_lower_bound = false,
         int $depth = 0,
-    ): self {
+    ): static {
         $types = $this->replaceTypeParamsTemplateTypesWithStandins(
             $template_result,
             $codebase,
