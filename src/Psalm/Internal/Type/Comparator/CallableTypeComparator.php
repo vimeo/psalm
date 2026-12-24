@@ -1465,11 +1465,16 @@ final class CallableTypeComparator
                         $p1->type,
                         $p2->type,
                         $codebase,
-                        allow_float_int_equality: false,
                     );
 
                     if ($type === null) {
-                        return null;
+                        if (($p1->is_optional || $p1->is_variadic)
+                            && ($p2->is_optional || $p2->is_variadic)
+                        ) {
+                            $type = Type::getNever();
+                        } else {
+                            return null;
+                        }
                     }
                 }
 
