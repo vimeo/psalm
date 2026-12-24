@@ -57025,15 +57025,31 @@ final class TaintTest extends TestCase
             'flowAnnotationKeepsSinksOfVariadicArguments' => [
                 'code' => '<?php
                     /** @psalm-flow ($s) -> return */
-                    function show(string ...$s): string { echo $s[1]; return ""; }
+                    function show(string ...$s): string { echo $s[0]; return ""; }
 
-                    print show("safe", (string)($_GET["a"] ?? ""));
+                    print show((string)($_GET["a"] ?? ""), "safe");
                 ',
                 'expectedIssueTypes' => [
-                    'TaintedHtml{ function show(string ...$s): string { echo $s[1]; return ""; } }',
-                    'TaintedTextWithQuotes{ function show(string ...$s): string { echo $s[1]; return ""; } }',
-                    'TaintedHtml{ print show("safe", (string)($_GET["a"] ?? "")); }',
-                    'TaintedTextWithQuotes{ print show("safe", (string)($_GET["a"] ?? "")); }',
+                    'TaintedHtml{ function show(string ...$s): string { echo $s[0]; return ""; } }',
+                    'TaintedTextWithQuotes{ function show(string ...$s): string { echo $s[0]; return ""; } }',
+                    'TaintedHtml{ print show((string)($_GET["a"] ?? ""), "safe"); }',
+                    'TaintedTextWithQuotes{ print show((string)($_GET["a"] ?? ""), "safe"); }',
+                ],
+                'expectedSourceLines' => [5, 5, 5, 5],
+            ],
+            'flowAnnotationOfAnImpureFunctionSharesItsBodyBetweenItsCalls' => [
+                'code' => '<?php
+                    /** @psalm-flow ($s) -> return */
+                    function show(string $s): string { echo "shown"; return $s; }
+
+                    print show((string)($_GET["a"] ?? ""));
+                    print show("safe");
+                ',
+                'expectedIssueTypes' => [
+                    'TaintedHtml{ print show((string)($_GET["a"] ?? "")); }',
+                    'TaintedTextWithQuotes{ print show((string)($_GET["a"] ?? "")); }',
+                    'TaintedHtml{ print show("safe"); }',
+                    'TaintedTextWithQuotes{ print show("safe"); }',
                 ],
                 'expectedSourceLines' => [5, 5, 5, 5],
             ],
