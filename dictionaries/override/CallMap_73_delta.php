@@ -203,21 +203,21 @@ return array (
     'session_set_cookie_params\'1' => 
     array (
       0 => 'bool',
-      'options' => 'array{domain?: null|string, httponly?: bool|null, lifetime?: int|null, path?: null|string, samesite?: null|string, secure?: bool|null}',
+      'lifetime_or_options' => 'array{domain?: null|string, httponly?: bool|null, lifetime?: int|null, path?: null|string, samesite?: null|string, secure?: bool|null}',
     ),
     'setcookie\'1' => 
     array (
       0 => 'bool',
       'name' => 'string',
       'value=' => 'string',
-      'options=' => 'array<array-key, mixed>',
+      'expires_or_options=' => 'array<array-key, mixed>',
     ),
     'setrawcookie\'1' => 
     array (
       0 => 'bool',
       'name' => 'string',
       'value=' => 'string',
-      'options=' => 'array<array-key, mixed>',
+      'expires_or_options=' => 'array<array-key, mixed>',
     ),
     'socket_wsaprotocol_info_export' => 
     array (

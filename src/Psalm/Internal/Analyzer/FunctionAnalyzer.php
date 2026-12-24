@@ -50,6 +50,8 @@ final class FunctionAnalyzer extends FunctionLikeAnalyzer
      * Whether the storage was built from this declaration. The scanner skips a declaration under a guard it knows
      * to be false (`if (\PHP_VERSION_ID >= 80000)` at PHP 7.4) and takes the function from another one, e.g. in
      * the `else`.
+     *
+     * @psalm-capabilities read-props
      */
     public function isStorageDeclaration(): bool
     {

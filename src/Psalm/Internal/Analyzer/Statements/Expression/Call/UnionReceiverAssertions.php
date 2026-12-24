@@ -213,16 +213,6 @@ final class UnionReceiverAssertions
     {
         $this->receiver_context = null;
         $this->receiver_asserted_var_ids = [];
-        $this->startReceiverBound();
-    }
-
-    /**
-     * Starts the call on one of the types of the union that bounds a template receiver
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    public function startReceiverBound(): void
-    {
         $this->is_new_receiver = true;
     }
 

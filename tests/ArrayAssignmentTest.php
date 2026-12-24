@@ -2589,6 +2589,150 @@ final class ArrayAssignmentTest extends TestCase
                         return $roots;
                     }',
             ],
+            'variableWrittenByReferenceInTheKeyOfAnArrayItemIsDefinedInTheValue' => [
+                'code' => '<?php
+                    /** @return array<int, array<string>> */
+                    function matches(string $s): array {
+                        $out = [];
+                        $out[(int) preg_match("/(a)/", $s, $m)] = $m;
+
+                        return $out;
+                    }',
+            ],
+            'keyOfAnArrayItemWritingByReferenceIsEvaluatedBeforeTheValue' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function last(array &$list): int {
+                        return array_pop($list) ?? 0;
+                    }
+
+                    final class Stack {
+                        /** @param list<int> $list */
+                        public function last(array &$list): int {
+                            return array_pop($list) ?? 0;
+                        }
+                    }
+
+                    /** @param non-empty-list<int> $list */
+                    function builtin(array $list): array {
+                        $out = [];
+                        $out[array_pop($list)] = $list ? 1 : 2;
+
+                        return $out;
+                    }
+
+                    /** @param non-empty-list<int> $list */
+                    function ofTheProject(array $list): array {
+                        $out = [];
+                        $out[last($list)] = $list ? 1 : 2;
+
+                        return $out;
+                    }
+
+                    /** @param non-empty-list<int> $list */
+                    function method(array $list, Stack $stack): array {
+                        $out = [];
+                        $out[$stack->last($list)] = $list ? 1 : 2;
+
+                        return $out;
+                    }',
+            ],
+            'propertyWrittenByTheKeyOfAnArrayItemIsReadByTheValue' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $i = 0;
+
+                        private function next(): int {
+                            return ++$this->i;
+                        }
+
+                        public function run(): array {
+                            $this->i = 0;
+                            $out = [];
+                            $out[$this->next()] = $this->i === 0 ? "a" : "b";
+
+                            return $out;
+                        }
+                    }',
+            ],
+            'variableWrittenByReferenceInADynamicPropertyNameIsDefinedInTheValue' => [
+                'code' => '<?php
+                    function f(stdClass $o, string $s): void {
+                        $o->{"a" . (int) preg_match("/(a)/", $s, $m)} = $m;
+                    }',
+            ],
+            'variableWrittenByReferenceInTheCallAPropertyIsReachedFromIsDefinedInTheValue' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 0;
+                        public static int $j = 0;
+                    }
+
+                    /** @param-out int $n */
+                    function a(?int &$n): A {
+                        $n = 1;
+
+                        return new A();
+                    }
+
+                    a($n)->i = $n;
+                    a($m)::$j = $m;',
+            ],
+            'variableWrittenByReferenceInTheKeyOfAChainedAssignmentIsDefinedInTheValue' => [
+                'code' => '<?php
+                    /** @return array<int, array<string>> */
+                    function matches(string $s): array {
+                        $out = [];
+                        $a = $out[(int) preg_match("/(a)/", $s, $m)] = $m;
+
+                        return $out + [2 => $a];
+                    }',
+            ],
+            'keysOfAChainedAssignmentAreEvaluatedOnceInOrder' => [
+                'code' => '<?php
+                    $i = 0;
+                    $a = $b = [];
+                    $a[$i++] = $b[$i++] = $i;',
+                'assertions' => [
+                    '$a===' => 'array{0: 2}',
+                    '$b===' => 'array{1: 2}',
+                    '$i===' => '2',
+                ],
+            ],
+            'keyOfAnArrayItemReadsAVariableBeforeTheValueAssignsIt' => [
+                'code' => '<?php
+                    $i = 1;
+                    $a = [];
+                    $a[$i + 1] = $i = 5;',
+                'assertions' => [
+                    '$a===' => 'array{2: 5}',
+                ],
+            ],
+            'propertyHoldingTheTargetIsReadAfterTheValue' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?Node $next = null;
+                        public int $i = 0;
+                        /** @var array<string, int> */
+                        public array $items = [];
+                    }
+
+                    function f(Node $node, string $s): void {
+                        $node->next = null;
+                        $node->next->i = ($node->next = new Node())->i + 1;
+                        $node->next = null;
+                        $node->next->items[strtolower($s)] = ($node->next = new Node())->i + 1;
+                    }',
+            ],
+            'keysOfADestructuringAreEvaluatedAfterTheValue' => [
+                'code' => '<?php
+                    $i = 0;
+                    $a = [];
+                    [$a[$i + 0]] = [$i = 3];',
+                'assertions' => [
+                    '$a===' => 'array{3: 3}',
+                ],
+            ],
             'offsetAssignedToAPossiblyUndefinedShapeMakesItsOtherOffsetsOptional' => [
                 'code' => '<?php
                     function f(): void {
@@ -9983,6 +10127,23 @@ final class ArrayAssignmentTest extends TestCase
                         return $a["c"];
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'variableSetToNullByReferenceInTheKeyOfAnArrayItem' => [
+                'code' => '<?php
+                    /** @param-out null $s */
+                    function clear(?string &$s): int {
+                        $s = null;
+
+                        return 1;
+                    }
+
+                    function f(string $s): array {
+                        $a = [];
+                        $a[clear($s)] = strlen($s);
+
+                        return $a;
+                    }',
+                'error_message' => 'NullArgument',
             ],
             'writeUnderANullableStringKeyGivesTheShapeAStringKey' => [
                 'code' => '<?php

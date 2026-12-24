@@ -11,6 +11,7 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\CodeIssue;
 use Psalm\IssueBuffer;
+use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
@@ -91,7 +92,7 @@ abstract class TypeMismatchReporter
      */
     final public function reportNullAndFalse(): bool
     {
-        if ($this->value_type->isNullable() && !$this->acceptsNull()) {
+        if (UnionTypeComparator::allowsNull($this->value_type) && !$this->acceptsNull()) {
             if ($this->value_type->isNull()) {
                 $this->add($this->nullIssue());
 
@@ -103,7 +104,7 @@ abstract class TypeMismatchReporter
             }
         }
 
-        if ($this->value_type->isFalsable() && !$this->acceptsFalse()) {
+        if (UnionTypeComparator::allowsFalse($this->value_type) && !$this->acceptsFalse()) {
             if ($this->value_type->isFalse()) {
                 $this->add($this->falseIssue());
 
@@ -246,15 +247,34 @@ abstract class TypeMismatchReporter
 
     protected function acceptsNull(): bool
     {
-        return $this->expected_type->isNullable() || $this->expectsTypeVariable();
+        return UnionTypeComparator::allowsNull($this->expected_type) || $this->expectsTypeVariable();
     }
 
     protected function acceptsFalse(): bool
     {
-        return $this->expected_type->isFalsable()
-            || isset($this->expected_type->getAtomicTypes()['bool'])
-            || $this->expected_type->hasScalar()
-            || $this->expectsTypeVariable();
+        return self::typeAcceptsFalse($this->expected_type) || $this->expectsTypeVariable();
+    }
+
+    /**
+     * Whether a false value fits the type: a conditional type takes it if one of its branches does
+     *
+     * @psalm-pure
+     */
+    private static function typeAcceptsFalse(Union $type): bool
+    {
+        if ($type->isFalsable() || isset($type->getAtomicTypes()['bool']) || $type->hasScalar()) {
+            return true;
+        }
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TConditional
+                && (self::typeAcceptsFalse($atomic->if_type) || self::typeAcceptsFalse($atomic->else_type))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
