@@ -372,6 +372,7 @@ final class MutableUnion implements TypeNode
     public function setFromDocblock(bool $fromDocblock = true): self
     {
         $this->from_docblock = $fromDocblock;
+        $this->kind_from_docblock = false;
 
         (new FromDocblockSetter($fromDocblock))->traverseArray($this->types);
 
