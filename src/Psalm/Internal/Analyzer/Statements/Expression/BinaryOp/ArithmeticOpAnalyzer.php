@@ -1386,6 +1386,11 @@ final class ArithmeticOpAnalyzer
                 continue;
             }
 
+            // a division by zero never gives a value, whatever a docblock says of the operands
+            if ($result_type->isNever() && !$operand_type->isNever()) {
+                continue;
+            }
+
             if (self::isKindFromDocblock($operand, $operand_type)) {
                 $from_docblock = true;
             } elseif (self::settlesKind($operand_type, $is_bitwise)) {
@@ -1403,6 +1408,10 @@ final class ArithmeticOpAnalyzer
      */
     public static function isKindFromDocblock(PhpParser\Node\Expr $operand, Union $type): bool
     {
+        if ($type->isNever()) {
+            return $type->kind_from_docblock;
+        }
+
         return !$operand instanceof PhpParser\Node\Expr\Cast && ($type->from_docblock || $type->kind_from_docblock);
     }
 

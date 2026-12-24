@@ -393,6 +393,10 @@ final class DocumentationTest extends TestCase
                     $ignored_issues = ['MixedAssignment'];
                     break;
 
+                case 'NoValueGivenDocblockType':
+                    $ignored_issues = ['DocblockTypeContradiction'];
+                    break;
+
                 case 'ParadoxicalCondition':
                     $ignored_issues = ['MissingParamType'];
                     break;
