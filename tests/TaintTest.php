@@ -12476,6 +12476,19 @@ final class TaintTest extends TestCase
                     show(fn(string $s): string => $s . (string) $_GET["a"]);',
                 'php_version' => '8.1',
             ],
+            'noTaintPassedToTheFactoryParameterByCallingWhatItReturns' => [
+                'code' => '<?php
+                    /** @param Closure(string): Closure(string): void $make */
+                    function show(Closure $make): void {
+                        $run = $make("safe");
+                        $run((string) $_GET["x"]);
+                    }
+
+                    show(function (string $s): Closure {
+                        echo $s;
+                        return function (string $_): void {};
+                    });',
+            ],
             'noTaintPassedToTheListenerOfAnotherSpecializedCall' => [
                 'code' => '<?php
                     interface Events {
@@ -28872,12 +28885,15 @@ final class TaintTest extends TestCase
                     show(fn(string $s): string => $s . (string) $_GET["a"]);',
                 'error_message' => 'TaintedHtml',
             ],
-            'taintTheReturnOfACallableParameterGivenADefaultWithCoalesce' => [
+            'taintTheReturnOfACallableParameterOnTheRightOfACoalesce' => [
                 'code' => '<?php // --taint-analysis
-                    /** @param ?callable(string): string $e */
-                    function show(?callable $e = null): void {
-                        $e = $e ?? strrev(...);
-                        echo $e("x");
+                    /**
+                     * @param callable(string): string $e
+                     * @param ?callable(string): string $override
+                     */
+                    function show(callable $e, ?callable $override = null): void {
+                        $h = $override ?? $e;
+                        echo $h("x");
                     }
 
                     show(fn(string $s): string => $s . (string) $_GET["a"]);',

@@ -887,8 +887,9 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Whether a variable whose nodes are $parent_nodes may hold the value of $node through copies: paths `=` from it,
-     * or from the left of a `??`, within the function-like analysed (see DataFlowNode::mayHoldValueOf())
+     * Whether a variable whose nodes are $parent_nodes may hold the value of $node through copies: paths `=` from it
+     * to local variables, and through either operand of a `??` (see DataFlowNode::mayHoldValueOf()). Other `=` paths,
+     * such as those to the result of calling the value or to a cast of it, don't hold the value itself.
      *
      * @param array<string, DataFlowNode> $parent_nodes
      * @psalm-mutation-free
@@ -911,7 +912,15 @@ final class TaintFlowGraph extends DataFlowGraph
 
         for ($i = 0; isset($queue[$i]) && $i < self::MAX_COPIES_FOLLOWED; $i++) {
             foreach ($this->forward_edges[$queue[$i]] ?? [] as $to_id => $path) {
-                if (($path->type !== '=' && $path->type !== 'coalesce') || isset($seen[$to_id])) {
+                if (isset($seen[$to_id])
+                    || ($path->type !== 'coalesce'
+                        && ($path->type !== '='
+                            || !isset($this->nodes[$to_id])
+                            || preg_match(
+                                '/^\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/D',
+                                $this->table->getLabel($this->nodes[$to_id]),
+                            ) !== 1))
+                ) {
                     continue;
                 }
 
