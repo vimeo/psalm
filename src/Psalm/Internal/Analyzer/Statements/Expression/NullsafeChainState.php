@@ -49,6 +49,9 @@ enum NullsafeChainState
 
     private const ATTRIBUTE = 'psalm-nullsafe-chain';
 
+    /**
+     * @psalm-pure
+     */
     public static function of(Expr $node): self
     {
         /** @var ?self $state */
