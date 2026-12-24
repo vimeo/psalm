@@ -395,7 +395,7 @@ final class TypeVariableTracker
             }
         }
 
-        return TypeCombiner::combine($resolved_types, $codebase);
+        return $type->setTypes(TypeCombiner::combine($resolved_types, $codebase)->getAtomicTypes());
     }
 
     /**
