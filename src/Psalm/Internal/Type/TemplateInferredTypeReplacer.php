@@ -308,6 +308,64 @@ final class TemplateInferredTypeReplacer
         TemplateResult $template_result,
         Codebase $codebase,
     ): ?Union {
+        $decision = self::decide($conditional, $template_result, $codebase);
+
+        if ($decision === null) {
+            return null;
+        }
+
+        [$conditional, $if_candidate_type, $else_candidate_type] = $decision;
+
+        return Type::combineUnionTypes(
+            $if_candidate_type
+                ? self::refineBranch($conditional, $conditional->if_type, $if_candidate_type)
+                : null,
+            $else_candidate_type
+                ? self::refineBranch($conditional, $conditional->else_type, $else_candidate_type)
+                : null,
+            $codebase,
+        );
+    }
+
+    /**
+     * The branch of $conditional that the bound of its template takes, as declared, or null when the bound does not
+     * decide it or takes both
+     */
+    public static function getDecidedBranch(
+        TConditional $conditional,
+        TemplateResult $template_result,
+        Codebase $codebase,
+    ): ?Union {
+        $decision = self::decide($conditional, $template_result, $codebase);
+
+        if ($decision === null) {
+            return null;
+        }
+
+        [$conditional, $if_candidate_type, $else_candidate_type] = $decision;
+
+        if ($if_candidate_type && !$else_candidate_type) {
+            return self::refineBranch($conditional, $conditional->if_type, $if_candidate_type);
+        }
+
+        if ($else_candidate_type && !$if_candidate_type) {
+            return self::refineBranch($conditional, $conditional->else_type, $else_candidate_type);
+        }
+
+        return null;
+    }
+
+    /**
+     * $conditional with what its condition names replaced by the bounds, and the values of the bound of its template
+     * that take the if branch and the else branch, or null when the bound does not decide it
+     *
+     * @return array{TConditional, ?Union, ?Union}|null
+     */
+    private static function decide(
+        TConditional $conditional,
+        TemplateResult $template_result,
+        Codebase $codebase,
+    ): ?array {
         if (!isset($template_result->lower_bounds[$conditional->param_name][$conditional->defining_class])) {
             return null;
         }
@@ -340,15 +398,7 @@ final class TemplateInferredTypeReplacer
             return null;
         }
 
-        return Type::combineUnionTypes(
-            $if_candidate_type
-                ? self::refineBranch($conditional, $conditional->if_type, $if_candidate_type)
-                : null,
-            $else_candidate_type
-                ? self::refineBranch($conditional, $conditional->else_type, $else_candidate_type)
-                : null,
-            $codebase,
-        );
+        return [$conditional, $if_candidate_type, $else_candidate_type];
     }
 
     /**

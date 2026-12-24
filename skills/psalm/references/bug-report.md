@@ -25,7 +25,7 @@ Check after every step that the result is still the one you are reducing.
 Show the user the finished file, tell them it goes to psalm.dev, and run the sandbox only once they agree:
 
 ```bash
-php scripts/sandbox.php repro.php            # issues and inferred types from psalm.dev
+php scripts/sandbox.php repro.php --types    # issues and inferred types from psalm.dev
 php scripts/sandbox.php repro.php --php=8.3  # PHP version of the sandbox
 ```
 
@@ -41,8 +41,8 @@ Locally, the same file in a scratch directory:
 </psalm>
 ```
 
-`vendor/bin/psalm --no-cache -c /tmp/repro/psalm.xml --root=/tmp/repro`. Empty output means Psalm didn't
-run: check that the file exists.
+`vendor/bin/psalm --no-cache -c /tmp/repro/psalm.xml --root=/tmp/repro`, with the file in `/tmp/repro/src/`. Exit code
+`1` means that Psalm failed, not that the code is fine.
 
 ## Reporting
 
