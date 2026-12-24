@@ -300,6 +300,7 @@ class FileAnalyzer extends SourceAnalyzer
      *
      * @param array<PhpParser\Node\Stmt> $stmts
      * @return list<Union>
+     * @psalm-capabilities read-props
      */
     private static function getReturnedTypes(array $stmts, NodeDataProvider $node_data): array
     {
@@ -523,6 +524,7 @@ class FileAnalyzer extends SourceAnalyzer
      *
      * @param self|NamespaceAnalyzer $source what declares the class-like: the file, or one of its namespaces
      * @param bool $conditional whether the class-like is declared in a block, e.g. a branch of an `if`
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function addClassLikeAnalyzer(
         PhpParser\Node\Stmt\ClassLike $stmt,

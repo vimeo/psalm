@@ -1374,6 +1374,7 @@ final class NewAnalyzer extends CallAnalyzer
      * null when none were.
      *
      * @return CapabilitySet|null
+     * @psalm-pure
      */
     public static function getCalleeCapabilities(PhpParser\Node $stmt): ?int
     {
