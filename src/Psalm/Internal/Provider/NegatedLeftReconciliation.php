@@ -13,7 +13,7 @@ use Psalm\Type\Union;
  * @internal
  * @psalm-immutable
  */
-final class NegatedLeftReconciliation
+final readonly class NegatedLeftReconciliation
 {
     /**
      * @param array<string, array{
@@ -27,9 +27,9 @@ final class NegatedLeftReconciliation
      *     report an issue, whether it was referenced, its type after and whether it changed
      */
     public function __construct(
-        public readonly bool $inside_loop,
-        public readonly bool $negated,
-        public readonly array $vars,
+        public bool $inside_loop,
+        public bool $negated,
+        public array $vars,
     ) {
     }
 }

@@ -12,14 +12,14 @@ use Psalm\Type\Union;
  * @psalm-immutable
  * @api
  */
-final class DynamicTemplateProvider
+final readonly class DynamicTemplateProvider
 {
     /**
      * @internal
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly string $defining_class,
+        private string $defining_class,
     ) {
     }
 

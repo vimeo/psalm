@@ -14,15 +14,15 @@ use function array_merge;
  * @internal
  * @psalm-immutable
  */
-final class ClassConstantByWildcardResolver
+final readonly class ClassConstantByWildcardResolver
 {
-    private readonly StorageByPatternResolver $resolver;
+    private StorageByPatternResolver $resolver;
 
     /**
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly Codebase $codebase,
+        private Codebase $codebase,
     ) {
         $this->resolver = new StorageByPatternResolver();
     }
