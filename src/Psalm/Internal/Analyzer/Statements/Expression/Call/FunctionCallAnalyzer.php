@@ -433,6 +433,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $template_result = new TemplateResult([], []);
         }
 
+        // the bounds given by the call this one is an argument of
+        $context_lower_bounds = $template_result->lower_bounds;
+
         if (!$is_first_class_callable) {
             $template_result->template_types += $function_call_info->callable_template_types;
 
@@ -612,7 +615,20 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context,
         );
 
-        $template_result->lower_bounds = [...$template_result->lower_bounds, ...$already_inferred_lower_bounds];
+        // the arguments are matched without the bounds of the outer call, which would reject those of another type:
+        // both count here. A constraint standing for a missing bound says nothing about the template
+        foreach ($already_inferred_lower_bounds as $template_name => $bounds_by_class) {
+            foreach ($bounds_by_class as $defining_class => $bounds) {
+                $matched_bounds = array_filter(
+                    $template_result->lower_bounds[$template_name][$defining_class] ?? [],
+                    static fn(TemplateBound $bound): bool => !$bound->from_constraint_fallback,
+                );
+
+                if ($matched_bounds === [] || isset($context_lower_bounds[$template_name][$defining_class])) {
+                    $template_result->lower_bounds[$template_name][$defining_class] = [...$bounds, ...$matched_bounds];
+                }
+            }
+        }
 
         if ($function_call_info->callable_return_type !== null) {
             $statements_analyzer->node_data->setType(
@@ -964,7 +980,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     null,
                     self::resolveStaticPropertyAssertionClasses(
                         self::getAssertionsOnArgs(
-                            self::markUnknownClasses($function_storage->assertions, $template_result, $written_stmt),
+                            self::markUnknownClasses(
+                                $function_storage->assertions,
+                                $template_result,
+                                $written_stmt,
+                                $function_storage,
+                            ),
                             $function_storage,
                             $stmt->getArgs(),
                             $statements_analyzer->node_data,
@@ -1062,7 +1083,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             static fn(Possibilities $assertion): Possibilities =>
                 $assertion->getUntemplatedCopy($template_result, null, $statements_analyzer->codebase),
             self::getAssertionsOnArgs(
-                self::markUnknownClasses($assertions, $template_result, $stmt),
+                self::markUnknownClasses($assertions, $template_result, $stmt, $function_storage),
                 $function_storage,
                 $stmt->getArgs(),
                 $statements_analyzer->node_data,

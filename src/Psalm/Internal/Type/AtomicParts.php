@@ -161,26 +161,6 @@ final class AtomicParts
     }
 
     /**
-     * The parts of a scalar that are of one kind, as a runtime check proves them (not docblock-only)
-     *
-     * @param class-string<TInt>|class-string<TFloat>|class-string<TString>|class-string<TBool> $kind
-     * @return list<Atomic>
-     * @psalm-pure
-     */
-    public static function getScalarPartsOfKind(TScalar $type, string $kind): array
-    {
-        $parts = [];
-
-        foreach (self::getScalarParts($type) ?? [] as $part) {
-            if ($part instanceof $kind) {
-                $parts[] = $part->setFromDocblock(false);
-            }
-        }
-
-        return $parts;
-    }
-
-    /**
      * The object half of an iterable, of its key and value types (or the given ones) and its purity
      *
      * @param array{Union, Union}|null $type_params

@@ -69,7 +69,7 @@ final class ParseTreeCreator
      * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
      * @psalm-mutation-free
      */
-    public function __construct(private array $type_tokens)
+    public function __construct(private readonly array $type_tokens)
     {
         $this->type_token_count = count($type_tokens);
         $this->parse_tree = new Root();

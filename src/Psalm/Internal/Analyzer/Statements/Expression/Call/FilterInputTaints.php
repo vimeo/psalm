@@ -41,7 +41,7 @@ use const INPUT_SERVER;
  *
  * @internal
  */
-final class FilterInputTaints
+final readonly class FilterInputTaints
 {
     private const FUNCTIONS = [
         'filter_input' => ['type', 'var_name', 'filter', 'options'],
@@ -64,13 +64,13 @@ final class FilterInputTaints
      * @psalm-mutation-free
      */
     private function __construct(
-        private readonly TaintFlowGraph $graph,
-        private readonly StatementsAnalyzer $statements_analyzer,
-        private readonly PhpParser\Node\Expr\FuncCall $stmt,
-        private readonly Context $context,
-        private readonly CodeLocation $location,
-        private readonly int $input_taints,
-        private readonly array $args,
+        private TaintFlowGraph $graph,
+        private StatementsAnalyzer $statements_analyzer,
+        private PhpParser\Node\Expr\FuncCall $stmt,
+        private Context $context,
+        private CodeLocation $location,
+        private int $input_taints,
+        private array $args,
     ) {
     }
 

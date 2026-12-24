@@ -323,7 +323,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
             $class_state->afterLink($stmt_type)->markOn($stmt);
 
-            if ($stmt_type && !$stmt_type->isNullable()) {
+            if ($stmt_type && (!$stmt_type->isNullable() || $stmt_type->ignore_nullable_issues)) {
                 $statements_analyzer->node_data->setType(
                     $stmt,
                     Type::combineUnionTypes($stmt_type, Type::getNull()),

@@ -14,6 +14,7 @@ use function ctype_digit;
 use function explode;
 use function in_array;
 use function preg_match;
+use function str_contains;
 use function str_starts_with;
 use function strlen;
 use function strpos;
@@ -1477,7 +1478,7 @@ final class SqlStatement
             if (($char === '-' && ($sql[$offset + 1] ?? '') === '-') || $char === '#') {
                 $end = strpos($sql, "\n", $offset);
                 $end = $end === false ? $length : $end + 1;
-                if (strpos(substr($sql, $offset, $end - $offset), self::HOLE_MARKER) !== false) {
+                if (str_contains(substr($sql, $offset, $end - $offset), self::HOLE_MARKER)) {
                     return null;
                 }
                 $offset = $end;
@@ -1487,7 +1488,7 @@ final class SqlStatement
 
             if ($char === '/' && ($sql[$offset + 1] ?? '') === '*') {
                 $end = strpos($sql, '*/', $offset + 2);
-                if ($end === false || strpos(substr($sql, $offset, $end - $offset), self::HOLE_MARKER) !== false) {
+                if ($end === false || str_contains(substr($sql, $offset, $end - $offset), self::HOLE_MARKER)) {
                     return null;
                 }
                 $offset = $end + 2;
