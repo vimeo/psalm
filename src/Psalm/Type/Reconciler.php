@@ -61,6 +61,7 @@ use Psalm\Storage\Assertion\HasArrayKey;
 use Psalm\Storage\Assertion\HasIntOrStringArrayAccess;
 use Psalm\Storage\Assertion\HasStringArrayAccess;
 use Psalm\Storage\Assertion\InArray;
+use Psalm\Storage\Assertion\IsCountable;
 use Psalm\Storage\Assertion\IsEqualIsset;
 use Psalm\Storage\Assertion\IsGreaterThan;
 use Psalm\Storage\Assertion\IsGreaterThanOrEqualTo;
@@ -69,6 +70,7 @@ use Psalm\Storage\Assertion\IsIsset;
 use Psalm\Storage\Assertion\IsLessThan;
 use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsLooselyEqual;
+use Psalm\Storage\Assertion\IsNotCountable;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
@@ -3488,6 +3490,24 @@ class Reconciler
     }
 
     /**
+     * Whether an assertion says more of a value than that it is not empty: `is_string($s)`, `$s === 'a'` or `$i > 5`,
+     * but not `$s !== ''` or `$s !== null`
+     */
+    private static function isCheckOfKind(Assertion $assertion): bool
+    {
+        $type = $assertion->getAtomicType();
+
+        return $type === null
+            ? $assertion instanceof IsCountable
+                || $assertion instanceof IsNotCountable
+                || $assertion instanceof IsGreaterThan
+                || $assertion instanceof IsGreaterThanOrEqualTo
+                || $assertion instanceof IsLessThan
+                || $assertion instanceof IsLessThanOrEqualTo
+            : !$type->isFalsy();
+    }
+
+    /**
      * @param  string[]     $suppressed_issues
      */
     protected static function triggerIssueForImpossible(
@@ -3546,6 +3566,7 @@ class Reconciler
         $existing_array_type = $existing_var_atomic_types['array'] ?? null;
 
         $from_docblock = $existing_var_type->from_docblock
+            || ($existing_var_type->kind_from_docblock && self::isCheckOfKind($assertion))
             || (isset($existing_var_atomic_types[$assertion_string])
                 && $existing_var_atomic_types[$assertion_string]->from_docblock)
             // that the array is a list is only the docblock's: a check of it is a guard of the docblock

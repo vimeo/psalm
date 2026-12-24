@@ -819,7 +819,8 @@ final class NegatedAssertionReconciler extends Reconciler
 
                 foreach ($enum_storage->enum_cases as $case_name => $_) {
                     if ($case_name !== $enum_case->case_name) {
-                        $other_case = new TEnumCase($enum_case->value, $case_name);
+                        $other_case = (new TEnumCase($enum_case->value, $case_name))
+                            ->setFromDocblock($type->from_docblock);
                         $types[$other_case->getKey()] = $other_case;
                     }
                 }
