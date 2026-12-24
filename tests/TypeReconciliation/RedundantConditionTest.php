@@ -436,7 +436,7 @@ final class RedundantConditionTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{int}>
+     * @return iterable<string, array{1|3}>
      * @psalm-pure
      */
     public static function levelProvider(): iterable
@@ -445,6 +445,9 @@ final class RedundantConditionTest extends TestCase
         yield 'hidden' => [3];
     }
 
+    /**
+     * @param 1|3 $level
+     */
     #[DataProvider('levelProvider')]
     public function testConversionOfAValueOnlyADocblockRulesOutKeepsTheType(int $level): void
     {

@@ -3571,7 +3571,7 @@ class Reconciler
     /**
      * Whether an assertion checks that an array is a list where only its docblock says so: a guard of the docblock
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function isCheckOfDocblockList(Union|MutableUnion $type, Assertion $assertion): bool
     {
