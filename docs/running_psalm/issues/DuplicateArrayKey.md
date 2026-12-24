@@ -23,6 +23,19 @@ function foo($bar, ...$baz): array
 }
 ```
 
+An item can override a string key of an array unpacked before it, but not an integer key, since unpacking renumbers them:
+
+```php
+<?php
+
+$defaults = ['timeout' => 30, 'retries' => 3];
+$list = ['a', 'b'];
+
+$options = [...$defaults, 'timeout' => 300]; // no issue
+$options = ['timeout' => 10, ...$defaults, 'timeout' => 300]; // DuplicateArrayKey
+$letters = [...$list, 0 => 'c']; // DuplicateArrayKey
+```
+
 ## How to fix
 
 Remove the offending duplicates:

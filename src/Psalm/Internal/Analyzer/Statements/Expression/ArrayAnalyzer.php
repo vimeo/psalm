@@ -1318,8 +1318,7 @@ final class ArrayAnalyzer
 
                         if ($property_value->possibly_undefined) {
                             // a string key keeps its place: it is either what the unpacked array holds under it, or
-                            // what the array had before (a list renumbers its keys, so their places are unknown);
-                            // not in array_keys, as a later item setting the key is no duplicate of a maybe missing one
+                            // what the array had before (a list renumbers its keys, so their places are unknown)
                             $previous_value = $array_creation_info->property_types[$key] ?? null;
 
                             // or an item added before at a key that isn't known
@@ -1376,13 +1375,13 @@ final class ArrayAnalyzer
                         }
                         $array_creation_info->int_key_seen = true;
                         $new_offset = ++$array_creation_info->int_offset;
+                        $array_creation_info->array_keys[$new_offset] = true;
                         if ($combined_int_value !== null) {
                             $property_value = $combined_int_value;
                             $has_items_at_unknown_keys = true;
                         }
                     }
 
-                    $array_creation_info->array_keys[$new_offset] = true;
                     $array_creation_info->property_types[$new_offset] = $property_value;
                 }
 

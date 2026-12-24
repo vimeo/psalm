@@ -6544,6 +6544,27 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'itemOverridesAStringKeyOfAnUnpackedArray' => [
+                'code' => '<?php
+                    final class Client {
+                        private const DEFAULTS = ["timeout" => 30, "retries" => 3];
+                        public const SLOW = [...self::DEFAULTS, "timeout" => 600];
+
+                        /** @return array{timeout: int, retries: int} */
+                        public static function options(int $timeout): array {
+                            return [...self::DEFAULTS, "timeout" => $timeout];
+                        }
+                    }
+
+                    $slow = Client::SLOW;
+                    $x = [...["a" => 1, "b" => 2], "a" => 3];',
+                'assertions' => [
+                    '$slow===' => 'array{retries: 3, timeout: 600}',
+                    '$x===' => 'array{a: 3, b: 2}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'constantArraySpreadWithString' => [
                 'code' => '<?php
                     class BaseClass {
@@ -12551,6 +12572,39 @@ final class ArrayAssignmentTest extends TestCase
                         2 => 4,
                     ];',
                 'error_message' => 'DuplicateArrayKey',
+            ],
+            'duplicateStringArrayKeyAfterAnUnpackedArray' => [
+                'code' => '<?php
+                    $base = ["a" => 0];
+                    $arr = [
+                        ...$base,
+                        "a" => 1,
+                        "a" => 2,
+                    ];',
+                'error_message' => 'DuplicateArrayKey - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'duplicateStringArrayKeyOnBothSidesOfAnUnpackedArray' => [
+                'code' => '<?php
+                    $base = ["a" => 0];
+                    $arr = [
+                        "a" => 1,
+                        ...$base,
+                        "a" => 2,
+                    ];',
+                'error_message' => 'DuplicateArrayKey - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'intKeyAfterAnUnpackedList' => [
+                'code' => '<?php
+                    $list = ["a", "b"];
+                    $arr = [
+                        ...$list,
+                        0 => "c",
+                    ];',
+                'error_message' => 'DuplicateArrayKey - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
             ],
             'mixedArrayAssignmentOnVariable' => [
                 'code' => '<?php
