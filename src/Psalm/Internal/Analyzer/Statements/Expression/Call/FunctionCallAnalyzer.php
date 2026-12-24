@@ -657,7 +657,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             // the result of a pure function called with the same arguments is the same every time: what is known
             // about it (`if (lookup('a') !== null)`) holds for the next call
             if (!$is_first_class_callable
-                && ($call_var_id = ExpressionIdentifier::getFunctionCallId($stmt)) !== null
+                && ($call_var_id = ExpressionIdentifier::getFunctionCallId(
+                    $stmt,
+                    $function_call_info->function_params ?? [],
+                )) !== null
                 && self::isMemoizable($statements_analyzer, $codebase, $stmt, $stmt_type, $function_call_info)
             ) {
                 if (isset($context->vars_in_scope[$call_var_id])) {
