@@ -2434,12 +2434,18 @@ final class ArgTest extends TestCase
                     /** @param array{0: string, 5: int}|array{3: string} $args */
                     function g(array $args): void {
                         add(...$args);
-                    }
-
-                    add("total", ...[]);',
+                    }',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'variadicParamTakesNothingFromAnUnpackedEmptyArray' => [
+                'code' => '<?php
+                    function add(string $label, int ...$numbers): void {
+                        echo $label, count($numbers);
+                    }
+
+                    add("total", ...[]);',
             ],
             'variadicParamTakesNothingFromAnUnpackedListOrNullTheOtherParamsUseUp' => [
                 'code' => '<?php
