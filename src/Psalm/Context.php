@@ -3192,6 +3192,26 @@ final class Context
     }
 
     /**
+     * Where a negated `&&` holds, the functions, methods and constants its operands checked (`function_exists()`,
+     * `is_callable()`, `defined()`...) may be missing: they are checked again as they were in the context before it
+     *
+     * @internal
+     * @psalm-external-mutation-free
+     */
+    public function forgetSymbolChecksSince(Context $context_before): void
+    {
+        $this->check_classes = $context_before->check_classes;
+        $this->check_methods = $context_before->check_methods;
+        $this->check_functions = $context_before->check_functions;
+        $this->check_consts = $context_before->check_consts;
+        $this->phantom_functions = $context_before->phantom_functions;
+
+        foreach (array_diff_key($this->constants, $context_before->constants) as $const_name => $_) {
+            unset($this->constants[$const_name], $this->vars_in_scope[$const_name]);
+        }
+    }
+
+    /**
      * The pseudo-variable that is true where the extension is loaded (see PHP_EXTENSION_VAR_ID_PREFIX)
      *
      * @psalm-pure

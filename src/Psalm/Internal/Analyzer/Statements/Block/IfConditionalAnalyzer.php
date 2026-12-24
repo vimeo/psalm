@@ -139,7 +139,9 @@ final class IfConditionalAnalyzer
         $internally_applied_if_cond_expr = self::getDefinitelyEvaluatedExpression($cond, false);
 
         // any operand of `!($a && $b)` may be the last one evaluated before the body, as before the code after the if
-        if (self::isNegatedAnd($cond)) {
+        $pre_negated_and_context = self::isNegatedAnd($cond) ? clone $outer_context : null;
+
+        if ($pre_negated_and_context !== null) {
             $externally_applied_if_cond_expr = $internally_applied_if_cond_expr = $cond;
         }
 
@@ -185,6 +187,10 @@ final class IfConditionalAnalyzer
         $outer_context->inside_conditional = $was_inside_conditional;
 
         $if_context ??= clone $outer_context;
+
+        if ($pre_negated_and_context !== null) {
+            $if_context->forgetSymbolChecksSince($pre_negated_and_context);
+        }
 
         $analyzes_cond_apart = $internally_applied_if_cond_expr !== $cond
             || $externally_applied_if_cond_expr !== $cond;
@@ -268,7 +274,94 @@ final class IfConditionalAnalyzer
             );
         }
 
-        // an assignment the condition may skip (the right of an `&&`) leaves the earlier type possible
+        $types_where_false = self::applySkippableAssignments(
+            $statements_analyzer,
+            $cond,
+            $outer_context,
+            $if_context,
+            $post_if_context,
+            $pre_condition_vars_in_scope,
+        );
+
+        if ($pre_condition_context !== null) {
+            IfAnalyzer::addConditionallyAssignedVarsToContext(
+                $statements_analyzer,
+                $cond,
+                $pre_condition_context,
+                $if_context,
+                $assigned_in_conditional_var_ids,
+                true,
+                true,
+            );
+        }
+
+        // an exception thrown in a branch enters the catches and the finally with what the condition assigned, even if
+        // the branch assigns it again (0 marks what isn't written)
+        if ($post_if_context->try_scope !== null || $post_if_context->finally_scope !== null) {
+            foreach (array_filter($assigned_in_conditional_var_ids) as $var_id => $_) {
+                if (isset($post_if_context->vars_in_scope[$var_id])) {
+                    $type = $post_if_context->vars_in_scope[$var_id];
+                    $if_context->types_assigned_in_try[$var_id] = $type;
+                    $post_if_context->types_assigned_in_try[$var_id] = $type;
+                }
+            }
+        }
+
+        $newish_var_ids = array_fill_keys(
+            array_keys(array_diff_key(
+                $if_conditional_context->vars_in_scope,
+                $pre_condition_vars_in_scope,
+                $cond_referenced_var_ids,
+                $assigned_in_conditional_var_ids,
+            )),
+            true,
+        );
+
+        self::handleParadoxicalCondition(
+            $statements_analyzer,
+            $cond,
+            $if_conditional_context,
+            true,
+            $report_negation_at_operand,
+        );
+
+        // get all the var ids that were referenced in the conditional, but not assigned or otherwise changed in it (a
+        // write to an offset of theirs): the operands after the change checked them against the new type already
+        $cond_referenced_var_ids = array_diff_key(
+            $cond_referenced_var_ids,
+            $assigned_in_conditional_var_ids,
+            array_diff_assoc($outer_context->parent_remove_vars, $pre_remove_vars),
+        );
+
+        $cond_referenced_var_ids = [...$newish_var_ids, ...$cond_referenced_var_ids];
+
+        return new IfConditionalScope(
+            $if_context,
+            $post_if_context,
+            $cond_referenced_var_ids,
+            $assigned_in_conditional_var_ids,
+            $entry_clauses,
+            $pre_condition_vars_in_scope,
+            $if_context_follows_cond,
+            $types_where_false,
+        );
+    }
+
+    /**
+     * An assignment the condition may skip (the right of an `&&`) leaves the earlier type possible: gives the contexts
+     * after the condition the types its assignments leave
+     *
+     * @param array<string, Union> $pre_condition_vars_in_scope
+     * @return array<string, Union> the variables that the condition may assign, where it is false
+     */
+    private static function applySkippableAssignments(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $cond,
+        Context $outer_context,
+        Context $if_context,
+        Context $post_if_context,
+        array $pre_condition_vars_in_scope,
+    ): array {
         $assigns_by_var_id = [];
         $assignments = self::getAssignmentsInCondition($cond);
 
@@ -363,68 +456,7 @@ final class IfConditionalAnalyzer
             }
         }
 
-        if ($pre_condition_context !== null) {
-            IfAnalyzer::addConditionallyAssignedVarsToContext(
-                $statements_analyzer,
-                $cond,
-                $pre_condition_context,
-                $if_context,
-                $assigned_in_conditional_var_ids,
-                true,
-                true,
-            );
-        }
-
-        // an exception thrown in a branch enters the catches and the finally with what the condition assigned, even if
-        // the branch assigns it again (0 marks what isn't written)
-        if ($post_if_context->try_scope !== null || $post_if_context->finally_scope !== null) {
-            foreach (array_filter($assigned_in_conditional_var_ids) as $var_id => $_) {
-                if (isset($post_if_context->vars_in_scope[$var_id])) {
-                    $type = $post_if_context->vars_in_scope[$var_id];
-                    $if_context->types_assigned_in_try[$var_id] = $type;
-                    $post_if_context->types_assigned_in_try[$var_id] = $type;
-                }
-            }
-        }
-
-        $newish_var_ids = array_fill_keys(
-            array_keys(array_diff_key(
-                $if_conditional_context->vars_in_scope,
-                $pre_condition_vars_in_scope,
-                $cond_referenced_var_ids,
-                $assigned_in_conditional_var_ids,
-            )),
-            true,
-        );
-
-        self::handleParadoxicalCondition(
-            $statements_analyzer,
-            $cond,
-            $if_conditional_context,
-            true,
-            $report_negation_at_operand,
-        );
-
-        // get all the var ids that were referenced in the conditional, but not assigned or otherwise changed in it (a
-        // write to an offset of theirs): the operands after the change checked them against the new type already
-        $cond_referenced_var_ids = array_diff_key(
-            $cond_referenced_var_ids,
-            $assigned_in_conditional_var_ids,
-            array_diff_assoc($outer_context->parent_remove_vars, $pre_remove_vars),
-        );
-
-        $cond_referenced_var_ids = [...$newish_var_ids, ...$cond_referenced_var_ids];
-
-        return new IfConditionalScope(
-            $if_context,
-            $post_if_context,
-            $cond_referenced_var_ids,
-            $assigned_in_conditional_var_ids,
-            $entry_clauses,
-            $pre_condition_vars_in_scope,
-            $if_context_follows_cond,
-            $types_where_false,
-        );
+        return $types_where_false;
     }
 
     /**
