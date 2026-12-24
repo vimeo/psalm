@@ -231,6 +231,50 @@ final class LoopPassesTest extends TestCase
                 }',
             1,
         ];
+        yield 'settledVariablesOfALoopLeftByABreakTakeNoMorePasses' => [
+            '<?php
+                function counted(): void {}
+
+                /** @param list<string> $list */
+                function f(array $list): ?string {
+                    $previous = null;
+                    foreach ($list as $s) {
+                        counted();
+                        if ($s === "stop") {
+                            break;
+                        }
+                        if ($s === "previous") {
+                            return $previous;
+                        }
+                        $length = strlen($s);
+                        $previous = $length > 3 ? $s : null;
+                    }
+                    return null;
+                }',
+            2,
+        ];
+        yield 'variableStillChangingWhereABreakLeavesTakesOneMorePass' => [
+            '<?php
+                function counted(): void {}
+
+                function f(): ?string {
+                    $x = null;
+                    $z = null;
+                    while (true) {
+                        counted();
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                        if (rand(0, 1)) {
+                            $x = "a";
+                            continue;
+                        }
+                        $z = $x;
+                    }
+                    return $z;
+                }',
+            3,
+        ];
         yield 'foreachValueAssignedInTheBody' => [
             '<?php
                 function counted(): void {}
