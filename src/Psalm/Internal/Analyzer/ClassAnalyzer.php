@@ -3503,10 +3503,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $global_context ? clone $global_context : null,
         );
 
-        if ($stmt->name->name !== '__construct'
-            && $config->reportIssueInFile('InvalidReturnType', $source->getFilePath())
-            && $class_context->self
-        ) {
+        if ($stmt->name->name !== '__construct' && $class_context->self) {
             self::analyzeClassMethodReturnType(
                 $stmt,
                 $method_analyzer,
