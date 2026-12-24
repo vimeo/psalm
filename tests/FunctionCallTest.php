@@ -12154,6 +12154,29 @@ final class FunctionCallTest extends TestCase
                     );',
                 'error_message' => 'UndefinedFunction',
             ],
+            'undefinedFunctionHeldByAVariableInArrayMap' => [
+                'code' => '<?php
+                    $callback = "undefined_function";
+                    array_map($callback, [1, 2, 3]);',
+                'error_message' => 'UndefinedFunction',
+            ],
+            'undefinedFunctionHeldByAVariableInUsort' => [
+                'code' => '<?php
+                    $list = [2, 1];
+                    $callback = "undefined_function";
+                    usort($list, $callback);',
+                'error_message' => 'UndefinedFunction',
+            ],
+            'argumentOfAMethodHeldByAVariableInArrayMap' => [
+                'code' => '<?php
+                    final class A {
+                        public static function m(int $i): int { return $i; }
+                    }
+
+                    $callback = [A::class, "m"];
+                    array_map($callback, ["x"]);',
+                'error_message' => 'InvalidScalarArgument',
+            ],
             'objectLikeKeyChecksAgainstDifferentGeneric' => [
                 'code' => '<?php
                     /**

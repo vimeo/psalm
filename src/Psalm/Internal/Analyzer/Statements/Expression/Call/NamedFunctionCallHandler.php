@@ -1017,6 +1017,7 @@ final class NamedFunctionCallHandler
                             $atomic_type = new TDependentGetDebugType($var_id);
                         }
 
+                        Context::addVarWithTypeRead($var_id);
                         $statements_analyzer->node_data->setType($real_stmt, new Union([$atomic_type]));
 
                         return;

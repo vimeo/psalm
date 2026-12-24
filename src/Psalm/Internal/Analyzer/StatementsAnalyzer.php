@@ -671,7 +671,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             );
 
             foreach ($changed_var_ids as $var_id => $_) {
-                $context->removeVarFromConflictingClauses($var_id);
+                $context->removeVarFromConflictingClauses($var_id, is_written: false);
 
                 $type = $context->vars_in_scope[$var_id] ?? null;
                 $type_at_jump = $jump_context->vars_in_scope[$var_id] ?? null;

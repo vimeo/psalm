@@ -112,6 +112,7 @@ use function assert;
 use function count;
 use function explode;
 use function implode;
+use function in_array;
 use function is_int;
 use function is_string;
 use function preg_match;
@@ -1281,7 +1282,8 @@ abstract class CallAnalyzer
     }
 
     /**
-     * @param PhpParser\Node\Scalar\String_|PhpParser\Node\Expr\Array_|PhpParser\Node\Expr\BinaryOp\Concat $callable_arg
+     * The functions and methods the name or pair written in the call names, none for any other expression
+     *
      * @param ?Context $context resolves the variable of an `[$object, 'method']` argument that is not analysed yet,
      *                          as in a params provider
      * @return list<non-empty-string>
@@ -1314,17 +1316,10 @@ abstract class CallAnalyzer
         }
 
         if ($callable_arg instanceof PhpParser\Node\Scalar\String_) {
-            $potential_id = (string) preg_replace('/^\\\/', '', $callable_arg->value, 1);
-
-            if (preg_match('/^[A-Za-z0-9_]+(\\\[A-Za-z0-9_]+)*(::[A-Za-z0-9_]+)?$/', $potential_id)) {
-                assert($potential_id !== '');
-                return [$potential_id];
-            }
-
-            return [];
+            return self::getFunctionIdsFromString($callable_arg->value);
         }
 
-        if (count($callable_arg->items) !== 2) {
+        if (!$callable_arg instanceof PhpParser\Node\Expr\Array_ || count($callable_arg->items) !== 2) {
             return [];
         }
 
@@ -1335,9 +1330,8 @@ abstract class CallAnalyzer
         $class_arg = $callable_arg->items[0]->value;
         $method_name_arg = $callable_arg->items[1]->value;
 
-        // no identifier holds an empty name, and the ids are split on `::` and `&`
         if (!$method_name_arg instanceof PhpParser\Node\Scalar\String_
-            || preg_match('/^$|::|&/D', $method_name_arg->value)
+            || !self::canNameMethod($method_name_arg->value)
         ) {
             return [];
         }
@@ -1378,6 +1372,152 @@ abstract class CallAnalyzer
         }
 
         return self::getMethodIdsFromObjectType($class_arg_type, $method_name_arg->value);
+    }
+
+    /**
+     * The functions and methods a callable names, written in the call or held by what is given to it, as a variable
+     *
+     * @return list<non-empty-string>
+     */
+    public static function getFunctionIdsFromCallable(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $callable,
+        Union $callable_type,
+    ): array {
+        $function_ids = self::getFunctionIdsFromCallableArg($statements_analyzer, $callable);
+
+        if ($function_ids !== []) {
+            return $function_ids;
+        }
+
+        $function_ids = self::getFunctionIdsFromCallableType($callable_type);
+
+        foreach ($function_ids as $function_id) {
+            $class_name = explode('::', $function_id)[0];
+
+            // a class only a string names isn't scanned: it may exist
+            if ($class_name !== $function_id
+                && $function_id[0] !== '$'
+                && !in_array(strtolower($class_name), ['self', 'static', 'parent'], true)
+                && !$statements_analyzer->codebase->classlikes->classOrInterfaceOrEnumExists($class_name)
+            ) {
+                return [];
+            }
+        }
+
+        return $function_ids;
+    }
+
+    /**
+     * The functions and methods a value of the type names (`'f'`, `[$object, 'method']`): none when one of the
+     * callables it may be isn't known
+     *
+     * @return list<non-empty-string>
+     * @psalm-pure
+     */
+    private static function getFunctionIdsFromCallableType(Union $callable_type): array
+    {
+        $function_ids = [];
+
+        foreach ($callable_type->getAtomicTypes() as $atomic_type) {
+            $atomic_ids = match (true) {
+                $atomic_type instanceof TLiteralString => self::getFunctionIdsFromString($atomic_type->value),
+                $atomic_type instanceof TKeyedArray => self::getMethodIdsFromPair($atomic_type),
+                default => [],
+            };
+
+            if ($atomic_ids === []) {
+                return [];
+            }
+
+            $function_ids = [...$function_ids, ...$atomic_ids];
+        }
+
+        return $function_ids;
+    }
+
+    /**
+     * @return list<non-empty-string>
+     * @psalm-pure
+     */
+    private static function getMethodIdsFromPair(TKeyedArray $pair): array
+    {
+        $class_type = $pair->properties[0] ?? null;
+        $method_name_type = $pair->properties[1] ?? null;
+
+        if ($class_type === null
+            || $method_name_type === null
+            || count($pair->properties) !== 2
+            || $pair->fallback_params !== null
+            || $class_type->possibly_undefined
+            || $method_name_type->possibly_undefined
+            || !$method_name_type->allStringLiterals()
+            // `[$a, 'x']|[$b, 'y']` is one pair, which doesn't tell the method of each object
+            || (!$class_type->isSingleAtomic() && !$method_name_type->isSingleAtomic())
+        ) {
+            return [];
+        }
+
+        $method_ids = [];
+
+        foreach ($method_name_type->getLiteralStrings() as $method_name) {
+            if (!self::canNameMethod($method_name->value)) {
+                return [];
+            }
+
+            foreach ($class_type->getAtomicTypes() as $class_atomic_type) {
+                // a pair without an object is no callable
+                if ($class_atomic_type instanceof TNull) {
+                    continue;
+                }
+
+                if ($class_atomic_type instanceof TLiteralString) {
+                    $class_name = (string) preg_replace('/^\\\/', '', $class_atomic_type->value, 1);
+                    $atomic_ids = $class_name === '' ? [] : [$class_name . '::' . $method_name->value];
+                } else {
+                    $atomic_ids = self::getMethodIdsFromObjectType(
+                        new Union(
+                            $class_atomic_type instanceof TTemplateParam
+                                ? CastAnalyzer::getTemplateBoundAtomics($class_atomic_type)
+                                : [$class_atomic_type],
+                        ),
+                        $method_name->value,
+                    );
+                }
+
+                if ($atomic_ids === []) {
+                    return [];
+                }
+
+                $method_ids = [...$method_ids, ...$atomic_ids];
+            }
+        }
+
+        return $method_ids;
+    }
+
+    /**
+     * @return list<non-empty-string>
+     * @psalm-pure
+     */
+    private static function getFunctionIdsFromString(string $callable): array
+    {
+        $potential_id = (string) preg_replace('/^\\\/', '', $callable, 1);
+
+        return $potential_id !== ''
+            && preg_match('/^[A-Za-z0-9_]+(\\\[A-Za-z0-9_]+)*(::[A-Za-z0-9_]+)?$/', $potential_id)
+            ? [$potential_id]
+            : [];
+    }
+
+    /**
+     * No identifier holds an empty name, and the ids are split on `::` and `&`
+     *
+     * @psalm-pure
+     */
+    private static function canNameMethod(string $name): bool
+    {
+        return !preg_match('/^$|::|&/D', $name);
     }
 
     /**
