@@ -197,6 +197,58 @@ final class PropertiesOfTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'keyOfPropertiesOfTemplateParamNarrowedToAUnionIsAcceptedAsIt' => [
+                'code' => '<?php
+                    /** @param "a"|"b" $s */
+                    function aOrB(string $s): void {}
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param key-of<properties-of<T>> $name
+                     * @return "a"|"b"|null
+                     */
+                    function check(object $object, string $name): ?string {
+                        $map = ["a" => 1, "b" => 2];
+                        if (in_array($name, ["a", "b"], true)) {
+                            aOrB($name);
+                        }
+                        if ($name === "a" || $name === "b") {
+                            echo $map[$name];
+
+                            return $name;
+                        }
+
+                        return null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'valueOfPropertiesOfTemplateParamNarrowedToAUnionOrACallableIsAcceptedAsIt' => [
+                'code' => '<?php
+                    function intOrString(int|string $v): void {}
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param value-of<properties-of<T>> $value
+                     */
+                    function check(object $object, mixed $value): void {
+                        if (is_int($value) || is_string($value)) {
+                            intOrString($value);
+                        }
+                        if ($value instanceof Closure) {
+                            $value();
+                        }
+                        if (is_callable($value)) {
+                            $value();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'valueOfPropertiesOfTemplateParamReturnedByAGenericCallIsNarrowed' => [
                 'code' => '<?php
                     /**

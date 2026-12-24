@@ -44,6 +44,7 @@ use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\PurityWildcardPaths;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeCombiner;
@@ -90,6 +91,7 @@ use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
@@ -101,6 +103,7 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateValueOf;
+use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Reconciler;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
@@ -1882,7 +1885,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      */
     private static function getCalledTypesOf(StatementsAnalyzer $statements_analyzer, Atomic $type): ?array
     {
-        if ($type instanceof TTemplateParam || $type instanceof TTemplateKeyOf || $type instanceof TTemplateValueOf) {
+        if ($type instanceof TTemplateParam
+            || $type instanceof TTemplateKeyOf
+            || $type instanceof TTemplateValueOf
+            || TemplateKeyOrValueOf::isOfPropertiesOfATemplate($type)
+        ) {
             return [[], self::getTemplateCalledTypes($statements_analyzer, $type)];
         }
 
@@ -2447,13 +2454,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     }
 
     /**
-     * The types a template, or key-of<T> or value-of<T>, is called as: its bound
+     * The types a template, or key-of<T> or value-of<T> (of properties-of<T> too), is called as: its bound
      *
      * @return list<Atomic>
      */
     private static function getTemplateCalledTypes(
         StatementsAnalyzer $statements_analyzer,
-        TTemplateParam|TTemplateKeyOf|TTemplateValueOf $template,
+        TTemplateParam|TTemplateKeyOf|TTemplateValueOf|TKeyOf|TValueOf $template,
     ): array {
         if (!$template instanceof TTemplateParam) {
             return array_values(TypeExpander::expandTemplateKeyOfAndValueOf(

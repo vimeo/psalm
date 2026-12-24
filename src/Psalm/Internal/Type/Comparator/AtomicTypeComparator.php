@@ -158,13 +158,13 @@ final class AtomicTypeComparator
                     : $input_type_part instanceof TValueOf)
                 && UnionTypeComparator::isContainedBy($codebase, $input_type_part->type, $container_type_part->type)
                 && ($container_type_part->bound === null
-                    || (($input_bound = TemplateKeyOrValueOf::getPropertiesOfBound($input_type_part, $codebase))
+                    || (($input_bound = TemplateKeyOrValueOf::getBound($input_type_part, $codebase))
                             !== null
                         && UnionTypeComparator::isContainedBy($codebase, $input_bound, $container_type_part->bound)));
         }
 
         if (($input_type_part instanceof TKeyOf || $input_type_part instanceof TValueOf)
-            && ($bound = TemplateKeyOrValueOf::getPropertiesOfBound($input_type_part, $codebase)) !== null
+            && ($bound = TemplateKeyOrValueOf::getBound($input_type_part, $codebase)) !== null
         ) {
             return self::isEveryContainedBy(
                 $codebase,

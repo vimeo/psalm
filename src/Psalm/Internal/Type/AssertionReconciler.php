@@ -1049,17 +1049,12 @@ final class AssertionReconciler extends Reconciler
                 ? $existing_atomic->getValueOf()
                 : $existing_atomic;
 
-            if ($template_of instanceof TTemplateKeyOf || $template_of instanceof TTemplateValueOf) {
-                $bound = $template_of instanceof TTemplateKeyOf
-                    ? TKeyOf::getArrayKeyType($template_of->as)
-                    : TValueOf::getValueType($template_of->as, $codebase);
-            } elseif ($template_of instanceof TKeyOf || $template_of instanceof TValueOf) {
-                $bound = TemplateKeyOrValueOf::getPropertiesOfBound($template_of, $codebase);
-            } else {
-                continue;
-            }
-
-            if ($bound === null) {
+            if (!($template_of instanceof TTemplateKeyOf
+                    || $template_of instanceof TTemplateValueOf
+                    || $template_of instanceof TKeyOf
+                    || $template_of instanceof TValueOf)
+                || ($bound = TemplateKeyOrValueOf::getBound($template_of, $codebase)) === null
+            ) {
                 continue;
             }
 
