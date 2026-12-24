@@ -5017,8 +5017,6 @@ final class AssertionFinder
 
         if ($haystack_arg === null
             || $needle_arg === null
-            || $haystack_arg->name !== null
-            || $needle_arg->name !== null
             || $needle_type === null
             || !$needle_type->allStringLiterals()
         ) {

@@ -47,6 +47,8 @@ use function is_int;
 use function json_encode;
 use function preg_match;
 use function print_r;
+use function str_contains;
+use function str_ends_with;
 use function strcmp;
 use function strncmp;
 use function strpos;
@@ -304,6 +306,51 @@ final class InternalCallMapHandlerTest extends TestCase
         $this->assertIsArray($collator_sort_entry->params);
         $this->assertArrayHasKey(1, $collator_sort_entry->params);
         $this->assertSame('arr', $collator_sort_entry->params[1]->name);
+    }
+
+    /**
+     * A named argument may be given to any signature of a builtin
+     */
+    public function testEverySignatureNamesItsParametersAsPhpDoes(): void
+    {
+        $this->project_analyzer->setPhpVersion(PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, 'tests');
+        $checked = 0;
+
+        foreach (InternalCallMapHandler::getCallMap() as $key => $_) {
+            if (!str_ends_with($key, "'1") || preg_match('/^redis/', $key)) {
+                continue;
+            }
+
+            $function_id = substr($key, 0, -2);
+
+            try {
+                $function = str_contains($function_id, '::')
+                    ? new ReflectionMethod(...explode('::', $function_id))
+                    : new ReflectionFunction($function_id);
+            } catch (ReflectionException) {
+                // of an extension that isn't loaded
+                continue;
+            }
+
+            $php_params = $function->getParameters();
+
+            foreach (InternalCallMapHandler::getCallablesFromCallMap($function_id) ?? [] as $signature => $callable) {
+                foreach ($callable->params ?? [] as $offset => $param) {
+                    if (!isset($php_params[$offset]) || $php_params[$offset]->isVariadic()) {
+                        break;
+                    }
+
+                    $this->assertSame(
+                        $php_params[$offset]->getName(),
+                        $param->name,
+                        "Parameter $offset of signature $signature of $function_id",
+                    );
+                    $checked++;
+                }
+            }
+        }
+
+        $this->assertGreaterThan(0, $checked);
     }
 
     public function testSignatureReturnTypesAreSeparateFromAnalysisTypes(): void

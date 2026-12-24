@@ -1371,6 +1371,49 @@ final class ArgTest extends TestCase
                 'ignored_issues' => ['InsecureCookie'],
                 'php_version' => '8.0',
             ],
+            'namedArgumentsOfEverySignatureUseThePhp8Names' => [
+                'code' => '<?php
+                    function connection(): PgSql\Connection {
+                        throw new Exception();
+                    }
+                    function text(): string {
+                        throw new Exception();
+                    }
+                    function pg(PgSql\Connection $c): void {
+                        // analysed in the order written, not by position
+                        echo pg_escape_string(string: text(), connection: connection());
+                        echo pg_escape_literal(connection: $c, string: "a");
+                        echo pg_escape_string(connection: $c, string: "a");
+                        echo pg_escape_identifier(connection: $c, string: "a");
+                        echo pg_escape_bytea(connection: $c, string: "a");
+                    }
+                    setcookie(name: "a", value: "b", expires_or_options: ["secure" => true]);
+                    setcookie(name: "a", expires_or_options: ["secure" => true]);
+                    setrawcookie(name: "a", expires_or_options: ["secure" => true]);
+                    session_set_cookie_params(lifetime_or_options: ["secure" => true]);
+                    echo count_chars(string: "foo", mode: 3);
+                    echo levenshtein(
+                        string1: "a",
+                        string2: "b",
+                        insertion_cost: 1,
+                        replacement_cost: 1,
+                        deletion_cost: 1,
+                    );
+                    $method = new ReflectionMethod(objectOrMethod: "ArrayObject::count");',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedMethod', 'InsecureCookie'],
+                'php_version' => '8.1',
+            ],
+            'namedArgumentsOfParametersTheSignaturesHaveAtDifferentPositions' => [
+                'code' => '<?php
+                    /** @param resource $dba */
+                    function fetch($dba): string|false {
+                        return dba_fetch(skip: 1, dba: $dba, key: "a");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'argumentUnpackingLiteral' => [
                 'code' => '<?php
                     function add(int $a, int $b, int $c) : int {
@@ -3545,6 +3588,13 @@ final class ArgTest extends TestCase
             'namedArgumentUnknownToEveryCallmapOverload' => [
                 'code' => '<?php
                     setcookie("name", "value", nonexistent: "/");',
+                'error_message' => 'InvalidNamedArgument',
+                'error_levels' => ['InsecureCookie'],
+                'php_version' => '8.0',
+            ],
+            'namedArgumentWithANameOnlyPsalmGaveToASignature' => [
+                'code' => '<?php
+                    setcookie("name", "value", options: ["secure" => true]);',
                 'error_message' => 'InvalidNamedArgument',
                 'error_levels' => ['InsecureCookie'],
                 'php_version' => '8.0',
