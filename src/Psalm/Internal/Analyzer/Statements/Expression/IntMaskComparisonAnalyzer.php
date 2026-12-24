@@ -14,6 +14,7 @@ use Psalm\IssueBuffer;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Union;
 
 use function strtolower;
@@ -157,7 +158,8 @@ final class IntMaskComparisonAnalyzer
                 if ($atomic->value !== 0 && (!$allow_full || $atomic->value !== $mask_type->int_mask_bits)) {
                     return true;
                 }
-            } elseif (IntMask::isNonLiteralInt($atomic)) {
+            } elseif (IntMask::isNonLiteralInt($atomic) && !$atomic instanceof TMixed) {
+                // a value of no known type is compared with whatever it holds, not tested for bits
                 return true;
             }
         }

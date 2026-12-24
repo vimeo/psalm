@@ -600,13 +600,13 @@ class DOMDocument extends DOMNode implements DOMParentNode
     public function adoptNode(DOMNode $node) {}
 
     /**
-     * @return DOMNode|string ...$nodes
+     * @param DOMNode|string ...$nodes
      * @since 8.0
      */
     public function append(...$nodes) : void {}
 
     /**
-     * @return DOMNode|string ...$nodes
+     * @param DOMNode|string ...$nodes
      * @since 8.0
      */
     public function prepend(...$nodes) : void {}
@@ -869,8 +869,8 @@ class DOMElement extends DOMNode implements DOMParentNode, DOMChildNode
     public function getAttributeNode(string $qualifiedName) {}
 
     /**
-     * @return DOMAttr|DOMNameSpaceNode|false
-     * @psalm-ignore-falsable-return
+     * @return DOMAttr|DOMNameSpaceNode|null
+     * @psalm-ignore-nullable-return
      * @psalm-capabilities read-props
      */
     public function getAttributeNodeNS(?string $namespace, string $localName) {}

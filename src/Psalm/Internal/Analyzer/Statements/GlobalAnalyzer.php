@@ -26,6 +26,9 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Union;
 use WeakMap;
 
@@ -144,9 +147,16 @@ final class GlobalAnalyzer
 
             // at file scope, the variable already is the global
             $scope_context = $context->is_global ? $context : $global_context;
-            $held_type = $declared_type
-                ?? $types_bound_around[$var_id]
-                ?? self::getTypeHeldInFileScope($codebase, $scope_context, $var_id);
+            $held_type = $declared_type ?? $types_bound_around[$var_id] ?? null;
+
+            if ($held_type === null) {
+                $held_type = self::getTypeHeldInFileScope($codebase, $scope_context, $var_id);
+
+                // the function may be called after another value is assigned
+                if (!$context->is_global) {
+                    $held_type = self::getTypeWritableByCalls($codebase, $var_id, $held_type);
+                }
+            }
 
             if (!$context->is_global) {
                 AssignmentAnalyzer::releaseVariable(
@@ -195,8 +205,9 @@ final class GlobalAnalyzer
                 $context->by_ref_param_out_nodes[$var_id] = self::getGlobalNode($taint_flow_graph, $var_name);
             }
 
-            $context->bound_globals[$var_id] = $declared_type
-                ?? self::getTypeWritableByCalls($codebase, $context, $var_id, $held_type);
+            $context->bound_globals[$var_id] = $context->is_global && $declared_type === null
+                ? VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id)
+                : $held_type;
             $context->references_to_external_scope[$var_id] = true;
 
             $statements_analyzer->registerVariable(
@@ -255,18 +266,65 @@ final class GlobalAnalyzer
     }
 
     /**
-     * What a call may leave in a global without a declared type. In a function, a value of the type the file scope
-     * holds, $held_type: null, false and an empty array only are what the global is initialized to.
+     * What a function may find in a global without a declared type, when it starts or after a call: a value of the
+     * type the file scope holds, $held_type. null, false and an empty array only are what the global is initialized
+     * to, as are null and an empty array for an item.
      */
     private static function getTypeWritableByCalls(
         Codebase $codebase,
-        Context $context,
         string $var_id,
         Union $held_type,
     ): Union {
-        return $context->is_global || $held_type->isNull() || $held_type->isFalse() || $held_type->isEmptyArray()
+        return $held_type->isNull() || $held_type->isFalse() || $held_type->isEmptyArray()
             ? VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id)
-            : ClosureAnalyzer::widenLiterals($held_type);
+            : self::forgetInitialItems(ClosureAnalyzer::widenLiterals($held_type));
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function forgetInitialItems(Union $type): Union
+    {
+        if ($type->getRecursiveParts() !== null) {
+            return $type;
+        }
+
+        $atomics = $type->getAtomicTypes();
+
+        foreach ($atomics as $key => $atomic) {
+            if ($atomic instanceof TKeyedArray) {
+                $properties = [];
+
+                foreach ($atomic->properties as $property_key => $property) {
+                    $properties[$property_key] = self::forgetInitialItem($property);
+                }
+
+                $fallback_params = $atomic->fallback_params;
+
+                if ($fallback_params !== null) {
+                    $fallback_params[1] = self::forgetInitialItem($fallback_params[1]);
+                }
+
+                $atomics[$key] = $atomic->withItems($properties, $fallback_params);
+            } elseif ($atomic instanceof TArray) {
+                $atomics[$key] = $atomic->setTypeParams([
+                    $atomic->type_params[0],
+                    self::forgetInitialItem($atomic->type_params[1]),
+                ]);
+            }
+        }
+
+        return $type->setTypes($atomics);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function forgetInitialItem(Union $item): Union
+    {
+        return $item->isNull() || $item->isEmptyArray()
+            ? $item->setTypes(['mixed' => new TMixed()])
+            : self::forgetInitialItems($item);
     }
 
     /**

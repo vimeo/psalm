@@ -2108,6 +2108,37 @@ final class IntRangeTest extends TestCase
                     /** @param int<3, 4> $i */
                     function give(int $i): void { takes($i); }',
             ],
+            'intRangeWithoutALowerBoundContainedInARangeFromPhpIntMin' => [
+                'code' => '<?php
+                    /** @param int<-9223372036854775808, 10> $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<min, 4> $i */
+                    function give(int $i): void { takes($i); }',
+            ],
+            'intRangeWithoutAnUpperBoundContainedInARangeUpToPhpIntMax' => [
+                'code' => '<?php
+                    /** @param int<3, 9223372036854775807> $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<4, max> $i */
+                    function give(int $i): void { takes($i); }',
+            ],
+            'intContainedInARangeFromPhpIntMinToPhpIntMax' => [
+                'code' => '<?php
+                    /** @param int<-9223372036854775808, 9223372036854775807> $i */
+                    function takes(int $i): void { echo $i; }
+
+                    function give(int $i): void { takes($i); }',
+            ],
+            'unorderedLiteralsContainAnIntRange' => [
+                'code' => '<?php
+                    /** @param 5|3|1|4|2|9 $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<2, 5> $i */
+                    function give(int $i): void { takes($i); }',
+            ],
             'intRangeContainedInLiteralsUpToPhpIntMax' => [
                 'code' => '<?php
                     /** @param 9223372036854775806|9223372036854775807 $i */

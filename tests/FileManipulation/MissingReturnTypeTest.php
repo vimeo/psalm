@@ -352,6 +352,24 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
             ],
+            'addMissingReturnTypeOfAGeneratorWhoseYieldIsUnreachable' => [
+                'input' => '<?php
+                    function gen() {
+                        return;
+                        yield 1;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @psalm-return Generator<never, never, mixed, null>
+                     */
+                    function gen(): Generator {
+                        return;
+                        yield 1;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
             'addMissingReturnTypeObjectShape72' => [
                 'input' => '<?php
                     /**
@@ -1631,6 +1649,34 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                      * @return string[]
                      *
                      * @psalm-return array<string>
+                     */
+                    function bar(): array {
+                        return foo();
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingNonEmptyArrayReturnTypeFromCall71' => [
+                'input' => '<?php
+                    /** @return non-empty-array<string, int> */
+                    function foo(): array {
+                        return ["a" => 1];
+                    }
+
+                    function bar() {
+                        return foo();
+                    }',
+                'output' => '<?php
+                    /** @return non-empty-array<string, int> */
+                    function foo(): array {
+                        return ["a" => 1];
+                    }
+
+                    /**
+                     * @return int[]
+                     *
+                     * @psalm-return non-empty-array<string, int>
                      */
                     function bar(): array {
                         return foo();

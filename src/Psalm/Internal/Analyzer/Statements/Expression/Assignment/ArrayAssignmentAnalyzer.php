@@ -380,13 +380,13 @@ final class ArrayAssignmentAnalyzer
         } elseif ($assigns_root_property
             && $root_array_expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
         ) {
-            if (StaticPropertyAssignmentAnalyzer::analyze(
+            if (!StaticPropertyAssignmentAnalyzer::analyze(
                 $statements_analyzer,
                 $root_array_expr,
                 null,
                 $root_type,
                 $context,
-            ) === false) {
+            )) {
                 return false;
             }
         } elseif ($root_var_id) {
@@ -1215,13 +1215,7 @@ final class ArrayAssignmentAnalyzer
                     $holds_item = true;
                 }
 
-                $atomic_type = TKeyedArray::make(
-                    $properties,
-                    $atomic_type->class_strings,
-                    $fallback_params,
-                    $atomic_type->is_list,
-                    $atomic_type->from_docblock,
-                );
+                $atomic_type = $atomic_type->setIsCallable(false)->withItems($properties, $fallback_params);
             } elseif ($atomic_type instanceof TArray
                 && !$atomic_type->isEmptyArray()
                 && ($new_value_type = self::addToItem($atomic_type->type_params[1], $keys, $type, $codebase))
@@ -1277,7 +1271,7 @@ final class ArrayAssignmentAnalyzer
 
                 $properties = $atomic_type->properties;
                 $properties[$key] = $item_type;
-                $atomic_types[] = $atomic_type->setProperties($properties);
+                $atomic_types[] = $atomic_type->setIsCallable(false)->setProperties($properties);
             } elseif ($atomic_type instanceof TArray) {
                 $atomic_types[] = TKeyedArray::make(
                     [$key => $item_type],
@@ -1460,22 +1454,10 @@ final class ArrayAssignmentAnalyzer
         $properties = $type->properties;
         $properties[$key_value->value] = $value_type->setPossiblyUndefined(false);
 
-        $class_strings = $type->class_strings ?? [];
-
-        if ($key_value instanceof TLiteralClassString) {
-            $class_strings[$key_value->value] = true;
-        }
-
-        $is_list = $type->is_list
-            && $key_value instanceof TLiteralInt
-            && $key_value->value === count($type->properties);
-
-        $written = TKeyedArray::make(
+        $written = $type->withItems(
             $properties,
-            $class_strings ?: null,
             $type->fallback_params,
-            $is_list,
-            $type->from_docblock,
+            $key_value instanceof TLiteralClassString ? [$key_value->value => true] : [],
         );
 
         return $written instanceof TKeyedArray ? $written : $type;
@@ -1780,6 +1762,11 @@ final class ArrayAssignmentAnalyzer
                     if (isset($properties[$key_value->value])) {
                         $has_matching_objectlike_property = true;
 
+                        // an object whose offset is written stays the one of the callable, any other write replaces it
+                        if (!$write_below || !$properties[$key_value->value]->isObjectType()) {
+                            $type = $type->setIsCallable(false);
+                        }
+
                         $properties[$key_value->value] = self::writeItemUnderOneOfTheKeys(
                             $codebase,
                             $properties[$key_value->value],
@@ -1869,10 +1856,33 @@ final class ArrayAssignmentAnalyzer
 
         $adds_offset = $has_unwritten_array || (!$has_matching_objectlike_property && !$has_matching_string);
 
-        if (!$adds_offset && !$had_null) {
-            return $child_stmt_type;
-        }
+        return $adds_offset || $had_null
+            ? self::addArrayOfTheWrittenOffsets(
+                $codebase,
+                $child_stmt_type,
+                $current_type,
+                $key_values,
+                $adds_offset,
+                $had_null,
+            )
+            : $child_stmt_type;
+    }
 
+    /**
+     * The type with the written offsets in its arrays when they lack them, and an array of these offsets only when it
+     * had null
+     *
+     * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function addArrayOfTheWrittenOffsets(
+        Codebase $codebase,
+        Union $child_stmt_type,
+        Union $current_type,
+        array $key_values,
+        bool $adds_offset,
+        bool $had_null,
+    ): Union {
         $properties = [];
         $classStrings = [];
         $offset_type = $current_type->setPossiblyUndefined(
@@ -4216,6 +4226,50 @@ final class ArrayAssignmentAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * Taints the arrays holding the item $stmt with what is written into it by reference: returns what holds the
+     * outermost of them, and its type
+     *
+     * @return array{PhpParser\Node\Expr, Union}
+     */
+    public static function taintArraysHoldingItem(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Union $item_type,
+        Context $context,
+    ): array {
+        $expr = $stmt;
+
+        while ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $array_var_id = ExpressionIdentifier::getExtendedVarId(
+                $expr->var,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+            $array_type = ($array_var_id === null ? null : $context->vars_in_scope[$array_var_id] ?? null)
+                ?? $statements_analyzer->node_data->getType($expr->var)
+                ?? Type::getMixed();
+
+            self::taintArrayAssignment(
+                $statements_analyzer,
+                $expr,
+                $array_type,
+                $item_type,
+                $array_var_id,
+                self::getDimKeyValues($statements_analyzer, $expr->dim),
+            );
+
+            if ($array_var_id !== null && isset($context->vars_in_scope[$array_var_id])) {
+                $context->vars_in_scope[$array_var_id] = $array_type;
+            }
+
+            $item_type = $array_type;
+            $expr = $expr->var;
+        }
+
+        return [$expr, $item_type];
     }
 
     /**

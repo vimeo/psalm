@@ -643,7 +643,8 @@ final class MethodCallReturnTypeFetcher
                 $args,
                 new CodeLocation($statements_analyzer, $stmt->name),
                 $return_type_candidate,
-                $statements_analyzer->node_data->getType($stmt->var),
+                $context,
+                $stmt->var,
             );
         }
 
@@ -1130,7 +1131,8 @@ final class MethodCallReturnTypeFetcher
             $args,
             $node_location,
             $return_type_candidate,
-            $statements_analyzer->node_data->getType($var_expr),
+            $context,
+            $var_expr,
         );
 
         $return_type_candidate = FunctionCallReturnTypeFetcher::taintDeclaredEffects(

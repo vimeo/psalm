@@ -3573,8 +3573,23 @@ final class TypeParser
         TObjectWithProperties $first,
         TObjectWithProperties $second,
     ): TObjectWithProperties {
+        $narrowed_from = $first->narrowed_from + $second->narrowed_from;
+
+        if ($narrowed_from) {
+            $first_declared = $first->narrowed_from + $first->properties;
+            $second_declared = $second->narrowed_from + $second->properties;
+            $declared = self::mergeProperties($first_declared, $second_declared, $codebase);
+
+            foreach ($narrowed_from as $name => $_) {
+                $from_docblock = ($first_declared[$name] ?? null)?->from_docblock
+                    || ($second_declared[$name] ?? null)?->from_docblock;
+                $narrowed_from[$name] = $declared[$name]->setFromDocblock($from_docblock);
+            }
+        }
+
         return $first->setProperties(self::mergeProperties($first->properties, $second->properties, $codebase))
-            ->setMethods([...$first->methods, ...$second->methods]);
+            ->setMethods([...$first->methods, ...$second->methods])
+            ->setNarrowedFrom($narrowed_from);
     }
 
     /**

@@ -17,6 +17,7 @@ use Psalm\Exception\InvalidMethodOverrideException;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ParserCacheProvider;
@@ -1189,6 +1190,103 @@ final class StubTest extends DeferredAnalyzerTestCase
             ],
             $context,
         );
+    }
+
+    public function testPhpStormMetaMapKeysAndPatterns(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/phpstorm.meta.maps.php" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace App {
+                    interface MailerInterface {}
+                    final class Mailer implements MailerInterface {}
+
+                    final class Container {
+                        public function get(string $id): object {
+                            throw new \RuntimeException($id);
+                        }
+
+                        public function make(string $id): object {
+                            throw new \RuntimeException($id);
+                        }
+
+                        public function union(string $id): object {
+                            throw new \RuntimeException($id);
+                        }
+                    }
+                }
+
+                namespace {
+                    function service(string $id): object {
+                        throw new RuntimeException($id);
+                    }
+
+                    $container = new App\Container();
+
+                    $class_key = $container->get(App\MailerInterface::class);
+                    $default = $container->get(App\Container::class);
+                    $imported = $container->get("imported");
+                    $pattern = $container->get("pattern");
+                    $nullable = $container->get("nullable");
+                    $only_named_here = $container->get("only_named_here");
+                    $missing = $container->get("missing");
+                    $not_a_class = $container->get("my-service");
+                    $imported_target = $container->make("mailer");
+                    $no_default = $container->make("other");
+                    $union = $container->union("App\Mailer");
+                    $default_class = service("any");
+                }',
+        );
+
+        $code_use_graph = $this->project_analyzer->getCodebase()->code_use_graph;
+        $code_use_graph->record_edges = true;
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertContextVars(
+            [
+                '$class_key===' => 'App\Mailer',
+                '$default===' => 'App\Container',
+                '$imported===' => 'App\Mailer',
+                '$pattern===' => 'App\Mailer',
+                '$nullable===' => 'App\Mailer|null',
+                '$only_named_here===' => 'Composer\Autoload\ClassLoader|null',
+                '$missing===' => 'object',
+                '$not_a_class===' => 'object',
+                '$imported_target===' => 'App\Mailer',
+                '$no_default===' => 'object',
+                '$union===' => 'App\Container|App\MailerInterface',
+                '$default_class===' => 'App\Mailer',
+            ],
+            $context,
+        );
+
+        // a diff run analyses the call again once a file declares the class
+        $this->assertTrue($code_use_graph->hasUse(
+            CodeUseGraph::fileNode($file_path),
+            CodeUseGraph::missingClassNode('my-service'),
+        ));
     }
 
     /** @param array<string, string> $assertions */

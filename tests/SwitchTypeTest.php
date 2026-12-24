@@ -676,6 +676,28 @@ final class SwitchTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'variableIsDefinedAfterASwitchWhoseOtherCasesJumpBackBeforeIt' => [
+                'code' => '<?php
+                    function f(int $i): int {
+                        $n = "a";
+                        start:
+                        switch ($i) {
+                            case 1:
+                                $y = 1;
+                                break;
+                            case 2:
+                                $n = 5;
+                                goto start;
+                            default:
+                                if (rand(0, 1)) {
+                                    goto start;
+                                }
+                                throw new Exception();
+                        }
+                        /** @psalm-check-type-exact $n = "a"|5 */
+                        return $y;
+                    }',
+            ],
             'switchWhoseConditionsWriteThroughAReferenceOrAGlobalDoesNotNarrowIt' => [
                 'code' => '<?php
                     function getInt(): ?int { return rand(0, 1) ? 5 : null; }
@@ -1259,6 +1281,26 @@ final class SwitchTypeTest extends TestCase
 
                             case Baz::class:
                                 return "baz";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'switchOnGettypeWithAFunctionOfTheNamespaceNamedGettype' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function gettype(string $value): string { return $value; }
+
+                    function text(int|string $value): string {
+                        $type = \gettype($value);
+
+                        switch ($type) {
+                            case "string":
+                                return $value;
+                            default:
+                                return "";
                         }
                     }',
                 'assertions' => [],

@@ -558,6 +558,11 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
             );
         }
 
+        // PHP keeps its own method when a trait has one of that name
+        if ($method_storage->defining_fqcln !== $enum_storage->name) {
+            return;
+        }
+
         if ($method_name_lc === 'cases') {
             IssueBuffer::maybeAdd(
                 new InvalidEnumMethod(
