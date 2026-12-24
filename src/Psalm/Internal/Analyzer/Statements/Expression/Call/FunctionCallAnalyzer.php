@@ -3394,7 +3394,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $context->references_in_scope,
                 $changed_var_ids,
                 array_map(
-                    static fn($_): bool => true,
+                    static fn(array $_): bool => true,
                     $assert_type_assertions,
                 ),
                 $statements_analyzer,
