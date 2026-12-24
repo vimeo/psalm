@@ -748,6 +748,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $class_type->getAtomicTypes(),
         ));
         $class_type->from_docblock = false;
+        $class_type->kind_from_docblock = false;
 
         return $class_type->freeze();
     }
