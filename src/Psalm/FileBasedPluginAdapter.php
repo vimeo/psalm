@@ -6,7 +6,9 @@ namespace Psalm;
 
 use Override;
 use PhpParser\Node\Stmt\ClassLike;
+use PhpParser\Node\Stmt\Class_;
 use PhpParser\NodeFinder;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\FileScanner;
@@ -17,6 +19,7 @@ use UnexpectedValueException;
 
 use function assert;
 use function class_exists;
+use function rtrim;
 use function str_replace;
 
 use const DIRECTORY_SEPARATOR;
@@ -59,12 +62,15 @@ final readonly class FileBasedPluginAdapter implements PluginEntryPointInterface
     }
 
     /**
-     * The first class-like the file of a plugin declares. The file is parsed, not scanned: a plugin runs in Psalm, so
-     * neither it nor the classes it uses are code Psalm analyzes, and they mustn't change what it knows of that code
-     * (a define() call in one makes every global constant unknown).
+     * The first class-like the file of a plugin declares, and the class it extends. The file is parsed, not scanned: a
+     * plugin runs in Psalm, so neither it nor the classes it uses are code Psalm analyzes, and they mustn't change what
+     * it knows of that code (a define() call in one makes every global constant unknown).
+     *
+     * @param-out ?string $parent
      */
-    public static function getDeclaredClass(Codebase $codebase, string $path): ?string
+    public static function getDeclaredClass(Codebase $codebase, string $path, ?string &$parent = null): ?string
     {
+        $parent = null;
         $stmts = StatementsProvider::parseStatements(
             $codebase->file_provider->getContents(str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $path)),
             $codebase->analysis_php_version_id,
@@ -73,6 +79,13 @@ final readonly class FileBasedPluginAdapter implements PluginEntryPointInterface
         foreach (FileScanner::getTopLevelStatements($stmts) as $namespace => $stmt) {
             foreach ((new NodeFinder())->findInstanceOf([$stmt], ClassLike::class) as $class_like) {
                 if ($class_like->name !== null) {
+                    if ($class_like instanceof Class_ && $class_like->extends !== null) {
+                        $parent = ClassLikeAnalyzer::getFQCLNFromNameObject(
+                            $class_like->extends,
+                            new Aliases($namespace !== '' ? rtrim($namespace, '\\') : null),
+                        );
+                    }
+
                     return $namespace . $class_like->name->name;
                 }
             }

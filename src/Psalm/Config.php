@@ -136,7 +136,6 @@ use function is_readable;
 use function is_resource;
 use function is_scalar;
 use function is_string;
-use function is_subclass_of;
 use function is_writable;
 use function json_decode;
 use function json_last_error;
@@ -2920,7 +2919,8 @@ final class Config
     }
 
     /**
-     * Loads the file of a plugin and gives the class it declares, which extends the class
+     * Loads the file of a plugin and gives the class it declares, which extends the class: checked before the code of
+     * the file runs
      *
      * @template T
      * @param  T::class $must_extend
@@ -2928,7 +2928,7 @@ final class Config
      */
     private static function getPluginClassForPath(Codebase $codebase, string $path, string $must_extend): string
     {
-        $fq_class_name = FileBasedPluginAdapter::getDeclaredClass($codebase, $path);
+        $fq_class_name = FileBasedPluginAdapter::getDeclaredClass($codebase, $path, $parent);
 
         if ($fq_class_name === null) {
             throw new InvalidArgumentException(
@@ -2936,13 +2936,13 @@ final class Config
             );
         }
 
-        self::requirePath($path);
-
-        if (!is_subclass_of($fq_class_name, $must_extend)) {
+        if ($parent === null || strtolower($parent) !== strtolower($must_extend)) {
             throw new InvalidArgumentException(
                 'This plugin must extend ' . $must_extend . ' - ' . $path . ' does not',
             );
         }
+
+        self::requirePath($path);
 
         /**
          * @var class-string<T>
