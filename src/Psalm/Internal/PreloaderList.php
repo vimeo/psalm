@@ -1195,6 +1195,7 @@ final class PreloaderList {
         \Psalm\Internal\Scope\IfScope::class,
         \Psalm\Internal\Scope\LoopScope::class,
         \Psalm\Internal\Scope\PendingReturn::class,
+        \Psalm\Internal\Scope\ReboundClosureScope::class,
         \Psalm\Internal\Scope\SwitchScope::class,
         \Psalm\Internal\Scope\TernaryBranch::class,
         \Psalm\Internal\Scope\TryScope::class,
