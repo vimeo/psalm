@@ -1192,10 +1192,6 @@ final class SimpleAssertionReconciler extends Reconciler
         Codebase $codebase,
         TClassString $type,
     ): TClassString {
-        if ($type->as_type === null) {
-            return $type;
-        }
-
         if ($type instanceof TTemplateParamClass && $type->template_bound !== null) {
             $template_bound = self::reconcileTemplateBound($assertion, $codebase, $type->template_bound);
 
@@ -1210,15 +1206,25 @@ final class SimpleAssertionReconciler extends Reconciler
                 : $class;
 
         if (!$type instanceof TTemplateParamClass) {
+            if ($type->as_type === null) {
+                return $type;
+            }
+
             return $type->setAs($type->as, $add_method($type->as_type));
         }
 
-        $bounds = array_map($add_method, $type->narrowed_bounds ?? [$type->as_type]);
+        $bound_objects = $type->getBoundNamedObjects();
+
+        if ($bound_objects === null) {
+            return $type;
+        }
+
+        $bounds = array_map($add_method, $bound_objects);
 
         return new TTemplateParamClass(
             $type->param_name,
-            $bounds[0]->value,
-            $bounds[0],
+            count($bounds) === 1 ? $bounds[0]->value : 'object',
+            count($bounds) === 1 ? $bounds[0] : null,
             $type->defining_class,
             $type->from_docblock,
             $type->is_interface,

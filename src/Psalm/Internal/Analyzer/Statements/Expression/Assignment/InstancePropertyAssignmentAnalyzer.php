@@ -752,27 +752,29 @@ final class InstancePropertyAssignmentAnalyzer
                 continue;
             }
 
-            $bound = $template_class_string->as_type;
+            $bounds = $template_class_string->getBoundNamedObjects();
 
-            if ($bound === null) {
+            if ($bounds === null) {
                 return true;
             }
 
-            if (strtolower($bound->value) === strtolower($class_string->value)) {
-                // a final bound (or an enum) has no subclass: the template can only be the bound itself
-                if ($codebase->classlike_storage_provider->has($bound->value)
-                    && $codebase->classlike_storage_provider->get($bound->value)->final
-                ) {
-                    continue;
+            foreach ($bounds as $bound) {
+                if (strtolower($bound->value) === strtolower($class_string->value)) {
+                    // a final bound (or an enum) has no subclass: the template can only be the bound itself
+                    if ($codebase->classlike_storage_provider->has($bound->value)
+                        && $codebase->classlike_storage_provider->get($bound->value)->final
+                    ) {
+                        continue;
+                    }
+
+                    return true;
                 }
 
-                return true;
-            }
-
-            if ($codebase->classOrInterfaceExists($class_string->value)
-                && $codebase->classExtendsOrImplements($class_string->value, $bound->value)
-            ) {
-                return true;
+                if ($codebase->classOrInterfaceExists($class_string->value)
+                    && $codebase->classExtendsOrImplements($class_string->value, $bound->value)
+                ) {
+                    return true;
+                }
             }
         }
 
