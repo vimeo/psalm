@@ -2692,7 +2692,7 @@ final class InstancePropertyAssignmentAnalyzer
 
     /**
      * The type of a stdClass once a property is assigned: its object shape records the property, as `(object) [...]`
-     * records the items it is cast from. Only a new stdClass starts one: another may hold other properties.
+     * records the items it is cast from. A shape it starts isn't sealed: the object may hold other properties.
      *
      * @psalm-mutation-free
      */
@@ -2713,10 +2713,11 @@ final class InstancePropertyAssignmentAnalyzer
                         && strtolower($type->value) === 'stdclass',
                 )
             ) {
-                $atomic = $atomic->setProperties([...$atomic->properties, $prop_name => $assigned_type]);
+                $properties = $atomic->properties;
+                $properties[$prop_name] = $assigned_type;
+                $atomic = $atomic->setProperties($properties);
                 $changed = true;
-            } elseif ($object_type->reference_free
-                && $atomic::class === TNamedObject::class
+            } elseif ($atomic::class === TNamedObject::class
                 && strtolower($atomic->value) === 'stdclass'
                 && !$atomic->extra_types
             ) {
@@ -2778,6 +2779,7 @@ final class InstancePropertyAssignmentAnalyzer
                     $prop_name,
                     $context->vars_in_scope[$var_id],
                 );
+                CallAnalyzer::updateEnclosingCreationShapes($codebase, $context, $lhs_var_id);
             }
         }
 

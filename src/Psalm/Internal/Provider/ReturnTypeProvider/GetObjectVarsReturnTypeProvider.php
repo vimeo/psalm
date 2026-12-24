@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\SourceAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\TypeVariableTracker;
@@ -71,7 +72,16 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
                 if ([] === $object_type->properties) {
                     return self::$fallback;
                 }
-                return TKeyedArray::make($object_type->properties);
+
+                // an object of a class that takes any property may hold others, unless a cast created it
+                return TKeyedArray::make(
+                    $object_type->properties,
+                    null,
+                    !$object_type->is_sealed
+                        && CallAnalyzer::isCreationShape($statements_source->getCodebase(), $object_type, null)
+                        ? [Type::getArrayKey(), Type::getMixed()]
+                        : null,
+                );
             }
 
             if ($object_type instanceof TNamedObject) {

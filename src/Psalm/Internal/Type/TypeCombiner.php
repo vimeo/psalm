@@ -1081,6 +1081,10 @@ final class TypeCombiner
             self::getSharedExtraTypes($existing->extra_types, $type->extra_types),
             $existing->from_docblock && $type->from_docblock,
             $narrowed_from,
+            // a property only one of them holds is left out, and may be there
+            $existing->is_sealed && $type->is_sealed
+                && count($properties) === count($existing->properties)
+                && count($properties) === count($type->properties),
         );
     }
 

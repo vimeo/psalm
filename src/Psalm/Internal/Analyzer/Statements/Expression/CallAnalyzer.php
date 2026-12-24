@@ -117,6 +117,7 @@ use function is_int;
 use function is_string;
 use function preg_match;
 use function preg_replace;
+use function reset;
 use function spl_object_id;
 use function str_contains;
 use function str_ends_with;
@@ -638,6 +639,15 @@ abstract class CallAnalyzer
             if ($name === ParamPropertyMutationResolver::UNKNOWN_PROPERTY) {
                 // a builtin changes what the methods return, not the properties user code declares
                 $context->forgetMethodResultsDependingOn($property_id);
+
+                if (isset($context->vars_in_scope[$var_id])) {
+                    $context->vars_in_scope[$var_id] = self::unsealCreationShape(
+                        $statements_analyzer->codebase,
+                        $context->vars_in_scope[$var_id],
+                    );
+                    self::updateEnclosingCreationShapes($statements_analyzer->codebase, $context, $var_id);
+                }
+
                 continue;
             }
 
@@ -667,11 +677,17 @@ abstract class CallAnalyzer
             }
 
             if (isset($context->vars_in_scope[$var_id])) {
+                $written_name = explode('->', $name, 2)[0];
                 $context->vars_in_scope[$var_id] = self::replacePropertyInCreationShape(
                     $statements_analyzer->codebase,
-                    $context->vars_in_scope[$var_id],
-                    explode('->', $name, 2)[0],
+                    self::unsealCreationShape(
+                        $statements_analyzer->codebase,
+                        $context->vars_in_scope[$var_id],
+                        $written_name,
+                    ),
+                    $written_name,
                 );
+                self::updateEnclosingCreationShapes($statements_analyzer->codebase, $context, $var_id);
             }
 
             $context->forgetMethodResultsDependingOn($property_id);
@@ -718,6 +734,146 @@ abstract class CallAnalyzer
         }
 
         return $changed ? $object_type->setTypes($atomic_types) : $object_type;
+    }
+
+    /**
+     * The type with the shapes of objects of a class that takes any property no longer sealed when they don't hold
+     * $name: a write Psalm doesn't see added it (or any property, when $name is null)
+     *
+     * @psalm-mutation-free
+     */
+    public static function unsealCreationShape(Codebase $codebase, Union $object_type, ?string $name = null): Union
+    {
+        $atomic_types = [];
+        $changed = false;
+
+        foreach ($object_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TObjectWithProperties
+                && $atomic->is_sealed
+                && ($name === null || !isset($atomic->properties[$name]))
+                && self::isCreationShape($codebase, $atomic, $name)
+            ) {
+                $atomic = $atomic->setSealed(false);
+                $changed = true;
+            }
+
+            $atomic_types[] = $atomic;
+        }
+
+        return $changed ? $object_type->setTypes($atomic_types) : $object_type;
+    }
+
+    /**
+     * The type once a value is written under a name Psalm doesn't know (`$o->$name = ...`): the shapes of objects of a
+     * class that takes any property aren't sealed, and each property of $names (any, when it is empty) may hold it
+     *
+     * @param list<string> $names
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public static function addWriteUnderOtherNameToCreationShape(
+        Codebase $codebase,
+        Union $object_type,
+        array $names,
+        Union $written_type,
+    ): Union {
+        $atomic_types = [];
+        $changed = false;
+
+        foreach ($object_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TObjectWithProperties && self::isCreationShape($codebase, $atomic, null)) {
+                $properties = $atomic->properties;
+
+                foreach ($names ?: array_keys($properties) as $name) {
+                    if (isset($properties[$name])) {
+                        $properties[$name] = Type::combineUnionTypes($properties[$name], $written_type, $codebase);
+                    }
+                }
+
+                $atomic = $atomic->setProperties($properties)->setSealed(false);
+                $changed = true;
+            }
+
+            $atomic_types[] = $atomic;
+        }
+
+        return $changed ? $object_type->setTypes($atomic_types) : $object_type;
+    }
+
+    /**
+     * The type without the property in the shapes of objects of a class that takes any property, once it is unset
+     *
+     * @psalm-mutation-free
+     */
+    public static function removePropertyFromCreationShape(Codebase $codebase, Union $object_type, string $name): Union
+    {
+        $atomic_types = [];
+        $changed = false;
+
+        foreach ($object_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TObjectWithProperties
+                && isset($atomic->properties[$name])
+                && self::isCreationShape($codebase, $atomic, $name)
+            ) {
+                $properties = $atomic->properties;
+                unset($properties[$name]);
+                $extra_types = $atomic->extra_types;
+                // with no property known, the object is just of its class
+                $atomic = $properties === [] && !$atomic->is_sealed && count($extra_types) === 1
+                    && ($class = reset($extra_types)) instanceof TNamedObject
+                        ? $class
+                        : $atomic->setProperties($properties);
+                $changed = true;
+            }
+
+            $atomic_types[] = $atomic;
+        }
+
+        return $changed ? $object_type->setTypes($atomic_types) : $object_type;
+    }
+
+    /**
+     * Once the object $var_id names changed, the shapes of the objects that hold it record its new type: `$o->child`
+     * is a property of `$o`
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    public static function updateEnclosingCreationShapes(Codebase $codebase, Context $context, string $var_id): void
+    {
+        while (($separator = strrpos($var_id, '->')) !== false && isset($context->vars_in_scope[$var_id])) {
+            $holder_id = substr($var_id, 0, $separator);
+
+            if (!isset($context->vars_in_scope[$holder_id])) {
+                return;
+            }
+
+            $holder_type = self::replacePropertyInCreationShape(
+                $codebase,
+                $context->vars_in_scope[$holder_id],
+                substr($var_id, $separator + 2),
+                $context->vars_in_scope[$var_id],
+            );
+
+            if ($holder_type === $context->vars_in_scope[$holder_id]) {
+                return;
+            }
+
+            $context->vars_in_scope[$holder_id] = $holder_type;
+            $var_id = $holder_id;
+        }
+    }
+
+    /**
+     * Whether the shape is of an object of a class that takes any property (of $name, when it is given)
+     *
+     * @psalm-mutation-free
+     */
+    public static function isCreationShape(Codebase $codebase, TObjectWithProperties $shape, ?string $name): bool
+    {
+        return array_any(
+            $shape->getIntersectionTypes(),
+            static fn(Atomic $type): bool => $type instanceof TNamedObject
+                && $codebase->classlikes->isUniversalObjectCrate($type->value, $name),
+        );
     }
 
     /**

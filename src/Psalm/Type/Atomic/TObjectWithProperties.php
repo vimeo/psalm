@@ -36,6 +36,8 @@ final class TObjectWithProperties extends TObject
      * @param array<lowercase-string, string> $methods
      * @param array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $extra_types
      * @param array<string|int, Union> $narrowed_from the declared type of each property that a condition narrowed
+     * @param bool $is_sealed whether an object of a class that takes any property holds only these: one that a cast
+     *                        (`(object) [...]`) created does, until a write Psalm doesn't see
      */
     public function __construct(
         public array $properties,
@@ -43,6 +45,7 @@ final class TObjectWithProperties extends TObject
         array $extra_types = [],
         bool $from_docblock = false,
         public array $narrowed_from = [],
+        public bool $is_sealed = false,
     ) {
         $this->extra_types = $extra_types;
 
@@ -79,6 +82,17 @@ final class TObjectWithProperties extends TObject
         $cloned->properties = $properties;
 
         $cloned->is_stringable_object_only = self::isStringableOnly($cloned->properties, $cloned->methods);
+
+        return $cloned;
+    }
+
+    public function setSealed(bool $is_sealed): self
+    {
+        if ($is_sealed === $this->is_sealed) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->is_sealed = $is_sealed;
 
         return $cloned;
     }
@@ -193,6 +207,7 @@ final class TObjectWithProperties extends TObject
         }
 
         if ($this->methods !== $other_type->methods
+            || $this->is_sealed !== $other_type->is_sealed
             || !$this->intersectionTypesEqual($other_type->extra_types, $ensure_source_equality)
         ) {
             return false;

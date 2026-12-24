@@ -4117,6 +4117,22 @@ final class AssignmentAnalyzer
                 );
             }
 
+            $object_id = ExpressionIdentifier::getExtendedVarId(
+                $assign_var->var,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($object_id !== null && isset($context->vars_in_scope[$object_id])) {
+                $context->vars_in_scope[$object_id] = CallAnalyzer::addWriteUnderOtherNameToCreationShape(
+                    $statements_analyzer->codebase,
+                    $context->vars_in_scope[$object_id],
+                    array_map(static fn(array $name): string => $name[0], $possible_prop_names),
+                    $assign_value_type,
+                );
+                CallAnalyzer::updateEnclosingCreationShapes($statements_analyzer->codebase, $context, $object_id);
+            }
+
             if (!$assign_var->name instanceof PhpParser\Node\Identifier
                 && ($assign_var_type = $statements_analyzer->node_data->getType($assign_var->var))
             ) {

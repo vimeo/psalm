@@ -1626,9 +1626,19 @@ final class CastAnalyzer
 
         foreach (self::readTemplateBounds($operand_type->getAtomicTypes()) as $type) {
             if ($type instanceof Scalar) {
-                $object_types[] = new TObjectWithProperties(['scalar' => new Union([$type])], [], $std_class);
+                $object_types[] = new TObjectWithProperties(
+                    ['scalar' => new Union([$type])],
+                    [],
+                    $std_class,
+                    is_sealed: true,
+                );
             } elseif ($type instanceof TKeyedArray) {
-                $object_types[] = new TObjectWithProperties($type->properties, [], $std_class);
+                $object_types[] = new TObjectWithProperties(
+                    $type->properties,
+                    [],
+                    $std_class,
+                    is_sealed: $type->fallback_params === null,
+                );
             } elseif (self::isArray($type) || $type instanceof TNull) {
                 $object_types[] = new TNamedObject('stdClass');
             } else {
