@@ -96,7 +96,6 @@ final class ShellCommandTaints
                 $sink = DataFlowNode::getForAssignment($label . $cased_function_id . $element, $arg_location)
                     ->setTaints($taint);
                 $graph->addSink($sink);
-                $graph->addCommandSink($sink);
                 $graph->addPath($argument_node, $sink, $path);
             }
         }
