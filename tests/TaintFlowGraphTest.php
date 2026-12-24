@@ -428,6 +428,37 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
+     * An array literal and the call running it as a command are in the graphs of different workers
+     */
+    public function testCommandsAreMergedWithTheArraysTheyRun(): void
+    {
+        $files = [
+            'command.php' => '<?php
+                final class Command {
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    public static function script(array $args): array { return [\PHP_BINARY, "script.php", ...$args]; }
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    public static function program(array $args): array { return [...$args, "-v"]; }
+                }',
+            'run.php' => '<?php
+                proc_open(Command::script([(string) $_GET["a"]]), [], $pipes);
+                proc_open(Command::program([(string) $_GET["a"]]), [], $pipes);',
+        ];
+
+        $issues = $this->analyzeWithMergeOrder($files, false, true);
+
+        $this->assertCount(1, $issues);
+        $this->assertMatchesRegularExpression('/^\["TaintedShell","[^"]*run\.php",3,/', $issues[0]);
+        $this->assertSame($issues, $this->analyzeWithMergeOrder($files, true, true));
+    }
+
+    /**
      * The comparisons of the files are merged with their graphs, also those with an operand nothing flows into
      */
     public function testTimingComparisonsAreMerged(): void
