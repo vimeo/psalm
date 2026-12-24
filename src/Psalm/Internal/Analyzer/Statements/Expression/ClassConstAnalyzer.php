@@ -302,7 +302,7 @@ final class ClassConstAnalyzer
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|write-props
      */
     private static function addNodeReference(
         StatementsAnalyzer $statements_analyzer,

@@ -32,6 +32,7 @@ final class ClassStatementsDiffer extends AstDiffer
      *      3: array<int, array{int, int, int, int}>,
      *      4: list<array{int, int}>
      * }
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public static function diff(
         string $name,
