@@ -1286,6 +1286,114 @@ final class ComparisonAssertionTest extends TestCase
                         }
                     }',
             ],
+            'typeOfAVariableKeptInAnotherIdentical' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function f(int|string|null|A $a): void {
+                        $type = gettype($a);
+                        if ($type === "string") {
+                            /** @psalm-check-type-exact $a = string */;
+                            /** @psalm-check-type-exact $type = "string" */;
+                        } elseif ("integer" === $type || $type === "NULL") {
+                            /** @psalm-check-type-exact $a = int|null */;
+                        } else {
+                            /** @psalm-check-type-exact $a = A */;
+                        }
+
+                        $type = get_debug_type($a);
+                        if ($type !== "string") {
+                            /** @psalm-check-type-exact $a = A|int|null */;
+                        } else {
+                            /** @psalm-check-type-exact $a = string */;
+                        }
+                        if ($type === A::class) {
+                            /** @psalm-check-type-exact $a = A */;
+                        }
+                    }
+
+                    function g(A|ArrayObject $a): void {
+                        $class = get_class($a);
+                        if ($class === A::class) {
+                            /** @psalm-check-type-exact $a = A */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'typeOfAVariableKeptInTwoOthersIdentical' => [
+                'code' => '<?php
+                    function f(int|string|null $a): void {
+                        $type = gettype($a);
+                        $debug_type = get_debug_type($a);
+                        if ($type !== "string" && $debug_type !== "int") {
+                            /** @psalm-check-type-exact $a = null */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'typeOfAVariableKeptInAnotherComparedWithAVariable' => [
+                'code' => '<?php
+                    /** @param "integer"|"string" $other */
+                    function f(int|string|null $a, string $other): void {
+                        $type = gettype($a);
+                        if ($type !== $other) {
+                            /** @psalm-check-type-exact $a = int|null|string */;
+                        } else {
+                            /** @psalm-check-type-exact $a = int|string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'typeOfAVariableKeptInItself' => [
+                'code' => '<?php
+                    function name(int|string|null $value): string {
+                        if (!is_string($value)) {
+                            $value = gettype($value);
+                            if ($value === "NULL") {
+                                $value = "null";
+                            }
+                        }
+
+                        return $value;
+                    }
+
+                    function copiedName(int|string|null $value): string {
+                        $value = gettype($value);
+                        $type = $value;
+
+                        return $type === "NULL" ? $value : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'typeOfAVariableCapturedWithIt' => [
+                'code' => '<?php
+                    /** @return Closure(): string */
+                    function f(int|string $a): Closure {
+                        $type = gettype($a);
+
+                        return function () use ($a, $type): string {
+                            return $type === "string" ? $a : "";
+                        };
+                    }
+
+                    /** @return Closure(): string */
+                    function g(int|string $a): Closure {
+                        $type = gettype($a);
+
+                        return fn(): string => $type === "string" ? $a : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'typedValueIdentical' => [
                 'code' => '<?php
                     /** @param "a"|"b" $s */
@@ -1722,6 +1830,85 @@ final class ComparisonAssertionTest extends TestCase
                         if (gettype($m) !== "int") {}
                     }',
                 'error_message' => 'UnevaluatedCode',
+            ],
+            'typeOfAVariableKeptInAnotherIsNeverTheOneCompared' => [
+                'code' => '<?php
+                    function f(int $a): void {
+                        $type = gettype($a);
+                        if ($type === "string") {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
+            'typeOfAVariableReassignedInALoop' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): string {
+                        $type = gettype($a);
+                        foreach ([1, 2] as $_) { if ($type === "string") { return $a; } $a = $b; } return "";
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeOfAVariableReassignedInTheCondition' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): string {
+                        $type = gettype($a);
+                        return $type === "string" && ($a = $b) ? $a : "";
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeOfAVariableReassignedThroughAReference' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): string {
+                        $type = gettype($a);
+                        $r = &$a; $r = $b;
+                        return $type === "string" ? $a : "";
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeOfAVariableNamedAsAParameterOfAClosure' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): string {
+                        $type = gettype($a);
+                        return (function (int|string $a) use ($type): string { return $type === "string" ? $a : ""; })($b);
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeOfAVariableNamedAsAParameterOfAnArrowFunction' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): string {
+                        $type = gettype($a);
+                        return (fn(int|string $a): string => $type === "string" ? $a : "")($b);
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeOfAVariableCapturedByReference' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): string {
+                        $type = gettype($a);
+                        $f = function () use ($type, &$a): string { return $type === "string" ? $a : ""; }; $a = $b; return $f();
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeOfAVariableNamedAsALocalOneOfAClosure' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): string {
+                        $type = gettype($a);
+                        return (function () use ($type, $b): string { $a = $b; return $type === "string" ? $a : ""; })();
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'getDebugTypeIdenticalToAPseudoType' => [
                 'code' => '<?php
