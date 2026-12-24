@@ -711,6 +711,20 @@ final class Context
     }
 
     /**
+     * A copy of the variables that writes through a reference don't change: a copied array shares its PHP references
+     * with the original
+     *
+     * @internal
+     * @param array<string, Union> $vars_in_scope
+     * @return array<string, Union>
+     * @psalm-pure
+     */
+    public static function copyVarsWithoutReferences(array $vars_in_scope): array
+    {
+        return array_map(static fn(Union $type): Union => $type, $vars_in_scope);
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function isMutationFree(): bool
@@ -1596,6 +1610,8 @@ final class Context
      */
     public function removePossibleReference(string $remove_var_id): void
     {
+        $had_references = $this->references_in_scope !== [];
+
         $this->detachReferencesTo($remove_var_id);
         if (isset($this->references_in_scope[$remove_var_id])) {
             $this->decrementReferenceCount($remove_var_id);
@@ -1608,6 +1624,12 @@ final class Context
             $this->references_in_scope[$remove_var_id],
             $this->references_to_external_scope[$remove_var_id],
         );
+
+        // another context may hold the PHP references of the variables too, and __clone() only separates the variables
+        // of a context with references
+        if ($had_references && $this->references_in_scope === []) {
+            $this->vars_in_scope = self::copyVarsWithoutReferences($this->vars_in_scope);
+        }
     }
 
     /**
@@ -3313,6 +3335,30 @@ final class Context
                 $this->constants[$const_name] = $const_type;
                 $this->vars_in_scope[$const_name] = $const_type;
             }
+        }
+    }
+
+    /**
+     * Where a negated `&&` holds, the classes, functions, constants and files its operands checked (`class_exists()`,
+     * `is_callable()`, `defined()`...) may be missing: they are checked again as they were in the context before it
+     *
+     * @internal
+     * @psalm-external-mutation-free
+     */
+    public function forgetSymbolAndFileChecksSince(Context $context_before): void
+    {
+        $this->check_classes = $context_before->check_classes;
+        $this->check_methods = $context_before->check_methods;
+        $this->check_functions = $context_before->check_functions;
+        $this->check_consts = $context_before->check_consts;
+        $this->phantom_classes = $context_before->phantom_classes;
+        $this->negated_phantom_classes = $context_before->negated_phantom_classes;
+        $this->phantom_functions = $context_before->phantom_functions;
+        $this->phantom_files = $context_before->phantom_files;
+        $this->negated_phantom_files = $context_before->negated_phantom_files;
+
+        foreach (array_diff_key($this->constants, $context_before->constants) as $const_name => $_) {
+            unset($this->constants[$const_name], $this->vars_in_scope[$const_name]);
         }
     }
 

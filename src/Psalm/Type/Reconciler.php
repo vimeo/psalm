@@ -55,12 +55,17 @@ use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Any;
 use Psalm\Storage\Assertion\ArrayKeyDoesNotExist;
 use Psalm\Storage\Assertion\ArrayKeyExists;
+use Psalm\Storage\Assertion\DoesNotHaveAtLeastCount;
+use Psalm\Storage\Assertion\DoesNotHaveExactCount;
 use Psalm\Storage\Assertion\Empty_;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\HasArrayKey;
+use Psalm\Storage\Assertion\HasAtLeastCount;
+use Psalm\Storage\Assertion\HasExactCount;
 use Psalm\Storage\Assertion\HasIntOrStringArrayAccess;
 use Psalm\Storage\Assertion\HasStringArrayAccess;
 use Psalm\Storage\Assertion\InArray;
+use Psalm\Storage\Assertion\IsCountable;
 use Psalm\Storage\Assertion\IsEqualIsset;
 use Psalm\Storage\Assertion\IsGreaterThan;
 use Psalm\Storage\Assertion\IsGreaterThanOrEqualTo;
@@ -69,6 +74,7 @@ use Psalm\Storage\Assertion\IsIsset;
 use Psalm\Storage\Assertion\IsLessThan;
 use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsLooselyEqual;
+use Psalm\Storage\Assertion\IsNotCountable;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
@@ -77,7 +83,9 @@ use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\MatchesPattern;
 use Psalm\Storage\Assertion\NestedAssertions;
 use Psalm\Storage\Assertion\NonEmpty;
+use Psalm\Storage\Assertion\NonEmptyCountable;
 use Psalm\Storage\Assertion\NotNestedAssertions;
+use Psalm\Storage\Assertion\NotNonEmptyCountable;
 use Psalm\Storage\Assertion\PassesCtype;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
@@ -105,6 +113,7 @@ use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTrue;
 use ReflectionProperty;
 use UnexpectedValueException;
 
@@ -702,6 +711,22 @@ class Reconciler
 
                     if ($result_type_candidate->isUnionEmpty()) {
                         $result_type_candidate = $result_type_candidate->getBuilder()->addType(new TNever)->freeze();
+                    }
+
+                    if ($result_type) {
+                        if ($result_type_candidate->isNever()) {
+                            $result_type_candidate = $result_type_candidate->setProperties([
+                                'kind_from_docblock' => self::isGivenByDocblock($result_type, $new_type_part_part)
+                                    || self::isCheckOfDocblockList($result_type, $new_type_part_part),
+                            ]);
+                        } elseif (!$result_type_candidate->kind_from_docblock
+                            && self::narrowsOnlyValue($new_type_part_part)
+                            && self::isKindFromDocblock($result_type)
+                        ) {
+                            $result_type_candidate = $result_type_candidate->setProperties([
+                                'kind_from_docblock' => true,
+                            ]);
+                        }
                     }
 
                     // one of several alternatives is the property not being set: it has no value there, and the
@@ -3488,6 +3513,96 @@ class Reconciler
     }
 
     /**
+     * Whether an assertion narrows a value without checking its kind: `if ($s)`, `$i > 5`, `isset($a[$k])`
+     *
+     * @psalm-pure
+     */
+    private static function narrowsOnlyValue(Assertion $assertion): bool
+    {
+        return $assertion instanceof Truthy
+            || $assertion instanceof Falsy
+            || $assertion instanceof NonEmpty
+            || $assertion instanceof Empty_
+            || $assertion instanceof NonEmptyCountable
+            || $assertion instanceof NotNonEmptyCountable
+            || $assertion instanceof HasAtLeastCount
+            || $assertion instanceof HasExactCount
+            || $assertion instanceof DoesNotHaveAtLeastCount
+            || $assertion instanceof DoesNotHaveExactCount
+            || $assertion instanceof HasStringArrayAccess
+            || $assertion instanceof HasIntOrStringArrayAccess
+            || $assertion instanceof IsGreaterThan
+            || $assertion instanceof IsGreaterThanOrEqualTo
+            || $assertion instanceof IsLessThan
+            || $assertion instanceof IsLessThanOrEqualTo
+            || $assertion instanceof IsNotIdentical
+            || $assertion instanceof IsNotLooselyEqual
+            // that the value is not of a type doesn't prove what it is
+            || $assertion instanceof IsNotType;
+    }
+
+    /**
+     * Whether a part of a type other than an empty value, like `null` or `false`, comes from a docblock
+     *
+     * @psalm-pure
+     */
+    private static function isKindFromDocblock(Union $type): bool
+    {
+        return $type->kind_from_docblock
+            || array_any(
+                $type->getAtomicTypes(),
+                static fn(Atomic $atomic_type): bool => $atomic_type->from_docblock
+                    && !$atomic_type instanceof TMixed
+                    && !$atomic_type->isFalsy(),
+            );
+    }
+
+    /**
+     * Whether only a docblock says that an assertion about a value always or never holds
+     *
+     * @psalm-mutation-free
+     */
+    protected static function isGivenByDocblock(Union|MutableUnion $type, Assertion $assertion): bool
+    {
+        return $type->from_docblock
+            || ($type->kind_from_docblock && ($type->isNever() || self::isCheckOfKind($assertion)));
+    }
+
+    /**
+     * Whether an assertion checks that an array is a list where only its docblock says so: a guard of the docblock
+     *
+     * @psalm-pure
+     */
+    private static function isCheckOfDocblockList(Union|MutableUnion $type, Assertion $assertion): bool
+    {
+        return ($asserted_list = $assertion->getAtomicType()) instanceof TKeyedArray
+            && $asserted_list->is_list
+            && ($array_type = $type->getAtomicTypes()['array'] ?? null) instanceof TKeyedArray
+            && $array_type->is_list
+            && $array_type->refines_native_array;
+    }
+
+    /**
+     * Whether an assertion says more of a value than that it is not empty: `is_string($s)`, `$s === 'a'` or `$i > 5`,
+     * but not `$s !== ''`, `$s !== null` or `$b !== true`
+     *
+     * @psalm-pure
+     */
+    private static function isCheckOfKind(Assertion $assertion): bool
+    {
+        $type = $assertion->getAtomicType();
+
+        return $type === null
+            ? $assertion instanceof IsCountable
+                || $assertion instanceof IsNotCountable
+                || $assertion instanceof IsGreaterThan
+                || $assertion instanceof IsGreaterThanOrEqualTo
+                || $assertion instanceof IsLessThan
+                || $assertion instanceof IsLessThanOrEqualTo
+            : !$type->isFalsy() && !($type instanceof TTrue && $assertion->isNegation());
+    }
+
+    /**
      * @param  string[]     $suppressed_issues
      */
     protected static function triggerIssueForImpossible(
@@ -3543,17 +3658,10 @@ class Reconciler
 
         $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
 
-        $existing_array_type = $existing_var_atomic_types['array'] ?? null;
-
-        $from_docblock = $existing_var_type->from_docblock
+        $from_docblock = self::isGivenByDocblock($existing_var_type, $assertion)
+            || self::isCheckOfDocblockList($existing_var_type, $assertion)
             || (isset($existing_var_atomic_types[$assertion_string])
-                && $existing_var_atomic_types[$assertion_string]->from_docblock)
-            // that the array is a list is only the docblock's: a check of it is a guard of the docblock
-            || (($asserted_list = $assertion->getAtomicType()) instanceof TKeyedArray
-                && $asserted_list->is_list
-                && $existing_array_type instanceof TKeyedArray
-                && $existing_array_type->is_list
-                && $existing_array_type->refines_native_array);
+                && $existing_var_atomic_types[$assertion_string]->from_docblock);
 
         if ($redundant) {
             if ($existing_var_type->from_property

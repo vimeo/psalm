@@ -55,7 +55,13 @@ final class NonComparisonOpAnalyzer
             && $stmt_left_type->isString(true)
             && $stmt_right_type->isString(true)
         ) {
-            $stmt_type = Type::getString();
+            $stmt_type = ArithmeticOpAnalyzer::withKindFromDocblock(
+                Type::getString(),
+                $statements_analyzer->node_data,
+                $stmt->left,
+                $stmt->right,
+                $stmt,
+            );
 
             $statements_analyzer->node_data->setType($stmt, $stmt_type);
             BinaryOpAnalyzer::addDataFlow(
@@ -128,6 +134,14 @@ final class NonComparisonOpAnalyzer
                 $result_type = self::bindToCountedList($statements_analyzer, $stmt, $result_type, $context);
             }
 
+            $result_type = ArithmeticOpAnalyzer::withKindFromDocblock(
+                $result_type,
+                $statements_analyzer->node_data,
+                $stmt->left,
+                $stmt->right,
+                $stmt,
+            );
+
             $statements_analyzer->node_data->setType($stmt, $result_type);
 
             BinaryOpAnalyzer::addDataFlow(
@@ -155,6 +169,14 @@ final class NonComparisonOpAnalyzer
             if (!$result_type) {
                 $result_type = new Union([new TInt(), new TFloat()]);
             }
+
+            $result_type = ArithmeticOpAnalyzer::withKindFromDocblock(
+                $result_type,
+                $statements_analyzer->node_data,
+                $stmt->left,
+                $stmt->right,
+                $stmt,
+            );
 
             $statements_analyzer->node_data->setType($stmt, $result_type);
 
