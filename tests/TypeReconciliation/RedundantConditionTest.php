@@ -299,7 +299,10 @@ final class RedundantConditionTest extends TestCase
         yield 'boolval()' => ['string', 'if (!is_string($v)) { takes(boolval($v)); }'];
         yield 'item' => ['string', 'if (!is_string($v)) { takes($v[0]); }'];
         yield 'property' => ['string', 'if (!is_string($v)) { takes($v->foo); }'];
+        yield 'static property' => ['string', 'if (!is_string($v)) { takes($v::$foo); }'];
         yield 'method call' => ['string', 'if (!is_string($v)) { takes($v->foo()); }'];
+        yield 'result of a closure' => ['string', 'if (!is_string($v)) { $f = fn() => $v; takes($f()); }'];
+        yield 'assertion of a docblock' => ['int', 'assertString($v); takes($v);'];
     }
 
     #[DataProvider('valueRuledOutByADocblockProvider')]
@@ -329,6 +332,9 @@ final class RedundantConditionTest extends TestCase
     public static function valueRuledOutByPhpProvider(): iterable
     {
         yield 'native type' => ['function f(Foo $v): void { if (!$v instanceof Foo) { takes($v); } }'];
+        yield 'native type ruled out by the assertion of a docblock' => [
+            'function f(int $v): void { assertString($v); takes($v); }',
+        ];
         yield 'interpolated native type' => [
             'function f(string $v): void { if (!is_string($v)) { echo "Bad value $v"; } }',
         ];
@@ -377,6 +383,73 @@ final class RedundantConditionTest extends TestCase
             /** @param string $v */
             function f($v): void { if (!is_string($v)) { ' . $statement . ' strlen(5); } }',
         ));
+    }
+
+    public function testCodeAfterACallOfAMemoizedMethodOnlyADocblockRulesOutIsAnalysed(): void
+    {
+        self::assertContains('InvalidScalarArgument', $this->getIssues(
+            'final class A {
+                /** @var mixed */
+                private $v;
+                /**
+                 * @return string
+                 * @psalm-mutation-free
+                 */
+                function v() { return $this->v; }
+                function f(): void { if (!is_string($this->v())) { var_dump($this->v()); strlen(5); } }
+            }',
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function statementWithoutValueProvider(): iterable
+    {
+        yield 'function call' => ['intval($v);'];
+        yield 'method call' => ['$v->foo();'];
+        yield 'assignment' => ['$v = (int) $v;'];
+    }
+
+    #[DataProvider('statementWithoutValueProvider')]
+    public function testWhatABranchOnlyADocblockRulesOutAssignsIsKept(string $statement): void
+    {
+        self::assertContains('InvalidScalarArgument', $this->getIssues(
+            '/** @param string $v */
+            function f($v): void {
+                $x = "a";
+                if (!is_string($v)) { $x = 5; ' . $statement . ' }
+                strlen($x);
+            }',
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{int}>
+     * @psalm-pure
+     */
+    public static function levelProvider(): iterable
+    {
+        yield 'reported' => [1];
+        yield 'hidden' => [3];
+    }
+
+    #[DataProvider('levelProvider')]
+    public function testConversionOfAValueOnlyADocblockRulesOutKeepsTheType(int $level): void
+    {
+        $this->project_analyzer->getConfig()->level = $level;
+
+        self::assertSame(['InvalidScalarArgument'], array_values(array_filter(
+            $this->getIssues(
+                '/** @param int $v */
+                function f($v): void {
+                    if (!is_int($v)) { $v = (int) $v; }
+                    strlen($v);
+                }',
+            ),
+            static fn(string $type): bool => $type === 'InvalidScalarArgument' || str_starts_with($type, 'Mixed'),
+        )));
     }
 
     public function testSuppressingNoValueSuppressesTheDocblockOne(): void
@@ -628,6 +701,8 @@ final class RedundantConditionTest extends TestCase
             $this->getIssues(
                 'final class Foo {}
                 function takes(object|string|int|float|bool|array|null $v): void { echo get_debug_type($v); }
+                /** @psalm-assert string $v */
+                function assertString(mixed $v): void { echo get_debug_type($v); }
                 ' . $code,
             ),
             static fn(string $type): bool => str_starts_with($type, 'NoValue'),

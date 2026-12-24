@@ -1310,9 +1310,13 @@ final class AssignmentAnalyzer
 
             if (!$stays_never && $context->vars_in_scope[$var_id]->isNever()) {
                 // if the error is suppressed, do not treat it as never anymore
-                $new_mutable = $context->vars_in_scope[$var_id]->getBuilder()->addType(new TMixed);
-                $new_mutable->removeType('never');
-                $context->vars_in_scope[$var_id] = $new_mutable->freeze();
+                // (where only a docblock rules the value out, the code is reachable while it is never)
+                if (!$context->vars_in_scope[$var_id]->kind_from_docblock) {
+                    $new_mutable = $context->vars_in_scope[$var_id]->getBuilder()->addType(new TMixed);
+                    $new_mutable->removeType('never');
+                    $context->vars_in_scope[$var_id] = $new_mutable->freeze();
+                }
+
                 $context->has_returned = false;
             }
 

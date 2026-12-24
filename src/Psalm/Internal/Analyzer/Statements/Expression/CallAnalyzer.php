@@ -2899,7 +2899,12 @@ abstract class CallAnalyzer
                         $statements_analyzer->removeMixedAssignments($context, $var_id);
                     }
 
-                    $op_vars_in_scope[$var_id] = $op_vars_in_scope[$var_id]->setFromDocblock(true);
+                    // a never keeps telling whether only a docblock rules the value out
+                    if (!$op_vars_in_scope[$var_id]->isNever()
+                        || !$op_vars_in_scope[$var_id]->kind_from_docblock
+                    ) {
+                        $op_vars_in_scope[$var_id] = $op_vars_in_scope[$var_id]->setFromDocblock(true);
+                    }
                 }
             }
 
