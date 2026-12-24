@@ -1069,7 +1069,7 @@ final class ForeachAnalyzer
         }
 
         $context->vars_in_scope[$array_var_id] = $array_type->setTypes($atomic_types);
-        $context->removeDescendents($array_var_id, $array_type, null, $statements_analyzer);
+        $context->removeDescendents($array_var_id, $array_type, null, $statements_analyzer, false);
     }
 
     /**
