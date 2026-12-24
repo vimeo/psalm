@@ -3356,7 +3356,7 @@ final class LoopAnalyzer
      */
     private static function isUnboundedIntRange(Union $type): bool
     {
-        $range = $type->isSingle() ? $type->getSingleAtomic() : null;
+        $range = $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
 
         return $range instanceof TIntRange && $range->min_bound === null && $range->max_bound === null;
     }
