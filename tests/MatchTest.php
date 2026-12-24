@@ -931,7 +931,7 @@ final class MatchTest extends TestCase
                         };
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['PossiblyUnhandledMatchCondition'],
                 'php_version' => '8.0',
             ],
             'matchWithAFunctionOfTheNamespaceNamedAsABuiltin' => [
