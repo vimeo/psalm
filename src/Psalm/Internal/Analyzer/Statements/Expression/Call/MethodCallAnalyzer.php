@@ -323,6 +323,39 @@ final class MethodCallAnalyzer extends CallAnalyzer
     }
 
     /**
+     * `(function () { ... })->call($object)` and `->bindTo($object, $scope)` run the closure in another scope
+     */
+    private static function bindClosureReceiver(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Context $context,
+    ): void {
+        if (!$stmt->name instanceof PhpParser\Node\Identifier || $stmt->isFirstClassCallable()) {
+            return;
+        }
+
+        $method_name = strtolower($stmt->name->name);
+
+        if ($method_name !== 'call' && $method_name !== 'bindto') {
+            return;
+        }
+
+        $args = $stmt->getArgs();
+
+        if (array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)) {
+            return;
+        }
+
+        $args = ArgumentsAnalyzer::getCallMapArgs('closure::' . $method_name, $args);
+
+        if ($method_name === 'call' && isset($args[0])) {
+            ClosureAnalyzer::bindToCall($statements_analyzer, $context, $stmt->var, $args[0]->value, null);
+        } elseif ($method_name === 'bindto' && isset($args[0], $args[1])) {
+            ClosureAnalyzer::bindToCall($statements_analyzer, $context, $stmt->var, $args[0]->value, $args[1]->value);
+        }
+    }
+
+    /**
      * @param bool $may_have_type whether the receiver is not evaluated again when it has a type
      * @param bool $receiver_analyzed see analyze()
      */
@@ -351,10 +384,14 @@ final class MethodCallAnalyzer extends CallAnalyzer
                     );
                 }
             }
-        } elseif (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->var, $context) === false) {
-            $context->inside_call = $was_inside_call;
+        } else {
+            self::bindClosureReceiver($statements_analyzer, $stmt, $context);
 
-            return false;
+            if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->var, $context) === false) {
+                $context->inside_call = $was_inside_call;
+
+                return false;
+            }
         }
 
         if (!$stmt->name instanceof PhpParser\Node\Identifier) {
@@ -711,6 +748,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $class_type->getAtomicTypes(),
         ));
         $class_type->from_docblock = false;
+        $class_type->kind_from_docblock = false;
 
         return $class_type->freeze();
     }
@@ -757,8 +795,16 @@ final class MethodCallAnalyzer extends CallAnalyzer
         $name = $stmt->name;
         $calls = [];
         $call_count = 0;
+        $receivers = [];
 
+        // `static` in what the call on a type of the bound returns is the whole template
         foreach ($lhs_types as $lhs_type_part) {
+            foreach (AtomicMethodCallAnalyzer::splitUnionBounds($lhs_type_part) as $receiver_type) {
+                $receivers[] = [$receiver_type, $lhs_type_part];
+            }
+        }
+
+        foreach ($receivers as [$lhs_type_part, $static_type]) {
             // the method name matters only on an object whose methods are known
             $method_names = $literal_method_names !== null
                 && ($lhs_type_part instanceof TNamedObject
@@ -768,7 +814,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 ? $literal_method_names
                 : [$name];
 
-            $calls[] = [$lhs_type_part, $method_names];
+            $calls[] = [$lhs_type_part, $static_type, $method_names];
             $call_count += count($method_names);
         }
 
@@ -778,23 +824,18 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         // `$r instanceof A ? 'a' : 'b'` names a method of each receiver: a method is missing when its receiver has
         // none of the methods, or when no receiver has it
-        $correlated = $literal_method_names !== null && count($literal_method_names) > 1 && count($lhs_types) > 1;
+        $correlated = $literal_method_names !== null && count($literal_method_names) > 1 && count($receivers) > 1;
         $receivers_with_a_method = [];
         $names_of_a_method = [];
         $correlated_misses = [];
 
         $possible_new_class_types = [];
 
-        $union_receiver_assertions = UnionReceiverAssertions::startCall(
-            $stmt,
-            $context,
-            $call_count,
-            array_any($lhs_types, UnionReceiverAssertions::hasSeveralBounds(...)),
-        );
+        $union_receiver_assertions = UnionReceiverAssertions::startCall($stmt, $context, $call_count);
 
         $targets_vars = CallTargetsVars::startCall($context, $call_count);
 
-        foreach ($calls as $receiver => [$lhs_type_part, $method_names]) {
+        foreach ($calls as $receiver => [$lhs_type_part, $static_type, $method_names]) {
             foreach ($method_names as $method_name) {
                 $targets_vars?->startTarget($context, $result->arguments_analyzed);
                 $arguments_analyzed_before = $result->arguments_analyzed;
@@ -813,9 +854,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
                         $context,
                         $class_type,
                         $lhs_type_part,
-                        $lhs_type_part instanceof TNamedObject
-                            || $lhs_type_part instanceof TTemplateParam
-                            ? $lhs_type_part
+                        $static_type instanceof TNamedObject || $static_type instanceof TTemplateParam
+                            ? $static_type
                             : null,
                         false,
                         $lhs_var_id,
@@ -857,6 +897,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
                         $result->non_existent_interface_method_ids,
                         $result->non_existent_magic_method_ids,
                     ];
+                }
+
+                // the object of a template may have more methods than its bound
+                if (AtomicMethodCallAnalyzer::isTemplateOrIntersectsOne($lhs_type_part)) {
+                    $result->has_mixed_method_call = true;
                 }
 
                 // a correlated call's missing methods are reported once every receiver is known

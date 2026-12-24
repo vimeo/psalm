@@ -10548,6 +10548,29 @@ final class ClassTemplateExtendsTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnType',
             ],
+            'mixedTypeArgumentOfAChildIsNoTypeArgumentOfTheParent' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /**
+                     * @template T
+                     * @extends Box<T>
+                     */
+                    interface ChildBox extends Box {}
+
+                    /** @param Box<string> $box */
+                    function takesBoxOfString(Box $box): void {}
+
+                    /** @param ChildBox<mixed> $box */
+                    function f(ChildBox $box): void {
+                        takesBoxOfString($box);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:42 - '
+                    . 'Argument 1 of takesBoxOfString expects Box<string>, but parent type ChildBox<mixed> provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'badTemplateExtends' => [
                 'code' => '<?php
                     /**

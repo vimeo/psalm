@@ -39,6 +39,18 @@ Use an allowlist approach where possible to verify names on file operations.
 
 Sanitize user-controlled filenames by stripping `..`, `\` and `/`.
 
+Or resolve the path, and check that it is still in the directory:
+
+```php
+<?php
+
+$name = $_GET['name'] ?? '';
+$path = is_string($name) ? realpath('/var/app/data/' . $name) : false;
+if ($path !== false && str_starts_with($path, '/var/app/data/')) {
+    unlink($path); // no issue
+}
+```
+
 ## Further resources
 
 - [File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
