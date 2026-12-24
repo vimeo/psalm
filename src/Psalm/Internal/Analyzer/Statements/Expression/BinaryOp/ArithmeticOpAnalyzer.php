@@ -32,11 +32,13 @@ use Psalm\Issue\StringIncrement;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualMinus;
 use Psalm\Node\Expr\BinaryOp\VirtualPlus;
+use Psalm\NodeTypeProvider;
 use Psalm\StatementsSource;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
@@ -56,6 +58,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_diff_key;
 use function array_values;
 use function count;
@@ -1353,6 +1356,81 @@ final class ArithmeticOpAnalyzer
         }
 
         return $step > 0 ? new TIntRange($bound, null) : new TIntRange(null, $bound);
+    }
+
+    /**
+     * Marks the result of an operation when only a docblock says what kind of value it is: `$a | $b` is a string if
+     * both operands are strings, and `$a + $b` a float if one of them is
+     *
+     * @param ?PhpParser\Node $operation null for pow()
+     */
+    public static function withKindFromDocblock(
+        Union $result_type,
+        NodeTypeProvider $nodes,
+        PhpParser\Node\Expr $left,
+        PhpParser\Node\Expr $right,
+        ?PhpParser\Node $operation = null,
+    ): Union {
+        $is_bitwise = $operation !== null && self::isBitwiseOperator($operation);
+
+        if (!$is_bitwise && $operation !== null && self::isIntegerOperator($operation)) {
+            return $result_type;
+        }
+
+        $from_docblock = false;
+
+        foreach ([$left, $right] as $operand) {
+            $operand_type = $nodes->getType($operand);
+
+            if ($operand_type === null) {
+                continue;
+            }
+
+            // a division by zero never gives a value, whatever a docblock says of the operands
+            if ($result_type->isNever() && !$operand_type->isNever()) {
+                continue;
+            }
+
+            if (self::isKindFromDocblock($operand, $operand_type)) {
+                $from_docblock = true;
+            } elseif (self::settlesKind($operand_type, $is_bitwise)) {
+                return $result_type;
+            }
+        }
+
+        return $from_docblock ? $result_type->setProperties(['kind_from_docblock' => true]) : $result_type;
+    }
+
+    /**
+     * Whether only a docblock says what kind of value an operand is: PHP guarantees that of a cast
+     *
+     * @psalm-pure
+     */
+    public static function isKindFromDocblock(PhpParser\Node\Expr $operand, Union $type): bool
+    {
+        if ($type->isNever()) {
+            return $type->kind_from_docblock;
+        }
+
+        return !$operand instanceof PhpParser\Node\Expr\Cast && ($type->from_docblock || $type->kind_from_docblock);
+    }
+
+    /**
+     * Whether an operand gives the kind of the result whatever the other one is: a bitwise operation on a number is
+     * an int, and arithmetic on a float is a float
+     *
+     * @psalm-pure
+     */
+    private static function settlesKind(Union $operand_type, bool $is_bitwise): bool
+    {
+        return array_all(
+            $operand_type->getAtomicTypes(),
+            static fn(Atomic $part): bool => $part instanceof TNamedObject
+                || $part instanceof TFloat
+                || ($is_bitwise
+                    ? $part instanceof TInt || $part instanceof TBool || $part instanceof TNull
+                    : $part instanceof TArray || $part instanceof TKeyedArray),
+        );
     }
 
     /**

@@ -786,6 +786,20 @@ final class PhpDeprecationTest extends TestCase
                     $a = new ReflectionMethod("ArrayObject::count");',
                 'error_message' => 'Constructing ReflectionMethod with one argument is deprecated since PHP 8.4, use ReflectionMethod::createFromMethodName',
             ],
+            'reflectionMethodWithOneNamedArgument' => [
+                'code' => '<?php
+                    $a = new ReflectionMethod(objectOrMethod: "ArrayObject::count");',
+                'error_message' => 'Constructing ReflectionMethod with one argument is deprecated since PHP 8.4, use ReflectionMethod::createFromMethodName',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'namedArgumentsOfPgExecuteWithoutAConnection' => [
+                'code' => '<?php
+                    pg_execute(connection: "name", statement_name: []);',
+                'error_message' => 'Calling pg_execute() without a connection is deprecated since PHP 8.1',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'arrayObjectWrappingAnObject' => [
                 'code' => '<?php
                     $a = new ArrayObject(new stdClass());',

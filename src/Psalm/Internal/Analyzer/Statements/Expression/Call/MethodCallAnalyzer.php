@@ -12,6 +12,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
+use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalysisResult;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
@@ -284,7 +285,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
             // a method of a receiver that is never is not known: the call is never, but nothing says it exits
-            if ($stmt_type->isNever() && !$class_type->isNever()) {
+            if (ScopeAnalyzer::neverReturns($stmt_type) && !$class_type->isNever()) {
                 $context->has_returned = true;
                 ThrowAnalyzer::addThrowToTries($codebase, $context, null);
                 ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
@@ -334,19 +335,23 @@ final class MethodCallAnalyzer extends CallAnalyzer
             return;
         }
 
-        $args = $stmt->getArgs();
+        $method_name = strtolower($stmt->name->name);
 
-        foreach ($args as $arg) {
-            if ($arg->unpack || $arg->name !== null) {
-                return;
-            }
+        if ($method_name !== 'call' && $method_name !== 'bindto') {
+            return;
         }
 
-        $method_name = strtolower($stmt->name->name);
+        $args = $stmt->getArgs();
+
+        if (array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)) {
+            return;
+        }
+
+        $args = ArgumentsAnalyzer::getCallMapArgs('closure::' . $method_name, $args);
 
         if ($method_name === 'call' && isset($args[0])) {
             ClosureAnalyzer::bindToCall($statements_analyzer, $context, $stmt->var, $args[0]->value, null);
-        } elseif ($method_name === 'bindto' && isset($args[1])) {
+        } elseif ($method_name === 'bindto' && isset($args[0], $args[1])) {
             ClosureAnalyzer::bindToCall($statements_analyzer, $context, $stmt->var, $args[0]->value, $args[1]->value);
         }
     }
@@ -744,6 +749,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $class_type->getAtomicTypes(),
         ));
         $class_type->from_docblock = false;
+        $class_type->kind_from_docblock = false;
 
         return $class_type->freeze();
     }

@@ -1625,7 +1625,7 @@ final class AssertionReconciler extends Reconciler
                         && !($existing_var_type->hasLiteralClassString()
                             && $assertion instanceof IsAClass))
                 ) {
-                    if ($existing_var_type->from_docblock) {
+                    if (self::isGivenByDocblock($existing_var_type, $assertion)) {
                         IssueBuffer::maybeAdd(
                             new DocblockTypeContradiction(
                                 'Cannot resolve types for '

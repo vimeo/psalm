@@ -48,6 +48,7 @@ use Psalm\Issue\InvalidLiteralArgument;
 use Psalm\Issue\MixedArgument;
 use Psalm\Issue\NamedArgumentNotAllowed;
 use Psalm\Issue\NoValue;
+use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\ParentNotFound;
 use Psalm\Issue\PositionalArgumentNotAllowed;
 use Psalm\Issue\PossiblyInvalidArgument;
@@ -1484,10 +1485,15 @@ final class ArgumentAnalyzer
 
         if ($input_type->isNever()) {
             if (!IssueBuffer::accepts(
-                new NoValue(
-                    'All possible types for this argument were invalidated - This may be dead code',
-                    $arg_location,
-                ),
+                $input_type->kind_from_docblock
+                    ? new NoValueGivenDocblockType(
+                        'The docblock types leave no possible value for this argument',
+                        $arg_location,
+                    )
+                    : new NoValue(
+                        'All possible types for this argument were invalidated - This may be dead code',
+                        $arg_location,
+                    ),
                 $statements_analyzer->getSuppressedIssues(),
             )) {
                 // if the error is suppressed, do not treat it as exited anymore
@@ -1844,18 +1850,19 @@ final class ArgumentAnalyzer
             return;
         }
 
+        self::verifyNamesGiven(
+            $statements_analyzer,
+            $param_type,
+            $arg_location,
+            $input_expr,
+            $variable_input_type,
+            $context,
+        );
+
         if ($input_expr instanceof PhpParser\Node\Scalar\String_
             || $input_expr instanceof PhpParser\Node\Expr\Array_
             || $input_expr instanceof PhpParser\Node\Expr\BinaryOp\Concat
         ) {
-            self::verifyExplicitParam(
-                $statements_analyzer,
-                $param_type,
-                $arg_location,
-                $input_expr,
-                $context,
-            );
-
             return;
         }
 
@@ -2062,13 +2069,15 @@ final class ArgumentAnalyzer
     }
 
     /**
-     * @param PhpParser\Node\Scalar\String_|PhpParser\Node\Expr\Array_|PhpParser\Node\Expr\BinaryOp\Concat $input_expr
+     * Checks that the classes an argument written in the call names exist, and the functions and methods a callable
+     * argument names, written there or held by a variable
      */
-    private static function verifyExplicitParam(
+    private static function verifyNamesGiven(
         StatementsAnalyzer $statements_analyzer,
         Union $param_type,
         CodeLocation $arg_location,
         PhpParser\Node\Expr $input_expr,
+        Union $input_type,
         Context $context,
     ): void {
         $codebase = $statements_analyzer->codebase;
@@ -2136,9 +2145,10 @@ final class ArgumentAnalyzer
                 }
 
                 if (!$can_be_callable_like_array) {
-                    $function_ids = CallAnalyzer::getFunctionIdsFromCallableArg(
+                    $function_ids = CallAnalyzer::getFunctionIdsFromCallable(
                         $statements_analyzer,
                         $input_expr,
+                        $input_type,
                     );
 
                     foreach ($function_ids as $function_id) {
@@ -2228,6 +2238,9 @@ final class ArgumentAnalyzer
                                 && count($non_existent_method_ids) === count($function_id_parts)
                                 && !$param_type->hasString()
                                 && !$param_type->hasArray()
+                                // is_callable() and method_exists() may guard the callable a variable holds
+                                && ($context->check_methods
+                                    || CallAnalyzer::getFunctionIdsFromCallableArg($statements_analyzer, $input_expr))
                             ) {
                                 if (MethodAnalyzer::checkMethodExists(
                                     $codebase,
@@ -2377,6 +2390,10 @@ final class ArgumentAnalyzer
             && !$input_type_changed
             && ($unpack || ($context->vars_in_scope[$var_id] ?? null) === $input_type)
         ) {
+            if (!$unpack && $input_type->kind_from_docblock && !$param_type->from_docblock) {
+                $context->vars_in_scope[$var_id] = $input_type->setProperties(['kind_from_docblock' => false]);
+            }
+
             return;
         }
 

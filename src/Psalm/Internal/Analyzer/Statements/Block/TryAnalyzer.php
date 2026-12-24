@@ -87,7 +87,10 @@ final class TryAnalyzer
         }
 
         if ($stmt->finally) {
-            $try_context->finally_scope = new FinallyScope($try_context->vars_in_scope, $context->try_scope);
+            $try_context->finally_scope = new FinallyScope(
+                Context::copyVarsInScope($try_context->vars_in_scope),
+                $context->try_scope,
+            );
             $try_context->finally_scope->case_scopes = self::setAsideBreaks($context->case_scope);
         }
 
@@ -1081,7 +1084,10 @@ final class TryAnalyzer
         $finally_context->possibly_assigned_var_ids = [];
         $finally_context->possibly_thrown_exceptions = [];
 
-        $finally_context->vars_in_scope = $finally_scope->vars_in_scope;
+        // __clone() only separates the variables of a context with references
+        $finally_context->vars_in_scope = $finally_context->references_in_scope === []
+            ? Context::copyVarsWithoutReferences($finally_scope->vars_in_scope)
+            : $finally_scope->vars_in_scope;
 
         // the finally may run from anywhere in the body: dropped without marking them changed, the clauses
         // still hold after the try, which is only reached from the end of the body or of a catch
