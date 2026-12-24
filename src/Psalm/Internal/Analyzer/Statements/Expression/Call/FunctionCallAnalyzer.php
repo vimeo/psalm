@@ -1574,10 +1574,20 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $template_result->static_class_type = $method_id->fq_class_name;
             $template_result->static_class_is_final = true;
         } elseif ($object !== null && $object === $receiver && $siblings === []) {
-            if (self::isStaticOfTraitUser($statements_analyzer, $context, $object->value, $object->is_static)) {
-                $template_result->trait_user_static_type = $object;
+            // a static method has no instance: its `static` is the class of the receiver, as for a method call
+            $static_type = $method_storage?->is_static === true
+                ? MethodCallReturnTypeFetcher::getStaticMethodReceiver($object)
+                : $object;
+
+            if (self::isStaticOfTraitUser(
+                $statements_analyzer,
+                $context,
+                $static_type->value,
+                $static_type->is_static,
+            )) {
+                $template_result->trait_user_static_type = $static_type;
             } else {
-                $template_result->static_class_type = $object;
+                $template_result->static_class_type = $static_type;
             }
 
             $template_result->static_class_is_final = $class_storage->final;

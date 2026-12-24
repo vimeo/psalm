@@ -702,6 +702,25 @@ final class CallableTest extends TestCase
                         use Conditionable;
                     }',
             ],
+            'callableArrayCallOfAStaticMethodTakesStaticWithoutTheTypeArgumentsOfTheReceiver' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function set($value): void {}
+
+                        /** @param static $other */
+                        public static function compare($other): void {}
+                    }
+
+                    /**
+                     * @param Box<int> $ints
+                     * @param Box<string> $strings
+                     */
+                    function f(Box $ints, Box $strings): void {
+                        [$ints, "compare"]($strings);
+                    }',
+            ],
             'callableArrayCallOnAnIntersectionTakesTheArgumentsOfEachDeclaration' => [
                 'code' => '<?php
                     interface I { public function m(int $x): void; }
