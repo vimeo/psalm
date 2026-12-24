@@ -7486,6 +7486,78 @@ final class MethodCallTest extends TestCase
                         return get_class($a)::bar();
                     }',
             ],
+            'staticCallOnGetClassOfAMissingClass' => [
+                'code' => '<?php
+                    function ofVariable(Missing $e): void {
+                        $class = get_class($e);
+                        $class::boot(strlen("a"));
+                        $class::boot(...);
+                    }
+
+                    function ofCall(Missing $e): void {
+                        get_class($e)::boot();
+                    }
+
+                    function ofInstanceof(object $e): void {
+                        if ($e instanceof Missing) {
+                            get_class($e)::boot();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass'],
+            ],
+            'staticCallOnGetClassOfAMissingClassOrAKnownClassString' => [
+                'code' => '<?php
+                    class A {
+                        public static function boot(): void {}
+                    }
+
+                    function f(Missing $e, bool $b): void {
+                        $class = $b ? get_class($e) : A::class;
+                        $class::boot();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass'],
+            ],
+            'staticCallOnGetClassOfAMissingClassGuardedByClassExists' => [
+                'code' => '<?php
+                    function f(object $e): void {
+                        if (class_exists(Missing::class) && $e instanceof Missing) {
+                            $class = get_class($e);
+                            $class::boot();
+                        }
+                    }',
+            ],
+            'staticCallOnGetClassOfAnIntersectionWithAMissingClass' => [
+                'code' => '<?php
+                    class A {
+                        public static function bar(): int { return 1; }
+                    }
+
+                    function declared(Missing&A $a): int {
+                        return get_class($a)::bar();
+                    }
+
+                    function unknown(Missing&A $a): void {
+                        get_class($a)::boot();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass'],
+                'php_version' => '8.1',
+            ],
+            'staticCallOnGetClassOfATraitType' => [
+                'code' => '<?php
+                    trait T {
+                        public static function bar(): int { return 1; }
+                    }
+
+                    /** @param T $t */
+                    function f(object $t): int {
+                        return get_class($t)::bar();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedDocblockClass'],
+            ],
             'preserveMethodExistsType' => [
                 'code' => '<?php
                     /**
@@ -11926,6 +11998,34 @@ final class MethodCallTest extends TestCase
                     $a = 5;
                     $a::bar();',
                 'error_message' => 'UndefinedClass',
+            ],
+            'staticCallOnGetClassOfAMissingClass' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedClass */
+                    function make(): Missing {
+                        throw new Exception();
+                    }
+
+                    $e = make();
+                    $class = get_class($e);
+                    $class::boot();',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:21',
+            ],
+            'staticCallOnGetClassOfAMissingClassOrAKnownClassString' => [
+                'code' => '<?php
+                    class A {
+                        public static function boot(): void {}
+                    }
+
+                    /** @psalm-suppress UndefinedClass */
+                    function make(): Missing {
+                        throw new Exception();
+                    }
+
+                    $e = make();
+                    $class = rand(0, 1) ? get_class($e) : A::class;
+                    $class::boot();',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
             ],
             'intVarNewCall' => [
                 'code' => '<?php
