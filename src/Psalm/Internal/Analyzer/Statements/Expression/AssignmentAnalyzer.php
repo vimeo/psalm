@@ -1577,10 +1577,12 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * The `@var` and `@psalm-var` that type a variable: without an unnecessary one, the one it overrides would apply
+     * The `@var` and `@psalm-var` that type a variable: without an unnecessary one, the one it overrides would apply.
+     * None if they override a `@phpstan-var` of another type, which stays.
      *
      * @param list<VarDocblockComment> $var_comments
      * @return list<DocblockTypeLocation>
+     * @psalm-capabilities read-props
      */
     private static function getVarAnnotationsToRemove(
         StatementsAnalyzer $statements_analyzer,
@@ -1589,20 +1591,29 @@ final class AssignmentAnalyzer
         bool $include_unnamed,
     ): array {
         $locations = [];
+        $type_id = null;
+        $phpstan_type_id = null;
 
         foreach ($var_comments as $var_comment) {
-            if (!$var_comment->from_phpstan
-                && ($var_comment->var_id === null ? $include_unnamed : $var_comment->var_id === $var_id)
-            ) {
-                $location = $var_comment->getTypeLocation($statements_analyzer);
+            if ($var_comment->var_id === null ? !$include_unnamed : $var_comment->var_id !== $var_id) {
+                continue;
+            }
 
-                if ($location !== null) {
-                    $locations[] = $location;
-                }
+            $type_id = $var_comment->type?->getId();
+
+            if ($var_comment->from_phpstan) {
+                $phpstan_type_id = $type_id;
+                continue;
+            }
+
+            $location = $var_comment->getTypeLocation($statements_analyzer);
+
+            if ($location !== null) {
+                $locations[] = $location;
             }
         }
 
-        return $locations;
+        return $phpstan_type_id === null || $phpstan_type_id === $type_id ? $locations : [];
     }
 
     /**

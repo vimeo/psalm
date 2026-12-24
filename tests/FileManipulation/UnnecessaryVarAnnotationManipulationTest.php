@@ -469,6 +469,35 @@ final class UnnecessaryVarAnnotationManipulationTest extends FileManipulationTes
                 'issues_to_fix' => ['UnnecessaryVarAnnotation'],
                 'safe_types' => true,
             ],
+            'removePsalmVarAnnotationWithTheVarItOverridesInADestructuring' => [
+                'input' => '<?php
+                    /** @return array{string, int} */
+                    function pair(): array {
+                        return ["a", 1];
+                    }
+
+                    /**
+                     * @var array{non-empty-string, int}
+                     * @var string $a
+                     * @psalm-var non-empty-string $a
+                     */
+                    [$a, $b] = pair();
+                    echo $a, $b;',
+                'output' => '<?php
+                    /** @return array{string, int} */
+                    function pair(): array {
+                        return ["a", 1];
+                    }
+
+                    /**
+                     * @var array{non-empty-string, int}
+                     */
+                    [$a, $b] = pair();
+                    echo $a, $b;',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnnecessaryVarAnnotation'],
+                'safe_types' => true,
+            ],
             'removePsalmVarAnnotationAndKeepThePhpstanVarItOverrides' => [
                 'input' => '<?php
                     /** @return non-empty-string */
@@ -489,6 +518,31 @@ final class UnnecessaryVarAnnotationManipulationTest extends FileManipulationTes
 
                     /**
                      * @phpstan-var non-empty-string $a
+                     */
+                    $a = foo();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnnecessaryVarAnnotation'],
+                'safe_types' => true,
+            ],
+            'keepPsalmVarAnnotationThatOverridesAPhpstanVarOfAnotherType' => [
+                'input' => '<?php
+                    function foo(): string {
+                        return "hello";
+                    }
+
+                    /**
+                     * @phpstan-var non-empty-string $a
+                     * @psalm-var string $a
+                     */
+                    $a = foo();',
+                'output' => '<?php
+                    function foo(): string {
+                        return "hello";
+                    }
+
+                    /**
+                     * @phpstan-var non-empty-string $a
+                     * @psalm-var string $a
                      */
                     $a = foo();',
                 'php_version' => '8.0',
@@ -554,6 +608,29 @@ final class UnnecessaryVarAnnotationManipulationTest extends FileManipulationTes
                     /** 
                      * @psalm-suppress MixedAssignment */
                     $a = foo();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnnecessaryVarAnnotation'],
+                'safe_types' => true,
+            ],
+            'removeVarAnnotationOnTheFirstLineOfTheDocblockOfACrlfFile' => [
+                'input' => str_replace("\n", "\r\n", '<?php
+                    function foo(): string {
+                        return "hello";
+                    }
+
+                    /** @var string $a
+                     * @psalm-suppress MixedAssignment
+                     */
+                    $a = foo();'),
+                'output' => str_replace("\n", "\r\n", '<?php
+                    function foo(): string {
+                        return "hello";
+                    }
+
+                    /** 
+                     * @psalm-suppress MixedAssignment
+                     */
+                    $a = foo();'),
                 'php_version' => '8.0',
                 'issues_to_fix' => ['UnnecessaryVarAnnotation'],
                 'safe_types' => true,
