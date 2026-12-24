@@ -404,7 +404,7 @@ final class FileReferenceTest extends TestCase
             ],
             // the populator never writes a cycle; the walk must still stop
             'pointerCycle' => [
-                static fn(ClassLikeStorageProvider $provider) => $provider->get('B')->inherited_method_sources['m'] = 'c',
+                static fn(ClassLikeStorageProvider $provider): string => $provider->get('B')->inherited_method_sources['m'] = 'c',
                 [
                     'func c::m' => ['func caller::f' => true],
                     'func b::m' => ['func caller::f' => true],
