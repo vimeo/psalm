@@ -640,6 +640,50 @@ final class MatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'matchWithBuiltinsImportedUnderAnotherName' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function count as size;
+                    use function gettype as typeName;
+
+                    function double(int|string $value): int {
+                        return match (typeName($value)) {
+                            "integer" => $value * 2,
+                            "string" => \strlen($value),
+                        };
+                    }
+
+                    /**
+                     * @param list<int> $values
+                     * @return non-empty-list<int>
+                     */
+                    function filled(array $values): array {
+                        return match (size($values)) {
+                            0 => [1],
+                            default => $values,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchWithAFunctionOfTheNamespaceNamedAsABuiltin' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function gettype(int|string $value): bool { return $value === 1; }
+
+                    function f(int|string $value): int {
+                        return match (gettype($value)) {
+                            true => 1,
+                            false => 2,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'MatchWithCount' => [
                 'code' => '<?php
                     /**
@@ -710,6 +754,61 @@ final class MatchTest extends TestCase
 
                     function assigned(Holder $holder): string {
                         return match (GetType($value = $holder->value)) { "integer" => "", default => $value };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchOnANullsafeChainNarrowsItsReceivers' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?int $value = null;
+                        public int $size = 1;
+                        public ?Node $next = null;
+
+                        public function next(): ?Node {
+                            return rand(0, 1) ? $this : null;
+                        }
+                    }
+
+                    function fetch(?Node $node): int {
+                        return match ($node?->value) { null => 0, default => $node->size + $node->value };
+                    }
+
+                    function fetches(?Node $node): int {
+                        return match ($node?->next?->value) { null => 0, default => $node->size + $node->next->size };
+                    }
+
+                    function call(?Node $node): int {
+                        return match ($node?->next()?->value) { null => 0, 1 => $node->size, default => -$node->size };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchArmOfANonNullValueNarrowsTheReceiverOfANullsafeFetch' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?int $value = null;
+                        public int $size = 1;
+                    }
+
+                    function f(?Node $node): int {
+                        return match ($node?->value) { 1 => $node->size, 2, 3 => -$node->size, default => 0 };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchOnTheTypeOfANullsafeFetchNarrowsItsReceiver' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?int $value = null;
+                        public int $size = 1;
+                    }
+
+                    function f(?Node $node): int {
+                        return match (gettype($node?->value)) { "integer" => $node->size, default => 0 };
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -1380,6 +1479,45 @@ final class MatchTest extends TestCase
                         }
                     }',
                 'error_message' => 'This match expression is not exhaustive',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'matchArmAfterANonNullValueKeepsTheReceiverOfANullsafeFetchNullable' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?int $value = null;
+                        public int $size = 1;
+                    }
+
+                    function f(?Node $node): int {
+                        return match ($node?->value) {
+                            1 => $node->size,
+                            default => $node->size,
+                        };
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:40',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'matchOnANullsafeCallThatEmptiesTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class Node {
+                        public int $size = 1;
+
+                        public function drop(?Node &$other): int {
+                            $other = null;
+                            return 1;
+                        }
+                    }
+
+                    function dropsAnother(?Node $node, ?Node $other): int {
+                        return match ($node?->drop($other)) { null => 0, default => $node->size };
+                    }
+
+                    function drops(?Node $node): int {
+                        return match ($node?->drop($node)) { null => 0, default => $node->size };
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:84',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

@@ -525,7 +525,7 @@ abstract class Atomic implements TypeNode, Stringable
     }
 
     /**
-     * @psalm-pure
+     * @psalm-mutation-free
      */
     public function isCallableType(): bool
     {

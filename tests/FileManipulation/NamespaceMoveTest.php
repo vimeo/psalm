@@ -94,6 +94,25 @@ final class NamespaceMoveTest extends DeferredAnalyzerTestCase
         $this->assertSame(['ns1\a' => 'Ns2\A'], $this->project_analyzer->getCodebase()->classes_to_move);
     }
 
+    public function testAnAnonymousClassIsNotMovedWithItsNamespace(): void
+    {
+        $this->project_analyzer = new ProjectAnalyzer(
+            new TestConfig(),
+            new Providers(
+                $this->file_provider,
+                new FakeParserCacheProvider(),
+            ),
+        );
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php namespace Ns1; class A {} new class extends \ArrayObject {};');
+        $this->project_analyzer->refactorCodeAfterCompletion(['Ns1\*' => 'Ns2\*']);
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(['ns1\a' => 'Ns2\A'], $this->project_analyzer->getCodebase()->classes_to_move);
+    }
+
     #[TestWith(['App\User\*'])]
     #[TestWith(['app\user\*'])]
     public function testAClassNamedLikeTheStartOfTheNamespaceIsNotMovedWithIt(string $source): void
@@ -137,6 +156,28 @@ final class NamespaceMoveTest extends DeferredAnalyzerTestCase
 
         $this->expectException(RefactorException::class);
         $this->expectExceptionMessage('Cannot rename Ns\A into the global namespace: its file declares several namespaces');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    #[TestWith(['Ns\Tr', 'Ns\Other'])]
+    #[TestWith(['Ns\*', 'Lib\*'])]
+    public function testATraitIsNotRenamed(string $source, string $destination): void
+    {
+        $this->project_analyzer = new ProjectAnalyzer(
+            new TestConfig(),
+            new Providers(
+                $this->file_provider,
+                new FakeParserCacheProvider(),
+            ),
+        );
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php namespace Ns; trait Tr {} class A { use Tr; }');
+        $this->project_analyzer->refactorCodeAfterCompletion([$source => $destination]);
+
+        $this->expectException(RefactorException::class);
+        $this->expectExceptionMessage('only classes, interfaces and enums can be renamed');
 
         $this->analyzeFile($file_path, new Context());
     }
@@ -219,6 +260,83 @@ final class NamespaceMoveTest extends DeferredAnalyzerTestCase
                             public $y = null;
                             /** @var A|B|null */
                             public $z = null;
+                        }
+                    }',
+                'migrations' => [
+                    'Foo\*' => 'Bar\Baz\*',
+                ],
+            ],
+            'moveClassLikesIntoNamespace' => [
+                'input' => '<?php
+                    namespace Foo {
+                        interface HasId {}
+                    }
+
+                    namespace Foo {
+                        enum Suit implements HasId {
+                            case Hearts;
+                        }
+                    }
+
+                    namespace Foo {
+                        /**
+                         * @mixin Other
+                         * @see Suit::Hearts
+                         */
+                        final class Card implements HasId {
+                            public Suit $suit = Suit::Hearts;
+                        }
+                    }
+
+                    namespace Foo {
+                        class Other {}
+                    }
+
+                    namespace App {
+                        use Foo\Card;
+                        use Foo\HasId;
+
+                        /** @mixin Card */
+                        class C {
+                            public function get(HasId $id): \Foo\Suit {
+                                return \Foo\Suit::Hearts;
+                            }
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Bar\Baz {
+                        interface HasId {}
+                    }
+
+                    namespace Bar\Baz {
+                        enum Suit implements HasId {
+                            case Hearts;
+                        }
+                    }
+
+                    namespace Bar\Baz {
+                        /**
+                         * @mixin Other
+                         * @see Suit::Hearts
+                         */
+                        final class Card implements HasId {
+                            public Suit $suit = Suit::Hearts;
+                        }
+                    }
+
+                    namespace Bar\Baz {
+                        class Other {}
+                    }
+
+                    namespace App {
+                        use Bar\Baz\Card;
+                        use Bar\Baz\HasId;
+
+                        /** @mixin Card */
+                        class C {
+                            public function get(HasId $id): \Bar\Baz\Suit {
+                                return \Bar\Baz\Suit::Hearts;
+                            }
                         }
                     }',
                 'migrations' => [
