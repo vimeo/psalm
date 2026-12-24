@@ -4447,6 +4447,34 @@ final class ArrayFunctionCallTest extends TestCase
                     '$r===' => 'non-empty-array{0?: int, 1?: int, a?: string}',
                 ],
             ],
+            'arrayReverseOfAShapeReversesTheItemsTakenByPosition' => [
+                'code' => '<?php
+                    $combined_keys = array_combine(array_reverse(["a" => "x", "b" => "y"]), [1, 2]);
+                    $combined_values = array_combine(["x", "y"], array_reverse(["a" => 1, "b" => 2]));
+                    $zipped = array_map(null, array_reverse(["a" => 1, "b" => "x"]), [true, 1.5]);
+
+                    function takes(string $s, int $i): void {}
+                    /** @param array{1: int, 2: string} $a */
+                    function f(array $a): void {
+                        takes(...array_reverse($a, true));
+                    }
+                    takes(...array_reverse([1, "a"], true));',
+                'assertions' => [
+                    '$combined_keys===' => 'array{x: 2, y: 1}',
+                    '$combined_values===' => 'array{x: 2, y: 1}',
+                    '$zipped===' => "list{list{'x', true}, list{1, float(1.5)}}",
+                ],
+            ],
+            'arrayReverseOfAShapeInALoop' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: string} $a */
+                    function f(array $a): void {
+                        for ($i = 0; $i < 3; $i++) {
+                            $a = array_reverse($a);
+                        }
+                        /** @psalm-check-type-exact $a = array{a: int, b: string} */
+                    }',
+            ],
             'arrayReverseThenImplodeDoesNotGuessTheOrder' => [
                 'code' => '<?php
                     $parts = ["a" => "x", "b" => "y"];
@@ -11040,6 +11068,24 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $r4 = array{1?: string, 2: bool} */
                         $r5 = array_intersect_key($cells, ["0" => 1, "5" => 1]);
                         /** @psalm-check-type-exact $r5 = array{0?: string, 5?: string} */
+                    }',
+            ],
+            'arrayIntersectKeyOfAGenericListWithUnknownKeysHasNoKnownKey' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $l
+                     * @param non-empty-list<string> $non_empty
+                     * @param array<int, bool> $ints
+                     * @param list<bool> $other
+                     */
+                    function f(array $l, array $non_empty, array $ints, array $other): void {
+                        $r1 = array_intersect_key($l, $ints);
+                        /** @psalm-check-type-exact $r1 = array<int<0, max>, string> */
+                        echo $r1[0];
+                        $r2 = array_intersect_key($non_empty, $ints);
+                        /** @psalm-check-type-exact $r2 = array<int<0, max>, string> */
+                        $r3 = array_intersect_key($non_empty, $other);
+                        /** @psalm-check-type-exact $r3 = list<string> */
                     }',
             ],
             'arrayIntersectKeyKeepsTheClassStringKeysOfTheShape' => [
