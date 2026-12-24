@@ -133,7 +133,11 @@ final class ArrayCombineReturnTypeProvider implements FunctionReturnTypeProvider
 
         if (!$are_keys_ordered || !$are_values_ordered) {
             // any value may be under any key
-            $value_type = Type::combineUnionTypeArray($values, $statements_source->getCodebase());
+            $value_type = Type::getNever();
+            foreach ($values as $value) {
+                $value_type = Type::combineUnionTypes($value_type, $value, $statements_source->getCodebase());
+            }
+
             $values = array_fill(0, count($values), $value_type);
             $is_list = $is_list && $are_keys_ordered;
         }
