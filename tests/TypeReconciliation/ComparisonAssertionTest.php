@@ -991,6 +991,16 @@ final class ComparisonAssertionTest extends TestCase
                         if ($t !== false) {}
                     }',
             ],
+            'templateOfFloatComparedWithAFloatIsNotRedundant' => [
+                'code' => '<?php
+                    /**
+                     * @template T of float
+                     * @param T $t
+                     */
+                    function f($t, float $f): void {
+                        if ($t === $f) {}
+                    }',
+            ],
             'templateOfArrayComparedWithAnEmptyArrayIsNotRedundant' => [
                 'code' => '<?php
                     /**
