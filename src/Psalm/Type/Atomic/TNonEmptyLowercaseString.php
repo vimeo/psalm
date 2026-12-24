@@ -26,14 +26,4 @@ final class TNonEmptyLowercaseString extends TNonEmptyString
 
         return 'non-empty-lowercase-string';
     }
-
-    /**
-     * @return false
-     * @psalm-pure
-     */
-    #[Override]
-    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
-    {
-        return false;
-    }
 }
