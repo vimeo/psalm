@@ -6909,6 +6909,119 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'argumentsOfAFunctionReturningAClosureJoinWhatTheOuterCallGives' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     * @param A $a
+                     * @param callable(A): B $ab
+                     * @return B
+                     */
+                    function pipe(mixed $a, callable $ab): mixed
+                    {
+                        return $ab($a);
+                    }
+                    /**
+                     * @template T
+                     * @param T $default
+                     * @return Closure(T|null): T
+                     */
+                    function orElse(mixed $default): Closure
+                    {
+                        return fn(mixed $value) => $value ?? $default;
+                    }
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Closure(list<T>): list<T>
+                     */
+                    function append(mixed $item = null): Closure
+                    {
+                        return fn(array $list) => [...$list, $item];
+                    }
+                    /**
+                     * @template T
+                     * @param T ...$items
+                     * @return Closure(list<T>): list<T>
+                     */
+                    function appendAll(mixed ...$items): Closure
+                    {
+                        return fn(array $list) => [...$list, ...array_values($items)];
+                    }
+                    /**
+                     * @template T
+                     * @param callable(T): bool $matches
+                     * @param T $default
+                     * @return Closure(list<T>): T
+                     */
+                    function findOr(callable $matches, mixed $default = null): Closure
+                    {
+                        return fn(array $list) => array_values(array_filter($list, $matches))[0] ?? $default;
+                    }
+                    /** @var int|null $nullable */
+                    $nullable = null;
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    /** @var list<string> $strings */
+                    $strings = [];
+                    $or_else = pipe($nullable, orElse("x"));
+                    $given = pipe($ints, append("x"));
+                    $omitted = pipe($ints, append());
+                    $spread = pipe($ints, appendAll(...$strings));
+                    $find_or = pipe($ints, findOr("is_int"));',
+                'assertions' => [
+                    '$or_else===' => "'x'|int",
+                    '$given===' => "list<'x'|int>",
+                    '$omitted===' => 'list<int|null>',
+                    '$spread===' => 'list<int|string>',
+                    '$find_or===' => 'int|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'inferTypeWhenACallableStringOrATemplateDefaultSaysNothingAboutTheParam' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     * @param A $a
+                     * @param callable(A): B $ab
+                     * @return B
+                     */
+                    function pipe(mixed $a, callable $ab): mixed
+                    {
+                        return $ab($a);
+                    }
+                    /**
+                     * @template A
+                     * @param callable(A): void $callback
+                     * @return Closure(list<A>): list<A>
+                     */
+                    function iterate(callable $callback): Closure
+                    {
+                        return fn(array $list) => $list;
+                    }
+                    /**
+                     * @template A = string
+                     * @param callable(A): void $callback
+                     * @return Closure(list<A>): list<A>
+                     */
+                    function iterateWithDefault(callable $callback): Closure
+                    {
+                        return fn(array $list) => $list;
+                    }
+                    $string = pipe([1, 2], iterate("var_dump"));
+                    $default = pipe([1, 2], iterateWithDefault("var_dump"));
+                    $default_closure = pipe([1, 2], iterateWithDefault(function (): void {}));',
+                'assertions' => [
+                    '$string===' => 'list<1|2>',
+                    '$default===' => 'list<1|2>',
+                    '$default_closure===' => 'list<1|2>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'varReturnType' => [
                 'code' => '<?php
                     $add_one = function(int $a) : int {

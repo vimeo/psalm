@@ -167,7 +167,10 @@ final class YieldAnalyzer
         foreach ($yielded_type->getAtomicTypes() as $key => $atomic_type) {
             $sent_type = Type::combineUnionTypes(
                 $sent_type,
-                $awaited_types[$key] ?? $declared_send_type ?? new Union([$atomic_type]),
+                $awaited_types[$key] ?? $declared_send_type ?? new Union([$atomic_type], [
+                    'ignore_nullable_issues' => $yielded_type->ignore_nullable_issues,
+                    'ignore_falsable_issues' => $yielded_type->ignore_falsable_issues,
+                ]),
                 $codebase,
             );
         }

@@ -3540,6 +3540,14 @@ final class InterfaceTest extends TestCase
                     }',
                 'error_message' => 'MissingReturnType',
             ],
+            'missingReturnTypeWithInvalidReturnTypeSuppressed' => [
+                'code' => '<?php
+                    interface foo {
+                        public function withoutAnyReturnType();
+                    }',
+                'error_message' => 'MissingReturnType',
+                'error_levels' => ['InvalidReturnType'],
+            ],
             'missingParamType' => [
                 'code' => '<?php
                     interface foo {
