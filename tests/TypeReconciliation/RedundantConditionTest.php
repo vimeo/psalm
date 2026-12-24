@@ -849,6 +849,50 @@ final class RedundantConditionTest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function checkOfAnUnnamedResultProvider(): iterable
+    {
+        yield 'type of an or' => ['is_int($v | $w)', 'RedundantConditionGivenDocblockType'];
+        yield 'negated type of an or' => ['!is_int($v | $w)', 'DocblockTypeContradiction'];
+        yield 'other type of a multiplication' => ['is_string($v * 2)', 'DocblockTypeContradiction'];
+        yield 'negated other type of a multiplication' => [
+            '!is_string($v * 2)',
+            'RedundantConditionGivenDocblockType',
+        ];
+        yield 'type of max()' => ['is_int(max(1, $v))', 'RedundantConditionGivenDocblockType'];
+        yield 'gettype()' => ['gettype($v * 2) === "string"', 'DocblockTypeContradiction'];
+        yield 'negated gettype()' => ['gettype($v * 2) !== "string"', 'RedundantConditionGivenDocblockType'];
+        yield 'get_debug_type()' => ['get_debug_type($v | $w) === "int"', 'RedundantConditionGivenDocblockType'];
+        yield 'type of a narrowed string' => ['is_string($s ? $s : "a")', 'RedundantConditionGivenDocblockType'];
+        yield 'class of a narrowed string' => ['($s ? $s : "a") instanceof A', 'DocblockTypeContradiction'];
+        yield 'negated class of a narrowed string' => [
+            '!($s ? $s : "a") instanceof A',
+            'RedundantConditionGivenDocblockType',
+        ];
+        yield 'an or is never null' => ['is_null($v | $w)', 'TypeDoesNotContainType'];
+        yield 'negated null check of an or' => ['!is_null($v | $w)', 'RedundantCondition'];
+        yield 'type of a modulo' => ['is_int($v % 5)', 'RedundantCondition'];
+        yield 'other type of an or with a literal' => ['is_string($v | 1)', 'TypeDoesNotContainType'];
+        yield 'type of native ints' => ['is_int($i | $i)', 'RedundantCondition'];
+    }
+
+    #[DataProvider('checkOfAnUnnamedResultProvider')]
+    public function testTypeCheckOfAnUnnamedResultOfDocblockOperands(string $condition, string $issue): void
+    {
+        self::assertSame([$issue], $this->getTypeCheckIssues(
+            'final class A {}
+            /**
+             * @param int<0, 10> $v
+             * @param int<0, 10> $w
+             * @param string $s
+             */
+            function f($v, $w, $s, int $i): void { if (' . $condition . ') {} }',
+        ));
+    }
+
+    /**
      * @return iterable<string, array{0: string, 1: string, 2?: string}>
      * @psalm-pure
      */
@@ -9651,6 +9695,22 @@ final class RedundantConditionTest extends TestCase
                         echo "always";
                     }',
                 'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - Docblock type 123 can never contain string',
+            ],
+            'typeCheckOfACalculationWithADocblockIntIsImpossible' => [
+                'code' => '<?php
+                    /** @param int $d */
+                    function f($d): void {
+                        if (is_string($d * 2)) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Docblock type int does not contain string',
+            ],
+            'negatedTypeCheckOfACalculationWithADocblockIntIsRedundant' => [
+                'code' => '<?php
+                    /** @param int $d */
+                    function f($d): void {
+                        if (!is_string($d * 2)) {}
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30 - Docblock type int can never contain string',
             ],
             'gettypeOfALiteralThatHoldsIsRedundant' => [
                 'code' => '<?php
