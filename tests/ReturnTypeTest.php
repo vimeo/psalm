@@ -6911,6 +6911,22 @@ final class ReturnTypeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
+            'boolReturnedForTrue' => [
+                'code' => '<?php
+                    /** @return true */
+                    function f(bool $b): bool {
+                        return $b;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'boolReturnedForStringOrFalse' => [
+                'code' => '<?php
+                    /** @return string|false */
+                    function f(bool $b) {
+                        return $b;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
             'invalidFalsableReturnTypeWithInvalidReturnTypeSuppressed' => [
                 'code' => '<?php
                     function f(int|false $i): int {

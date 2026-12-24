@@ -7476,7 +7476,7 @@ final class ForeachTest extends TestCase
                             takesOne($i);
                         }
                     }',
-                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:38',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:38 - Argument 1 of takesOne expects 1, but parent type int<1, max> provided',
             ],
             'arithmeticInAnInnerLoopOnAVariableAssignedInTheOuterPassIsARange' => [
                 'code' => '<?php
@@ -7496,7 +7496,7 @@ final class ForeachTest extends TestCase
                             }
                         }
                     }',
-                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:42',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:42 - Argument 1 of takesOne expects 1, but parent type int<1, max> provided',
             ],
         ];
     }
