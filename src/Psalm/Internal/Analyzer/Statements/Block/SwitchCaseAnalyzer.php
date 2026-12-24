@@ -183,9 +183,6 @@ final class SwitchCaseAnalyzer
             : ExpressionIdentifier::getVariableHoldingValue($stmt->cond);
 
         if ($case->cond) {
-            $was_inside_conditional = $case_context->inside_conditional;
-            $case_context->inside_conditional = true;
-
             if (!self::analyzeCaseCondition(
                 $statements_analyzer,
                 $switch_scope,
@@ -196,8 +193,6 @@ final class SwitchCaseAnalyzer
             )) {
                 return false;
             }
-
-            $case_context->inside_conditional = $was_inside_conditional;
 
             self::addVarsChangedByCondition(
                 $statements_analyzer,
@@ -998,9 +993,14 @@ final class SwitchCaseAnalyzer
             $entry_formula,
         );
 
+        $was_inside_conditional = $case_context->inside_conditional;
+        $case_context->inside_conditional = true;
+
         if (ExpressionAnalyzer::analyze($statements_analyzer, $cond, $case_context) === false) {
             return false;
         }
+
+        $case_context->inside_conditional = $was_inside_conditional;
 
         // the body can also be reached by falling through, where those conditions held
         foreach ($vars_narrowed_for_cond as $var_id => $narrowed_type) {
