@@ -2952,6 +2952,165 @@ final class ArrayAssignmentTest extends TestCase
                         /** @psalm-check-type-exact $x = array{a: array{t: int, ...<string, 2>}} */;
                     }',
             ],
+            'appendUnderANullableArrayKeepsTheItemsItHas' => [
+                'code' => '<?php
+                    /** @param array{x: list<int>}|null $a */
+                    function f(?array $a): bool {
+                        $a["x"][] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: non-empty-list<int>} */;
+
+                        return $a["x"][0] === 5;
+                    }
+
+                    /** @param null|array{x: list<int>} $a */
+                    function nullFirst(?array $a): void {
+                        $a["x"][] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: non-empty-list<int>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
+            'appendUnderANullablePropertyKeepsTheItemsItHas' => [
+                'code' => '<?php
+                    class A {
+                        /** @var array<string, list<int>>|null */
+                        private ?array $byName = null;
+
+                        public function f(): void {
+                            $this->byName["a"][] = 1;
+                            foreach ($this->byName["a"] as $v) {
+                                if ($v !== 1) {
+                                    echo $v;
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
+            'literalKeyWrittenUnderANullableArrayMakesTheOtherOffsetsOptional' => [
+                'code' => '<?php
+                    /** @param array{x: array{k: int, z: string}}|null $a */
+                    function f(?array $a): void {
+                        $a["x"]["k"] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: array{k: 1, z?: string}} */;
+                    }
+
+                    /**
+                     * @template T of array{x: array{k: int, z: string}}|null
+                     * @param T $a
+                     */
+                    function ofATemplate($a): string {
+                        $a["x"]["k"] = 1;
+
+                        return $a["x"]["z"] ?? "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
+            'variableKeyWrittenUnderANullableArrayKeepsTheOffsetsItHas' => [
+                'code' => '<?php
+                    /** @param array{x: array{z: string}}|null $a */
+                    function underALiteralKey(?array $a, string $k): void {
+                        $a["x"][$k] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: array{z?: 1|string, ...<string, 1>}} */;
+                    }
+
+                    /** @param array<string, array{id: int, n?: string}>|null $x */
+                    function underALoopKey(?array $x): void {
+                        foreach ($x ?? [] as $k => $_row) {
+                            $x[$k]["n"] = "n";
+                            echo $x[$k]["id"];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
+            'writeSeveralLevelsUnderANullableArrayKeepsWhatEachLevelHolds' => [
+                'code' => '<?php
+                    /** @param array{x: array{y: list<int>, o: int}}|null $a */
+                    function append(?array $a): void {
+                        $a["x"]["y"][] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: array{o?: int, y: non-empty-list<int>}} */;
+                    }
+
+                    /** @param array{x: array{y: array{k: int, z: string}, o: int}}|null $a */
+                    function literalKey(?array $a): void {
+                        $a["x"]["y"]["k"] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: array{o?: int, y: array{k: 1, z?: string}}} */;
+                    }
+
+                    /** @param array{x: array{y: list<int>}|null} $a */
+                    function nullInTheMiddle(array $a): void {
+                        $a["x"]["y"][] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: array{y: non-empty-list<int>}} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
+            'nestedWriteIntoANullableArrayAccessKeepsTheItemsItHas' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, array<string, int>>|null $a */
+                    function f(?ArrayAccess $a): void {
+                        $a["x"]["y"] = 1;
+
+                        /** @psalm-check-type-exact $a = ArrayAccess<string, array<string, int>>|array{x: array{y: 1, ...<string, int>}} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
+            'writeIntoAnArrayAccessItemThatMayBeMissingKeepsTheObject' => [
+                'code' => '<?php
+                    /** @param array{x: ArrayObject<int, int>}|null $a */
+                    function underNull(?array $a): void {
+                        $a["x"][1] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: ArrayObject<int, int>|array{1: 1}} */;
+                    }
+
+                    /** @param array{x?: ArrayObject<int, int>} $a */
+                    function optional(array $a): void {
+                        $a["x"][1] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: ArrayObject<int, int>|array{1: 1}} */;
+                    }
+
+                    /** @param array{x: ArrayObject<int, int>}|null $a */
+                    function underAKeyInAVariable(?array $a): void {
+                        $k = "x";
+                        $a[$k][1] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: ArrayObject<int, int>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
+            'writeIntoAnArrayAccessItemKnownToBeSetGivesTheObject' => [
+                'code' => '<?php
+                    /** @param array{x?: ArrayObject<int, int>} $a */
+                    function f(array $a): void {
+                        if (isset($a["x"])) {
+                            $a["x"][1] = 1;
+                            echo $a["x"]->count();
+                        }
+                    }
+
+                    /** @param array{x?: ArrayObject<int, int>} $a */
+                    function g(array $a): void {
+                        $a["x"] ??= new ArrayObject([1]);
+                        $a["x"][1] = 1;
+                        echo $a["x"]->count();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
             'offsetZeroAssignedToANullableListKeepsItAList' => [
                 'code' => '<?php
                     /** @return list<int>|null */
@@ -10519,6 +10678,17 @@ final class ArrayAssignmentTest extends TestCase
                         return $x["a"]["b"]["t"];
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'otherOffsetOfAnItemWrittenUnderANullableArrayIsPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param array{x: array{k: int, z: string}}|null $a */
+                    function f(?array $a): string {
+                        $a["x"]["k"] = 1;
+
+                        return $a["x"]["z"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+                'error_levels' => ['PossiblyNullArrayAssignment'],
             ],
             'nestedWriteUnderAComputedKeyDoesNotDefineTheWrittenKeyInTheOtherItems' => [
                 'code' => '<?php
