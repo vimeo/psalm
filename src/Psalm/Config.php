@@ -286,6 +286,7 @@ final class Config
         'ImplementedParamTypeMismatch' => 'MoreSpecificImplementedParamType',
         'InvalidDocblockParamName' => 'InvalidDocblock',
         'InvalidLiteralArgument' => 'InvalidArgument',
+        'NoValueGivenDocblockType' => 'NoValue',
         'PossibleRawObjectIteration' => 'RawObjectIteration',
         'PossiblyFalseReference' => null,
         'PossiblyNullReference' => 'NullReference',

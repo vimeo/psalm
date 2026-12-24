@@ -153,6 +153,8 @@ class Union implements TypeNode
     /**
      * Whether a condition that says nothing of the kind of the value (`if ($s)`, `isset($a[$k])`) narrowed a type
      * that originated in a docblock: the value is not empty, but only the docblock says that it is a string or an array
+     *
+     * On never, whether only a docblock says that the conditions leave no value
      */
     public bool $kind_from_docblock = false;
 
