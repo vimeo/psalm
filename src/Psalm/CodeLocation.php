@@ -108,7 +108,6 @@ class CodeLocation
         ?int $comment_line = null,
     ) {
         // read once: the node's getters each look the attributes up again, for every location made
-        /** @psalm-suppress ImpureMethodCall Actually mutation-free just not marked */
         $attributes = $stmt->getAttributes();
 
         $this->file_start = $attributes['startFilePos'] ?? 0;
