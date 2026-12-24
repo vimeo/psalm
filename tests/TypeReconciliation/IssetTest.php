@@ -3575,6 +3575,16 @@ final class IssetTest extends TestCase
                         return $array;
                     }',
             ],
+            'nestedOffsetWithVariableKeysCheckedByIssetIsReadAfterAnEarlyReturn' => [
+                'code' => '<?php
+                    function foo(array $d, string $a, string $b, string $c): string {
+                        if (!isset($d[$a][$b][$c])) {
+                            return "";
+                        }
+
+                        return (string) $d[$a][$b][$c];
+                    }',
+            ],
             'issetOnStringArrayShouldInformArrayness' => [
                 'code' => '<?php
                     /**

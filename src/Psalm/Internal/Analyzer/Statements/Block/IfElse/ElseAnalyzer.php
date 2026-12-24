@@ -120,6 +120,7 @@ final class ElseAnalyzer
                 $original_context->vars_in_scope,
                 [],
                 $else_types,
+                !in_array(ScopeAnalyzer::ACTION_NONE, $if_scope->final_actions, true),
             );
         }
 
