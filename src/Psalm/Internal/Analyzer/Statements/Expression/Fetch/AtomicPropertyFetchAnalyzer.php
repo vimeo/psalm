@@ -1615,6 +1615,8 @@ final class AtomicPropertyFetchAnalyzer
      * caller created it, from a class whose contract keeps its changes to itself or with a constructor that
      * can't keep a reference to it (see NewAnalyzer), so nobody else can see or change its properties. This
      * is the same waiver a method call on such an object gets, and writing its properties.
+     *
+     * @psalm-capabilities read-props
      */
     private static function isFreeToAccess(
         StatementsAnalyzer $statements_analyzer,

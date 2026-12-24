@@ -301,6 +301,9 @@ final class ClassConstAnalyzer
         self::addNodeReference($statements_analyzer, $context, $class, $fq_class_name);
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     private static function addNodeReference(
         StatementsAnalyzer $statements_analyzer,
         Context $context,

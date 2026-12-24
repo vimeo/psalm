@@ -500,6 +500,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
      * Whether the storage was built from this declaration. The scanner skips a declaration under a guard it knows
      * to be false (`if (interface_exists(...))` for a missing interface) and takes the class from another one, e.g.
      * in the `else`.
+     *
+     * @psalm-capabilities read-props
      */
     public static function isStorageDeclaration(
         ClassLikeStorage $storage,
@@ -933,6 +935,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
     /**
      * Gets the fully-qualified class name from a Name object
+     *
+     * @psalm-capabilities read-props
      */
     public static function getFQCLNFromNameObject(
         PhpParser\Node\Name $class_name,
