@@ -33,9 +33,13 @@ use Psalm\Internal\TypeVisitor\KeyOfListFinder;
 use Psalm\Internal\TypeVisitor\KeyOfListReleaser;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\DependentType;
+use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
@@ -44,6 +48,7 @@ use Psalm\Type\Union;
 use ReflectionReference;
 use RuntimeException;
 
+use function array_all;
 use function array_any;
 use function array_diff_assoc;
 use function array_diff_key;
@@ -2008,8 +2013,10 @@ final class Context
         }
 
         $this->clauses = self::filterClauses($remove_var_id, $this->clauses, $new_type, $statements_analyzer);
+        $this->forgetTypesDependingOn($remove_var_id);
 
         foreach ($this->getVarsBoundTo($remove_var_id) as $bound_var_id) {
+            $this->forgetTypesDependingOn($bound_var_id);
             $this->clauses = self::filterClauses($bound_var_id, $this->clauses, $new_type, $statements_analyzer);
             $this->parent_remove_vars[$bound_var_id] = ++self::$clause_removal_count;
         }
@@ -2635,24 +2642,28 @@ final class Context
 
         $removed_any = false;
 
-        foreach ($this->vars_in_scope as $var_id => $type) {
-            // remove() may unset or change other variables: see them as they are now
-            if ($removed_any) {
-                if (!isset($this->vars_in_scope[$var_id])) {
-                    continue;
-                }
-
-                $type = $this->vars_in_scope[$var_id];
+        foreach ($this->vars_in_scope as $var_id => $_) {
+            // remove() may unset other variables
+            if ($removed_any && !isset($this->vars_in_scope[$var_id])) {
+                continue;
             }
 
             if (ExpressionIdentifier::dependsOnVar($var_id, $remove_var_id)) {
                 $this->remove($var_id, false);
                 $removed_any = true;
-
-                continue;
             }
+        }
+    }
 
-            $independent_type = self::getTypeIndependentOf($type, $remove_var_id);
+    /**
+     * With `$type = gettype($a)`, `$type` is no longer the type of `$a` once `$a` is written
+     *
+     * @internal
+     */
+    public function forgetTypesDependingOn(string $written_var_id): void
+    {
+        foreach ($this->vars_in_scope as $var_id => $type) {
+            $independent_type = self::getTypeIndependentOf($type, $written_var_id);
 
             if ($independent_type !== $type) {
                 $this->vars_in_scope[$var_id] = $independent_type;
@@ -2664,17 +2675,31 @@ final class Context
      * The type of a value such as `gettype($a)` once `$a` is no longer the variable it was read from
      *
      * @internal
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public static function getTypeIndependentOf(Union $type, string $var_id): Union
     {
         $builder = null;
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof DependentType && $atomic_type->getVarId() === $var_id) {
-                $builder ??= $type->getBuilder();
-                $builder->removeType($atomic_type->getKey());
+            if (!$atomic_type instanceof DependentType || $atomic_type->getVarId() !== $var_id) {
+                continue;
+            }
+
+            $builder ??= $type->getBuilder();
+            $builder->removeType($atomic_type->getKey());
+
+            $object_types = $atomic_type instanceof TDependentGetClass ? $atomic_type->as_type->getAtomicTypes() : [];
+
+            if ($object_types === []
+                || !array_all($object_types, static fn(Atomic $object): bool => $object instanceof TNamedObject)
+            ) {
                 $builder->addType($atomic_type->getReplacement());
+                continue;
+            }
+
+            foreach ($object_types as $object_type) {
+                $builder->addType(new TClassString($object_type->value, $object_type));
             }
         }
 
