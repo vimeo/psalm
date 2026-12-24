@@ -78,6 +78,8 @@ final class NosqlEqualityOperand
 
     /**
      * The taints the value of $item loses on its way into its array: `nosql` for a marked operand of a field
+     *
+     * @psalm-capabilities read-props
      */
     public static function getRemovedTaints(StatementsAnalyzer $statements_analyzer, ArrayItem $item): int
     {
