@@ -891,6 +891,22 @@ final class ProjectAnalyzer
             }
         }
 
+        // a class of a braced global namespace gets a "namespace X;" statement, which cannot mix with the braces
+        if ($destination_ns !== '' && $source_class_storage->namespace_name_location === null) {
+            $file_path = $source_class_storage->location?->file_path;
+            $file_namespaces = $file_path === null ? [] : array_filter(
+                $this->codebase->getStatementsForFile($file_path),
+                static fn(Stmt $stmt): bool => $stmt instanceof Namespace_,
+            );
+
+            if ($file_namespaces !== []) {
+                throw new RefactorException(
+                    'Cannot rename ' . $source . ' into ' . $destination . ': it is in the global namespace'
+                    . ' of a file with bracketed namespaces',
+                );
+            }
+        }
+
         $this->codebase->classes_to_move[strtolower($source)] = $destination;
 
         $destination_class_storage = $this->codebase->classlike_storage_provider->create($destination);
