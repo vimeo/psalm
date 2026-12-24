@@ -5,15 +5,11 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
-use Psalm\Internal\Type\TypeCombiner;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
-use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TBool;
-use Psalm\Type\Atomic\TNamedObject;
-use Psalm\Type\Atomic\TNull;
-use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
@@ -34,7 +30,7 @@ final class MbInternalEncodingReturnTypeProvider implements FunctionReturnTypePr
     }
 
     #[Override]
-    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
+    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
     {
         $call_args = $event->getCallArgs();
         if (!$call_args) {
@@ -55,21 +51,12 @@ final class MbInternalEncodingReturnTypeProvider implements FunctionReturnTypePr
             return $encoding_type->isNull() ? Type::getFalse() : Type::getBool();
         }
 
-        $return_types = [];
-        foreach ($encoding_type->getAtomicTypes() as $atomic_type) {
-            if (!$atomic_type instanceof TNull) {
-                $return_types[] = new TTrue();
-            }
-
-            // any other type, such as mixed or a template, may hold null
-            if (!$atomic_type instanceof Scalar
-                && !$atomic_type instanceof TNamedObject
-                && !$atomic_type instanceof TObjectWithProperties
-            ) {
-                $return_types[] = new TString();
-            }
+        if ($encoding_type->isNull()) {
+            return Type::getString();
         }
 
-        return TypeCombiner::combine($return_types, $source->getCodebase());
+        return NullsafeChainState::canBeNull($encoding_type)
+            ? new Union([new TString(), new TTrue()])
+            : Type::getTrue();
     }
 }
