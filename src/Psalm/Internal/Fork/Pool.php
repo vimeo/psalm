@@ -103,7 +103,7 @@ final class Pool
         $this->pool = new ContextWorkerPool(
             $threads,
             new ContextWorkerFactory(
-                contextFactory: new class() implements ContextFactory {
+                contextFactory: new class implements ContextFactory {
                     /**
                      * @psalm-mutation-free
                      */

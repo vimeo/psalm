@@ -1543,6 +1543,20 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'SodiumCryptoXofShake256State' => 'SodiumCryptoXofShake256State',
             'SodiumCryptoXofTurboshake128State' => 'SodiumCryptoXofTurboshake128State',
             'SodiumCryptoXofTurboshake256State' => 'SodiumCryptoXofTurboshake256State',
+            'SortDirection' => 'SortDirection',
+            'IoPollBackend' => 'Io\Poll\Backend',
+            'IoPollEvent' => 'Io\Poll\Event',
+            'StreamErrorCode' => 'StreamErrorCode',
+            'StreamErrorMode' => 'StreamErrorMode',
+            'StreamErrorStore' => 'StreamErrorStore',
+            'UriHostType' => 'Uri\Rfc3986\UriHostType',
+            'UriType' => 'Uri\Rfc3986\UriType',
+            'UrlHostType' => 'Uri\WhatWg\UrlHostType',
+            'UrlPercentEncodingMode' => 'Uri\WhatWg\UrlPercentEncodingMode',
+            'SnmpMib' => 'Snmp\Mib',
+            'SnmpOidOutput' => 'Snmp\OidOutput',
+            'SnmpOutput' => 'Snmp\Output',
+            'SnmpStringOutput' => 'Snmp\StringOutput',
         ];
 
         foreach ($classesNewIn86 as $case => $class) {

@@ -6,13 +6,15 @@ namespace Psalm\Internal\PhpVisitor;
 
 use Override;
 use PhpParser;
+use PhpParser\Comment\Doc;
 use Psalm\FileManipulation;
-use Psalm\Internal\Analyzer\CommentAnalyzer;
-use Psalm\Internal\Scanner\DocblockParser;
 
-use function rtrim;
-use function str_replace;
+use function array_keys;
+use function implode;
+use function preg_match_all;
 use function strlen;
+
+use const PREG_OFFSET_CAPTURE;
 
 /**
  * @internal
@@ -21,6 +23,9 @@ final class ParamReplacementVisitor extends PhpParser\NodeVisitorAbstract
 {
     /** @var list<FileManipulation> */
     private array $replacements = [];
+
+    /** @var list<Doc> */
+    private array $docblocks = [];
 
     private bool $new_name_replaced = false;
 
@@ -48,6 +53,7 @@ final class ParamReplacementVisitor extends PhpParser\NodeVisitorAbstract
             } elseif ($node->name === $this->new_name) {
                 if ($this->new_new_name_used) {
                     $this->replacements = [];
+                    $this->docblocks = [];
                     return self::STOP_TRAVERSAL;
                 }
 
@@ -61,54 +67,67 @@ final class ParamReplacementVisitor extends PhpParser\NodeVisitorAbstract
             } elseif ($node->name === $this->new_name . '_new') {
                 if ($this->new_name_replaced) {
                     $this->replacements = [];
+                    $this->docblocks = [];
                     return self::STOP_TRAVERSAL;
                 }
 
                 $this->new_new_name_used = true;
             }
-        } elseif ($node instanceof PhpParser\Node\Stmt\ClassMethod
-            && ($docblock = $node->getDocComment())
-        ) {
-            $parsed_docblock = DocblockParser::parse(
-                $docblock->getText(),
-                $docblock->getStartFilePos(),
-            );
+        }
 
-            $replaced = false;
-
-            foreach ($parsed_docblock->tags as $tag_name => $tags) {
-                foreach ($tags as $i => $tag) {
-                    if ($tag_name === 'param'
-                        || $tag_name === 'psalm-param'
-                        || $tag_name === 'phpstan-param'
-                        || $tag_name === 'phan-param'
-                    ) {
-                        $parts = CommentAnalyzer::splitDocLine($tag);
-
-                        if (($parts[1] ?? '') === '$' . $this->old_name) {
-                            $parsed_docblock->tags[$tag_name][$i] = str_replace(
-                                '$' . $this->old_name,
-                                '$' . $this->new_name,
-                                $tag,
-                            );
-                            $replaced = true;
-                        }
-                    }
+        // the names in the docblock of a property are not those of variables
+        if (!$node instanceof PhpParser\Node\Stmt\Property) {
+            foreach ($node->getComments() as $comment) {
+                if ($comment instanceof Doc) {
+                    $this->docblocks[] = $comment;
                 }
-            }
-
-            if ($replaced) {
-                $this->replacements[] = new FileManipulation(
-                    $docblock->getStartFilePos(),
-                    $docblock->getStartFilePos() + strlen($docblock->getText()),
-                    rtrim($parsed_docblock->render($parsed_docblock->first_line_padding)),
-                    false,
-                    false,
-                );
             }
         }
 
         return null;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    #[Override]
+    public function afterTraverse(array $nodes): null
+    {
+        foreach ($this->docblocks as $docblock) {
+            $this->replaceInDocblock($docblock);
+        }
+
+        return null;
+    }
+
+    /**
+     * Only the names change: another param of the method may be renamed in the same docblock
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function replaceInDocblock(Doc $docblock): void
+    {
+        $new_names = [$this->old_name => $this->new_name];
+
+        // without such a variable, the docblock already has the name of the overridden method
+        if ($this->new_name_replaced) {
+            $new_names[$this->new_name] = $this->new_name . '_new';
+        }
+
+        // not the static property in `@see Foo::$name`
+        preg_match_all(
+            '/(?<!::)\$(' . implode('|', array_keys($new_names)) . ')(?![\w\x80-\xff])/',
+            $docblock->getText(),
+            $matches,
+            PREG_OFFSET_CAPTURE,
+        );
+
+        foreach ($matches[1] ?? [] as [$name, $offset]) {
+            if (isset($new_names[$name])) {
+                $start = $docblock->getStartFilePos() + $offset;
+                $this->replacements[] = new FileManipulation($start, $start + strlen($name), $new_names[$name]);
+            }
+        }
     }
 
     /**

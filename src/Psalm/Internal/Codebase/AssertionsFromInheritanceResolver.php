@@ -41,13 +41,44 @@ final class AssertionsFromInheritanceResolver
             $ancestor_method_storage = $ancestor_storage->methods[$ancestor_method_id->method_name] ?? null;
 
             if ($ancestor_method_storage !== null) {
-                $assertions += $ancestor_method_storage->assertions;
-                $if_true_assertions += $ancestor_method_storage->if_true_assertions;
-                $if_false_assertions += $ancestor_method_storage->if_false_assertions;
+                $assertions = self::addInherited($assertions, $ancestor_method_storage->assertions);
+                $if_true_assertions = self::addInherited(
+                    $if_true_assertions,
+                    $ancestor_method_storage->if_true_assertions,
+                );
+                $if_false_assertions = self::addInherited(
+                    $if_false_assertions,
+                    $ancestor_method_storage->if_false_assertions,
+                );
             }
         }
 
         return [$assertions, $if_true_assertions, $if_false_assertions];
+    }
+
+    /**
+     * $assertions with those of $inherited on what they don't assert anything on
+     *
+     * @param array<int, Possibilities> $assertions
+     * @param array<int, Possibilities> $inherited
+     * @return array<int, Possibilities>
+     * @psalm-capabilities read-props
+     */
+    public static function addInherited(array $assertions, array $inherited): array
+    {
+        $asserted_var_ids = [];
+
+        foreach ($assertions as $possibilities) {
+            $asserted_var_ids[$possibilities->var_id] = true;
+        }
+
+        foreach ($inherited as $possibilities) {
+            if (!isset($asserted_var_ids[$possibilities->var_id])) {
+                $assertions[] = $possibilities;
+            }
+        }
+
+        return $assertions;
     }
 
     /**
