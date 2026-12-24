@@ -2307,6 +2307,115 @@ final class ArgTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'variadicParamTakesTheElementsOfAnUnpackedListAfterTheOtherParams' => [
+                'code' => '<?php
+                    function add(string $label, int ...$numbers): void {
+                        echo $label, count($numbers);
+                    }
+
+                    final class Sum {
+                        public function add(string $label, int ...$numbers): void {
+                            echo $label, count($numbers);
+                        }
+                    }
+
+                    add(...["total", 1, 2]);
+                    (new Sum())->add(...["total", 1, 2]);',
+            ],
+            'variadicParamTakesNothingFromAnUnpackedListTheOtherParamsUseUp' => [
+                'code' => '<?php
+                    function add(string $label, int ...$numbers): void {
+                        echo $label, count($numbers);
+                    }
+
+                    /**
+                     * @template T
+                     * @param T ...$values
+                     * @return list<T>
+                     * @no-named-arguments
+                     */
+                    function rest(string $label, mixed ...$values): array {
+                        echo $label;
+                        return $values;
+                    }
+
+                    add(...["total"]);
+                    $unpacked = rest(...["total"]);
+                    $written = rest("total");
+                    /** @psalm-check-type-exact $unpacked = list<never> */;
+                    /** @psalm-check-type-exact $written = list<never> */;',
+            ],
+            'variadicTemplateIsBoundByTheElementsAfterTheOtherParams' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T ...$values
+                     * @return list<T>
+                     * @no-named-arguments
+                     */
+                    function rest(string $label, mixed ...$values): array {
+                        echo $label;
+                        return $values;
+                    }
+
+                    $rest = rest(...["total", 1, 2]);',
+                'assertions' => [
+                    '$rest===' => 'list<1|2>',
+                ],
+            ],
+            'variadicParamTakesTheRestOfAnUnpackedOpenList' => [
+                'code' => '<?php
+                    function add(string $label, int ...$numbers): void {
+                        echo $label, count($numbers);
+                    }
+
+                    /** @param list{string, ...<int>} $args */
+                    function f(array $args): void {
+                        add(...$args);
+                    }',
+            ],
+            'variadicParamTakesTheOptionalElementsOfAnUnpackedList' => [
+                'code' => '<?php
+                    function add(string $label, int ...$numbers): void {
+                        echo $label, count($numbers);
+                    }
+
+                    /** @param list{0: string, 1?: int, 2?: int} $args */
+                    function f(array $args): void {
+                        add(...$args);
+                    }',
+            ],
+            'variadicParamTakesTheNamedElementsNoOtherParamTakes' => [
+                'code' => '<?php
+                    function add(string $label, int ...$numbers): void {
+                        echo $label, count($numbers);
+                    }
+
+                    add(...["label" => "total", "first" => 1, "numbers" => 2]);
+                    add(...["total", 1, "second" => 2]);
+                    add(...["label" => "total"]);
+
+                    /** @param array{label: string, ...<string, int>} $args */
+                    function f(array $args): void {
+                        add(...$args);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'variadicParamTakesWhatSeveralUnpackedArgumentsLeave' => [
+                'code' => '<?php
+                    function add(string $label, string $unit, int ...$numbers): void {
+                        echo $label, $unit, count($numbers);
+                    }
+
+                    add(...["total"], ...["EUR", 1], ...[2, 3]);
+                    add("total", ...["EUR", 1]);
+                    add(...["total"], ...["unit" => "EUR", "first" => 1]);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'nonEmptyScalarParamAcceptsTruthyScalars' => [
                 'code' => '<?php
                     /** @param non-empty-scalar $n */
@@ -4488,6 +4597,56 @@ final class ArgTest extends TestCase
 
                     test(1, 2, 3, ...["bad"]);',
                 'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:38 - Argument 4 of test expects int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'unpackedElementAfterTheOtherParametersIsCheckedAgainstTheVariadic' => [
+                'code' => '<?php
+                    function add(string $label, int ...$numbers): void {
+                        echo $label, count($numbers);
+                    }
+
+                    add(...["total", 1, "bad"]);',
+                'error_message' => 'Argument 2 of add expects int, but \'bad\'|1 provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'unpackedOptionalElementIsCheckedAgainstTheVariadic' => [
+                'code' => '<?php
+                    function add(string $label, int ...$numbers): void {
+                        echo $label, count($numbers);
+                    }
+
+                    /** @param list{0: string, 1?: string} $args */
+                    function f(array $args): void {
+                        add(...$args);
+                    }',
+                'error_message' => 'Argument 2 of add expects int, but string provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'unpackedNamedElementIsCheckedAgainstTheVariadic' => [
+                'code' => '<?php
+                    function add(string $label, int ...$numbers): void {
+                        echo $label, count($numbers);
+                    }
+
+                    add(...["label" => "total", "first" => "bad"]);',
+                'error_message' => 'Argument 2 of add expects int, but \'bad\' provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackedListAfterAnArrayOfUnknownLengthIsCheckedAgainstTheVariadic' => [
+                'code' => '<?php
+                    function add(int|string $label, int ...$numbers): void {
+                        echo $label, count($numbers);
+                    }
+
+                    /** @param non-empty-list<int> $labels */
+                    function f(array $labels): void {
+                        add(...$labels, ...["bad", 1]);
+                    }',
+                'error_message' => 'Argument 2 of add expects int, but \'bad\'|1 provided',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
