@@ -47,6 +47,9 @@ abstract class DocblockManipulator
 
     private readonly bool $has_crlf;
 
+    /**
+     * @psalm-capabilities read-props
+     */
     protected function __construct(
         ClassLike|Property|Closure|Function_|ClassMethod|ArrowFunction $stmt,
         string $file_contents,

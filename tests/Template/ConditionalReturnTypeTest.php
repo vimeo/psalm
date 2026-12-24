@@ -578,6 +578,164 @@ final class ConditionalReturnTypeTest extends TestCase
                         return $str ?? $items[0] ?? "";
                     }',
             ],
+            'conditionalPropertyTypeWithANullBranchIsNotMadeNullableByItsNativeType' => [
+                'code' => '<?php
+                    /** @template I of bool */
+                    final class Box {
+                        /** @var (I is true ? null : string) */
+                        public ?string $p = null;
+
+                        /**
+                         * @param I $i
+                         * @param (I is true ? null : string) $s
+                         */
+                        public function __construct(public bool $i, public ?string $s) {}
+                    }
+
+                    /**
+                     * @param Box<false> $f
+                     * @param Box<true> $t
+                     * @return list{string, null, string, null}
+                     */
+                    function read(Box $f, Box $t): array {
+                        return [$f->p, $t->p, $f->s, $t->s];
+                    }
+
+                    $r = read(new Box(false, "a"), new Box(true, null));',
+                'assertions' => [
+                    '$r===' => 'list{string, null, string, null}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullBranchOfAConditionalPropertyTypeIsCheckedForInItsClass' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function m(): string {
+                            return "a";
+                        }
+                    }
+
+                    /** @template I of bool */
+                    class Box {
+                        /** @var (I is true ? null : Foo) */
+                        public ?Foo $o = null;
+
+                        public function guarded(): string {
+                            if ($this->o === null) {
+                                return "";
+                            }
+                            return $this->o->m();
+                        }
+
+                        public function nullsafe(): ?string {
+                            return $this->o?->m();
+                        }
+
+                        public function init(): void {
+                            $this->o ??= new Foo();
+                        }
+                    }
+
+                    /** @template I of bool */
+                    final class Promoted {
+                        /** @param (I is true ? null : Foo) $o */
+                        public function __construct(public ?Foo $o = null) {}
+
+                        public function guarded(): string {
+                            if ($this->o === null) {
+                                return "";
+                            }
+                            return $this->o->m();
+                        }
+
+                        public function nullsafe(): ?string {
+                            return $this->o?->m();
+                        }
+
+                        public function init(): void {
+                            $this->o ??= new Foo();
+                        }
+                    }
+
+                    /** @extends Box<false> */
+                    final class FooBox extends Box {
+                        public function name(): string {
+                            return $this->o->m();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullBranchOfAConditionalStaticPropertyTypeIsCheckedFor' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function m(): string {
+                            return "a";
+                        }
+                    }
+
+                    /** @template I of bool */
+                    final class St {
+                        /** @var (I is true ? null : Foo) */
+                        public static ?Foo $st = null;
+
+                        public static function reset(): void {
+                            self::$st = null;
+                        }
+
+                        public static function guardedAfterACall(): string {
+                            self::reset();
+                            return self::$st === null ? "" : self::$st->m();
+                        }
+                    }
+
+                    function guarded(): string {
+                        return St::$st === null ? "" : St::$st->m();
+                    }
+
+                    function init(): void {
+                        St::$st ??= new Foo();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalParamTypeWithANullBranchTakesNull' => [
+                'code' => '<?php
+                    /**
+                     * @template I of bool
+                     * @param I $i
+                     * @param (I is true ? null : string) $s
+                     */
+                    function takes(bool $i, mixed $s): void {}
+
+                    takes(true, null);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalTypeWithAFalseBranchTakesFalse' => [
+                'code' => '<?php
+                    /**
+                     * @template I of bool
+                     * @param I $i
+                     * @param (I is true ? false : string) $s
+                     */
+                    function takes(bool $i, string|false $s): void {}
+
+                    takes(true, false);
+
+                    /** @template I of bool */
+                    final class Box {
+                        /** @var (I is true ? false : string) */
+                        public string|false $p = false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'conditionalReturnTypeSimple' => [
                 'code' => '<?php
 
@@ -6877,6 +7035,93 @@ final class ConditionalReturnTypeTest extends TestCase
                         public function toBox($t);
                     }',
                 'error_message' => 'InvalidTemplateParam',
+            ],
+            'nullOfABranchOfAConditionalPropertyTypeIsPossiblyNull' => [
+                'code' => '<?php
+                    /** @template I of bool */
+                    final class Box {
+                        /** @var (I is true ? null : string) */
+                        public ?string $p = null;
+
+                        public function len(): int {
+                            return strlen($this->p);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'callOnTheNullBranchOfAConditionalPropertyTypeInItsClassIsPossiblyNull' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function m(): string {
+                            return "a";
+                        }
+                    }
+
+                    /** @template I of bool */
+                    final class Box {
+                        /** @var (I is true ? null : Foo) */
+                        public ?Foo $o = null;
+
+                        public function unguarded(): string {
+                            return $this->o->m();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'callOnTheNullBranchOfAConditionalStaticPropertyTypeIsPossiblyNull' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function m(): string {
+                            return "a";
+                        }
+                    }
+
+                    /** @template I of bool */
+                    final class St {
+                        /** @var (I is true ? null : Foo) */
+                        public static ?Foo $st = null;
+                    }
+
+                    function unguarded(): string {
+                        return St::$st->m();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'callOnTheNullBranchOfAConditionalPromotedPropertyTypeInItsClassIsPossiblyNull' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function m(): string {
+                            return "a";
+                        }
+                    }
+
+                    /** @template I of bool */
+                    final class Promoted {
+                        /** @param (I is true ? null : Foo) $o */
+                        public function __construct(public ?Foo $o = null) {}
+
+                        public function unguarded(): string {
+                            return $this->o->m();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'falseOfABranchOfAConditionalPropertyTypeIsPossiblyFalse' => [
+                'code' => '<?php
+                    /** @template I of bool */
+                    final class Box {
+                        /** @var (I is true ? false : string) */
+                        public string|false $p = false;
+
+                        public function len(): int {
+                            return strlen($this->p);
+                        }
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'conditionalReturnTypeWithANonEmptyMixedBranchDoesNotTakeNull' => [
                 'code' => '<?php

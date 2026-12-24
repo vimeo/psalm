@@ -167,7 +167,7 @@ final class TryAnalyzer
         $try_context->vars_possibly_in_scope = $context->vars_possibly_in_scope;
         // what was checked before the try does not hold in a catch for a variable the body changed
         $try_scope->addChanges($context->parent_remove_vars);
-        $try_context->parent_remove_vars = $try_scope->parent_remove_vars;
+        $try_context->markVarsChangedWith($try_scope->parent_remove_vars);
         $try_context->possibly_thrown_exceptions = $context->possibly_thrown_exceptions;
 
         $try_leaves_loop = $context->loop_scope && ScopeAnalyzer::leavesScope($context->loop_scope->final_actions);
@@ -369,6 +369,9 @@ final class TryAnalyzer
         return null;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function createTryScope(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\TryCatch $stmt,

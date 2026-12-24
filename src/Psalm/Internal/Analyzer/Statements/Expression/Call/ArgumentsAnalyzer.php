@@ -1381,6 +1381,8 @@ final class ArgumentsAnalyzer
      * Whether the argument is a closure, or an array literal of closures and constants, that can be analysed after the
      * arguments written after it. Building a closure that captures by reference defines the variable (`use (&$n)`),
      * which a later argument may read, and a later argument may change what another item reads: they keep their place.
+     *
+     * @psalm-capabilities read-props
      */
     private static function mayBeAnalyzedAfterOtherArguments(PhpParser\Node\Expr $expr): bool
     {

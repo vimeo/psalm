@@ -36,6 +36,7 @@ use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type;
+use Psalm\Type\Atomic\DependentType;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClosure;
@@ -117,6 +118,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     /**
      * The parameter of a lazy ghost initializer that holds the object it initializes, whose
      * constructor the initializer may call
+     *
+     * @psalm-capabilities read-props
      */
     public function getInitializedObjectParam(): ?string
     {
@@ -301,6 +304,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
     /**
      * `A::$property::get` when this is the body of a property hook, see ClassAnalyzer::analyzePropertyHooks()
+     *
+     * @psalm-capabilities read-props
      */
     public function getPropertyHookId(): ?string
     {
@@ -313,6 +318,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     /**
      * The variable this closure is assigned to and captures by reference, if
      * any: calls through it from the closure body are recursive calls.
+     *
+     * @psalm-capabilities read-props
      */
     public function getRecursiveVarId(): ?string
     {
@@ -595,6 +602,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     /**
      * The object given to rebind a closure, or of the class name given as its scope, when its class is known before
      * the arguments are analysed
+     *
+     * @psalm-capabilities read-props
      */
     private static function getRebindingClass(
         StatementsAnalyzer $statements_analyzer,
@@ -649,6 +658,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
      * closure cannot be rebound at all, so both fall back to the usual unbound handling.
      *
      * @param PhpParser\Node\Expr\Closure|PhpParser\Node\Expr\ArrowFunction $stmt
+     * @psalm-capabilities read-props
      */
     private static function resolveBoundThis(
         Codebase $codebase,
@@ -1114,6 +1124,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             self::captureReadVariables($statements_analyzer, $stmt, $context, $use_context);
         }
 
+        self::forgetVarsNotCaptured($use_context);
+
         self::inheritEnvironment($context, $use_context);
 
         $use_context->calling_method_id = $context->calling_method_id;
@@ -1441,6 +1453,24 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 DataFlowNode::getForClosureUse(),
                 'closure-use',
             );
+        }
+    }
+
+    /**
+     * With `$type = gettype($a)` captured, the `$a` of the closure is another variable unless it is captured by value
+     */
+    private static function forgetVarsNotCaptured(Context $use_context): void
+    {
+        foreach ($use_context->vars_in_scope as $var_id => $type) {
+            foreach ($type->getAtomicTypes() as $atomic_type) {
+                if ($atomic_type instanceof DependentType
+                    && (!isset($use_context->vars_in_scope[$atomic_type->getVarId()])
+                        || isset($use_context->captured_by_ref[$atomic_type->getVarId()]))
+                ) {
+                    $type = Context::getTypeIndependentOf($type, $atomic_type->getVarId(), true);
+                    $use_context->vars_in_scope[$var_id] = $type;
+                }
+            }
         }
     }
 

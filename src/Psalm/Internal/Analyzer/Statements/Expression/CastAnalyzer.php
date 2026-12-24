@@ -345,7 +345,7 @@ final class CastAnalyzer
      * The types a value of a template is, as it is one of its bound and every type it is intersected with
      * (`T&Stringable` of a `T as object` is a `Stringable`)
      *
-     * @return list<Atomic>
+     * @return non-empty-list<Atomic>
      * @psalm-pure
      */
     public static function getTemplateBoundAtomics(TTemplateParam $template): array
@@ -1710,7 +1710,7 @@ final class CastAnalyzer
         };
         $message = 'Redundant cast (' . $cast . ') applied to ' . $maybe_type->getId();
 
-        if ($maybe_type->from_docblock) {
+        if ($maybe_type->from_docblock || $maybe_type->kind_from_docblock) {
             $issue = new RedundantCastGivenDocblockType(
                 $message . ' given docblock-provided type',
                 new CodeLocation($statements_analyzer, $stmt),

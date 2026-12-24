@@ -1188,6 +1188,7 @@ final class FunctionLikeNodeScanner
 
     /**
      * @param array<PhpParser\Node\Stmt> $stmts
+     * @psalm-capabilities read-props
      */
     private static function alwaysThrows(array $stmts): bool
     {
@@ -1345,6 +1346,9 @@ final class FunctionLikeNodeScanner
         );
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private function getHookPropertyStorage(PhpParser\Node\PropertyHook $hook): ?PropertyStorage
     {
         /** @var mixed $property_name */

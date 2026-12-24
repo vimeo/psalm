@@ -10,6 +10,7 @@ use PhpParser\Node\Expr\Array_;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Name;
 use PhpParser\Node\Scalar\String_;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Type\TaintKind;
@@ -83,19 +84,15 @@ final class Base64Characters
         string $function_id,
         array $args,
     ): ?array {
-        if (array_any($args, static fn(Arg $arg): bool => $arg->unpack || $arg->name !== null)) {
+        if (array_any($args, static fn(Arg $arg): bool => $arg->unpack)) {
             return null;
         }
 
-        $values = [];
-        foreach ($args as $arg) {
-            $values[] = $arg->value;
-        }
-
-        $count = count($values);
-        $first = $values[0] ?? null;
-        $second = $values[1] ?? null;
-        $third = $values[2] ?? null;
+        $count = count($args);
+        $args = ArgumentsAnalyzer::getCallMapArgs($function_id, $args);
+        $first = ($args[0] ?? null)?->value;
+        $second = ($args[1] ?? null)?->value;
+        $third = ($args[2] ?? null)?->value;
 
         if ($first === null || $second === null) {
             return null;
