@@ -3210,7 +3210,7 @@ final class ArgumentsAnalyzer
     /**
      * The template a conditional return type reads a parameter of this type through
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getGeneratedTemplate(Union $param_type): ?TTemplateParam
     {
