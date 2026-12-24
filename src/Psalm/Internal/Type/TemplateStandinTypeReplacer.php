@@ -4171,7 +4171,7 @@ final class TemplateStandinTypeReplacer
                             ? array_values(
                                 array_filter(
                                     Methods::getExtendedTemplatedTypes($extended_template, $template_extends),
-                                    static fn(Atomic $a) => $a instanceof TTemplateParam,
+                                    static fn(Atomic $a): bool => $a instanceof TTemplateParam,
                                 ),
                             )
                             : [];
