@@ -39,7 +39,7 @@ use function trim;
  *
  * @internal
  */
-final class UnshippedCode
+final readonly class UnshippedCode
 {
     /**
      * @param list<array{string, string}> $namespaces lowercase namespace prefixes of autoload, with the directory of
@@ -51,12 +51,12 @@ final class UnshippedCode
      *     it matches the basename, whether it matches only directories, and whether it sets or unsets export-ignore
      */
     private function __construct(
-        private readonly string $root,
-        private readonly array $namespaces,
-        private readonly array $paths,
-        private readonly array $dev_namespaces,
-        private readonly array $dev_paths,
-        private readonly array $export_ignore_rules,
+        private string $root,
+        private array $namespaces,
+        private array $paths,
+        private array $dev_namespaces,
+        private array $dev_paths,
+        private array $export_ignore_rules,
     ) {
     }
 

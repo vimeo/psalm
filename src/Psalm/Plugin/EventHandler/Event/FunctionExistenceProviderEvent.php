@@ -10,15 +10,15 @@ use Psalm\StatementsSource;
  * @psalm-immutable
  * @api
  */
-final class FunctionExistenceProviderEvent
+final readonly class FunctionExistenceProviderEvent
 {
     /**
      * @internal
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly StatementsSource $statements_source,
-        private readonly string $function_id,
+        private StatementsSource $statements_source,
+        private string $function_id,
     ) {
     }
 
