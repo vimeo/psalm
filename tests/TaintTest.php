@@ -55711,6 +55711,23 @@ final class TaintTest extends TestCase
                     proc_open($command, [], $pipes);',
                 'error_message' => 'TaintedShell',
             ],
+            'unpackedProgramOfACommandInAFinallyIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param list<string> $args */
+                    function run(array $args): void {
+                        $prefix = [];
+                        try {
+                            if (rand(0, 1)) {
+                                return;
+                            }
+                            $prefix = ["php", "script.php"];
+                        } finally {
+                            proc_open([...$prefix, ...$args], [], $pipes);
+                        }
+                    }
+                    run(array_slice($_SERVER["argv"] ?? [], 1));',
+                'error_message' => 'TaintedShell',
+            ],
             'unpackedProgramOfAReturnedCommandWithoutItsFirstItemsIsTainted' => [
                 'code' => '<?php // --taint-analysis
                     /**
