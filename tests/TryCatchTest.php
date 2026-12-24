@@ -4037,6 +4037,34 @@ final class TryCatchTest extends TestCase
                         echo $a;
                     }',
             ],
+            'assignmentWhereTheTryDoesNotBreakIsNotSeenAfterTheSwitch' => [
+                'code' => '<?php
+                    function takesString(string $s): void { echo $s; }
+
+                    function f(int $i, ?string $a, ?string $b, bool $c): void {
+                        if ($a === null && $b === null) {
+                            return;
+                        }
+
+                        switch ($i) {
+                            default:
+                                try {
+                                    if ($c) {
+                                        break;
+                                    }
+                                    $a = rand(0, 1) ? "x" : null;
+                                    echo (string) $a;
+                                } finally {
+                                    echo "f";
+                                }
+                                return;
+                        }
+
+                        if ($a === null) {
+                            takesString($b);
+                        }
+                    }',
+            ],
         ];
     }
 
