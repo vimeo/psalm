@@ -2130,6 +2130,27 @@ final class PropertyTypeTest extends TestCase
                     '$k===' => '1',
                 ],
             ],
+            'keysOfTheObjectOfAPropertyWrittenFromItsValueAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class Node {
+                        public int $n = 0;
+                        /** @var array<int, int> */
+                        public array $list = [0];
+                        /** @var array<int, Node> */
+                        public array $nodes = [];
+                    }
+
+                    $node = new Node();
+                    $i = 0;
+                    $node->nodes[$i++]->list[0]++;
+
+                    $j = 0;
+                    $node->nodes[$j++]->nodes[$j++]->n += 1;',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$j===' => '2',
+                ],
+            ],
             'nameOfAnIncrementedStaticPropertyIsEvaluatedOnce' => [
                 'code' => '<?php
                     final class Counter {
@@ -8108,6 +8129,30 @@ final class PropertyTypeTest extends TestCase
                             /** @psalm-suppress MixedPropertyTypeCoercion */
                             $this->types = (array) json_decode($json, true);
                             unset($this->types["version"]);
+                        }
+                    }',
+            ],
+            'unsetOfTheLastElementWithImportedFunctionsKeepsAPropertyAList' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function array_key_last as lastKey;
+                    use function count as size;
+
+                    final class Registry {
+                        /** @var list<int> */
+                        public array $types = [];
+
+                        public function removeLast(): void {
+                            if ($this->types) {
+                                unset($this->types[size($this->types) - 1]);
+                            }
+                        }
+
+                        public function removeLastKey(): void {
+                            if ($this->types) {
+                                unset($this->types[lastKey($this->types)]);
+                            }
                         }
                     }',
             ],
@@ -15380,6 +15425,25 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
+            ],
+            'unsetOfTheElementAFunctionNamedCountGivesLeavesAHoleInAListProperty' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /** @param list<int> $values */
+                    function count(array $values): int { return \count($values) > 3 ? 2 : 1; }
+
+                    final class Registry {
+                        /** @var list<int> */
+                        public array $types = [];
+
+                        public function remove(): void {
+                            if ($this->types) {
+                                unset($this->types[count($this->types) - 1]);
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion',
             ],
             'unsetOfTheLastElementMayEmptyANonEmptyListProperty' => [
                 'code' => '<?php

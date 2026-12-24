@@ -1198,6 +1198,22 @@ final class ClassLikeStringTest extends TestCase
                         }
                     }',
             ],
+            'classExistsImportedUnderAnotherNameAllowsTheClassAfterAnEarlyReturn' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function class_exists as hasClass;
+
+                    function test(): string {
+                        if (!hasClass(\Lib\Missing::class)) {
+                            return "";
+                        }
+
+                        new \Lib\Missing();
+
+                        return \Lib\Missing::class;
+                    }',
+            ],
             'allowClassExistsChecksCombinedWithSeveralOperands' => [
                 'code' => '<?php
                     function test(): void {

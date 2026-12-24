@@ -768,7 +768,8 @@ final class ProjectAnalyzer
             $destination_parts = explode('::', $destination);
 
             if (count($source_parts) === 1
-                ? !$this->codebase->classlikes->hasFullyQualifiedClassName($source_parts[0])
+                ? !$this->codebase->classlikes->classOrInterfaceOrEnumExists($source_parts[0])
+                    && !$this->codebase->classlikes->hasFullyQualifiedTraitName($source_parts[0])
                 : !$this->codebase->classlike_storage_provider->has($source_parts[0])
             ) {
                 throw new RefactorException(
@@ -853,6 +854,14 @@ final class ProjectAnalyzer
         }
 
         $source_class_storage = $this->codebase->classlike_storage_provider->get($source);
+
+        // the names in the code of a trait are resolved for the classes using it, not for its own namespace
+        if ($source_class_storage->is_trait) {
+            throw new RefactorException(
+                'Cannot rename the trait ' . $source_class_storage->name . ' into ' . $destination
+                    . ': only classes, interfaces and enums can be renamed',
+            );
+        }
 
         $destination_ns = implode('\\', explode('\\', $destination, -1));
         $destination_name = ClassLikes::getShortName($destination);

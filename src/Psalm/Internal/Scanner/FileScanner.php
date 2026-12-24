@@ -190,6 +190,7 @@ class FileScanner implements FileSource
      * A string naming the function, or a call to it
      *
      * @param lowercase-string $function
+     * @psalm-capabilities read-props
      */
     private static function isFunction(PhpParser\Node $node, string $function): bool
     {

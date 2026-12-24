@@ -612,6 +612,15 @@ final class UnusedVariableTest extends TestCase
                         return $a;
                     }',
             ],
+            'variableReadInTheKeyOfAnArrayItemWhoseValueAssignsIt' => [
+                'code' => '<?php
+                    function f(int $x): array {
+                        $a = [];
+                        $a[$x + 1] = $x = 5;
+
+                        return $a + [$x];
+                    }',
+            ],
             'incrementInTheKeyOfAnArrayItemIsReadByTheNextIteration' => [
                 'code' => '<?php
                     function fill(int $start, int $count): array {

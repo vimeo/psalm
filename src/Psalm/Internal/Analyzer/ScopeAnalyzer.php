@@ -77,6 +77,7 @@ final class ScopeAnalyzer
      *                          switches always match is not known, or is what an earlier analysis said (another pass
      *                          of a loop around them, another class using the trait)
      * @return list<string> the ACTION_* constants
+     * @psalm-capabilities read-props
      */
     public static function getControlActions(
         array $stmts,
@@ -148,6 +149,7 @@ final class ScopeAnalyzer
      *
      * @param array<PhpParser\Node> $stmts
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getActions(
         array $stmts,
@@ -259,6 +261,7 @@ final class ScopeAnalyzer
 
     /**
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getIfActions(
         PhpParser\Node\Stmt\If_ $stmt,
@@ -288,6 +291,7 @@ final class ScopeAnalyzer
 
     /**
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getSwitchActions(
         PhpParser\Node\Stmt\Switch_ $stmt,
@@ -329,6 +333,7 @@ final class ScopeAnalyzer
 
     /**
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getLoopActions(
         PhpParser\Node\Stmt\Foreach_|PhpParser\Node\Stmt\For_|PhpParser\Node\Stmt\While_|PhpParser\Node\Stmt\Do_ $stmt,
@@ -388,6 +393,7 @@ final class ScopeAnalyzer
 
     /**
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getTryActions(
         PhpParser\Node\Stmt\TryCatch $stmt,

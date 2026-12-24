@@ -2961,11 +2961,24 @@ final class AnalysisStopTest extends TestCase
                         $l[strlen($a)] = &Missing::$a;
                     }',
                 [
-                    'UndefinedClass 4', 'UnanalyzedCode 4',
-                    'UndefinedClass 7', 'UnanalyzedCode 7',
+                    // the keys are evaluated before the value
+                    'UndefinedClass 4',
+                    'UndefinedClass 7',
                     'UndefinedClass 10', 'UnanalyzedCode 10',
-                    'UndefinedClass 14', 'UnsupportedReferenceUsage 14', 'UnanalyzedCode 14',
+                    'UndefinedClass 14', 'UnsupportedReferenceUsage 14',
                 ],
+            ],
+            'valueAssignedUnderAKeyThatStopsIsReported' => [
+                '<?php
+                    function a(): void {
+                        $l = [];
+                        $l[Missing::make()] = strlen(5);
+                    }
+                    function b(): void {
+                        $l = [];
+                        $x = $l[Missing::make()] = strlen(5);
+                    }',
+                ['UndefinedClass 4', 'UnanalyzedCode 4', 'UndefinedClass 8', 'UnanalyzedCode 8'],
             ],
             'targetsAndConstantsAfterTheStopAreNotReported' => [
                 '<?php
@@ -3317,12 +3330,18 @@ final class AnalysisStopTest extends TestCase
     public function testCodeAPluginDoesNotWantAnalysedIsNotReported(): void
     {
         $plugin = new class implements BeforeStatementAnalysisInterface, AfterStatementAnalysisInterface {
+            /**
+             * @psalm-pure
+             */
             #[Override]
             public static function beforeStatementAnalysis(BeforeStatementAnalysisEvent $event): ?bool
             {
                 return $event->getStmt()->getLine() === 3 ? false : null;
             }
 
+            /**
+             * @psalm-pure
+             */
             #[Override]
             public static function afterStatementAnalysis(AfterStatementAnalysisEvent $event): ?bool
             {

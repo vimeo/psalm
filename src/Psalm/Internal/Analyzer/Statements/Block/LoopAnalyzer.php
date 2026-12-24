@@ -14,6 +14,8 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
@@ -473,7 +475,7 @@ final class LoopAnalyzer
                             );
 
                             // if there's a change, invalidate related clauses
-                            $pre_loop_context->removeVarFromConflictingClauses($var_id);
+                            $pre_loop_context->removeVarFromConflictingClauses($var_id, is_written: false);
 
                             $loop_parent_context->possibly_assigned_var_ids[$var_id] = true;
                         }
@@ -485,7 +487,7 @@ final class LoopAnalyzer
                             $next_type = Type::combineUnionTypes($next_type, $loop_context->vars_in_scope[$var_id]);
 
                             // if there's a change, invalidate related clauses
-                            $pre_loop_context->removeVarFromConflictingClauses($var_id);
+                            $pre_loop_context->removeVarFromConflictingClauses($var_id, is_written: false);
                         }
 
                         // a pass that would start as the last one did goes the same way, so the variable keeps
@@ -1045,7 +1047,7 @@ final class LoopAnalyzer
                     $loop_context->vars_in_scope[$var_id],
                 );
 
-                $loop_parent_context->removeVarFromConflictingClauses($var_id);
+                $loop_parent_context->removeVarFromConflictingClauses($var_id, is_written: false);
             } else {
                 $loop_parent_context->vars_in_scope[$var_id]
                     = $loop_parent_context->vars_in_scope[$var_id]->addParentNodes(
@@ -1091,7 +1093,7 @@ final class LoopAnalyzer
                     if (($continue_context->parent_remove_vars[$var_id] ?? 0)
                         > ($loop_parent_context->parent_remove_vars[$var_id] ?? 0)
                     ) {
-                        $loop_parent_context->removeVarFromConflictingClauses($var_id);
+                        $loop_parent_context->removeVarFromConflictingClauses($var_id, is_written: false);
                     }
 
                     continue;
@@ -1103,7 +1105,7 @@ final class LoopAnalyzer
                         $continue_context->vars_in_scope[$var_id],
                     );
 
-                    $loop_parent_context->removeVarFromConflictingClauses($var_id);
+                    $loop_parent_context->removeVarFromConflictingClauses($var_id, is_written: false);
                 } else {
                     $loop_parent_context->vars_in_scope[$var_id] =
                         $loop_parent_context->vars_in_scope[$var_id]->setParentNodes([
@@ -2003,7 +2005,7 @@ final class LoopAnalyzer
                     : $vars_in_scope_reconciled[$var_id];
             }
 
-            $context->removeVarFromConflictingClauses($var_id);
+            $context->removeVarFromConflictingClauses($var_id, is_written: false);
         }
     }
 
@@ -2991,6 +2993,12 @@ final class LoopAnalyzer
             $assigned_by_previous_evaluation,
         );
 
+        // the body of `!($a || $b)` is analysed from where the condition started: both operands ran before it
+        $pre_condition_context = $decides
+            && IfConditionalAnalyzer::isWorthAnalyzingAgain($statements_analyzer, $pre_condition)
+            ? clone $loop_context
+            : null;
+
         $was_inside_conditional = $loop_context->inside_conditional;
         $stamps_before_condition = $loop_context->parent_remove_vars;
 
@@ -3070,6 +3078,25 @@ final class LoopAnalyzer
             }
         }
 
+        $rederived_var_ids = [];
+
+        if ($pre_condition_context !== null) {
+            $rederived_var_ids = array_filter(
+                $loop_context->assigned_var_ids,
+                static fn(int $offset): bool => $offset >= $condition_start && $offset <= $condition_end,
+            );
+
+            IfAnalyzer::addConditionallyAssignedVarsToContext(
+                $statements_analyzer,
+                $pre_condition,
+                $pre_condition_context,
+                $loop_context,
+                $rederived_var_ids,
+                true,
+                true,
+            );
+        }
+
         $new_referenced_var_ids = $loop_context->cond_referenced_var_ids;
         $loop_context->cond_referenced_var_ids = array_merge($pre_referenced_var_ids, $new_referenced_var_ids);
 
@@ -3093,7 +3120,8 @@ final class LoopAnalyzer
 
             [$loop_context->vars_in_scope, $loop_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_while_types,
-                $active_while_types,
+                // the types derived again already assume the condition
+                AndAnalyzer::removeAssignedVarIds($active_while_types, $rederived_var_ids),
                 $loop_context->vars_in_scope,
                 $loop_context->references_in_scope,
                 $changed_var_ids,
@@ -3459,6 +3487,7 @@ final class LoopAnalyzer
      *
      * @param array<CodeIssue> $issues
      * @return array<int, list<CodeIssue>>
+     * @psalm-capabilities read-props
      */
     private static function getIssuesAtStop(StatementsAnalyzer $statements_analyzer, array $issues): array
     {
@@ -3487,6 +3516,7 @@ final class LoopAnalyzer
      * @param list<CodeIssue> $issues_at_stop the issues of the first pass that stopped there
      * @param array<CodeIssue> $issues
      * @return list<CodeIssue>
+     * @psalm-capabilities read-props
      */
     private static function mergeIssuesAtStop(
         array $issues_at_stop,
@@ -3524,6 +3554,9 @@ final class LoopAnalyzer
             || $issue instanceof MissingDependency;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function isIssueIn(CodeIssue $issue, PhpParser\Node $node): bool
     {
         return $issue->code_location->raw_file_start >= $node->getStartFilePos()

@@ -331,6 +331,8 @@ final class PartialApplicationAnalyzer
 
     /**
      * The method the first-class callable of a method call refers to, when its class is known
+     *
+     * @psalm-capabilities read-props
      */
     private static function getMethodId(
         StatementsAnalyzer $statements_analyzer,
@@ -351,11 +353,11 @@ final class PartialApplicationAnalyzer
                 ? $atomic->value
                 : null;
         } elseif ($call->class instanceof Name) {
-            $fq_class_name = match ($call->class->toLowerString()) {
-                'self', 'static' => $context->self,
-                'parent' => $statements_analyzer->getParentFQCLN(),
-                default => ClassLikeAnalyzer::getFQCLNFromNameObject($call->class, $statements_analyzer->getAliases()),
-            };
+            $fq_class_name = CallableStringResolver::getClassInScope(
+                $statements_analyzer->codebase,
+                ClassLikeAnalyzer::getFQCLNFromNameObject($call->class, $statements_analyzer->getAliases()),
+                $context->self,
+            );
         } else {
             return null;
         }

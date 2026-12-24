@@ -134,9 +134,10 @@ final class ExpressionIdentifier
 
         if ($stmt instanceof PhpParser\Node\Expr\FuncCall) {
             return $stmt->name instanceof PhpParser\Node\Name
-                && strtolower($stmt->name->toString()) === 'php_sapi_name'
-                && !$stmt->isFirstClassCallable()
-                && !$stmt->getArgs()
+                && $stmt->args === []
+                && ($source instanceof StatementsAnalyzer
+                    ? $source->codebase->functions->getCalledFunctionAmong($stmt->name, $source, ['php_sapi_name'])
+                    : $stmt->name->toLowerString()) === 'php_sapi_name'
                 ? Context::PHP_SAPI_VAR_ID
                 : null;
         }
@@ -617,6 +618,8 @@ final class ExpressionIdentifier
     /**
      * What stands for the value of an expression without an id, or for a call known by its name: a key starting with
      * `*` is no variable
+     *
+     * @psalm-pure
      */
     public static function getPositionId(PhpParser\Node $node): string
     {
@@ -741,6 +744,8 @@ final class ExpressionIdentifier
      * The id of a call of a function with only scalar literals and variables as arguments, `strpos($s, 'a')`, or
      * null for any other call. The result of a pure function is the same for the same arguments, so it can be
      * remembered under this id until one of the variables is assigned ({@see self::dependsOnVar()}).
+     *
+     * @psalm-capabilities read-props
      */
     public static function getFunctionCallId(PhpParser\Node\Expr\FuncCall $stmt): ?string
     {
