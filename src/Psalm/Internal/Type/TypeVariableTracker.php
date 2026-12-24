@@ -395,7 +395,9 @@ final class TypeVariableTracker
             }
         }
 
-        return $type->setTypes(TypeCombiner::combine($resolved_types, $codebase)->getAtomicTypes());
+        return IntMask::forgetUnfitBits(
+            $type->setTypes(TypeCombiner::combine($resolved_types, $codebase)->getAtomicTypes()),
+        );
     }
 
     /**
