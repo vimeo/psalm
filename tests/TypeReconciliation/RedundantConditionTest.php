@@ -215,19 +215,25 @@ final class RedundantConditionTest extends TestCase
         yield 'truthy positive range' => ['int<0, 10>', '$v && is_int($v)'];
         yield 'truthy negative range' => ['int<-10, 0>', '$v && is_int($v)'];
         yield 'not empty' => ['string', '!empty($v) && is_string($v)'];
-        yield 'falsy' => ['string|bool', '!$v && $v !== false && is_string($v)'];
-        yield 'not an empty string' => ['string', '$v !== "" && $v && is_string($v)'];
-        yield 'not the first of a range' => ['int<-5, 10>', '$v !== -5 && $v && is_int($v)'];
-        yield 'not the last of a range' => ['int<0, 10>', '$v !== 10 && $v && is_int($v)'];
-        yield 'not true' => ['bool|null', '$v !== true && $v !== null && is_bool($v)'];
-        yield 'not loosely equal to 1' => ['bool|null', '$v != 1 && $v !== null && is_bool($v)'];
-        yield 'bound of an int' => ['int', '$v < 5 && $v && is_int($v)'];
-        yield 'bound of a range' => ['int<-10, 10>', '$v < 5 && $v && is_int($v)'];
-        yield 'minimum count' => ['array<string>|false', 'count($v) > 1 && $v !== false && is_array($v)'];
-        yield 'exact count' => ['array<string>|false', 'count($v) === 2 && $v !== false && is_array($v)'];
+        yield 'truthy string, object' => ['string', '$v && !$v instanceof DateTime'];
+        yield 'truthy array, countable' => ['array<string>', '$v && is_countable($v)'];
+        yield 'truthy string, other type' => ['string', '$v && $v !== 5'];
+        yield 'truthy range, bound' => ['int<0, 10>', '$v && $v > 0'];
+        yield 'not an empty string, truthy' => ['string', '$v !== "" && $v && is_string($v)'];
         yield 'string offset' => ['array<string>', 'isset($v["x"]) && is_array($v)'];
         yield 'unknown offset' => ['array<string>', 'isset($v[$k]) && is_array($v)'];
         yield 'offset of a string' => ['string', 'isset($v[$k]) && is_string($v)'];
+        yield 'falsy' => ['string|bool', '!$v && $v !== false && is_string($v)'];
+        yield 'not an empty string' => ['string|null', '$v !== "" && $v !== null && is_string($v)'];
+        yield 'not the first of a range' => ['int<-5, 10>|null', '$v !== -5 && $v !== null && is_int($v)'];
+        yield 'not the last of a range' => ['int<0, 10>|null', '$v !== 10 && $v !== null && is_int($v)'];
+        yield 'not true' => ['bool|null', '$v !== true && $v !== null && is_bool($v)'];
+        yield 'not loosely equal to 1' => ['bool|null', '$v != 1 && $v !== null && is_bool($v)'];
+        yield 'bound of an int' => ['int|null', '$v < 5 && $v !== null && is_int($v)'];
+        yield 'bound of a range' => ['int<-10, 10>|null', '$v < 5 && $v !== null && is_int($v)'];
+        yield 'only value within a bound' => ['int<5, 10>|null', '$v <= 5 && $v !== null && is_int($v)'];
+        yield 'minimum count' => ['array<string>|false', 'count($v) > 1 && $v !== false && is_array($v)'];
+        yield 'exact count' => ['array<string>|false', 'count($v) === 2 && $v !== false && is_array($v)'];
     }
 
     #[DataProvider('typeCheckAfterANarrowingProvider')]
@@ -261,6 +267,86 @@ final class RedundantConditionTest extends TestCase
         ));
     }
 
+    public function testCastCallAndImpossibleCheckAfterANarrowingOfADocblockType(): void
+    {
+        self::assertSame(
+            [
+                'RedundantCastGivenDocblockType',
+                'RedundantFunctionCallGivenDocblockType',
+                'DocblockTypeContradiction',
+            ],
+            $this->getTypeCheckIssues(
+                '/** @param lowercase-string $v */
+                function f($v): void {
+                    if ($v) { echo (string) $v; echo strtolower($v); }
+                    if ($v && $v instanceof DateTime) {}
+                }',
+            ),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function valueCheckAfterANarrowingProvider(): iterable
+    {
+        yield 'truthy again' => ['string', 'if ($v) { if ($v) {} }'];
+        yield 'not an empty string' => ['string', 'if ($v && $v !== "") {}'];
+        yield 'not null' => ['string', 'if ($v && $v !== null) {}'];
+        yield 'not false' => ['bool', 'if ($v && $v !== false) {}'];
+        yield 'truthy after an offset' => ['array<string>', 'if (isset($v[$k]) && $v) {}'];
+    }
+
+    /**
+     * The first condition is what guarantees the second one, whatever the value is
+     */
+    #[DataProvider('valueCheckAfterANarrowingProvider')]
+    public function testValueCheckAfterANarrowingOfADocblockType(string $type, string $statement): void
+    {
+        self::assertSame(['RedundantCondition'], $this->getTypeCheckIssues(
+            '/** @param ' . $type . ' $v */
+            function f($v, int $k): void { ' . $statement . ' }',
+        ));
+    }
+
+    public function testVariableDefinedWhereADocblockTypeIsCheckedToBeTruthyAgain(): void
+    {
+        self::assertSame(['RedundantCondition'], $this->getTypeCheckIssues(
+            '/** @param string $v */
+            function f($v): int {
+                if ($v) {
+                    if ($v) { $a = 1; }
+                    return $a;
+                }
+                return 0;
+            }',
+        ));
+    }
+
+    public function testTypeCheckAfterACaseOfADocblockEnumIsExcluded(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        self::assertSame(['RedundantConditionGivenDocblockType'], $this->getTypeCheckIssues(
+            'enum E { case A; case B; case C; }
+            /** @param E|null $v */
+            function f($v): void { if ($v !== E::A && $v !== null && $v instanceof E) {} }',
+        ));
+    }
+
+    public function testTypeCheckAfterABranchReplacedANarrowedDocblockType(): void
+    {
+        self::assertSame(['RedundantConditionGivenDocblockType'], $this->getTypeCheckIssues(
+            '/** @param string $v */
+            function f($v): void {
+                if (!$v) { return; }
+                if (rand(0, 1)) { $v = "abc"; }
+                if (is_string($v)) {}
+            }',
+        ));
+    }
+
     public function testTypeCheckAfterATypeCheckOfADocblockType(): void
     {
         // the first is_string() is what guarantees the last one
@@ -290,7 +376,8 @@ final class RedundantConditionTest extends TestCase
             ),
             static fn(string $type): bool => str_starts_with($type, 'Redundant')
                 || str_starts_with($type, 'TypeDoesNotContain')
-                || str_starts_with($type, 'Docblock'),
+                || str_starts_with($type, 'Docblock')
+                || str_starts_with($type, 'PossiblyUndefined'),
         )));
     }
 
