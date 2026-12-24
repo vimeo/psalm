@@ -401,6 +401,24 @@ final class InternalAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'internalTraitUnderSuppressOfTheTraitUsingIt' => [
+                'code' => '<?php
+                    namespace A {
+                        /** @internal */
+                        trait InternalT {}
+                    }
+
+                    namespace B {
+                        /** @psalm-suppress InternalClass */
+                        trait T {
+                            use \A\InternalT;
+                        }
+
+                        class Bar {
+                            use T;
+                        }
+                    }',
+            ],
             'internalPropertyGet' => [
                 'code' => '<?php
                     namespace A {
@@ -1636,6 +1654,18 @@ final class InternalAnnotationTest extends TestCase
                         interface Bar extends \A\B\Foo {}
                     }',
                 'error_message' => 'A\B\Foo is internal to A\B but called from A\C\Bar',
+            ],
+            'internalInterfaceWithExtendsFromRootNamespace' => [
+                'code' => '<?php
+                    namespace A {
+                        /** @internal */
+                        interface Foo {}
+                    }
+
+                    namespace {
+                        interface Bar extends \A\Foo {}
+                    }',
+                'error_message' => 'A\Foo is internal to A but called from Bar',
             ],
             'internalTraitWithUse' => [
                 'code' => '<?php

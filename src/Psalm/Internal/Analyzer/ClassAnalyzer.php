@@ -2821,6 +2821,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $this->checkTraitAdaptations($aliases, $stmt, $storage, $previous_trait_analyzer);
 
+        // a trait used by a trait is reported in that trait, so its suppressions apply too
+        $use_suppressed_issues = $storage->suppressed_issues + $this->getSuppressedIssues();
+        if ($previous_trait_analyzer !== null) {
+            $use_suppressed_issues = $previous_trait_analyzer->storage->suppressed_issues + $use_suppressed_issues;
+        }
+
         $previous_context_include_location = $class_context->include_location;
 
         foreach ($stmt->traits as $trait_name) {
@@ -2883,7 +2889,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                 : ''),
                         new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
                     ),
-                    $storage->suppressed_issues + $this->getSuppressedIssues(),
+                    $use_suppressed_issues,
                 );
             }
 
@@ -2892,7 +2898,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $fq_trait_name,
                 ($previous_trait_analyzer ?? $this)->getFQCLN(),
                 new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
-                $storage->suppressed_issues + $this->getSuppressedIssues(),
+                $use_suppressed_issues,
             );
 
             if ($trait_storage->extension_requirement !== null) {
