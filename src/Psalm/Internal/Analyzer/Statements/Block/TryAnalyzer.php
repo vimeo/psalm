@@ -1277,6 +1277,8 @@ final class TryAnalyzer
         $break_context->clauses = [];
         $break_context->references_in_scope = $break_references;
         $break_context->referenced_counts = array_count_values($break_references);
+        // what changed before the breaks, not on the paths of the try that go on after them
+        $break_context->parent_remove_vars = $case_scope->parent_remove_vars_at_breaks;
 
         // bind variables that were references to each other at the break so a write through one updates the other
         foreach ($break_references as $reference_id => $referenced_id) {
