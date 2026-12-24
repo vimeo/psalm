@@ -25218,6 +25218,50 @@ final class TaintTest extends TestCase
                     echo implode("", $loaded);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintTheVariableTheKeyOfAnArrayItemWritesByReference' => [
+                'code' => '<?php
+                    $out = [];
+                    $out[(int) preg_match("/(a)/", (string) $_GET["s"], $m)] = $m[1] ?? "";
+                    echo implode($out);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnItemAssignedIfNotSet' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function f(array $a): void {
+                        $a[trim((string) $_GET["k"])] ??= "v";
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnItemAssignedWithAnOperator' => [
+                'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function f(array $a): void {
+                        $a[trim((string) $_GET["k"])] += 1;
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnIncrementedItem' => [
+                'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function f(array $a): void {
+                        $a[trim((string) $_GET["k"])]++;
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyWithAnIncrementOfAnItemAssignedIfNotSet' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function f(array $a): void {
+                        $i = 0;
+                        $a[trim((string) $_GET["k"]) . $i++] ??= "v";
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintTheVariableOneOfTheMethodsOfCallUserFuncArrayWritesByReference' => [
                 'code' => '<?php
                     final class Ops {
