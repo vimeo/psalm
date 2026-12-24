@@ -1596,6 +1596,8 @@ final class Context
      */
     public function removePossibleReference(string $remove_var_id): void
     {
+        $had_references = $this->references_in_scope !== [];
+
         $this->detachReferencesTo($remove_var_id);
         if (isset($this->references_in_scope[$remove_var_id])) {
             $this->decrementReferenceCount($remove_var_id);
@@ -1608,6 +1610,12 @@ final class Context
             $this->references_in_scope[$remove_var_id],
             $this->references_to_external_scope[$remove_var_id],
         );
+
+        // another context may hold the PHP references of the variables too, and __clone() only separates the variables
+        // of a context with references
+        if ($had_references && $this->references_in_scope === []) {
+            $this->vars_in_scope = array_map(static fn(Union $type): Union => $type, $this->vars_in_scope);
+        }
     }
 
     /**
