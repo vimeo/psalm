@@ -27,7 +27,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAna
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
-use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\DatabaseTaints;
@@ -39,7 +38,9 @@ use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\NodeCleanerVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayMapReturnTypeProvider;
 use Psalm\Internal\Stubs\Generator\StubsGenerator;
@@ -521,6 +522,8 @@ final class ArgumentsAnalyzer
             );
         }
 
+        $codebase = $statements_analyzer->codebase;
+
         foreach ($args as $argument_offset => $arg) {
             if ($arg->value instanceof PhpParser\Node\Expr\Closure
                 || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction
@@ -594,6 +597,7 @@ final class ArgumentsAnalyzer
             }
 
             $high_order_template_result = null;
+            $closure_template_result = null;
             $high_order_callable_info = $param
                 ? HighOrderFunctionArgHandler::getCallableArgInfo($context, $arg->value, $statements_analyzer, $param)
                 : null;
@@ -613,20 +617,22 @@ final class ArgumentsAnalyzer
                 && $param
                 && !$arg->value->getDocComment()
             ) {
+                $closure_template_result = self::withBoundsOfPrecedingByRefArgs(
+                    $statements_analyzer,
+                    $args,
+                    $function_params,
+                    $argument_offset,
+                    $context,
+                    $template_result ?? new TemplateResult([], []),
+                );
+
                 self::handleClosureArg(
                     $statements_analyzer,
                     $args,
                     $function_params,
                     $method_id,
                     $context,
-                    self::withBoundsOfPrecedingByRefArgs(
-                        $statements_analyzer,
-                        $args,
-                        $function_params,
-                        $argument_offset,
-                        $context,
-                        $template_result ?? new TemplateResult([], []),
-                    ),
+                    $closure_template_result,
                     $argument_offset,
                     $arg,
                     $param,
@@ -649,14 +655,32 @@ final class ArgumentsAnalyzer
             $was_inside_isset = $context->inside_isset;
             $context->inside_isset = false;
 
-            if (ExpressionAnalyzer::analyze(
-                $statements_analyzer,
-                $arg->value,
-                $context,
-                false,
-                null,
-                $high_order_callable_info?->is_analysed_alone ? null : $high_order_template_result,
-            ) === false) {
+            $carry_types = $closure_template_result && $param
+                ? self::getCarryTypes($codebase, $param, $closure_template_result)
+                : [];
+
+            if (($carry_types !== [] && $closure_template_result && $param
+                ? self::analyzeClosureWithCarry(
+                    $statements_analyzer,
+                    $args,
+                    $function_params,
+                    $method_id,
+                    $context,
+                    $closure_template_result,
+                    $argument_offset,
+                    $arg,
+                    $param,
+                    $carry_types,
+                )
+                : ExpressionAnalyzer::analyze(
+                    $statements_analyzer,
+                    $arg->value,
+                    $context,
+                    false,
+                    null,
+                    $high_order_callable_info?->is_analysed_alone ? null : $high_order_template_result,
+                )) === false
+            ) {
                 $context->inside_isset = $was_inside_isset;
                 $context->inside_call = $was_inside_call;
 
@@ -699,8 +723,6 @@ final class ArgumentsAnalyzer
                 && null !== $param->type
                 && !$arg->unpack
             ) {
-                $codebase = $statements_analyzer->codebase;
-
                 TemplateStandinTypeReplacer::fillTemplateResult(
                     $param->type,
                     $template_result,
@@ -2186,6 +2208,8 @@ final class ArgumentsAnalyzer
     /**
      * @param   array<int, PhpParser\Node\Arg>  $args
      * @param   array<int, FunctionLikeParameter> $function_params
+     * @param   array<string, array<string, Union>> $carry_types what the templates the closure takes and returns
+     *          are, if not what the other arguments bound them to
      */
     private static function handleClosureArg(
         StatementsAnalyzer $statements_analyzer,
@@ -2197,6 +2221,7 @@ final class ArgumentsAnalyzer
         int $argument_offset,
         PhpParser\Node\Arg $arg,
         FunctionLikeParameter $param,
+        array $carry_types = [],
     ): void {
         $param = self::withConditionalsInCallableParamsDecided(
             $statements_analyzer,
@@ -2306,18 +2331,9 @@ final class ArgumentsAnalyzer
             }
         }
 
-        foreach (self::getCarryTemplates($param->type, $template_result) as [$template, $is_returned_alone]) {
-            $k = $template->param_name;
-            $kk = $template->defining_class;
-
-            if (isset($template_result->lower_bounds[$k][$kk]) && !isset($uninferred[$k][$kk])) {
-                $new_bounds[$k][$kk] = self::getCarryType(
-                    $statements_analyzer,
-                    $context,
-                    $template,
-                    $new_bounds[$k][$kk],
-                    $is_returned_alone ? $arg->value : null,
-                );
+        foreach ($carry_types as $k => $template_map) {
+            foreach ($template_map as $kk => $carry_type) {
+                $new_bounds[$k][$kk] = $carry_type;
             }
         }
 
@@ -2470,93 +2486,246 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * The templates of the call that a callable parameter both takes and returns, with whether it returns the template
-     * itself: the carry of `callable(TCarry, TItem): TCarry`. Those the receiver binds are not inferred by the call.
+     * What the other arguments bound the templates to that a callable parameter both takes and returns: the carry of
+     * `callable(TCarry, TItem): TCarry`. Those the receiver binds are not inferred by the call.
      *
-     * @return list<array{TTemplateParam, bool}>
+     * @return array<string, array<string, Union>>
      */
-    private static function getCarryTemplates(Union $callable_type, TemplateResult $template_result): array
-    {
-        $carry_templates = [];
+    private static function getCarryTypes(
+        Codebase $codebase,
+        FunctionLikeParameter $param,
+        TemplateResult $template_result,
+    ): array {
+        $carry_types = [];
 
-        foreach ($callable_type->getAtomicTypes() as $atomic) {
+        foreach ($param->type?->getAtomicTypes() ?? [] as $atomic) {
             if ((!$atomic instanceof TCallable && !$atomic instanceof TClosure) || $atomic->return_type === null) {
                 continue;
             }
 
             $returned_templates = self::getTemplateKeys($atomic->return_type);
-            $returns_template_alone = $atomic->return_type->isSingleAtomic()
-                && $atomic->return_type->getSingleAtomic() instanceof TTemplateParam;
 
             foreach ($atomic->params ?? [] as $callable_param) {
                 foreach ($callable_param->type?->getTemplateTypes() ?? [] as $template) {
-                    if (isset($returned_templates[$template->param_name . ':' . $template->defining_class])
+                    $bounds = $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? [];
+
+                    if ($bounds !== []
+                        && isset($returned_templates[$template->param_name . ':' . $template->defining_class])
                         && ($template_result->constructed_class !== null
                             || str_starts_with($template->defining_class, 'fn-'))
                     ) {
-                        $carry_templates[] = [$template, $returns_template_alone];
+                        $carry_types[$template->param_name][$template->defining_class]
+                            = TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($bounds, $codebase);
                     }
                 }
             }
         }
 
-        return $carry_templates;
+        return $carry_types;
     }
 
     /**
-     * What a closure may be given for a template it also returns, when the other arguments bound it to $initial_type:
-     * the initial value or what an earlier call returned. A literal, null or an empty array is only where it starts.
+     * Analyses a closure whose parameter takes what an earlier call of it returned. It is typed by the other arguments
+     * first; if it returns something else (`1` for `iterate(0, fn(int $x): int => $x + 1)`), it is analysed again with
+     * both types (`0|1`), then with their literals widened (`int`), then with the bound of the template.
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @param array<string, array<string, Union>> $carry_types
      */
-    private static function getCarryType(
+    private static function analyzeClosureWithCarry(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        array $function_params,
+        ?string $method_id,
+        Context $context,
+        TemplateResult $template_result,
+        int $argument_offset,
+        PhpParser\Node\Arg $arg,
+        FunctionLikeParameter $param,
+        array $carry_types,
+    ): bool {
+        $type_variable_tracker = $statements_analyzer->type_variable_tracker;
+
+        for ($attempt = 1;; ++$attempt) {
+            $bounds_before = $type_variable_tracker->snapshotBounds();
+            $edits_before = FileManipulationBuffer::getEdits();
+
+            IssueBuffer::startRecording();
+            $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $arg->value, $context);
+            $issues = IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
+
+            $closure_storage = self::getClosureStorage($statements_analyzer, $arg->value);
+            $next_carry_types = $analyzed && $attempt <= 3 && $closure_storage !== null
+                ? self::getNextCarryTypes(
+                    $statements_analyzer,
+                    $context,
+                    $arg,
+                    $argument_offset,
+                    $param,
+                    $closure_storage,
+                    $carry_types,
+                    $attempt,
+                )
+                : $carry_types;
+
+            if ($closure_storage === null || $next_carry_types === $carry_types) {
+                foreach ($issues as $issue) {
+                    IssueBuffer::bubbleUp($issue);
+                }
+
+                return $analyzed;
+            }
+
+            // the next analysis makes the edits and records the bounds and node types again
+            FileManipulationBuffer::restoreEdits($edits_before);
+            $type_variable_tracker->discardBoundsRecordedBetween($bounds_before);
+            $traverser = new PhpParser\NodeTraverser;
+            $traverser->addVisitor(new NodeCleanerVisitor($statements_analyzer->node_data));
+            $traverser->traverse([$arg->value]);
+            ClosureAnalyzer::resetInferredParamTypes($closure_storage);
+
+            $carry_types = $next_carry_types;
+
+            self::handleClosureArg(
+                $statements_analyzer,
+                $args,
+                $function_params,
+                $method_id,
+                $context,
+                $template_result,
+                $argument_offset,
+                $arg,
+                $param,
+                $carry_types,
+            );
+        }
+    }
+
+    /**
+     * $carry_types, with those that don't hold what the closure returned in the attempt replaced
+     *
+     * @param int<1, 3> $attempt
+     * @param array<string, array<string, Union>> $carry_types
+     * @return array<string, array<string, Union>>
+     */
+    private static function getNextCarryTypes(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
-        TTemplateParam $template,
-        Union $initial_type,
-        ?PhpParser\Node\Expr $closure,
-    ): Union {
+        PhpParser\Node\Arg $arg,
+        int $argument_offset,
+        FunctionLikeParameter $param,
+        FunctionStorage $closure_storage,
+        array $carry_types,
+        int $attempt,
+    ): array {
         $codebase = $statements_analyzer->codebase;
-        $carry_type = GlobalAnalyzer::forgetInitialItems(
-            ClosureAnalyzer::widenLiterals($initial_type),
-            keep_arrays: true,
-        );
-        $return_type = $closure !== null ? self::getClosureStorage($statements_analyzer, $closure)?->return_type : null;
+        $closure_type = $statements_analyzer->node_data->getType($arg->value);
+        $closure_atomic = $closure_type?->isSingleAtomic() ? $closure_type->getSingleAtomic() : null;
+        $return_type = $closure_atomic instanceof TClosure ? $closure_atomic->return_type : null;
+        $contains_type_variable = new ContainsTypeVariableVisitor();
 
-        if ($return_type !== null && !$return_type->hasMixed() && !$return_type->isVoid()) {
-            $return_type = TypeExpander::expandUnion($codebase, $return_type, $context->self, $context->self, null);
-            $returned_types = $return_type->getAtomicTypes();
+        if ($return_type === null
+            || $return_type->hasMixed()
+            || $contains_type_variable->isIn($return_type)
+            || !array_any(
+                $closure_storage->params,
+                static fn(FunctionLikeParameter $closure_param): bool => $closure_param->type_inferred,
+            )
+        ) {
+            return $carry_types;
+        }
 
-            // a native `array` or `Collection` says less of what is returned than the initial value does
-            foreach ($returned_types as $key => $returned_type) {
-                if (($returned_type instanceof TArray && $carry_type->hasArray() && !$carry_type->isEmptyArray())
-                    || ($returned_type instanceof TNamedObject
-                        && array_any(
-                            $carry_type->getAtomicTypes(),
-                            static fn(Atomic $carry_atomic): bool => $carry_atomic instanceof TGenericObject
-                                && strtolower($carry_atomic->value) === strtolower($returned_type->value),
-                        ))
-                ) {
-                    unset($returned_types[$key]);
+        foreach ($param->type?->getAtomicTypes() ?? [] as $atomic) {
+            if ((!$atomic instanceof TCallable && !$atomic instanceof TClosure) || $atomic->return_type === null) {
+                continue;
+            }
+
+            $templates = [];
+
+            foreach ($atomic->return_type->getTemplateTypes() as $template) {
+                $templates[$template->param_name][$template->defining_class] = $template->as;
+            }
+
+            $returned = new TemplateResult($templates, []);
+
+            TemplateStandinTypeReplacer::fillTemplateResult(
+                $atomic->return_type,
+                $returned,
+                $codebase,
+                $statements_analyzer,
+                $return_type,
+                $argument_offset,
+                $context->self,
+                $context->calling_method_id ?: $context->calling_function_id,
+            );
+
+            foreach ($templates as $template_name => $bounds_by_class) {
+                foreach ($bounds_by_class as $defining_class => $as) {
+                    $carry_type = $carry_types[$template_name][$defining_class] ?? null;
+                    $returned_bounds = $returned->lower_bounds[$template_name][$defining_class] ?? [];
+
+                    if ($carry_type === null
+                        || $returned_bounds === []
+                        || $contains_type_variable->isIn($carry_type)
+                    ) {
+                        continue;
+                    }
+
+                    $returned_type = TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
+                        $returned_bounds,
+                        $codebase,
+                    );
+
+                    if (UnionTypeComparator::isContainedBy($codebase, $returned_type, $carry_type)) {
+                        continue;
+                    }
+
+                    $next_type = Type::combineUnionTypes($carry_type, $returned_type, $codebase);
+                    $next_type = match ($attempt) {
+                        1 => $next_type,
+                        2 => self::widenCarryType($next_type),
+                        3 => $as,
+                    };
+
+                    $carry_types[$template_name][$defining_class] = $as->hasTemplate()
+                        || UnionTypeComparator::isContainedBy($codebase, $next_type, $as)
+                            ? $next_type
+                            : $as;
                 }
             }
+        }
 
-            if ($returned_types !== []) {
-                $carry_type = Type::combineUnionTypes($carry_type, $return_type->setTypes($returned_types), $codebase);
+        return $carry_types;
+    }
+
+    /**
+     * $type for any number of calls: with its literals widened, and no limit to the length of a list that grew
+     *
+     * @psalm-pure
+     */
+    private static function widenCarryType(Union $type): Union
+    {
+        $atomics = [];
+
+        foreach (ClosureAnalyzer::widenLiterals($type)->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TKeyedArray) {
+                $atomic = $atomic->is_list && array_any(
+                    $atomic->properties,
+                    static fn(Union $property): bool => $property->possibly_undefined,
+                )
+                    ? Type::getListAtomic($atomic->getGenericValueType())
+                    : $atomic->withItems(
+                        array_map(self::widenCarryType(...), $atomic->properties),
+                        $atomic->fallback_params,
+                    );
             }
-        } elseif ($carry_type->isNull()) {
-            $carry_type = Type::getMixed();
+
+            $atomics[] = $atomic;
         }
 
-        if ($carry_type->isEmptyArray()) {
-            $carry_type = Type::getArray();
-        }
-
-        if ($template->as->isMixed()
-            || UnionTypeComparator::isContainedBy($codebase, $carry_type, $template->as)
-        ) {
-            return $carry_type;
-        }
-
-        return $template->as->hasTemplate() ? $initial_type : $template->as;
+        return $type->setTypes($atomics);
     }
 
     private static function getClosureStorage(
@@ -2575,6 +2744,7 @@ final class ArgumentsAnalyzer
 
     /**
      * @return lowercase-string
+     * @psalm-pure
      */
     private static function getClosureId(
         StatementsAnalyzer $statements_analyzer,
