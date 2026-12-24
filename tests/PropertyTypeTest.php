@@ -3964,6 +3964,45 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'propertyOfThisIsReadAgainAfterTheLeftOfAnAndNarrowsThis' => [
+                'code' => '<?php
+                    final class A {
+                        public array $uses = [];
+                    }
+
+                    final class C {
+                        public string $name = "";
+                    }
+
+                    /** @template-covariant T as A|C */
+                    abstract class Analyzer {
+                        /** @param T $function */
+                        public function __construct(protected A|C $function) {}
+
+                        public function run(bool $x, bool $y): void {
+                            echo $this->function instanceof A ? "a" : "c";
+
+                            if ($this instanceof MethodAnalyzer && $x) {
+                                echo $this->function->name;
+                            }
+
+                            if ($y) {
+                                echo "y";
+                            } elseif ($this instanceof MethodAnalyzer && $x) {
+                                echo $this->function->name;
+                            }
+                        }
+                    }
+
+                    /** @extends Analyzer<A> */
+                    final class ClosureAnalyzer extends Analyzer {}
+
+                    /** @extends Analyzer<C> */
+                    final class MethodAnalyzer extends Analyzer {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'declaredPropertyOfAStdClassSubclassKeepsItsTypeAndAnUndeclaredOneStaysDynamic' => [
                 'code' => '<?php
                     final class Item extends stdClass {

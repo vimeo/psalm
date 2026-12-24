@@ -136,8 +136,6 @@ final class IfAnalyzer
 
         // if the if has an || in the conditional, we cannot easily reason about it
         if ($reconcilable_if_types) {
-            $types_before = $if_context->vars_in_scope;
-
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_if_types,
                 AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
@@ -161,18 +159,27 @@ final class IfAnalyzer
             foreach ($reconcilable_if_types as $var_id => $_) {
                 $if_context->vars_possibly_in_scope[$var_id] = true;
             }
-
-            if ($changed_var_ids) {
-                self::forgetWhatDependsOnReconciledVars(
-                    $statements_analyzer,
-                    $if_context,
-                    $changed_var_ids,
-                    $types_before,
-                    $cond_referenced_var_ids,
-                    $reconcilable_if_types,
-                );
-            }
         }
+
+        if ($changed_var_ids) {
+            self::forgetWhatDependsOnReconciledVars(
+                $statements_analyzer,
+                $if_context,
+                $changed_var_ids,
+                $entry_types,
+                $cond_referenced_var_ids,
+                $reconcilable_if_types,
+            );
+        }
+
+        $narrowed_var_ids = self::forgetWhatDependsOnVarsNarrowedInTheCondition(
+            $statements_analyzer,
+            $if_context,
+            $entry_types,
+            $changed_var_ids,
+            $if_conditional_scope,
+            $cond_referenced_var_ids,
+        );
 
         $outer_context->vars_possibly_in_scope =
             $if_context->vars_possibly_in_scope + $outer_context->vars_possibly_in_scope;
@@ -243,7 +250,7 @@ final class IfAnalyzer
                 $outer_context,
                 array_merge($new_assigned_var_ids, $if_conditional_scope->assigned_in_conditional_var_ids),
                 $new_possibly_assigned_var_ids,
-                self::getVarsNarrowedByTheCondition($entry_types, $changed_var_ids, $outer_context),
+                $narrowed_var_ids,
                 assigned_in_conditional_var_ids: $if_conditional_scope->assigned_in_conditional_var_ids,
                 branch_nodes: $stmt->stmts,
             );
@@ -541,29 +548,70 @@ final class IfAnalyzer
     }
 
     /**
-     * The variables the reconciliation of the condition changed, and those the condition already narrowed while it was
-     * analysed: the left side of an `&&` narrows the right one, and the branch
+     * The variables the condition already narrowed while it was analysed (the left side of an `&&` narrows the right
+     * one, and the branch) are not changed by the reconciliation: what depends on them and the condition didn't narrow
+     * after them, or the reconciliation didn't narrow, is read again from their new type
      *
      * @param array<string, Union> $entry_types the types of the branch before the reconciliation
-     * @param array<string, bool> $changed_var_ids
-     * @return array<string, bool>
-     * @psalm-capabilities read-props
+     * @param array<string, bool> $changed_var_ids the variables the reconciliation changed
+     * @param array<string, bool> $cond_referenced_var_ids
+     * @return array<string, bool> the variables the reconciliation changed, and those the condition narrowed without
+     *     writing them
      */
-    public static function getVarsNarrowedByTheCondition(
+    public static function forgetWhatDependsOnVarsNarrowedInTheCondition(
+        StatementsAnalyzer $statements_analyzer,
+        Context $branch_context,
         array $entry_types,
         array $changed_var_ids,
-        Context $outer_context,
+        IfConditionalScope $if_conditional_scope,
+        array $cond_referenced_var_ids,
     ): array {
+        $pre_condition_types = $if_conditional_scope->pre_condition_vars_in_scope;
+        $changed_by_condition = [];
+        $narrowed_var_ids = [];
+
         foreach ($entry_types as $var_id => $type) {
+            if (isset($pre_condition_types[$var_id]) && $type->equals($pre_condition_types[$var_id], false, false)) {
+                continue;
+            }
+
+            $changed_by_condition[$var_id] = true;
+
             if (!isset($changed_var_ids[$var_id])
-                && isset($outer_context->vars_in_scope[$var_id])
-                && !$type->equals($outer_context->vars_in_scope[$var_id], false, false)
+                && isset($pre_condition_types[$var_id])
+                && !self::isWrittenByTheCondition($var_id, $if_conditional_scope->assigned_in_conditional_var_ids)
             ) {
-                $changed_var_ids[$var_id] = true;
+                $narrowed_var_ids[$var_id] = true;
             }
         }
 
-        return $changed_var_ids;
+        if ($narrowed_var_ids) {
+            self::forgetWhatDependsOnReconciledVars(
+                $statements_analyzer,
+                $branch_context,
+                $narrowed_var_ids,
+                $pre_condition_types,
+                $cond_referenced_var_ids + $changed_by_condition + $changed_var_ids,
+                [],
+            );
+        }
+
+        return $changed_var_ids + $narrowed_var_ids;
+    }
+
+    /**
+     * @param array<string, int> $assigned_in_conditional_var_ids
+     * @psalm-pure
+     */
+    private static function isWrittenByTheCondition(string $var_id, array $assigned_in_conditional_var_ids): bool
+    {
+        foreach ($assigned_in_conditional_var_ids as $assigned_var_id => $_) {
+            if ($assigned_var_id === $var_id || BranchWrites::isItemOf($assigned_var_id, $var_id)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
