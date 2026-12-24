@@ -4353,6 +4353,52 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => ['MixedMethodCall', 'MixedArrayAccess'],
                 'php_version' => '8.0',
             ],
+            'ignoredNullOfALinkInANullsafeChainStaysIgnored' => [
+                'code' => '<?php
+                    final class User {
+                        public string $name = "a";
+
+                        /** @psalm-ignore-nullable-return */
+                        public function next(): ?User {
+                            return rand(0, 1) ? new User() : null;
+                        }
+
+                        public function real(): ?User {
+                            return rand(0, 1) ? new User() : null;
+                        }
+
+                        /**
+                         * @return ?array<string, string>
+                         * @psalm-ignore-nullable-return
+                         */
+                        public function items() {
+                            return rand(0, 1) ? ["a" => "b"] : null;
+                        }
+
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    function property(?User $user): ?string {
+                        return $user?->next()->name;
+                    }
+
+                    function call(?User $user): ?string {
+                        return $user?->next()->next()->name();
+                    }
+
+                    function item(?User $user): ?string {
+                        return $user?->items()["a"];
+                    }
+
+                    function builtin(?DOMDocument $document): ?string {
+                        return $document?->documentElement->nodeName;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'memoizedGetterForgottenInAnElseifOrAnElseIsNotNarrowedAfterIt' => [
                 'code' => '<?php
                     final class A {
@@ -8062,6 +8108,27 @@ final class MethodCallTest extends TestCase
                         echo strlen($name);
                     }',
             ],
+            'ignoredNullReplacingANullStaysIgnored' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function replaced(?string $name): int {
+                        if ($name === null) {
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }
+
+                    function replacedInACondition(?string $name): int {
+                        if ($name === null || strlen($name) > 5) {
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }',
+            ],
             'abstractMethodExistsOnChild' => [
                 'code' => '<?php
                     abstract class Foo {}
@@ -10284,6 +10351,70 @@ final class MethodCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'ignoredNullDoesNotHideTheNullableReturnReplacingACheckedValue' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function realName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(): int {
+                        $name = maybeName();
+                        if ($name === "a") {
+                            $name = realName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ignoredFalseDoesNotHideTheFalsableReturnReplacingACheckedValue' => [
+                'code' => '<?php
+                    /** @psalm-ignore-falsable-return */
+                    function maybeName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function realName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function f(): int {
+                        $name = maybeName();
+                        if ($name === "a") {
+                            $name = realName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredFalseDoesNotHideTheFalsableReturnOfABranchAfterIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-falsable-return */
+                    function maybeName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function realName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function f(bool $c): int {
+                        $name = maybeName();
+                        if ($c) {
+                            $name = realName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'ignoredNullOfAReceiverDoesNotHideTheNullOfItsProperty' => [
                 'code' => '<?php
                     final class User {
@@ -10299,6 +10430,40 @@ final class MethodCallTest extends TestCase
                         return strlen(User::find()->name);
                     }',
                 'error_message' => 'PossiblyNullArgument',
+            ],
+            'realNullOfALinkAfterAnIgnoredNullInANullsafeChainIsReported' => [
+                'code' => '<?php
+                    final class User {
+                        public string $name = "a";
+
+                        /** @psalm-ignore-nullable-return */
+                        public function next(): ?User {
+                            return rand(0, 1) ? new User() : null;
+                        }
+
+                        public function real(): ?User {
+                            return rand(0, 1) ? new User() : null;
+                        }
+
+                        /**
+                         * @return ?array<string, string>
+                         * @psalm-ignore-nullable-return
+                         */
+                        public function items() {
+                            return rand(0, 1) ? ["a" => "b"] : null;
+                        }
+
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    function f(?User $user): ?string {
+                        return $user?->next()->real()->name();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'nullsafeResultThatIsNullableItselfMayBeNullWhereItsReceiverIsNot' => [
                 'code' => '<?php

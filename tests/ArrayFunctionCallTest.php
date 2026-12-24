@@ -12555,6 +12555,32 @@ final class ArrayFunctionCallTest extends TestCase
                     }',
                 'error_message' => 'UndefinedVariable',
             ],
+            'arrayShiftReportsTheNullOfAnItemWhenTheOneOfAnEmptyArrayIsIgnored' => [
+                'code' => '<?php
+                    /** @param list<?string> $list */
+                    function f(array $list): int {
+                        return strlen(array_shift($list));
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'endReportsTheFalseOfAnItemWhenTheOneOfAnEmptyArrayIsIgnored' => [
+                'code' => '<?php
+                    /** @param list<string|false> $list */
+                    function f(array $list): int {
+                        return strlen(end($list));
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+            ],
+            'arrayFindReportsTheNullOfAnElementWhenTheOneOfNoMatchIsIgnored' => [
+                'code' => '<?php
+                    /** @param list<?string> $list */
+                    function f(array $list): int {
+                        return strlen(array_find($list, fn (?string $v): bool => $v !== "x"));
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'arrayShiftKeepsTheKeysATemplateMayMakeStrings' => [
                 'code' => '<?php
                     /**
