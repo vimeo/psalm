@@ -345,7 +345,7 @@ final class CastAnalyzer
      * The types a value of a template is, as it is one of its bound and every type it is intersected with
      * (`T&Stringable` of a `T as object` is a `Stringable`)
      *
-     * @return list<Atomic>
+     * @return non-empty-list<Atomic>
      * @psalm-pure
      */
     public static function getTemplateBoundAtomics(TTemplateParam $template): array
