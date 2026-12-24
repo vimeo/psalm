@@ -26,6 +26,7 @@ use function ksort;
  * @psalm-immutable
  * @psalm-type TProperties=array{
  *      from_docblock?: bool,
+ *      kind_from_docblock?: bool,
  *      from_calculation?: bool,
  *      from_array_key?: bool,
  *      int_mask_bits?: ?int,
@@ -148,6 +149,12 @@ class Union implements TypeNode
      * Whether the type originated in a docblock
      */
     public bool $from_docblock = false;
+
+    /**
+     * Whether a condition that says nothing of the kind of the value (`if ($s)`, `isset($a[$k])`) narrowed a type
+     * that originated in a docblock: the value is not empty, but only the docblock says that it is a string or an array
+     */
+    public bool $kind_from_docblock = false;
 
     /**
      * Whether the type originated from integer calculation
@@ -497,6 +504,7 @@ class Union implements TypeNode
     public function setFromDocblock(bool $fromDocblock = true): self
     {
         $cloned = clone $this;
+        $cloned->kind_from_docblock = false;
         /** @psalm-suppress ImpureMethodCall Acting on clone */
         (new FromDocblockSetter($fromDocblock))->traverse($cloned);
         return $cloned;
