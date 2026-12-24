@@ -112,7 +112,6 @@ use function assert;
 use function count;
 use function explode;
 use function implode;
-use function in_array;
 use function is_int;
 use function is_string;
 use function preg_match;
@@ -1286,6 +1285,7 @@ abstract class CallAnalyzer
      * @param ?Context $context resolves the variable of an `[$object, 'method']` argument that is not analysed yet,
      *                          as in a params provider
      * @return list<non-empty-string>
+     * @psalm-capabilities read-props
      */
     public static function getFunctionIdsFromCallableArg(
         FileSource $file_source,
@@ -1297,11 +1297,15 @@ abstract class CallAnalyzer
                 && $callable_arg->left->class instanceof Name
                 && $callable_arg->left->name instanceof Identifier
                 && strtolower($callable_arg->left->name->name) === 'class'
-                && !in_array(strtolower($callable_arg->left->class->toString()), ['self', 'static', 'parent'], true)
                 && $callable_arg->right instanceof PhpParser\Node\Scalar\String_
                 && preg_match('/^::[A-Za-z0-9_]+$/D', $callable_arg->right->value)
             ) {
-                $r = (string) $callable_arg->left->class->getAttribute('resolvedName') . $callable_arg->right->value;
+                $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
+                    $callable_arg->left->class,
+                    $file_source->getAliases(),
+                );
+
+                $r = $fq_class_name . $callable_arg->right->value;
                 assert($r !== '');
                 return [$r];
             }
@@ -1388,21 +1392,9 @@ abstract class CallAnalyzer
                 return [];
             }
 
-            $function_id = $callable->name->toString();
-
-            if (!$callable->name instanceof Name\FullyQualified) {
-                $functions = $statements_analyzer->codebase->functions;
-                $namespaced_function_id = $functions->getFullyQualifiedFunctionNameFromString(
-                    $function_id,
-                    $statements_analyzer,
-                );
-
-                if ($functions->functionExists($statements_analyzer, strtolower($namespaced_function_id))) {
-                    $function_id = $namespaced_function_id;
-                }
-            }
-
-            return [$function_id];
+            return [
+                $statements_analyzer->codebase->functions->getCalledFunctionName($callable->name, $statements_analyzer),
+            ];
         }
 
         if ($callable instanceof PhpParser\Node\Expr\StaticCall) {
@@ -2827,6 +2819,8 @@ abstract class CallAnalyzer
 
     /**
      * The rule of an assertion for the type its written type stands for
+     *
+     * @psalm-pure
      */
     private static function getRuleOfType(
         Assertion $rule,

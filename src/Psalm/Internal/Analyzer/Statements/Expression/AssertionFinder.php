@@ -83,6 +83,7 @@ use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsLooselyEqual;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotIsset;
+use Psalm\Storage\Assertion\IsNotLooselyEqual;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\MatchesPattern;
@@ -96,6 +97,7 @@ use Psalm\Storage\Possibilities;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\DependentType;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
@@ -106,6 +108,8 @@ use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TDecimalIntString;
+use Psalm\Type\Atomic\TDependentGetDebugType;
+use Psalm\Type\Atomic\TDependentGetType;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
@@ -1715,6 +1719,8 @@ final class AssertionFinder
 
     /**
      * The class named by a string literal or a `Foo::class` constant.
+     *
+     * @psalm-capabilities read-props
      */
     public static function getLiteralClassName(PhpParser\Node\Expr $expr): ?string
     {
@@ -2284,6 +2290,7 @@ final class AssertionFinder
 
     /**
      * @return list<Assertion>
+     * @psalm-capabilities read-props
      */
     private static function getInstanceOfAssertions(
         PhpParser\Node\Expr\Instanceof_ $stmt,
@@ -2535,9 +2542,6 @@ final class AssertionFinder
     }
 
     /**
-     * The id of the function called, resolved like FunctionCallAnalyzer does: the function of the namespace, or
-     * the imported one, if it exists, else the global function PHP falls back to.
-     *
      * @return lowercase-string|null
      */
     private static function getCalledFunctionId(PhpParser\Node\Expr\FuncCall $expr, FileSource $source): ?string
@@ -2546,21 +2550,9 @@ final class AssertionFinder
             return null;
         }
 
-        $function_name = $expr->name->toLowerString();
-
-        if ($expr->name instanceof PhpParser\Node\Name\FullyQualified || !$source instanceof StatementsAnalyzer) {
-            return $function_name;
-        }
-
-        $functions = $source->getCodebase()->functions;
-        $function_id = strtolower($functions->getFullyQualifiedFunctionNameFromString(
-            $expr->name->toString(),
-            $source,
-        ));
-
-        return $function_id === $function_name || $functions->functionExists($source, $function_id)
-            ? $function_id
-            : $function_name;
+        return $source instanceof StatementsAnalyzer
+            ? $source->codebase->functions->getCalledFunctionId($expr->name, $source)
+            : $expr->name->toLowerString();
     }
 
     /**
@@ -2579,13 +2571,12 @@ final class AssertionFinder
             return false;
         }
 
-        $written_name = $expr->name->toLowerString();
+        $is_one_of = $source instanceof StatementsAnalyzer
+            ? $source->codebase->functions->getCalledFunctionAmong($expr->name, $source, $lowercase_names) !== null
+            : in_array($expr->name->toLowerString(), $lowercase_names, true);
 
-        // only an import gives a global function another name: most calls need no resolution
-        return (in_array($written_name, $lowercase_names, true)
-                || isset($source->getAliases()->functions[$written_name]))
+        return $is_one_of
             && !$expr->isPartialFunctionApplication()
-            && in_array(self::getCalledFunctionId($expr, $source), $lowercase_names, true)
             && count($expr->getArgs()) >= $min_args;
     }
 
@@ -4380,6 +4371,72 @@ final class AssertionFinder
     }
 
     /**
+     * What get_debug_type() returning the string says of its argument
+     *
+     * @return Assertion|null|false null if it says nothing, false if get_debug_type() never returns the value
+     */
+    private static function getGetdebugtypeAssertion(string $type_name, ?Codebase $codebase): Assertion|null|false
+    {
+        if ($type_name === 'class@anonymous') {
+            return new IsIdentical(new TObject());
+        }
+
+        if ($type_name === 'resource (closed)') {
+            return new IsType(new TClosedResource());
+        }
+
+        if (str_starts_with($type_name, 'resource (')) {
+            return new IsIdentical(new TResource());
+        }
+
+        $atomic = self::getGetdebugtypeAtomic($type_name, $codebase);
+
+        // the class get_debug_type() returns is the exact one, not a parent of it, which a final class or an enum
+        // has none of
+        return match (true) {
+            !$atomic => $atomic,
+            $atomic instanceof TNamedObject && !self::isFinalClass($codebase, $atomic->value)
+                => new IsClassEqual($atomic->value),
+            default => new IsType($atomic),
+        };
+    }
+
+    /**
+     * What an assertion on the result of `get_class($a)`, `gettype($a)` or `get_debug_type($a)` says of `$a`
+     */
+    public static function getAssertionOnDependedVar(
+        DependentType $type,
+        Assertion $assertion,
+        Codebase $codebase,
+    ): ?Assertion {
+        $negated = $assertion instanceof IsNotIdentical || $assertion instanceof IsNotLooselyEqual;
+
+        if (!$negated && !$assertion instanceof IsIdentical && !$assertion instanceof IsLooselyEqual) {
+            return null;
+        }
+
+        $value = $assertion->getAtomicType();
+
+        // not being identical to a variable excludes none of the values the variable may have
+        if (!$value instanceof TLiteralString || ($negated && $assertion->comparand !== null)) {
+            return null;
+        }
+
+        if ($type instanceof TDependentGetType) {
+            $atomic = self::getGettypeAtomic($value->value);
+            $var_assertion = $atomic ? new IsType($atomic) : null;
+        } elseif ($type instanceof TDependentGetDebugType) {
+            $var_assertion = self::getGetdebugtypeAssertion($value->value, $codebase) ?: null;
+        } else {
+            $var_assertion = $codebase->classlike_storage_provider->has($value->value)
+                ? new IsClassEqual($value->value)
+                : null;
+        }
+
+        return $var_assertion ? self::withPolarity($var_assertion, $negated) : null;
+    }
+
+    /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
      */
@@ -4434,36 +4491,22 @@ final class AssertionFinder
             return [];
         }
 
-        if ($type_name === 'class@anonymous') {
-            $assertion = new IsIdentical(new TObject());
-        } elseif ($type_name === 'resource (closed)') {
-            $assertion = new IsType(new TClosedResource());
-        } elseif (str_starts_with($type_name, 'resource (')) {
-            $assertion = new IsIdentical(new TResource());
-        } else {
-            $atomic = self::getGetdebugtypeAtomic($type_name, $codebase);
+        $assertion = self::getGetdebugtypeAssertion($type_name, $codebase);
 
-            if ($atomic === false) {
-                IssueBuffer::maybeAdd(
-                    new UnevaluatedCode(
-                        'get_debug_type cannot return this value',
-                        new CodeLocation($source, $whichclass_expr),
-                    ),
-                    $source instanceof StatementsAnalyzer ? $source->getSuppressedIssues() : [],
-                );
+        if ($assertion === false) {
+            IssueBuffer::maybeAdd(
+                new UnevaluatedCode(
+                    'get_debug_type cannot return this value',
+                    new CodeLocation($source, $whichclass_expr),
+                ),
+                $source instanceof StatementsAnalyzer ? $source->getSuppressedIssues() : [],
+            );
 
-                return [];
-            }
+            return [];
+        }
 
-            if ($atomic === null) {
-                return [];
-            }
-
-            // the class get_debug_type() returns is the exact one, not a parent of it, which a final class or an enum
-            // has none of
-            $assertion = $atomic instanceof TNamedObject && !self::isFinalClass($codebase, $atomic->value)
-                ? new IsClassEqual($atomic->value)
-                : new IsType($atomic);
+        if ($assertion === null) {
+            return [];
         }
 
         if ($var_name === null) {

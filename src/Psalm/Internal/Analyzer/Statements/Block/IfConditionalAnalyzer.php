@@ -66,6 +66,8 @@ use function str_starts_with;
  */
 final class IfConditionalAnalyzer
 {
+    private const MAX_NESTED_CONDITIONS = 4;
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $cond,
@@ -240,15 +242,9 @@ final class IfConditionalAnalyzer
 
             // what the operands analysed only here changed is dropped by the analyser of the condition once checked,
             // and by the scope enclosing an elseif once its body was analysed
-            $outer_context->parent_remove_vars = [
-                ...$outer_context->parent_remove_vars,
-                ...$if_conditional_context->parent_remove_vars,
-            ];
+            $outer_context->markVarsChangedWith($if_conditional_context->parent_remove_vars);
             $if_context->releaseKeysReleasedIn($if_conditional_context);
-            $if_context->parent_remove_vars = [
-                ...$if_context->parent_remove_vars,
-                ...$if_conditional_context->parent_remove_vars,
-            ];
+            $if_context->markVarsChangedWith($if_conditional_context->parent_remove_vars);
 
             $cond_referenced_var_ids = array_merge(
                 $first_cond_referenced_var_ids,
@@ -287,6 +283,8 @@ final class IfConditionalAnalyzer
             }
         }
 
+        $types_where_false = [];
+
         foreach ($assigns_by_var_id as $assigned_var_id => $assigned_types) {
             if (!isset($post_if_context->vars_in_scope[$assigned_var_id])) {
                 continue;
@@ -308,17 +306,41 @@ final class IfConditionalAnalyzer
                 $outer_context->vars_in_scope[$assigned_var_id] = $post_if_context->vars_in_scope[$assigned_var_id];
             }
 
-            // where the assignment may be skipped, the body only runs on the paths that make the condition true;
-            // it only narrows what the analysis of the condition already left for the body
-            $body_type = isset($true_states['earlier'])
-                && !self::isWrittenOtherwise(
+            // where the assignment may be skipped, each result of the condition is only reached on some paths
+            if ((!isset($true_states['earlier']) && !isset($false_states['earlier']))
+                || self::isWrittenOtherwise(
                     $statements_analyzer,
                     $cond,
                     $assigned_var_id,
                     $assignments,
                     $outer_context->self,
                 )
-                ? self::getTypeWhereConditionIsTrue(
+            ) {
+                continue;
+            }
+
+            // another expression of the condition may write a property, or a variable through a reference
+            if (isset($false_states['earlier'])
+                && ExpressionIdentifier::isPlainVarId($assigned_var_id)
+                && !isset($outer_context->references_in_scope[$assigned_var_id])
+                && ($outer_context->referenced_counts[$assigned_var_id] ?? 0) === 0
+            ) {
+                $type_where_false = self::getTypeAfterStates(
+                    $statements_analyzer,
+                    $false_states,
+                    $pre_condition_vars_in_scope[$assigned_var_id] ?? null,
+                    $assigned_types,
+                    $outer_context->inside_loop,
+                );
+
+                if ($type_where_false !== null) {
+                    $types_where_false[$assigned_var_id] = $type_where_false;
+                }
+            }
+
+            // it only narrows what the analysis of the condition already left for the body
+            $body_type = isset($true_states['earlier'])
+                ? self::getTypeAfterStates(
                     $statements_analyzer,
                     $true_states,
                     $pre_condition_vars_in_scope[$assigned_var_id] ?? null,
@@ -399,7 +421,29 @@ final class IfConditionalAnalyzer
             $entry_clauses,
             $pre_condition_vars_in_scope,
             $if_context_follows_cond,
+            $types_where_false,
         );
+    }
+
+    /**
+     * Narrows the variables that the condition may assign, in a context that follows it where it is false
+     */
+    public static function narrowVarsWhereFalse(
+        StatementsAnalyzer $statements_analyzer,
+        IfConditionalScope $if_conditional_scope,
+        Context $context,
+    ): void {
+        foreach ($if_conditional_scope->types_where_false as $var_id => $type) {
+            $type_after_condition = $context->vars_in_scope[$var_id] ?? null;
+
+            if ($type_after_condition !== null
+                && !$type->hasMixed()
+                && !$type->equals($type_after_condition, false, false)
+                && UnionTypeComparator::isContainedBy($statements_analyzer->codebase, $type, $type_after_condition)
+            ) {
+                $context->vars_in_scope[$var_id] = $type;
+            }
+        }
     }
 
     /**
@@ -746,7 +790,8 @@ final class IfConditionalAnalyzer
     }
 
     /**
-     * Whether the condition is only true after both operands of an `||` it negates were evaluated
+     * Whether the condition is only true after both operands of an `||` it negates, or of an `&&` it compares with
+     * `true`, were evaluated.
      *
      * @psalm-mutation-free
      */
@@ -758,13 +803,70 @@ final class IfConditionalAnalyzer
             return self::isTrueOnlyAfterANegatedOr($cond->left) || self::isTrueOnlyAfterANegatedOr($cond->right);
         }
 
-        return $cond instanceof PhpParser\Node\Expr\BooleanNot
-            && count(FormulaGenerator::getExprsEvaluatedWhere($cond, true)) > 1;
+        return count(FormulaGenerator::getExprsEvaluatedWhere($cond, true)) > 1;
+    }
+
+    /**
+     * Whether to analyse the operand of an `&&` or the condition of a loop again to derive the variables it assigns.
+     * Each level of a nested condition would double the analyses of the levels in it, so not while one is analysed
+     * again, nor for a deeply nested one.
+     *
+     * @psalm-mutation-free
+     */
+    public static function isWorthAnalyzingAgain(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $cond,
+    ): bool {
+        return !$statements_analyzer->node_data->isTrialInProgress()
+            && self::isTrueOnlyAfterANegatedOr($cond)
+            && !self::nestsConditionsDeeperThan($cond, self::MAX_NESTED_CONDITIONS);
+    }
+
+    /**
+     * Whether more than $depth `!` or comparisons apply to an `&&` or an `||` inside one another
+     *
+     * @psalm-mutation-free
+     */
+    private static function nestsConditionsDeeperThan(PhpParser\Node\Expr $expr, int $depth): bool
+    {
+        if ($expr instanceof PhpParser\Node\Expr\BooleanNot) {
+            return self::isAndOrOr($expr->expr) && $depth === 0
+                || self::nestsConditionsDeeperThan($expr->expr, $depth - (int) self::isAndOrOr($expr->expr));
+        }
+
+        if (!$expr instanceof PhpParser\Node\Expr\BinaryOp) {
+            return false;
+        }
+
+        foreach ([$expr->left, $expr->right] as $operand) {
+            $is_compared_condition = !self::isAndOrOr($expr) && self::isAndOrOr($operand);
+
+            if ($is_compared_condition && $depth === 0
+                || self::nestsConditionsDeeperThan($operand, $depth - (int) $is_compared_condition)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isAndOrOr(PhpParser\Node\Expr $expr): bool
+    {
+        return $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr;
     }
 
     /**
      * Returns statements that are definitely evaluated before any statements after the end of the
      * if/elseif/else blocks, or before any statements inside the if block
+     *
+     * @psalm-capabilities read-props
      */
     private static function getDefinitelyEvaluatedExpression(
         PhpParser\Node\Expr $stmt,
@@ -927,24 +1029,24 @@ final class IfConditionalAnalyzer
     }
 
     /**
-     * The type a variable the condition may assign has where the whole condition is true: the earlier type where
+     * The type a variable the condition may assign has where the condition has a result: the earlier type where
      * the assignment is skipped, the assigned type where it runs and nothing after it tests the variable, the part
      * the condition needs where it tests the assignment itself.
      *
-     * @param array<string, array{int, ?Assertion}> $true_states see getAssignmentStates()
+     * @param array<string, array{int, ?Assertion}> $states those of the result, see getAssignmentStates()
      * @param array<int, Union> $assigned_types the type of each assignment, by the id of its node
      * @return ?Union null when the paths can't be told
      */
-    private static function getTypeWhereConditionIsTrue(
+    private static function getTypeAfterStates(
         StatementsAnalyzer $statements_analyzer,
-        array $true_states,
+        array $states,
         ?Union $earlier_type,
         array $assigned_types,
         bool $inside_loop,
     ): ?Union {
         $types = [];
 
-        foreach ($true_states as $state => [$assign_id, $assertion]) {
+        foreach ($states as $state => [$assign_id, $assertion]) {
             $type = $state === 'earlier' ? $earlier_type : $assigned_types[$assign_id] ?? null;
 
             if ($type === null) {

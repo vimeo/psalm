@@ -1850,7 +1850,12 @@ final class SimpleAssertionReconciler extends Reconciler
                 && self::areIntersectionTypesAllowed($codebase, $type)
             ) {
                 /** @var TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject $assertion_type */
-                $intersected_type = AssertionReconciler::addIntersectionPart($codebase, $type, $assertion_type);
+                // the properties of an object shape are read from the first type of an intersection
+                $intersected_type = $type instanceof TCallableObject
+                    && !$type->extra_types
+                    && $assertion_type instanceof TObjectWithProperties
+                        ? $assertion_type->addIntersectionType($type)
+                        : AssertionReconciler::addIntersectionPart($codebase, $type, $assertion_type);
 
                 if ($intersected_type !== null) {
                     $object_types[] = $intersected_type;
@@ -1859,7 +1864,9 @@ final class SimpleAssertionReconciler extends Reconciler
                 $redundant = false;
             } elseif ($type instanceof TCallable) {
                 $callable_object = new TCallableObject($type->from_docblock, $type);
-                $object_types[] = $callable_object;
+                $object_types[] = $assertion_type instanceof TObjectWithProperties
+                    ? $assertion_type->addIntersectionType($callable_object)
+                    : $callable_object;
                 $redundant = false;
             } elseif ($type instanceof TTemplateParam) {
                 array_push($object_types, ...self::reconcileTemplateBound($assertion, $codebase, $type, $redundant));
@@ -2942,7 +2949,10 @@ final class SimpleAssertionReconciler extends Reconciler
             if ($type->isCallableType()) {
                 $callable_types[] = $type;
             } elseif ($type instanceof TObject) {
-                $callable_types[] = new TCallableObject();
+                $callable_object = new TCallableObject();
+                $callable_types[] = $type instanceof TObjectWithProperties
+                    ? $type->addIntersectionType($callable_object)
+                    : $callable_object;
                 $redundant = false;
             } elseif ($type instanceof TNamedObject
                 && ($callable_object = self::getCallableNamedObject($codebase, $type)) !== null
@@ -3424,7 +3434,7 @@ final class SimpleAssertionReconciler extends Reconciler
     {
         $object = new TNamedObject($interface);
 
-        return $type instanceof TObjectWithProperties
+        return $type instanceof TObjectWithProperties || $type instanceof TCallableObject
             ? $object->addIntersectionType($type)
             : $object->setFromMixed(true);
     }

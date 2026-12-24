@@ -43,6 +43,13 @@ final class TemplateResult
     public array $lower_bounds = [];
 
     /**
+     * The lower bounds found again, which are not recorded twice, after the name and defining class of their template
+     *
+     * @var list<array{string, string, TemplateBound}>
+     */
+    public array $repeated_lower_bounds = [];
+
+    /**
      * @var array<string, array<string, TemplateBound>>
      */
     public array $upper_bounds = [];

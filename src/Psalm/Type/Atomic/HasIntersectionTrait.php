@@ -170,6 +170,30 @@ trait HasIntersectionTrait
     }
 
     /**
+     * The callable this type is intersected with, as in `object{a: int}&callable-object`: one with a signature if any
+     *
+     * @internal
+     */
+    public function getCallableMember(): TCallableObject|TClosure|null
+    {
+        $callable_member = null;
+
+        foreach ($this->extra_types as $extra_type) {
+            if ($extra_type instanceof TClosure
+                || ($extra_type instanceof TCallableObject && $extra_type->callable !== null)
+            ) {
+                return $extra_type;
+            }
+
+            if ($extra_type instanceof TCallableObject) {
+                $callable_member = $extra_type;
+            }
+        }
+
+        return $callable_member;
+    }
+
+    /**
      * The intersected types once their templates are replaced, null if none changes: a template that says nothing more
      * of an object, as one that stands for `object` or `mixed`, is left out
      *
