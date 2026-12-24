@@ -12,12 +12,14 @@ use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Union;
 
 use function array_any;
 use function array_combine;
+use function array_fill;
 use function count;
 
 /**
@@ -58,6 +60,7 @@ final class ArrayCombineReturnTypeProvider implements FunctionReturnTypeProvider
         }
 
         $keys = $keys_type->getArray();
+        $are_keys_ordered = self::isOrderKnown($keys);
         if ($keys instanceof TArray && $keys->isEmptyArray()) {
             $keys = [];
         } elseif (!$keys instanceof TKeyedArray || $keys->fallback_params) {
@@ -74,6 +77,7 @@ final class ArrayCombineReturnTypeProvider implements FunctionReturnTypeProvider
         }
 
         $values = $values_type->getArray();
+        $are_values_ordered = self::isOrderKnown($values);
         if ($values instanceof TArray && $values->isEmptyArray()) {
             $values = [];
         } elseif (!$values instanceof TKeyedArray || $values->fallback_params) {
@@ -127,6 +131,17 @@ final class ArrayCombineReturnTypeProvider implements FunctionReturnTypeProvider
                 : Type::getFalse();
         }
 
+        if (!$are_keys_ordered || !$are_values_ordered) {
+            // any value may be under any key
+            $value_type = Type::getNever();
+            foreach ($values as $value) {
+                $value_type = Type::combineUnionTypes($value_type, $value, $statements_source->getCodebase());
+            }
+
+            $values = array_fill(0, count($values), $value_type);
+            $is_list = $is_list && $are_keys_ordered;
+        }
+
         $result = array_combine(
             $keys_array,
             $values,
@@ -137,5 +152,15 @@ final class ArrayCombineReturnTypeProvider implements FunctionReturnTypeProvider
         }
 
         return new Union([TKeyedArray::make($result, null, null, $is_list)]);
+    }
+
+    /**
+     * A shape of several keys that is not a list doesn't fix their order
+     *
+     * @psalm-pure
+     */
+    private static function isOrderKnown(Atomic $array): bool
+    {
+        return !$array instanceof TKeyedArray || $array->is_list || count($array->properties) === 1;
     }
 }
