@@ -1087,7 +1087,7 @@ final class AtomicTypeComparator
     /**
      * Whether a class, an enum or an interface extends or implements $parent
      */
-    private static function isChildOf(Codebase $codebase, string $child, string $parent): bool
+    public static function isChildOf(Codebase $codebase, string $child, string $parent): bool
     {
         // a class can exist without being scanned
         if (!$codebase->classOrInterfaceOrEnumExists($parent)
