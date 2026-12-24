@@ -462,6 +462,205 @@ final class RedundantConditionTest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function resultOfDocblockOperandsProvider(): iterable
+    {
+        yield 'or' => ['int', '(int) ($v | $w)'];
+        yield 'xor' => ['int', '(int) ($v ^ $w)'];
+        yield 'and' => ['int', '(int) ($v & $w)'];
+        yield 'or of literals' => ['1|2', '(int) ($v | $w)'];
+        yield 'or of strings' => ['string', '(string) ($v | $w)'];
+        yield 'xor of strings' => ['string', '(string) ($v ^ $w)'];
+        yield 'xor with a native string' => ['string', '(string) ($v ^ "a")'];
+        yield 'or of narrowed ints' => ['int', '$v && $w && (int) ($v | $w)'];
+        yield 'addition of ints' => ['int<0, 10>', '(int) ($v + 1)'];
+        yield 'subtraction of ints' => ['int<0, 10>', '(int) (1 - $v)'];
+        yield 'multiplication of ints' => ['int<0, 10>', '(int) ($v * 2)'];
+        yield 'addition of floats' => ['float', '(float) ($v + $w)'];
+        yield 'division of floats' => ['float', '(float) ($v / $w)'];
+        yield 'division of a float' => ['float', '(float) ($v / 2)'];
+        yield 'power of ints' => ['int<0, 3>', '(int) ($v ** 2)'];
+        yield 'pow()' => ['int<0, 3>', '(int) pow($v, 2)'];
+        yield 'bitwise not' => ['int', '(int) ~$v'];
+        yield 'negation' => ['int<0, 10>', '(int) -$v'];
+        yield 'max()' => ['int', '(int) max(1, $v)'];
+        yield 'min()' => ['int', '(int) min(1, $v)'];
+        yield 'max() of docblock types' => ['int', '(int) max($v, $w)'];
+        yield 'max() of a narrowed int' => ['int', '$v > 5 ? (int) max(1, $v) : 0'];
+        yield 'max() of unpacked items' => ['list<int>', '(int) max(1, 2, ...$v)'];
+        yield 'max() of strings' => ['string', '(string) max("a", $v)'];
+    }
+
+    /**
+     * PHP gives another kind of result for other operands: a string for two strings, a float for a float
+     */
+    #[DataProvider('resultOfDocblockOperandsProvider')]
+    public function testCastOfTheResultOfDocblockOperands(string $type, string $expression): void
+    {
+        self::assertSame(['RedundantCastGivenDocblockType'], $this->getTypeCheckIssues(
+            '/**
+             * @param ' . $type . ' $v
+             * @param ' . $type . ' $w
+             */
+            function f($v, $w): void { echo ' . $expression . '; }',
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function resultPhpGuaranteesProvider(): iterable
+    {
+        yield 'or with a native int' => ['int', '(int) ($v | $i)'];
+        yield 'and with a literal' => ['int', '(int) ($v & 0xff)'];
+        yield 'or with a native bool' => ['int', '(int) ($v | ($i > 1))'];
+        yield 'modulo' => ['int', '(int) ($v % $w)'];
+        yield 'left shift' => ['int', '(int) ($v << $w)'];
+        yield 'right shift' => ['int', '(int) ($v >> $w)'];
+        yield 'multiplication by a native float' => ['float', '(float) ($v * 2.0)'];
+        yield 'pow() of a native float' => ['float', '(float) pow($v, 2.5)'];
+        yield 'concatenation' => ['string', '(string) ($v . $w)'];
+        yield 'or of native ints' => ['int', '(int) ($i | $i)'];
+        yield 'addition of native ints' => ['int', '(int) ($i % 5 + 1)'];
+        yield 'bitwise not of a native int' => ['int', '(int) ~$i'];
+        yield 'negation of a native int' => ['int', '(int) -($i % 5)'];
+        yield 'max() of native ints' => ['int', '(int) max(1, $i)'];
+        yield 'count()' => ['non-empty-array<int>', '(int) count($v)'];
+    }
+
+    #[DataProvider('resultPhpGuaranteesProvider')]
+    public function testCastOfAResultPhpGuaranteesWhateverTheDocblockOperandsAre(string $type, string $expression): void
+    {
+        self::assertSame(['RedundantCast'], $this->getTypeCheckIssues(
+            '/**
+             * @param ' . $type . ' $v
+             * @param ' . $type . ' $w
+             */
+            function f($v, $w, int $i): void { echo ' . $expression . '; }',
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function resultOfCastDocblockOperandsProvider(): iterable
+    {
+        yield 'xor' => ['(int) ((int) $v ^ (int) $w)'];
+        yield 'or with one cast' => ['(int) ($v | (int) $w)'];
+        yield 'bitwise not' => ['(int) ~(int) $v'];
+        yield 'negation' => ['(int) -(int) $v'];
+        yield 'min()' => ['(int) min((int) $v, (int) $w)'];
+    }
+
+    #[DataProvider('resultOfCastDocblockOperandsProvider')]
+    public function testCastOfTheResultOfCastDocblockOperands(string $expression): void
+    {
+        // only the inner casts are redundant because of the docblock
+        self::assertSame(['RedundantCastGivenDocblockType', 'RedundantCast'], $this->getTypeCheckIssues(
+            '/**
+             * @param int<0, 10> $v
+             * @param int<0, 10> $w
+             */
+            function f($v, $w): void { echo ' . $expression . '; }',
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function checkOfAResultProvider(): iterable
+    {
+        yield 'type of an or' => ['$v | $w', 'is_int($r)', 'RedundantConditionGivenDocblockType'];
+        yield 'other type of an or' => ['$v | $w', 'is_string($r)', 'DocblockTypeContradiction'];
+        yield 'negated type of an or' => ['$v | $w', '!is_int($r)', 'DocblockTypeContradiction'];
+        yield 'bound of an addition' => ['$v + 1', '$r > 20', 'DocblockTypeContradiction'];
+        yield 'type of max()' => ['max(1, $v)', 'is_int($r)', 'RedundantConditionGivenDocblockType'];
+        yield 'other type of max()' => ['max(1, $v)', 'is_string($r)', 'DocblockTypeContradiction'];
+        yield 'bound of max()' => ['max(1, $v)', '$r > 20', 'DocblockTypeContradiction'];
+        yield 'type of a modulo' => ['$v % 5', 'is_int($r)', 'RedundantCondition'];
+        yield 'type of an or with a literal' => ['$v | 1', 'is_int($r)', 'RedundantCondition'];
+        yield 'an or is never null' => ['$v | $w', '$r === null', 'TypeDoesNotContainNull'];
+    }
+
+    #[DataProvider('checkOfAResultProvider')]
+    public function testCheckOfTheResultOfDocblockOperands(string $expression, string $condition, string $issue): void
+    {
+        self::assertSame([$issue], $this->getTypeCheckIssues(
+            '/**
+             * @param int<0, 10> $v
+             * @param int<0, 10> $w
+             */
+            function f($v, $w): void {
+                $r = ' . $expression . ';
+                if (' . $condition . ') {}
+            }',
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{0: string, 1: string, 2?: string}>
+     * @psalm-pure
+     */
+    public static function assignmentOfADocblockOperandProvider(): iterable
+    {
+        yield 'or' => ['int', '$v |= $w'];
+        yield 'addition' => ['int<0, 10>', '$v += 2'];
+        yield 'increment' => ['int<0, 10>', '$v++'];
+        yield 'decrement' => ['int<0, 10>', '--$v'];
+        yield 'increment of a string' => ['"a"|"b"', '$v++', 'string'];
+    }
+
+    #[DataProvider('assignmentOfADocblockOperandProvider')]
+    public function testCastAfterAnAssignmentWithADocblockOperand(
+        string $type,
+        string $statement,
+        string $cast = 'int',
+    ): void {
+        self::assertSame(['RedundantCastGivenDocblockType'], $this->getTypeCheckIssues(
+            '/**
+             * @param ' . $type . ' $v
+             * @param ' . $type . ' $w
+             */
+            function f($v, $w): void { ' . $statement . '; echo (' . $cast . ') $v; }',
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function conditionOnAResultProvider(): iterable
+    {
+        yield 'or' => ['$v | $w', 'is_int($r)'];
+        yield 'addition' => ['$v + 1', '$r > 0'];
+        yield 'max()' => ['max(1, $v)', '$r > 0'];
+        yield 'loop' => ['0; foreach ([1, 2] as $_) { $r = $v | $w; }', 'is_int($r)'];
+    }
+
+    #[DataProvider('conditionOnAResultProvider')]
+    public function testVariableDefinedWhereAConditionOnTheResultOfDocblockOperandsAlwaysHolds(
+        string $expression,
+        string $condition,
+    ): void {
+        self::assertSame(['RedundantConditionGivenDocblockType'], $this->getIssues(
+            '/**
+             * @param int<0, 10> $v
+             * @param int<0, 10> $w
+             */
+            function f($v, $w): int {
+                $r = ' . $expression . ';
+                if (' . $condition . ') { $a = 1; }
+                return $a;
+            }',
+        ));
+    }
+
+    /**
      * @return list<string>
      */
     private function getTypeCheckIssues(string $code): array

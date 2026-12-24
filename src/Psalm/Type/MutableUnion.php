@@ -48,7 +48,8 @@ final class MutableUnion implements TypeNode
     public bool $from_docblock = false;
 
     /**
-     * Whether a condition that says nothing of the kind of the value narrowed a type that originated in a docblock
+     * Whether a condition that says nothing of the kind of the value narrowed a type that originated in a docblock, or
+     * an operation gave a kind of value that depends on such a type
      */
     public bool $kind_from_docblock = false;
 
