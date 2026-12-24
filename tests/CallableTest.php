@@ -681,6 +681,27 @@ final class CallableTest extends TestCase
                     $f = "Hidden::st";
                     echo $f("x");',
             ],
+            'callableArrayCallOfThisInATraitKeepsTheTypeArgumentsOfTheClassUsingIt' => [
+                'code' => '<?php
+                    /** @template TKey of array-key */
+                    trait Conditionable {
+                        /** @param callable($this): void $callback */
+                        public function when(callable $callback): void {
+                            $callback($this);
+                        }
+
+                        /** @param callable($this): void $callback */
+                        public function whenEmpty(callable $callback): void {
+                            [$this, "when"]($callback);
+                        }
+                    }
+
+                    /** @template TKey of array-key */
+                    final class Collection {
+                        /** @use Conditionable<TKey> */
+                        use Conditionable;
+                    }',
+            ],
             'callableArrayCallOnAnIntersectionTakesTheArgumentsOfEachDeclaration' => [
                 'code' => '<?php
                     interface I { public function m(int $x): void; }
@@ -13656,6 +13677,20 @@ final class CallableTest extends TestCase
                         [$box, "set"]("a");
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'argumentOfACallableArrayCallOnAReceiverOfAnUnknownTypeArgumentIsNever' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function set($value): void {}
+                    }
+
+                    /** @param Box<*> $box */
+                    function f(Box $box): void {
+                        [$box, "set"]("a");
+                    }',
+                'error_message' => 'Argument 1 of Box::set expects never, but \'a\' provided',
             ],
             'argumentOfACallableArrayCallIsCheckedWithTheBoundOfATemplateOfTheMethod' => [
                 'code' => '<?php
