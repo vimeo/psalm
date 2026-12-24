@@ -12145,6 +12145,14 @@ final class CallableTest extends TestCase
                     foo("trime");',
                 'error_message' => 'UndefinedFunction',
             ],
+            'undefinedCallableFunctionHeldByAVariable' => [
+                'code' => '<?php
+                    function foo(callable $c): void {}
+
+                    $callback = "trime";
+                    foo($callback);',
+                'error_message' => 'UndefinedFunction',
+            ],
             'stringFunctionCall' => [
                 'code' => '<?php
                     $bad_one = "hello";
