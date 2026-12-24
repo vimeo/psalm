@@ -385,6 +385,80 @@ final class IntMaskComparisonTest extends TestCase
                     '$n===' => '0|1|2|3|4|5|6|7',
                 ],
             ],
+            'intMaskOrATemplateResolvedToAnInt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @param T $value */
+                        public function set(mixed $value): void {
+                            $this->value = $value;
+                        }
+
+                        /** @return int-mask<1, 2>|T */
+                        public function mask() {
+                            return $this->value;
+                        }
+
+                        /** @var int-mask<1, 2>|T */
+                        public mixed $flags = 1;
+                    }
+
+                    function isEight(int $i): bool {
+                        $box = new Box($i);
+                        return $box->mask() === 8 || $box->flags === 8;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'intMaskOrATemplateResolvedToAnIntInAnArray' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @param T $value */
+                        public function set(mixed $value): void {
+                            $this->value = $value;
+                        }
+
+                        /** @return array{int-mask<1, 2>|T} */
+                        public function shape(): array {
+                            return [$this->value];
+                        }
+
+                        /** @return list<int-mask<1, 2>|T> */
+                        public function all(): array {
+                            return [$this->value];
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Box<T>
+                     */
+                    function box(mixed $value): Box {
+                        return new Box($value);
+                    }
+
+                    function isEight(int $i): bool {
+                        $box = new Box($i);
+                        foreach ($box->all() as $item) {
+                            if ($item === 8) {
+                                return true;
+                            }
+                        }
+                        return $box->shape()[0] === 8 || box($i)->shape()[0] === 8;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'intMaskOfUseConstImportsAreResolved' => [
                 'code' => '<?php
                     namespace N;
@@ -697,6 +771,31 @@ final class IntMaskComparisonTest extends TestCase
                 'error_message' => 'IntMaskComparison',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'intMaskOrATemplateResolvedToAnObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @param T $value */
+                        public function set(mixed $value): void {
+                            $this->value = $value;
+                        }
+
+                        /** @return int-mask<1, 2>|T */
+                        public function mask() {
+                            return $this->value;
+                        }
+                    }
+
+                    function isOne(): bool {
+                        return (new Box(new stdClass()))->mask() === 1;
+                    }',
+                'error_message' => 'IntMaskComparison',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'masksTooLargeToCombinePairwise' => [
                 'code' => '<?php
