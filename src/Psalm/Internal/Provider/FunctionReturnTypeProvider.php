@@ -45,7 +45,6 @@ use Psalm\Internal\Provider\ReturnTypeProvider\FgetcsvReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\FilterArrayReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\FilterInputReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\FilterVarReturnTypeProvider;
-use Psalm\Internal\Provider\ReturnTypeProvider\FirstArgStringReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\GetCalledClassReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\GetClassMethodsReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\GetObjectVarsReturnTypeProvider;
@@ -56,9 +55,7 @@ use Psalm\Internal\Provider\ReturnTypeProvider\HrtimeReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\HtmlSpecialCharsReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ImplodeReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\InArrayReturnTypeProvider;
-use Psalm\Internal\Provider\ReturnTypeProvider\IniGetReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\IteratorToArrayReturnTypeProvider;
-use Psalm\Internal\Provider\ReturnTypeProvider\MbInternalEncodingReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\MbStrtolowerReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\MinMaxReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\MktimeReturnTypeProvider;
@@ -149,7 +146,6 @@ final class FunctionReturnTypeProvider
         $this->registerClass(DateCreateReturnTypeProvider::class);
         $this->registerClass(GetObjectVarsReturnTypeProvider::class);
         $this->registerClass(GetClassMethodsReturnTypeProvider::class);
-        $this->registerClass(FirstArgStringReturnTypeProvider::class);
         $this->registerClass(HexdecReturnTypeProvider::class);
         $this->registerClass(HtmlSpecialCharsReturnTypeProvider::class);
         $this->registerClass(ImplodeReturnTypeProvider::class);
@@ -160,7 +156,6 @@ final class FunctionReturnTypeProvider
         $this->registerClass(InArrayReturnTypeProvider::class);
         $this->registerClass(RequestParseBodyReturnTypeProvider::class);
         $this->registerClass(RoundReturnTypeProvider::class);
-        $this->registerClass(MbInternalEncodingReturnTypeProvider::class);
         $this->registerClass(DateReturnTypeProvider::class);
         $this->registerClass(PowReturnTypeProvider::class);
         $this->registerClass(SprintfReturnTypeProvider::class);
@@ -172,7 +167,6 @@ final class FunctionReturnTypeProvider
         $this->registerClass(CurlGetinfoReturnTypeProvider::class);
         $this->registerClass(HashReturnTypeProvider::class);
         $this->registerClass(MbStrtolowerReturnTypeProvider::class);
-        $this->registerClass(IniGetReturnTypeProvider::class);
     }
 
     /**
