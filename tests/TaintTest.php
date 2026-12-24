@@ -56914,6 +56914,207 @@ final class TaintTest extends TestCase
                 'expectedSourceLines' => [10, 10, 13, 13],
                 'findUnusedVariables' => true,
             ],
+            'flowAnnotationKeepsSinksOfTheBodyOfAFunction' => [
+                'code' => '<?php
+                    /** @psalm-flow ($s) -> return */
+                    function show(string $s): string { echo $s; return $s; }
+
+                    $shown = show((string)($_GET["a"] ?? ""));
+                    print $shown;
+                ',
+                'expectedIssueTypes' => [
+                    'TaintedHtml{ function show(string $s): string { echo $s; return $s; } }',
+                    'TaintedTextWithQuotes{ function show(string $s): string { echo $s; return $s; } }',
+                    'TaintedHtml{ print $shown; }',
+                    'TaintedTextWithQuotes{ print $shown; }',
+                ],
+                'expectedSourceLines' => [5, 5, 5, 5],
+            ],
+            'flowAnnotationKeepsSinksOfTheBodyOfAMethod' => [
+                'code' => '<?php
+                    final class Page {
+                        /** @psalm-flow ($s) -> return */
+                        public function show(string $s): string { echo $s; return $s; }
+                    }
+
+                    $shown = (new Page())->show((string)($_GET["a"] ?? ""));
+                    print $shown;
+                ',
+                'expectedIssueTypes' => [
+                    'TaintedHtml{ public function show(string $s): string { echo $s; return $s; } }',
+                    'TaintedTextWithQuotes{ public function show(string $s): string { echo $s; return $s; } }',
+                    'TaintedHtml{ print $shown; }',
+                    'TaintedTextWithQuotes{ print $shown; }',
+                ],
+                'expectedSourceLines' => [7, 7, 7, 7],
+            ],
+            'flowAnnotationKeepsSinksOfTheBodyOfAStaticMethod' => [
+                'code' => '<?php
+                    final class Page {
+                        /** @psalm-flow ($s) -> return */
+                        public static function show(string $s): string { echo $s; return $s; }
+                    }
+
+                    $shown = Page::show((string)($_GET["a"] ?? ""));
+                    print $shown;
+                ',
+                'expectedIssueTypes' => [
+                    'TaintedHtml{ public static function show(string $s): string { echo $s; return $s; } }',
+                    'TaintedTextWithQuotes{ public static function show(string $s): string { echo $s; return $s; } }',
+                    'TaintedHtml{ print $shown; }',
+                    'TaintedTextWithQuotes{ print $shown; }',
+                ],
+                'expectedSourceLines' => [7, 7, 7, 7],
+            ],
+            'flowAnnotationKeepsSinksOfTheBodyOfAnInheritedMethod' => [
+                'code' => '<?php
+                    abstract class Page {
+                        /** @psalm-flow ($s) -> return */
+                        final public function show(string $s): string { echo $s; return ""; }
+                    }
+                    final class Home extends Page {}
+
+                    print (new Home())->show((string)($_GET["a"] ?? ""));
+                ',
+                'expectedIssueTypes' => [
+                    'TaintedHtml{ final public function show(string $s): string { echo $s; return ""; } }',
+                    'TaintedTextWithQuotes{ final public function show(string $s): string { echo $s; return ""; } }',
+                    'TaintedHtml{ print (new Home())->show((string)($_GET["a"] ?? "")); }',
+                    'TaintedTextWithQuotes{ print (new Home())->show((string)($_GET["a"] ?? "")); }',
+                ],
+                'expectedSourceLines' => [8, 8, 8, 8],
+            ],
+            'flowAnnotationKeepsSinksCalledInTheBodyOfASpecializedFunction' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink html $s */
+                    function sink(string $s): void {}
+
+                    /**
+                     * @psalm-taint-specialize
+                     * @psalm-flow ($s) -> return
+                     */
+                    function show(string $s): string { sink($s); return $s; }
+
+                    print show((string)($_GET["a"] ?? ""));
+                    print show("safe");
+                ',
+                'expectedIssueTypes' => [
+                    'TaintedHtml{ function sink(string $s): void {} }',
+                    'TaintedHtml{ print show((string)($_GET["a"] ?? "")); }',
+                    'TaintedTextWithQuotes{ print show((string)($_GET["a"] ?? "")); }',
+                ],
+                'expectedSourceLines' => [11, 11, 11],
+            ],
+            'flowAnnotationOfAFunctionWithAnEmptyBody' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-specialize
+                     * @psalm-flow ($s) -> return
+                     */
+                    function handle(string $s): string {}
+
+                    echo handle((string)($_GET["a"] ?? ""));
+                    echo handle("safe");
+                ',
+                'expectedIssueTypes' => [
+                    'TaintedHtml{ echo handle((string)($_GET["a"] ?? "")); }',
+                    'TaintedTextWithQuotes{ echo handle((string)($_GET["a"] ?? "")); }',
+                ],
+                'expectedSourceLines' => [8, 8],
+            ],
+            'flowAnnotationKeepsSinksOfVariadicArguments' => [
+                'code' => '<?php
+                    /** @psalm-flow ($s) -> return */
+                    function show(string ...$s): string { echo $s[1]; return ""; }
+
+                    print show("safe", (string)($_GET["a"] ?? ""));
+                ',
+                'expectedIssueTypes' => [
+                    'TaintedHtml{ function show(string ...$s): string { echo $s[1]; return ""; } }',
+                    'TaintedTextWithQuotes{ function show(string ...$s): string { echo $s[1]; return ""; } }',
+                    'TaintedHtml{ print show("safe", (string)($_GET["a"] ?? "")); }',
+                    'TaintedTextWithQuotes{ print show("safe", (string)($_GET["a"] ?? "")); }',
+                ],
+                'expectedSourceLines' => [5, 5, 5, 5],
+            ],
+            'flowAnnotationKeepsEscapesOfTheFunction' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-specialize
+                     * @psalm-flow ($s) -> return
+                     * @psalm-taint-escape html
+                     * @psalm-taint-escape has_quotes
+                     */
+                    function escape(string $s): string { return $s; }
+
+                    echo escape((string)($_GET["a"] ?? ""));
+                ',
+                'expectedIssueTypes' => [],
+            ],
+            'flowAnnotationOfACallableKeepsSinksOfTheBody' => [
+                'code' => '<?php
+                    /** @psalm-flow ($compute()) -> return */
+                    function show(callable $compute): string { echo (string) $compute(); return ""; }
+
+                    print show(fn(): string => (string)($_GET["a"] ?? ""));
+                ',
+                'expectedIssueTypes' => [
+                    'TaintedHtml{ function show(callable $compute): string { echo (string) $compute(); return ""; } }',
+                    'TaintedTextWithQuotes{ function show(callable $compute): string { echo (string) $compute(); return ""; } }',
+                    'TaintedHtml{ print show(fn(): string => (string)($_GET["a"] ?? "")); }',
+                    'TaintedTextWithQuotes{ print show(fn(): string => (string)($_GET["a"] ?? "")); }',
+                ],
+                'expectedSourceLines' => [5, 5, 5, 5],
+            ],
+            'sinkOfArrayValuesKeepsSinksOfTheBodyOfACallable' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, string> $a
+                     * @psalm-taint-sink shell $a[*]
+                     */
+                    function run(array $a): void { echo $a["k"] ?? ""; }
+
+                    $run = run(...);
+                    $run(["k" => (string)($_GET["a"] ?? "")]);
+                ',
+                'expectedIssueTypes' => [
+                    'TaintedShell{ function run(array $a): void { echo $a["k"] ?? ""; } }',
+                    'TaintedHtml{ function run(array $a): void { echo $a["k"] ?? ""; } }',
+                    'TaintedTextWithQuotes{ function run(array $a): void { echo $a["k"] ?? ""; } }',
+                ],
+                'expectedSourceLines' => [9, 9, 9],
+            ],
+            'flowAnnotationKeepsCallsOfClosuresInTheBody' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, Closure(string): void> $handlers
+                     * @psalm-taint-specialize
+                     * @psalm-flow ($handlers) -> return
+                     */
+                    function run(array $handlers, string $s): string { $run = $handlers["run"]; $run($s); return ""; }
+
+                    run(["run" => function (string $x): void { echo $x; }], (string)($_GET["a"] ?? ""));
+                ',
+                'expectedIssueTypes' => [
+                    'TaintedHtml{ run(["run" => function (string $x): void { echo $x; }], (string)($_GET["a"] ?? "")); }',
+                    'TaintedTextWithQuotes{ run(["run" => function (string $x): void { echo $x; }], (string)($_GET["a"] ?? "")); }',
+                ],
+                'expectedSourceLines' => [9, 9],
+            ],
+            'flowAnnotationKeepsTimingComparisonsInTheBody' => [
+                'code' => '<?php
+                    /** @psalm-flow ($hash) -> return */
+                    function same(string $hash, string $given): bool { return $hash === $given; }
+
+                    function check(string $message, string $key): bool {
+                        return same(hash_hmac("sha256", $message, $key), (string)($_GET["mac"] ?? ""));
+                    }
+                ',
+                'expectedIssueTypes' => [
+                    'TaintedTimingComparison{ function same(string $hash, string $given): bool { return $hash === $given; } }',
+                ],
+                'expectedSourceLines' => [6],
+            ],
             'outputFunctionsAreSinksOfTheKindsOfEcho' => [
                 'code' => '<?php
                     printf("%s", (string) $_GET["a"]);
