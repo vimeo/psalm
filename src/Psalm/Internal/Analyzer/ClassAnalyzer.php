@@ -214,6 +214,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
     /**
      * @param PhpParser\Node\Stmt\Class_|PhpParser\Node\Stmt\Enum_ $class
+     * @psalm-capabilities read-props
      */
     public function __construct(PhpParser\Node\Stmt $class, SourceAnalyzer $source, ?string $fq_class_name)
     {
@@ -235,7 +236,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
     }
 
-    /** @return non-empty-string */
+    /**
+     * @return non-empty-string
+     * @psalm-capabilities read-props
+     */
     public static function getAnonymousClassName(
         PhpParser\Node\Stmt\Class_ $class,
         Aliases $aliases,
@@ -2678,6 +2682,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $stmts = $constructor->getStmts() ?? [];
 
+        /** @psalm-capabilities read-props */
         $reaches_this = static function (PhpParser\Node $node) use ($storage, $fq_class_name_lc): bool {
             if ($node instanceof PhpParser\Node\Expr\Variable) {
                 return !is_string($node->name) || $node->name === 'this';

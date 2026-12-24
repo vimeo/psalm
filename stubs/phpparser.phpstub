@@ -341,7 +341,7 @@ class Name extends NodeAbstract {
     public function toString(): string {}
 
     /**
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props
      * @return non-empty-lowercase-string
      */
     public function toLowerString(): string {}
@@ -535,6 +535,67 @@ class UseItem extends NodeAbstract {
      * @psalm-capabilities read-props
      */
     public function getAlias(): Identifier {}
+}
+
+
+namespace PhpParser\Node\Name;
+
+use PhpParser\Node\Name;
+
+class FullyQualified extends Name {
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isUnqualified(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isQualified(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isFullyQualified(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isRelative(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     * @return non-empty-string
+     */
+    public function toCodeString(): string {}
+}
+
+class Relative extends Name {
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isUnqualified(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isQualified(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isFullyQualified(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function isRelative(): bool {}
+
+    /**
+     * @psalm-capabilities read-props
+     * @return non-empty-string
+     */
+    public function toCodeString(): string {}
 }
 
 

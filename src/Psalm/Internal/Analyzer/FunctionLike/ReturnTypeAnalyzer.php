@@ -1456,6 +1456,7 @@ final class ReturnTypeAnalyzer
      *
      * @param Closure|Function_|ClassMethod|ArrowFunction $function
      * @param string[] $compatible_method_ids
+     * @psalm-capabilities read-props
      */
     private static function checksForLessSpecificType(
         Codebase $codebase,
@@ -1729,6 +1730,8 @@ final class ReturnTypeAnalyzer
      * A method no other can override, as private ones: final, or of a final class (enums included), and not declared
      * in a trait, whose methods each class using it may override. A class `@final` only in its docblock may still be
      * extended.
+     *
+     * @psalm-capabilities read-props
      */
     private static function cannotBeOverridden(
         Codebase $codebase,
