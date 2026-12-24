@@ -922,6 +922,7 @@ final class SimpleAssertionReconciler extends Reconciler
                             $array_atomic_type->type_params,
                             null,
                             $assertion instanceof HasAtLeastCount ? $assertion->count : null,
+                            from_docblock: $array_atomic_type->from_docblock,
                         );
 
                         $existing_var_type->addType($non_empty_array);
@@ -1004,6 +1005,7 @@ final class SimpleAssertionReconciler extends Reconciler
                     $non_empty_array = new TNonEmptyArray(
                         $array_atomic_type->type_params,
                         $assertion->count,
+                        from_docblock: $array_atomic_type->from_docblock,
                     );
 
                     $existing_var_type->removeType('array');
@@ -2794,7 +2796,7 @@ final class SimpleAssertionReconciler extends Reconciler
         foreach (AtomicParts::splitIterables($existing_var_atomic_types, $codebase) as $type) {
             if ($type->isArrayAccessibleWithStringKey($codebase)) {
                 if ($type::class === TArray::class && !$type->isEmptyArray()) {
-                    $array_types[] = new TNonEmptyArray($type->type_params);
+                    $array_types[] = new TNonEmptyArray($type->type_params, from_docblock: $type->from_docblock);
                 } elseif ($type instanceof TKeyedArray && $type->is_list) {
                     $array_types[] = $type->setNonEmpty();
                 } else {
@@ -2870,7 +2872,7 @@ final class SimpleAssertionReconciler extends Reconciler
         foreach (AtomicParts::splitKinds($split_types) as $type) {
             if ($type->isArrayAccessibleWithIntOrStringKey($codebase)) {
                 if ($type::class === TArray::class && !$type->isEmptyArray()) {
-                    $array_types[] = new TNonEmptyArray($type->type_params);
+                    $array_types[] = new TNonEmptyArray($type->type_params, from_docblock: $type->from_docblock);
                 } elseif ($type instanceof TLiteralString && $type->value === '') {
                     continue;
                 } elseif ($type instanceof TString
@@ -2878,7 +2880,10 @@ final class SimpleAssertionReconciler extends Reconciler
                     && ($refinements & StringRefinement::NON_EMPTY) === 0
                 ) {
                     // a string with a character at an offset has one
-                    $array_types[] = StringRefinement::getType($refinements | StringRefinement::NON_EMPTY) ?? $type;
+                    $array_types[] = StringRefinement::getType(
+                        $refinements | StringRefinement::NON_EMPTY,
+                        $type->from_docblock,
+                    ) ?? $type;
                 } else {
                     $array_types[] = $type;
                 }
@@ -3228,8 +3233,9 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         if (isset($types['bool'])) {
+            $from_docblock = $types['bool']->from_docblock;
             unset($types['bool']);
-            $types []= new TTrue;
+            $types []= new TTrue($from_docblock);
         }
 
         if (isset($types['array'])) {
@@ -3239,7 +3245,10 @@ final class SimpleAssertionReconciler extends Reconciler
                 && !$array_atomic_type instanceof TNonEmptyArray
             ) {
                 unset($types['array']);
-                $types [] = new TNonEmptyArray($array_atomic_type->type_params);
+                $types [] = new TNonEmptyArray(
+                    $array_atomic_type->type_params,
+                    from_docblock: $array_atomic_type->from_docblock,
+                );
             } elseif ($array_atomic_type instanceof TKeyedArray && !$array_atomic_type->isNonEmpty()) {
                 unset($types['array']);
                 $types [] = self::getNonEmptyShape($array_atomic_type);
@@ -3260,7 +3269,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
             if ($scalar_atomic_type::class === TScalar::class) {
                 unset($types['scalar']);
-                $types []= new TNonEmptyScalar();
+                $types []= new TNonEmptyScalar($scalar_atomic_type->from_docblock);
             }
         }
 
@@ -3275,8 +3284,11 @@ final class SimpleAssertionReconciler extends Reconciler
 
             if ($refinements !== null && ($refinements & StringRefinement::NON_FALSY) === 0) {
                 $non_falsy_type = $string_type->is_php_binary
-                    ? new TNonFalsyString(is_php_binary: true)
-                    : StringRefinement::getType($refinements | StringRefinement::NON_FALSY);
+                    ? new TNonFalsyString($string_type->from_docblock, true)
+                    : StringRefinement::getType(
+                        $refinements | StringRefinement::NON_FALSY,
+                        $string_type->from_docblock,
+                    );
 
                 if ($non_falsy_type !== null) {
                     unset($types[$string_key]);
@@ -3292,12 +3304,13 @@ final class SimpleAssertionReconciler extends Reconciler
                 if ($literal_type->contains(0)) {
                     unset($types[$int_key]);
                     if ($literal_type->min_bound === null || $literal_type->min_bound <= -1) {
-                        $types []= new TIntRange($literal_type->min_bound, -1);
+                        $types []= new TIntRange($literal_type->min_bound, -1, $literal_type->from_docblock);
                     }
                     if ($literal_type->max_bound === null || $literal_type->max_bound >= 1) {
                         $types []= new TIntRange(
                             1,
                             $literal_type->max_bound,
+                            $literal_type->from_docblock,
                             dependent_list_key: $literal_type->dependent_list_key,
                         );
                     }
