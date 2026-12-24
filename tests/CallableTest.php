@@ -835,6 +835,64 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'userFunctionAndInvokableWithFewerParamsThanTheCallableAreAccepted' => [
+                'code' => '<?php
+                    /** @param callable(int, string, string, int):mixed $cb */
+                    function takesMixedCb(callable $cb): void {
+                        $cb(1, "a", "b", 2);
+                    }
+
+                    function voidHandler2(int $type, string $message): void {
+                        echo $type, $message;
+                    }
+
+                    final class Inv {
+                        public function __invoke(int $t, string $m): bool {
+                            echo $t, $m;
+                            return true;
+                        }
+                    }
+
+                    takesMixedCb(static function (int $t, string $m): void { echo $t, $m; });
+                    takesMixedCb("voidHandler2");
+                    takesMixedCb(new Inv());
+                    set_error_handler(new Inv());',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'arrayCallableWithoutTheParamBeforeTheVariadicOne' => [
+                'code' => '<?php
+                    /** @param callable(int, int...):string $function */
+                    function withOneOrMoreArgs(callable $function): string { return $function(1); }
+
+                    final class C {
+                        public static function none(): string { return "a"; }
+                    }
+
+                    withOneOrMoreArgs([C::class, "none"]);',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'callableMissingOptionalThisArray' => [
+                'code' => '<?php
+                    /**
+                     * @param callable(string=):bool $arg
+                     * @return void
+                     */
+                    function foo($arg) {}
+
+                    class A {
+                        public function __construct() {
+                            foo([$this, "bar"]);
+                        }
+
+                        public function bar(): bool {
+                            return true;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'callableNarrowedByInstanceofOfANonFinalClassIsAnObjectOfIt' => [
                 'code' => '<?php
                     class Open {}
@@ -10662,6 +10720,21 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument',
             ],
+            'builtinWithFewerParamsThanTheCallableIsStillRejected' => [
+                'code' => '<?php
+                    /** @param callable(int, string, string, int):mixed $cb */
+                    function takesMixedCb(callable $cb): void {
+                        $cb(1, "a", "b", 2);
+                    }
+
+                    takesMixedCb("is_int");',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'builtinErrorHandlerWithFewerParamsIsStillRejected' => [
+                'code' => '<?php
+                    set_error_handler("is_int");',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
             'callableNarrowedByInstanceofOfAFinalClassWithoutInvoke' => [
                 'code' => '<?php
                     final class Fin {}
@@ -12438,18 +12511,6 @@ final class CallableTest extends TestCase
                     withoutArgs([C::class, "oneAndVariadic"]);',
                 'error_message' => 'InvalidArgument',
             ],
-            'arrayCallableWithoutTheParamBeforeTheVariadicOne' => [
-                'code' => '<?php
-                    /** @param callable(int, int...):string $function */
-                    function withOneOrMoreArgs(callable $function): string { return $function(1); }
-
-                    final class C {
-                        public static function none(): string { return "a"; }
-                    }
-
-                    withOneOrMoreArgs([C::class, "none"]);',
-                'error_message' => 'PossiblyInvalidArgument',
-            ],
             'arrayCallableWithARequiredParamForAVariadicOne' => [
                 'code' => '<?php
                     /** @param callable(...):string $function */
@@ -12472,59 +12533,6 @@ final class CallableTest extends TestCase
                     }
 
                     withOptionalThenVariadic([C::class, "one"]);',
-                'error_message' => 'PossiblyInvalidArgument',
-            ],
-            'callableMissingOptional' => [
-                'code' => '<?php
-                    /**
-                     * @param callable(string=):bool $arg
-                     * @return void
-                     */
-                    function foo($arg) {}
-
-                    function bar(): bool {
-                        return rand(0, 10) > 5 ? true : false;
-                    }
-
-                    foo("bar");',
-                'error_message' => 'PossiblyInvalidArgument',
-            ],
-            'callableMissingOptionalThisArray' => [
-                'code' => '<?php
-                    /**
-                     * @param callable(string=):bool $arg
-                     * @return void
-                     */
-                    function foo($arg) {}
-
-                    class A {
-                        public function __construct() {
-                            foo([$this, "bar"]);
-                        }
-
-                        public function bar(): bool {
-                            return true;
-                        }
-                    }',
-                'error_message' => 'PossiblyInvalidArgument',
-            ],
-            'callableMissingOptionalVariableInstanceArray' => [
-                'code' => '<?php
-                    /**
-                     * @param callable(string=):bool $arg
-                     * @return void
-                     */
-                    function foo($arg) {}
-
-                    class A {
-                        public function bar(): bool {
-                            return true;
-                        }
-                    }
-
-                    $a_instance = new A();
-                    $y = [$a_instance, "bar"];
-                    foo($y);',
                 'error_message' => 'PossiblyInvalidArgument',
             ],
             'closureInAnArrayAppendedAfterTheLastKey' => [
@@ -12562,34 +12570,6 @@ final class CallableTest extends TestCase
                     }]);',
                 'error_message' => 'InvalidScalarArgument',
                 'error_levels' => ['MissingClosureParamType', 'MixedArgument'],
-            ],
-            'callableMissingOptionalMultipleParams' => [
-                'code' => '<?php
-                    /**
-                     * @param callable(string, string, string, string=):bool $arg
-                     * @return void
-                     */
-                    function foo($arg) {}
-
-                    function bar(string $a, string $b, string $c): bool {}
-
-                    foo("bar");',
-                'error_message' => 'PossiblyInvalidArgument',
-                'error_levels' => ['InvalidReturnType'],
-            ],
-            'callableMissingRequiredMultipleParams' => [
-                'code' => '<?php
-                    /**
-                     * @param callable(string, string, string, string):bool $arg
-                     * @return void
-                     */
-                    function foo($arg) {}
-
-                    function bar(string $a, string $b, string $c): bool {}
-
-                    foo("bar");',
-                'error_message' => 'PossiblyInvalidArgument',
-                'error_levels' => ['InvalidReturnType'],
             ],
             'callableAdditionalRequiredParam' => [
                 'code' => '<?php
