@@ -225,7 +225,7 @@ final class InstancePropertyFetchAnalyzer
 
         if ($stmt_var_type->isNever()) {
             // a property of a value that can't exist is never fetched (a loop's first pass narrowing null away)
-            $statements_analyzer->node_data->setType($stmt, Type::getNever());
+            $statements_analyzer->node_data->setType($stmt, CastAnalyzer::getNeverFrom($stmt_var_type));
 
             IssueBuffer::maybeAdd(
                 new MixedPropertyFetch(

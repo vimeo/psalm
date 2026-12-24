@@ -73,6 +73,7 @@ use Psalm\Issue\LoopInvalidation;
 use Psalm\Issue\MixedArrayAccess;
 use Psalm\Issue\MixedAssignment;
 use Psalm\Issue\NoValue;
+use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\NullReference;
 use Psalm\Issue\ParseError;
 use Psalm\Issue\PossiblyInvalidArrayAccess;
@@ -1295,18 +1296,27 @@ final class AssignmentAnalyzer
             // in a pass a loop analyses again, the value stays never
             $stays_never = $context->vars_in_scope[$var_id]->isNever()
                 && (IssueBuffer::acceptsOrRecords(
-                    new NoValue(
-                        'All possible types for this assignment were invalidated - This may be dead code',
-                        new CodeLocation($statements_analyzer, $assign_var),
-                    ),
+                    $context->vars_in_scope[$var_id]->kind_from_docblock
+                        ? new NoValueGivenDocblockType(
+                            'The docblock types leave no possible value for this assignment',
+                            new CodeLocation($statements_analyzer, $assign_var),
+                        )
+                        : new NoValue(
+                            'All possible types for this assignment were invalidated - This may be dead code',
+                            new CodeLocation($statements_analyzer, $assign_var),
+                        ),
                     $statements_analyzer->getSuppressedIssues(),
                 ) || IssueBuffer::isRecordingRepeatedAnalysis());
 
             if (!$stays_never && $context->vars_in_scope[$var_id]->isNever()) {
                 // if the error is suppressed, do not treat it as never anymore
-                $new_mutable = $context->vars_in_scope[$var_id]->getBuilder()->addType(new TMixed);
-                $new_mutable->removeType('never');
-                $context->vars_in_scope[$var_id] = $new_mutable->freeze();
+                // (where only a docblock rules the value out, the code is reachable while it is never)
+                if (!$context->vars_in_scope[$var_id]->kind_from_docblock) {
+                    $new_mutable = $context->vars_in_scope[$var_id]->getBuilder()->addType(new TMixed);
+                    $new_mutable->removeType('never');
+                    $context->vars_in_scope[$var_id] = $new_mutable->freeze();
+                }
+
                 $context->has_returned = false;
             }
 
