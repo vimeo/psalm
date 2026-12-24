@@ -155,6 +155,8 @@ class Union implements TypeNode
      * that originated in a docblock: the value is not empty, but only the docblock says that it is a string or an array
      *
      * Also whether it is the result of an operation whose kind depends on such types (`$a | $b`, `max(1, $a)`)
+     *
+     * On never, whether only a docblock says that the conditions leave no value
      */
     public bool $kind_from_docblock = false;
 
