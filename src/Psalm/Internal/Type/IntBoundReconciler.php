@@ -87,6 +87,7 @@ final class IntBoundReconciler extends Reconciler
                         $is_min ? $narrowed_bound : $atomic_type->min_bound,
                         $is_min ? $atomic_type->max_bound : $narrowed_bound,
                         $atomic_type->dependent_list_key,
+                        $atomic_type->from_docblock,
                     ));
                 } elseif ($is_min ? $atomic_type->isLesserThan($bound) : $atomic_type->isGreaterThan($bound)) {
                     // if the range is beyond the bound, the type must be removed
@@ -103,7 +104,9 @@ final class IntBoundReconciler extends Reconciler
             } elseif ($atomic_type instanceof TInt) {
                 $redundant = false;
                 $existing_var_type->removeType($atomic_type->getKey());
-                $existing_var_type->addType($is_min ? new TIntRange($bound, null) : new TIntRange(null, $bound));
+                $existing_var_type->addType($is_min
+                    ? new TIntRange($bound, null, $atomic_type->from_docblock)
+                    : new TIntRange(null, $bound, $atomic_type->from_docblock));
             } elseif ($atomic_type instanceof TTemplateParam) {
                 $redundant = false;
                 self::narrowTemplateBound(
@@ -148,10 +151,11 @@ final class IntBoundReconciler extends Reconciler
         ?int $min_bound,
         ?int $max_bound,
         ?string $dependent_list_key,
+        bool $from_docblock,
     ): TIntRange|TLiteralInt {
         return $min_bound !== null && $min_bound === $max_bound
-            ? new TLiteralInt($min_bound)
-            : new TIntRange($min_bound, $max_bound, dependent_list_key: $dependent_list_key);
+            ? new TLiteralInt($min_bound, $from_docblock)
+            : new TIntRange($min_bound, $max_bound, $from_docblock, $dependent_list_key);
     }
 
     /**

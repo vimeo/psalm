@@ -16,6 +16,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_filter;
 use function array_map;
+use function array_unique;
 use function array_values;
 use function sort;
 use function sprintf;
@@ -199,6 +200,98 @@ final class RedundantConditionTest extends TestCase
         sort($issues);
 
         self::assertSame($expected, $issues);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function typeCheckAfterANarrowingProvider(): iterable
+    {
+        yield 'truthy string' => ['string', '$v && is_string($v)'];
+        yield 'truthy array' => ['array<string>', '$v && is_array($v)'];
+        yield 'truthy bool' => ['bool', '$v && is_bool($v)'];
+        yield 'truthy scalar' => ['scalar', '$v && is_scalar($v)'];
+        yield 'truthy positive range' => ['int<0, 10>', '$v && is_int($v)'];
+        yield 'truthy negative range' => ['int<-10, 0>', '$v && is_int($v)'];
+        yield 'not empty' => ['string', '!empty($v) && is_string($v)'];
+        yield 'falsy' => ['string|bool', '!$v && $v !== false && is_string($v)'];
+        yield 'not an empty string' => ['string', '$v !== "" && $v && is_string($v)'];
+        yield 'not the first of a range' => ['int<-5, 10>', '$v !== -5 && $v && is_int($v)'];
+        yield 'not the last of a range' => ['int<0, 10>', '$v !== 10 && $v && is_int($v)'];
+        yield 'not true' => ['bool|null', '$v !== true && $v !== null && is_bool($v)'];
+        yield 'not loosely equal to 1' => ['bool|null', '$v != 1 && $v !== null && is_bool($v)'];
+        yield 'bound of an int' => ['int', '$v < 5 && $v && is_int($v)'];
+        yield 'bound of a range' => ['int<-10, 10>', '$v < 5 && $v && is_int($v)'];
+        yield 'minimum count' => ['array<string>|false', 'count($v) > 1 && $v !== false && is_array($v)'];
+        yield 'exact count' => ['array<string>|false', 'count($v) === 2 && $v !== false && is_array($v)'];
+        yield 'string offset' => ['array<string>', 'isset($v["x"]) && is_array($v)'];
+        yield 'unknown offset' => ['array<string>', 'isset($v[$k]) && is_array($v)'];
+        yield 'offset of a string' => ['string', 'isset($v[$k]) && is_string($v)'];
+    }
+
+    #[DataProvider('typeCheckAfterANarrowingProvider')]
+    public function testTypeCheckAfterANarrowingOfADocblockType(string $type, string $condition): void
+    {
+        self::assertSame(['RedundantConditionGivenDocblockType'], $this->getTypeCheckIssues(
+            '/** @param ' . $type . ' $v */
+            function f($v, int $k): void { if (' . $condition . ') {} }',
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function typeCheckAfterANarrowingOfANativeTypeProvider(): iterable
+    {
+        yield 'truthy string' => ['string', '$v && is_string($v)'];
+        yield 'truthy array' => ['array', '$v && is_array($v)'];
+        yield 'truthy bool' => ['bool', '$v && is_bool($v)'];
+        yield 'falsy' => ['string|bool', '!$v && $v !== false && is_string($v)'];
+        yield 'bound of an int' => ['int', '$v < 5 && $v && is_int($v)'];
+        yield 'offset of a string' => ['string', 'isset($v[$k]) && is_string($v)'];
+    }
+
+    #[DataProvider('typeCheckAfterANarrowingOfANativeTypeProvider')]
+    public function testTypeCheckAfterANarrowingOfANativeType(string $type, string $condition): void
+    {
+        self::assertSame(['RedundantCondition'], $this->getTypeCheckIssues(
+            'function f(' . $type . ' $v, int $k): void { if (' . $condition . ') {} }',
+        ));
+    }
+
+    public function testTypeCheckAfterATypeCheckOfADocblockType(): void
+    {
+        // the first is_string() is what guarantees the last one
+        self::assertSame(['RedundantCondition'], $this->getTypeCheckIssues(
+            '/** @param mixed $v */
+            function f($v): void { if (is_string($v) && $v && is_string($v)) {} }',
+        ));
+    }
+
+    /**
+     * @return list<string> the types of the issues saying that a condition is redundant or impossible
+     */
+    private function getTypeCheckIssues(string $code): array
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, '<?php
+            ' . $code);
+
+        $this->analyzeFile($file_path, new Context());
+
+        return array_values(array_unique(array_filter(
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+            static fn(string $type): bool => str_starts_with($type, 'Redundant')
+                || str_starts_with($type, 'TypeDoesNotContain')
+                || str_starts_with($type, 'Docblock'),
+        )));
     }
 
     public function testAssertOfATypeCheckFunctionIsReportedOnce(): void
