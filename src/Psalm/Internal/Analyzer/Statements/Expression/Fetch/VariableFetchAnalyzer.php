@@ -578,7 +578,7 @@ final class VariableFetchAnalyzer
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|write-props
      */
     private static function addReferenceToFirstAppearance(
         StatementsAnalyzer $statements_analyzer,
