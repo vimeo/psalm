@@ -89,7 +89,9 @@ foreach ($results as $issue) {
     }
     printf(
         "%s %d:%d %s: %s\n",
-        ($issue['is_security'] ?? false) === true ? 'SECURITY' : strtoupper((string) ($issue['severity'] ?? '')),
+        ($issue['is_security'] ?? false) === true && ($issue['severity'] ?? '') !== 'info'
+            ? 'SECURITY'
+            : strtoupper((string) ($issue['severity'] ?? '')),
         (int) ($issue['line_from'] ?? 0),
         (int) ($issue['column_from'] ?? 0),
         (string) ($issue['type'] ?? ''),
