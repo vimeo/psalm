@@ -28,7 +28,7 @@ use function array_values;
 use function count;
 use function is_array;
 use function ksort;
-use function strpos;
+use function str_contains;
 
 final class FileReferenceTest extends TestCase
 {
@@ -50,7 +50,7 @@ final class FileReferenceTest extends TestCase
     public function testReferenceLocations(string $input_code, string $symbol, array $expected_locations): void
     {
         $test_name = $this->getTestName();
-        if (strpos($test_name, 'SKIPPED-') !== false) {
+        if (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
@@ -304,7 +304,7 @@ final class FileReferenceTest extends TestCase
         array $expected_references,
     ): void {
         $test_name = $this->getTestName();
-        if (strpos($test_name, 'SKIPPED-') !== false) {
+        if (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
@@ -404,7 +404,7 @@ final class FileReferenceTest extends TestCase
             ],
             // the populator never writes a cycle; the walk must still stop
             'pointerCycle' => [
-                static fn(ClassLikeStorageProvider $provider) => $provider->get('B')->inherited_method_sources['m'] = 'c',
+                static fn(ClassLikeStorageProvider $provider): string => $provider->get('B')->inherited_method_sources['m'] = 'c',
                 [
                     'func c::m' => ['func caller::f' => true],
                     'func b::m' => ['func caller::f' => true],
@@ -626,6 +626,25 @@ final class FileReferenceTest extends TestCase
         self::assertSame(['/b.php', '/c.php'], $provider->getFilesReferencingFile($file_path));
     }
 
+    public function testUpdatingInheritingFilesRecordsTheirNames(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $file_path = self::$src_dir_path . 'a.php';
+        $this->file_provider->registerFile($file_path, '<?php class A {}');
+        $codebase->addFilesToAnalyze([$file_path => $file_path]);
+        $codebase->scanFiles();
+
+        $provider = $codebase->file_reference_provider;
+
+        $provider->addFileInheritanceToClass('/b.php', 'a');
+        $provider->updateInheritingFiles($codebase, [$file_path => true]);
+
+        $provider->addFileInheritanceToClass('/c.php', 'a');
+        $provider->updateInheritingFiles($codebase, [$file_path => true]);
+
+        self::assertSame(['/b.php', '/c.php'], $provider->getFilesInheritingFromFile($file_path));
+    }
+
     public function testFileOfAClassInheritsFromTheClassesItsMixinLookupReaches(): void
     {
         $codebase = $this->project_analyzer->getCodebase();
@@ -647,6 +666,34 @@ final class FileReferenceTest extends TestCase
         // a change to the mixin of the mixin of a trait of the parent class reaches the file of the class
         self::assertEqualsCanonicalizing([$mid_path, $host_path], $provider->getFilesInheritingFromFile($deep_path));
         self::assertSame([$host_path], $provider->getFilesInheritingFromFile($mid_path));
+    }
+
+    public function testFileOfAnInterfaceInheritsFromTheMixinsOfTheInterfacesItExtends(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $mixin_path = self::$src_dir_path . 'mixin.php';
+        $host_path = self::$src_dir_path . 'host.php';
+        $this->file_provider->registerFile($mixin_path, '<?php final class Forwarded {}');
+        $this->file_provider->registerFile(
+            $host_path,
+            '<?php /** @mixin Forwarded */ interface Base {} interface Middle extends Base {}',
+        );
+        $child_path = self::$src_dir_path . 'child.php';
+        $this->file_provider->registerFile($child_path, '<?php interface Child extends Middle {}');
+        $codebase->addFilesToAnalyze([
+            $mixin_path => $mixin_path,
+            $host_path => $host_path,
+            $child_path => $child_path,
+        ]);
+        $codebase->scanFiles();
+
+        $provider = $codebase->file_reference_provider;
+        $provider->updateReferenceCache($codebase, [$mixin_path => true]);
+
+        self::assertEqualsCanonicalizing(
+            [$host_path, $child_path],
+            $provider->getFilesInheritingFromFile($mixin_path),
+        );
     }
 
     public function testFileOfTheClassUsingATraitReferencesWhatTheTraitMethodsUse(): void

@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\DataFlow\NodeTable;
 use Psalm\Internal\DataFlow\Path;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Issue\TaintedCallable;
 use Psalm\Issue\TaintedCookie;
@@ -2960,11 +2961,11 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     private function reportHardcodedSecrets(array $sinks, Codebase $codebase): void
     {
-        // the body of a trait is analyzed for each class using it
+        // the body of a trait or of an inherited method is analyzed for each class using or inheriting it
         $reported = [];
 
         foreach ($sinks as $sink_id => $sink) {
-            $sink_key = DataFlowNode::withoutTraitUser($sink_id);
+            $sink_key = self::getReportedId($sink_id, $codebase);
             $option = HardcodedSecretSearch::OPTION_SINKS[$sink->unspecialized_id ?? $sink_id] ?? null;
             $found = $this->getSecretSearch($codebase)->find($sink_id, $option === null ? [] : ["'" . $option . "'"]);
 
@@ -3535,11 +3536,13 @@ final class TaintFlowGraph extends DataFlowGraph
                         $next[] = [$to_id, $keys, $taints, $followed, $calls, null, ''];
                     }
                 }
-            } elseif (!isset($this->forward_edges[$id]) && $followed < self::MAX_FOLLOWED_CALLS) {
+            } elseif ($followed < self::MAX_FOLLOWED_CALLS) {
                 // what a specialized call is given goes to the parameter
                 [$param_id, $specialization_key] = self::splitSpecializedId($id);
 
-                if ($specialization_key !== null) {
+                if ($specialization_key !== null
+                    && (!isset($this->forward_edges[$id]) || DataFlowNode::isGivenToBody($param_id))
+                ) {
                     $next[] = [$param_id, $keys, $taints, $followed, $calls, $specialization_key, ''];
                 }
             }
@@ -4372,6 +4375,31 @@ final class TaintFlowGraph extends DataFlowGraph
 
             $this->addIssue($issue);
         }
+    }
+
+    /**
+     * What tells the node $id from the others in the flows reported: the same for all the classes a body is analyzed
+     * for (see DataFlowNode::withoutClassOfBody()), and those `$this` calls a method they inherit on in it
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getReportedId(string $id, Codebase $codebase): string
+    {
+        $id = DataFlowNode::withoutClassOfBody($id);
+
+        if (preg_match('/^(call to |)([^ :#]+)::([^ :#$-]+)/', $id, $matches) !== 1
+            || !$codebase->classlike_storage_provider->has($matches[2])
+        ) {
+            return $id;
+        }
+
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId(
+            new MethodIdentifier($matches[2], strtolower($matches[3])),
+        );
+
+        return $declaring_method_id === null
+            ? $id
+            : $matches[1] . (string) $declaring_method_id . substr($id, strlen($matches[0]));
     }
 
     /**

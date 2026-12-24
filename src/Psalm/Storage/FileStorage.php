@@ -125,6 +125,15 @@ final class FileStorage
     public bool $strict_types = false;
 
     /**
+     * What the code outside classes gives the constructors it calls, for the names of the keyed stores of the taint
+     * analysis (see StringStartScanner)
+     *
+     * @internal
+     * @var array<string, string>
+     */
+    public array $string_starts = [];
+
+    /**
      * @var list<CodeIssue>
      */
     public array $docblock_issues = [];

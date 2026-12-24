@@ -195,7 +195,7 @@ final class EmptyClassNameTest extends TestCase
                 /** @throws \ */
                 function f(): void {}
                 PHP,
-            'expected_issues' => ['UndefinedClass:2'],
+            'expected_issues' => ['InvalidDocblock:2'],
         ];
     }
 }

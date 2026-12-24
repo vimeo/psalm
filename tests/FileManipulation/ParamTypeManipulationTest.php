@@ -7,6 +7,8 @@ namespace Psalm\Tests\FileManipulation;
 use Override;
 use Psalm\Tests\TestConfig;
 
+use function dirname;
+
 /**
  * @psalm-immutable
  */
@@ -100,6 +102,141 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                     function foo(string ...$s): string {
                         return implode(",", $s);
                     }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MismatchingDocblockParamType'],
+                'safe_types' => true,
+            ],
+            'fixDocblockTypeOfVariadicAndReferenceParams' => [
+                'input' => '<?php
+                    /**
+                     * @param int ...$s the strings:
+                     *                  - one
+                     *                  - two
+                     */
+                    function foo(string ...$s): void {}
+
+                    /**
+                     * @param int &$s the string
+                     */
+                    function bar(string &$s): void {}',
+                'output' => '<?php
+                    /**
+                     * @param string ...$s the strings:
+                     *                  - one
+                     *                  - two
+                     */
+                    function foo(string ...$s): void {}
+
+                    /**
+                     * @param string &$s the string
+                     */
+                    function bar(string &$s): void {}',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MismatchingDocblockParamType'],
+                'safe_types' => true,
+            ],
+            'fixMismatchingPrefixedDocblockParamType' => [
+                'input' => '<?php
+                    /**
+                     * @param string $s the string
+                     * @psalm-param int $s
+                     * @psalm-param int $i
+                     */
+                    function foo(string $s, int $i): void {}
+
+                    /**
+                     * @phpstan-param int $s the string
+                     */
+                    function bar(string $s): void {}',
+                'output' => '<?php
+                    /**
+                     * @param string $s the string
+                     *
+                     * @psalm-param int $i
+                     */
+                    function foo(string $s, int $i): void {}
+
+                    /**
+                     * @param string $s the string
+                     */
+                    function bar(string $s): void {}',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MismatchingDocblockParamType'],
+                'safe_types' => true,
+            ],
+            'keepTheDescriptionOfAPrefixedDocblockParam' => [
+                'input' => '<?php
+                    /**
+                     * @param string $s
+                     * @psalm-param int $s the string:
+                     *
+                     *
+                     *  first
+                     *
+                     * second
+                     */
+                    function foo(string $s): void {}',
+                'output' => '<?php
+                    /**
+                     * @param string $s the string:
+                     *
+                     *
+                     *  first
+                     *
+                     * second
+                     */
+                    function foo(string $s): void {}',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MismatchingDocblockParamType'],
+                'safe_types' => true,
+            ],
+            'fixPrefixedListTypeOfVariadicParam' => [
+                'input' => '<?php
+                    /**
+                     * @phpstan-param list<string> $s
+                     */
+                    function foo(string ...$s): void {}',
+                'output' => '<?php
+                    /**
+                     * @phpstan-param list<string> $s
+                     *
+                     * @param string[] $s
+                     *
+                     * @psalm-param array<string> $s
+                     */
+                    function foo(string ...$s): void {}',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MismatchingDocblockParamType'],
+                'safe_types' => true,
+            ],
+            'fixDocblockTypeOfReferenceParamAfterASpace' => [
+                'input' => '<?php
+                    /**
+                     * @param int & $s the string
+                     */
+                    function foo(string &$s): void {}',
+                'output' => '<?php
+                    /**
+                     * @param string & $s the string
+                     */
+                    function foo(string &$s): void {}',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MismatchingDocblockParamType'],
+                'safe_types' => true,
+            ],
+            'fixMismatchingDocblockParamTypeNextToAMalformedOne' => [
+                'input' => '<?php
+                    /**
+                     * @param int> $a
+                     * @param int $s
+                     */
+                    function foo(int $a, string $s): void {}',
+                'output' => '<?php
+                    /**
+                     * @param int> $a
+                     * @param string $s
+                     */
+                    function foo(int $a, string $s): void {}',
                 'php_version' => '8.0',
                 'issues_to_fix' => ['MismatchingDocblockParamType'],
                 'safe_types' => true,
@@ -853,6 +990,635 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
+            'dontAddAParamTypeTheParentDoesNotAllow' => [
+                'input' => '<?php
+                    class P {
+                        public function foo($p): void {}
+                    }
+
+                    class A extends P {
+                        public function foo($a): void {}
+                    }
+
+                    class Z extends A {
+                        public function foo($z): void {}
+                    }
+
+                    (new A)->foo(1);
+                    (new P)->foo("a");',
+                'output' => '<?php
+                    class P {
+                        /**
+                         * @psalm-param \'a\' $p
+                         */
+                        public function foo(string $p): void {}
+                    }
+
+                    class A extends P {
+                        public function foo($a): void {}
+                    }
+
+                    class Z extends A {
+                        public function foo($z): void {}
+                    }
+
+                    (new A)->foo(1);
+                    (new P)->foo("a");',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'dontAddAParamTypeTheInterfaceDoesNotAllow' => [
+                'input' => '<?php
+                    interface I {
+                        public function foo($a): void;
+                    }
+
+                    final class A implements I {
+                        public function foo($a): void {}
+                    }
+
+                    (new A)->foo(1);',
+                'output' => '<?php
+                    interface I {
+                        public function foo($a): void;
+                    }
+
+                    final class A implements I {
+                        public function foo($a): void {}
+                    }
+
+                    (new A)->foo(1);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'dontAddAParamTypeTheInterfaceOfAChildDoesNotAllow' => [
+                'input' => '<?php
+                    interface I {
+                        public function foo($a): void;
+                    }
+
+                    class P {
+                        public function foo($a): void {}
+                    }
+
+                    class A extends P implements I {}
+
+                    (new P)->foo(1);',
+                'output' => '<?php
+                    interface I {
+                        public function foo($a): void;
+                    }
+
+                    class P {
+                        public function foo($a): void {}
+                    }
+
+                    class A extends P implements I {}
+
+                    (new P)->foo(1);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'dontAddAParamTypeTheAbstractMethodOfATraitDoesNotAllow' => [
+                'input' => '<?php
+                    trait T {
+                        abstract public function foo($a): void;
+                    }
+
+                    final class A {
+                        use T;
+
+                        public function foo($a): void {}
+                    }
+
+                    (new A)->foo(1);',
+                'output' => '<?php
+                    trait T {
+                        abstract public function foo($a): void;
+                    }
+
+                    final class A {
+                        use T;
+
+                        public function foo($a): void {}
+                    }
+
+                    (new A)->foo(1);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'dontAddAParamTypeNarrowerThanTheSelfOfTheInterface' => [
+                'input' => '<?php
+                    interface I {
+                        public function foo(self $i): void;
+                    }
+
+                    final class A implements I {
+                        public function foo($a): void {}
+                    }
+
+                    (new A)->foo(new A);',
+                'output' => '<?php
+                    interface I {
+                        public function foo(self $i): void;
+                    }
+
+                    final class A implements I {
+                        public function foo($a): void {}
+                    }
+
+                    (new A)->foo(new A);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'addAParamTypeWiderThanTheOneOfTheInterface' => [
+                'input' => '<?php
+                    interface I {
+                        public function foo(int $i): void;
+                    }
+
+                    final class A implements I {
+                        public function foo($a, $b = true): void {}
+                    }
+
+                    (new A)->foo(1, false);
+                    (new A)->foo("a");',
+                'output' => '<?php
+                    interface I {
+                        public function foo(int $i): void;
+                    }
+
+                    final class A implements I {
+                        /**
+                         * @psalm-param \'a\'|1 $a
+                         */
+                        public function foo(string|int $a, bool $b = true): void {}
+                    }
+
+                    (new A)->foo(1, false);
+                    (new A)->foo("a");',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'dontAddAParamTypeWiderThanTheOneOfTheInterface73' => [
+                'input' => '<?php
+                    interface I {
+                        public function foo(ArrayIterator $i): void;
+                    }
+
+                    final class A implements I {
+                        public function foo($a): void {}
+                    }
+
+                    function f(Iterator $i): void {
+                        (new A)->foo($i);
+                    }',
+                'output' => '<?php
+                    interface I {
+                        public function foo(ArrayIterator $i): void;
+                    }
+
+                    final class A implements I {
+                        public function foo($a): void {}
+                    }
+
+                    function f(Iterator $i): void {
+                        (new A)->foo($i);
+                    }',
+                'php_version' => '7.3',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'dontAddAParamTypeAnOverrideDoesNotAllow' => [
+                'input' => '<?php
+                    class P {
+                        public function foo($p): void {}
+                    }
+
+                    class A extends P {
+                        public function foo(int $a): void {}
+                    }
+
+                    (new P)->foo("a");',
+                'output' => '<?php
+                    class P {
+                        public function foo($p): void {}
+                    }
+
+                    class A extends P {
+                        public function foo(int $a): void {}
+                    }
+
+                    (new P)->foo("a");',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'dontAddAParamTypeAnOverrideFromATraitDoesNotAllow' => [
+                'input' => '<?php
+                    trait T {
+                        public function foo(int $a): void {}
+                    }
+
+                    class P {
+                        public function foo($p): void {}
+                    }
+
+                    class A extends P {
+                        use T;
+                    }
+
+                    (new P)->foo("a");',
+                'output' => '<?php
+                    trait T {
+                        public function foo(int $a): void {}
+                    }
+
+                    class P {
+                        public function foo($p): void {}
+                    }
+
+                    class A extends P {
+                        use T;
+                    }
+
+                    (new P)->foo("a");',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'addAParamTypeAnOverrideAllows' => [
+                'input' => '<?php
+                    class P {
+                        public function foo($p): void {}
+                    }
+
+                    class A extends P {
+                        public function foo(int|string $a): void {}
+                    }
+
+                    (new P)->foo("a");',
+                'output' => '<?php
+                    class P {
+                        /**
+                         * @psalm-param \'a\' $p
+                         */
+                        public function foo(string $p): void {}
+                    }
+
+                    class A extends P {
+                        public function foo(int|string $a): void {}
+                    }
+
+                    (new P)->foo("a");',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'dontAddAParamTypeAnOverrideLeavesOut71' => [
+                'input' => '<?php
+                    class P {
+                        public function foo($p): void {}
+                    }
+
+                    class A extends P {
+                        public function foo($a): void {}
+                    }
+
+                    (new P)->foo("a");',
+                'output' => '<?php
+                    class P {
+                        public function foo($p): void {}
+                    }
+
+                    class A extends P {
+                        public function foo($a): void {}
+                    }
+
+                    (new P)->foo("a");',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'addAParamTypeAnOverrideLeavesOut72' => [
+                'input' => '<?php
+                    class P {
+                        public function foo($p): void {}
+                    }
+
+                    class A extends P {
+                        public function foo($a): void {}
+                    }
+
+                    (new P)->foo("a");',
+                'output' => '<?php
+                    class P {
+                        /**
+                         * @psalm-param \'a\' $p
+                         */
+                        public function foo(string $p): void {}
+                    }
+
+                    class A extends P {
+                        public function foo($a): void {}
+                    }
+
+                    (new P)->foo("a");',
+                'php_version' => '7.2',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'dontAddAParamTypeANativeParentDoesNotAllow' => [
+                'input' => '<?php
+                    final class Date extends DateTime {
+                        public function format($f): string {
+                            return "";
+                        }
+                    }
+
+                    (new Date)->format(1);',
+                'output' => '<?php
+                    final class Date extends DateTime {
+                        public function format($f): string {
+                            return "";
+                        }
+                    }
+
+                    (new Date)->format(1);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'dontAddAParamTypeANativeParentDoesNotDeclare74' => [
+                'input' => '<?php
+                    final class Date extends DateTime {
+                        public function format($f): string {
+                            return "";
+                        }
+                    }
+
+                    (new Date)->format("a");',
+                'output' => '<?php
+                    final class Date extends DateTime {
+                        public function format($f): string {
+                            return "";
+                        }
+                    }
+
+                    (new Date)->format("a");',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'addAParamTypeANativeParentAllows' => [
+                'input' => '<?php
+                    final class Date extends DateTime {
+                        public function format($f): string {
+                            return "";
+                        }
+                    }
+
+                    (new Date)->format("a");',
+                'output' => '<?php
+                    final class Date extends DateTime {
+                        /**
+                         * @psalm-param \'a\' $f
+                         */
+                        public function format(string $f): string {
+                            return "";
+                        }
+                    }
+
+                    (new Date)->format("a");',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'addOnlyTheParamTypeAStubbedInterfaceAllows' => [
+                'input' => '<?php
+                    final class A implements StubRunner {
+                        public function run($a): void {}
+                    }
+
+                    final class B implements StubRunner {
+                        public function run($b): void {}
+                    }
+
+                    (new A)->run("a");
+                    (new B)->run(1);',
+                'output' => '<?php
+                    final class A implements StubRunner {
+                        /**
+                         * @psalm-param \'a\' $a
+                         */
+                        public function run(string $a): void {}
+                    }
+
+                    final class B implements StubRunner {
+                        public function run($b): void {}
+                    }
+
+                    (new A)->run("a");
+                    (new B)->run(1);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->addStubFile(dirname(__DIR__) . '/fixtures/stubs/interface_and_trait_with_sinks.phpstub');
+                },
+            ],
+            'dontAddAVariadicParamTypeAllTheParentParamsDoNotAllow' => [
+                'input' => '<?php
+                    class P {
+                        public function foo(string $a, int $b): void {}
+                    }
+
+                    class A extends P {
+                        public function foo(...$a): void {}
+                    }
+
+                    (new A)->foo("a");',
+                'output' => '<?php
+                    class P {
+                        public function foo(string $a, int $b): void {}
+                    }
+
+                    class A extends P {
+                        public function foo(...$a): void {}
+                    }
+
+                    (new A)->foo("a");',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'dontAddAParamTypeTheVariadicParamOfTheParentDoesNotAllow' => [
+                'input' => '<?php
+                    class P {
+                        public function foo(string ...$p): void {}
+                    }
+
+                    class A extends P {
+                        public function foo(string $a = "", $b = 1, string ...$c): void {}
+                    }
+
+                    (new A)->foo("a", 1);',
+                'output' => '<?php
+                    class P {
+                        public function foo(string ...$p): void {}
+                    }
+
+                    class A extends P {
+                        public function foo(string $a = "", $b = 1, string ...$c): void {}
+                    }
+
+                    (new A)->foo("a", 1);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'dontAddAVariadicParamTypeTheParamsOfAnOverrideDoNotAllow' => [
+                'input' => '<?php
+                    class P {
+                        public function foo(...$p): void {}
+                    }
+
+                    class A extends P {
+                        public function foo(string $a = "", int $b = 1, string ...$c): void {}
+                    }
+
+                    (new P)->foo("a");',
+                'output' => '<?php
+                    class P {
+                        public function foo(...$p): void {}
+                    }
+
+                    class A extends P {
+                        public function foo(string $a = "", int $b = 1, string ...$c): void {}
+                    }
+
+                    (new P)->foo("a");',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'addParamTypesToPrivateMethodsOfTheSameName' => [
+                'input' => '<?php
+                    class P {
+                        private function foo($p): void {}
+
+                        public function callP(): void {
+                            $this->foo("a");
+                        }
+                    }
+
+                    class A extends P {
+                        private function foo($a): void {}
+
+                        public function callA(): void {
+                            $this->foo(1);
+                        }
+                    }',
+                'output' => '<?php
+                    class P {
+                        /**
+                         * @psalm-param \'a\' $p
+                         */
+                        private function foo(string $p): void {}
+
+                        public function callP(): void {
+                            $this->foo("a");
+                        }
+                    }
+
+                    class A extends P {
+                        /**
+                         * @psalm-param 1 $a
+                         */
+                        private function foo(int $a): void {}
+
+                        public function callA(): void {
+                            $this->foo(1);
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'addAParamTypeToAMethodTheInterfaceOnlyDocuments' => [
+                'input' => '<?php
+                    /** @method void foo($a) */
+                    interface I {}
+
+                    final class A implements I {
+                        public function foo($a): void {}
+                    }
+
+                    (new A)->foo(1);',
+                'output' => '<?php
+                    /** @method void foo($a) */
+                    interface I {}
+
+                    final class A implements I {
+                        /**
+                         * @psalm-param 1 $a
+                         */
+                        public function foo(int $a): void {}
+                    }
+
+                    (new A)->foo(1);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'addADocblockStaticParamTypeToAnOverridingMethod' => [
+                'input' => '<?php
+                    interface I {
+                        public function foo($a): void;
+                    }
+
+                    class A implements I {
+                        public function foo($a): void {}
+
+                        public function bar(): static {
+                            return $this;
+                        }
+
+                        public function baz(): void {
+                            $this->foo($this->bar());
+                        }
+                    }',
+                'output' => '<?php
+                    interface I {
+                        public function foo($a): void;
+                    }
+
+                    class A implements I {
+                        /**
+                         * @param static $a
+                         */
+                        public function foo($a): void {}
+
+                        public function bar(): static {
+                            return $this;
+                        }
+
+                        public function baz(): void {
+                            $this->foo($this->bar());
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
             'stringParamTypeNoOp' => [
                 'input' => '<?php
                     class C {
@@ -949,7 +1715,7 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                         }
 
                         /**
-                         * @psalm-param \'hi\' $rest
+                         * @psalm-param \'hi\' ...$rest
                          */
                         public function baz(/* a & b */ string ... /* the ... rest */ $rest) : void {
                         }
@@ -959,6 +1725,53 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                     (new C)->foo($a);
                     (new C)->baz("hi");',
                 'php_version' => '8.2',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'addMissingArrayTypeOfVariadicParam' => [
+                'input' => '<?php
+                    class C {
+                        public function foo(...$bar) : void {}
+                    }
+
+                    (new C)->foo(["hello"]);',
+                'output' => '<?php
+                    class C {
+                        /**
+                         * @param string[] ...$bar
+                         *
+                         * @psalm-param list{\'hello\'} ...$bar
+                         */
+                        public function foo(array ...$bar) : void {}
+                    }
+
+                    (new C)->foo(["hello"]);',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'addMissingArrayTypeOfDescribedVariadicParam' => [
+                'input' => '<?php
+                    class C {
+                        /**
+                         * @param $bar the bars
+                         */
+                        public function foo(...$bar) {}
+                    }
+
+                    (new C)->foo(["hello"]);',
+                'output' => '<?php
+                    class C {
+                        /**
+                         * @param string[] ...$bar the bars
+                         *
+                         * @psalm-param list{\'hello\'} ...$bar
+                         */
+                        public function foo(...$bar) {}
+                    }
+
+                    (new C)->foo(["hello"]);',
+                'php_version' => '5.6',
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],

@@ -8,16 +8,14 @@ use PhpParser;
 use PhpParser\NodeFinder;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\NodeTypeProvider;
+use Psalm\Type\Union;
 
-use function array_diff;
-use function array_filter;
+use function array_intersect_key;
 use function array_key_last;
 use function array_keys;
-use function array_slice;
-use function array_unique;
-use function array_values;
 use function count;
 use function in_array;
+use function reset;
 use function str_starts_with;
 use function strlen;
 use function substr;
@@ -31,49 +29,22 @@ final class ScopeAnalyzer
     public const ACTION_BREAK = 'BREAK';
     public const ACTION_CONTINUE = 'CONTINUE';
     public const ACTION_LEAVE_SWITCH = 'LEAVE_SWITCH';
-    /** with the number of switches inside the one it leaves, as `LEAVE_ENCLOSING_SWITCH:1` */
-    private const ACTION_LEAVE_ENCLOSING_SWITCH = 'LEAVE_ENCLOSING_SWITCH';
     public const ACTION_LEAVE_LOOP = 'LEAVE_LOOP';
     public const ACTION_NONE = 'NONE';
     public const ACTION_RETURN = 'RETURN';
+    /** a goto to a label before the statements, `JUMP_BACK:start` inside this class */
+    public const ACTION_JUMP_BACK = 'JUMP_BACK';
+    /** on a goto that jumps back: the offset of its label, see StatementsAnalyzer::markJumpsBack() */
+    public const LABEL_OFFSET_ATTRIBUTE = 'jumpsBackTo';
+    /** an exit, which runs no finally; the caller gets ACTION_END */
+    private const ACTION_EXIT = 'EXIT';
+    /** with the name of the label, as `GOTO:end` */
+    private const ACTION_GOTO = 'GOTO';
+    /** no way out, but the place of a label a goto may go to, as `LABEL:end` */
+    private const LABEL = 'LABEL';
 
     /**
-     * @psalm-pure
-     */
-    private static function leavesAnEnclosingSwitch(string $action): bool
-    {
-        return str_starts_with($action, self::ACTION_LEAVE_ENCLOSING_SWITCH . ':');
-    }
-
-    /**
-     * The actions of the cases of a switch as the statements around the switch see them: one that leaves the switch
-     * around it leaves that switch's case
-     *
-     * @param array<string> $actions
-     * @return list<string>
-     * @psalm-pure
-     */
-    private static function outOfTheSwitch(array $actions): array
-    {
-        $outer_actions = [];
-
-        foreach ($actions as $action) {
-            if (self::leavesAnEnclosingSwitch($action)) {
-                $switches_inside = (int) substr($action, strlen(self::ACTION_LEAVE_ENCLOSING_SWITCH) + 1) - 1;
-                $action = $switches_inside === 0
-                    ? self::ACTION_LEAVE_SWITCH
-                    : self::ACTION_LEAVE_ENCLOSING_SWITCH . ':' . $switches_inside;
-            }
-
-            $outer_actions[] = $action;
-        }
-
-        return array_values(array_unique($outer_actions));
-    }
-
-    /**
-     * Whether a goto is somewhere in the statements: it is no control action, but it leaves the code around it, so
-     * what follows a loop that has one is not known to be unreachable
+     * Whether a goto is somewhere in the statements, whatever the place of its label
      *
      * @param array<PhpParser\Node\Stmt> $stmts
      */
@@ -95,13 +66,19 @@ final class ScopeAnalyzer
 
     /**
      * @param array<PhpParser\Node> $stmts
-     * @param list<'loop'|'switch'|'outer_switch'> $break_types an outer switch is one around the switch whose
-     *                                                         case actions these are
+     * @param list<'loop'|'switch'|'outer_switch'> $break_types the loops and switches around the statements that are
+     *                                                         not left to the caller as ACTION_BREAK and
+     *                                                         ACTION_CONTINUE, the outermost one first; an outer
+     *                                                         switch is one around the switch whose case actions
+     *                                                         these are
      * @param bool $return_is_exit Exit and Throw statements are treated differently from return if this is false
      * @param bool $skip_impossible_else treat the missing else of an if whose conditions matched every value
      *                                   (see NodeDataProvider::isImplicitElseImpossible()) as leaving
-     * @return list<string> the ACTION_* constants, and an action that leaves a switch around the innermost one
-     * @psalm-suppress ComplexMethod nothing much we can do
+     * @param bool $is_analysed false before the statements are analysed: which loops they always enter and which
+     *                          switches always match is not known, or is what an earlier analysis said (another pass
+     *                          of a loop around them, another class using the trait)
+     * @return list<string> the ACTION_* constants
+     * @psalm-capabilities read-props
      */
     public static function getControlActions(
         array $stmts,
@@ -109,410 +86,349 @@ final class ScopeAnalyzer
         array $break_types,
         bool $return_is_exit = true,
         bool $skip_impossible_else = false,
+        bool $is_analysed = true,
     ): array {
-        if ($stmts === []) {
-            return [self::ACTION_NONE];
+        $actions = self::getActions($stmts, $nodes, count($break_types), $skip_impossible_else, $is_analysed);
+
+        foreach ($actions as $action => $_) {
+            if (str_starts_with($action, self::ACTION_GOTO . ':')) {
+                // the label may be right after the statements
+                if (!isset($actions[self::LABEL . substr($action, strlen(self::ACTION_GOTO))])) {
+                    $actions[self::ACTION_NONE] = true;
+                }
+
+                unset($actions[$action]);
+            } elseif (str_starts_with($action, self::ACTION_JUMP_BACK . ':')) {
+                if (!isset($actions[self::LABEL . substr($action, strlen(self::ACTION_JUMP_BACK))])) {
+                    $actions[self::ACTION_JUMP_BACK] = true;
+                }
+
+                unset($actions[$action]);
+            }
         }
 
-        $control_actions = [];
+        foreach ($actions as $action => $_) {
+            if (str_starts_with($action, self::LABEL . ':')) {
+                unset($actions[$action]);
+            }
+        }
 
-        foreach ($stmts as $stmt) {
-            if ($stmt instanceof PhpParser\Node\Stmt\Return_ ||
-                ($stmt instanceof PhpParser\Node\Stmt\Expression
-                 && ($stmt->expr instanceof PhpParser\Node\Expr\Exit_
-                     || $stmt->expr instanceof PhpParser\Node\Expr\Throw_))
-            ) {
-                if (!$return_is_exit && $stmt instanceof PhpParser\Node\Stmt\Return_) {
-                    $stmt_return_type = null;
-                    if ($nodes && $stmt->expr) {
-                        $stmt_return_type = $nodes->getType($stmt->expr);
-                    }
+        // gotos that stay in the statements never end
+        if (!$actions || isset($actions[self::ACTION_EXIT])) {
+            unset($actions[self::ACTION_EXIT]);
+            $actions[self::ACTION_END] = true;
+        }
 
-                    // don't consider a return if the expression never returns (e.g. a throw inside a short closure)
-                    if ($stmt_return_type && $stmt_return_type->isNever()) {
-                        return array_values(array_unique([...$control_actions, self::ACTION_END]));
-                    }
+        if ($return_is_exit && isset($actions[self::ACTION_RETURN])) {
+            unset($actions[self::ACTION_RETURN]);
+            $actions[self::ACTION_END] = true;
+        }
 
-                    return array_values(array_unique([...$control_actions, self::ACTION_RETURN]));
-                }
+        foreach ($break_types as $index => $break_type) {
+            $break = self::ACTION_BREAK . ':' . $index;
+            $continue = self::ACTION_CONTINUE . ':' . $index;
 
-                return array_values(array_unique([...$control_actions, self::ACTION_END]));
+            // a `continue` of a switch leaves it like a `break`
+            if (isset($actions[$break]) || (isset($actions[$continue]) && $break_type !== 'loop')) {
+                $actions[match ($break_type) {
+                    'loop' => self::ACTION_LEAVE_LOOP,
+                    'switch' => self::ACTION_LEAVE_SWITCH,
+                    'outer_switch' => self::ACTION_BREAK,
+                }] = true;
             }
 
-            if ($stmt instanceof PhpParser\Node\Stmt\Expression) {
-                // This allows calls to functions that always exit to act as exit statements themselves
-                if ($nodes
-                    && ($stmt_expr_type = $nodes->getType($stmt->expr))
-                    && $stmt_expr_type->isNever()
-                ) {
-                    return array_values(array_unique([...$control_actions, self::ACTION_END]));
-                }
+            unset($actions[$break], $actions[$continue]);
+        }
 
+        return array_keys($actions);
+    }
+
+    /**
+     * The ways out of the statements, with ACTION_NONE if their end is reached. A `break` or `continue` of one of the
+     * $depth loops and switches around them is `BREAK:n` or `CONTINUE:n`, 0 being the outermost one. A goto is
+     * `GOTO:label`, or `JUMP_BACK:label`, and the labels are there too, as `LABEL:label`.
+     *
+     * @param array<PhpParser\Node> $stmts
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    private static function getActions(
+        array $stmts,
+        ?NodeDataProvider $nodes,
+        int $depth,
+        bool $skip_impossible_else,
+        bool $is_analysed,
+    ): array {
+        $actions = [];
+        $end_is_reached = true;
+
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\Label) {
+                // a goto anywhere in the function may go to it
+                $end_is_reached = true;
+                $actions[self::LABEL . ':' . $stmt->name->name] = true;
+            }
+
+            if (!$end_is_reached) {
                 continue;
             }
 
-            if ($stmt instanceof PhpParser\Node\Stmt\Break_
-                || $stmt instanceof PhpParser\Node\Stmt\Continue_
-            ) {
-                $is_break = $stmt instanceof PhpParser\Node\Stmt\Break_;
+            $stmt_actions = match (true) {
+                $stmt instanceof PhpParser\Node\Stmt\Expression => self::getExpressionActions($stmt, $nodes),
+                $stmt instanceof PhpParser\Node\Stmt\Return_ => self::getReturnActions($stmt, $nodes),
+                $stmt instanceof PhpParser\Node\Stmt\If_
+                    => self::getIfActions($stmt, $nodes, $depth, $skip_impossible_else, $is_analysed),
+                $stmt instanceof PhpParser\Node\Stmt\Foreach_,
+                $stmt instanceof PhpParser\Node\Stmt\For_,
+                $stmt instanceof PhpParser\Node\Stmt\While_,
+                $stmt instanceof PhpParser\Node\Stmt\Do_
+                    => self::getLoopActions($stmt, $nodes, $depth, $skip_impossible_else, $is_analysed),
+                $stmt instanceof PhpParser\Node\Stmt\Break_,
+                $stmt instanceof PhpParser\Node\Stmt\Continue_ => self::getJumpActions($stmt, $depth),
+                $stmt instanceof PhpParser\Node\Stmt\TryCatch
+                    => self::getTryActions($stmt, $nodes, $depth, $skip_impossible_else, $is_analysed),
+                $stmt instanceof PhpParser\Node\Stmt\Switch_
+                    => self::getSwitchActions($stmt, $nodes, $depth, $skip_impossible_else, $is_analysed),
+                $stmt instanceof PhpParser\Node\Stmt\Block
+                    => self::getActions($stmt->stmts, $nodes, $depth, $skip_impossible_else, $is_analysed),
+                $stmt instanceof PhpParser\Node\Stmt\Goto_ => [
+                    ($stmt->hasAttribute(self::LABEL_OFFSET_ATTRIBUTE) ? self::ACTION_JUMP_BACK : self::ACTION_GOTO)
+                        . ':' . $stmt->name->name => true,
+                ],
+                default => [self::ACTION_NONE => true],
+            };
 
-                $index = !$stmt->num
-                    ? count($break_types) - 1
-                    : ($stmt->num instanceof PhpParser\Node\Scalar\Int_
-                        ? count($break_types) - $stmt->num->value
-                        : null);
-
-                if ($break_types && $index !== null && $index >= 0) {
-                    if ($break_types[$index] === 'switch') {
-                        // the switches inside the one it leaves pass it on, one level each
-                        $switches_inside = count(array_keys(array_slice($break_types, $index + 1), 'switch', true));
-
-                        return [
-                            ...$control_actions,
-                            $switches_inside === 0
-                                ? self::ACTION_LEAVE_SWITCH
-                                : self::ACTION_LEAVE_ENCLOSING_SWITCH . ':' . $switches_inside,
-                        ];
-                    }
-
-                    // `continue N` of a switch leaves it like `break N`, beyond the switch of the case
-                    if ($break_types[$index] === 'outer_switch') {
-                        return array_values(array_unique([...$control_actions, self::ACTION_BREAK]));
-                    }
-
-                    if ($is_break && $break_types[$index] === 'loop') {
-                        return [...$control_actions, self::ACTION_LEAVE_LOOP];
-                    }
-
-                    return array_values($control_actions);
-                }
-
-                return array_values(array_unique([
-                    ...$control_actions,
-                    $is_break ? self::ACTION_BREAK : self::ACTION_CONTINUE,
-                ]));
-            }
-
-            if ($stmt instanceof PhpParser\Node\Stmt\If_) {
-                $if_statement_actions = self::getControlActions(
-                    $stmt->stmts,
-                    $nodes,
-                    $break_types,
-                    $return_is_exit,
-                    $skip_impossible_else,
-                );
-
-                $all_leave = !in_array(self::ACTION_NONE, $if_statement_actions, true);
-
-                $else_statement_actions = match (true) {
-                    $stmt->else !== null => self::getControlActions(
-                        $stmt->else->stmts,
-                        $nodes,
-                        $break_types,
-                        $return_is_exit,
-                        $skip_impossible_else,
-                    ),
-                    $skip_impossible_else && $nodes?->isImplicitElseImpossible($stmt) => [self::ACTION_END],
-                    default => [],
-                };
-
-                $all_leave = $all_leave
-                    && $else_statement_actions
-                    && !in_array(self::ACTION_NONE, $else_statement_actions, true);
-
-                $all_elseif_actions = [];
-
-                foreach ($stmt->elseifs as $elseif) {
-                    $elseif_control_actions = self::getControlActions(
-                        $elseif->stmts,
-                        $nodes,
-                        $break_types,
-                        $return_is_exit,
-                        $skip_impossible_else,
-                    );
-
-                    $all_leave = $all_leave
-                        && !in_array(self::ACTION_NONE, $elseif_control_actions, true);
-
-                    $all_elseif_actions = [...$elseif_control_actions, ...$all_elseif_actions];
-                }
-
-                if ($all_leave) {
-                    return array_values(
-                        array_unique([
-                            ...$control_actions,
-                            ...$if_statement_actions,
-                            ...$else_statement_actions,
-                            ...$all_elseif_actions,
-                        ]),
-                    );
-                }
-
-                $control_actions = array_diff(
-                    [...$control_actions, ...$if_statement_actions, ...$else_statement_actions, ...$all_elseif_actions],
-                    [self::ACTION_NONE],
-                );
-            }
-
-            if ($stmt instanceof PhpParser\Node\Stmt\Switch_) {
-                $has_ended = false;
-                $has_non_breaking_default = false;
-                $has_default_terminator = false;
-
-                $all_case_actions = [];
-                $case_action_map = [];
-                $escaping_case_actions = [];
-
-                // Each case can be entered independently. Collect actions that escape the switch
-                // before the reverse pass, which may stop at an ordinary break or fallthrough.
-                foreach ($stmt->cases as $case_index => $case) {
-                    $case_actions = self::getControlActions(
-                        $case->stmts,
-                        $nodes,
-                        [...$break_types, 'switch'],
-                        $return_is_exit,
-                        $skip_impossible_else,
-                    );
-                    $case_action_map[$case_index] = $case_actions;
-                    $escaping_case_actions = array_values(array_unique([
-                        ...$escaping_case_actions,
-                        ...array_filter(
-                            $case_actions,
-                            static fn(string $action): bool => in_array($action, [
-                                self::ACTION_LEAVE_LOOP,
-                                self::ACTION_BREAK,
-                                self::ACTION_CONTINUE,
-                                self::ACTION_END,
-                                self::ACTION_RETURN,
-                            ], true) || self::leavesAnEnclosingSwitch($action),
-                        ),
-                    ]));
-                }
-
-                // iterate backwards in a case statement
-                for ($d = count($stmt->cases) - 1; $d >= 0; --$d) {
-                    $case = $stmt->cases[$d];
-
-                    $case_actions = $case_action_map[$d];
-
-                    if (in_array(self::ACTION_LEAVE_SWITCH, $case_actions, true)) {
-                        // Other cases may exit an enclosing loop or return.
-                        $control_actions = array_values(array_unique([
-                            ...$control_actions,
-                            ...self::outOfTheSwitch(
-                                array_diff([...$all_case_actions, ...$escaping_case_actions], [self::ACTION_NONE]),
-                            ),
-                        ]));
-
-                        continue 2;
-                    }
-
-                    if (!$case->cond) {
-                        $has_non_breaking_default = true;
-                    }
-
-                    // a case that leaves through an enclosing loop or switch never reaches the end of this one
-                    $case_does_end = !array_filter(
-                        $case_actions,
-                        static fn(string $action): bool => !in_array(
-                            $action,
-                            [self::ACTION_END, self::ACTION_RETURN, self::ACTION_BREAK, self::ACTION_CONTINUE],
-                            true,
-                        ) && !self::leavesAnEnclosingSwitch($action),
-                    );
-
-                    if ($case_does_end) {
-                        $has_ended = true;
-                    }
-
-                    $all_case_actions = array_values(array_unique([
-                        ...$all_case_actions,
-                        ...$case_actions,
-                    ]));
-
-                    if (!$case_does_end && !$has_ended) {
-                        $control_actions = array_values(array_unique([
-                            ...$control_actions,
-                            ...self::outOfTheSwitch(
-                                array_diff([...$all_case_actions, ...$escaping_case_actions], [self::ACTION_NONE]),
-                            ),
-                        ]));
-                        continue 2;
-                    }
-
-                    if ($has_non_breaking_default && $case_does_end) {
-                        $has_default_terminator = true;
-                    }
-                }
-
-                $all_case_actions = self::outOfTheSwitch(array_values(array_unique(array_diff(
-                    [...$all_case_actions, ...$escaping_case_actions],
-                    [self::ACTION_NONE],
-                ))));
-
-                if ($has_default_terminator || $stmt->getAttribute('allMatched', false)) {
-                    return array_values(array_unique([...$control_actions, ...$all_case_actions]));
-                }
-
-                $control_actions = array_values(array_unique([...$control_actions, ...$all_case_actions]));
-            }
-
-            if ($stmt instanceof PhpParser\Node\Stmt\Do_
-                || $stmt instanceof PhpParser\Node\Stmt\While_
-                || $stmt instanceof PhpParser\Node\Stmt\Foreach_
-                || $stmt instanceof PhpParser\Node\Stmt\For_
-            ) {
-                $loop_actions = self::getControlActions(
-                    $stmt->stmts,
-                    $nodes,
-                    [...$break_types, 'loop'],
-                    $return_is_exit,
-                    $skip_impossible_else,
-                );
-
-                // what leaves an enclosing loop before this one, such as an earlier break of the loop whose body
-                // this is, still does after it: only this loop's own LEAVE_LOOP stays inside it
-                $enclosing_actions = $control_actions;
-
-                $control_actions = array_diff([...$control_actions, ...$loop_actions], [self::ACTION_NONE]);
-
-                // a body that always runs and never reaches its end leaves nothing after the loop reachable;
-                // a continue leaves no action, and break/continue N to an outer loop or a goto don't show up as
-                // this loop's, so any of them rules this out
-                if (!array_diff($loop_actions, [self::ACTION_END, self::ACTION_RETURN])
-                    && ($stmt instanceof PhpParser\Node\Stmt\Do_
-                        || $stmt->getAttribute('alwaysEntered', false))
-                    && !(new NodeFinder())->findFirst(
-                        $stmt->stmts,
-                        static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\Break_
-                            || $node instanceof PhpParser\Node\Stmt\Continue_
-                            || $node instanceof PhpParser\Node\Stmt\Goto_,
-                    )
-                ) {
-                    return array_values(array_unique($control_actions));
-                }
-
-                if (($stmt instanceof PhpParser\Node\Stmt\While_
-                    || $stmt instanceof PhpParser\Node\Stmt\Do_)
-                    && $nodes
-                    && ($stmt_expr_type = $nodes->getType($stmt->cond))
-                    && $stmt_expr_type->isAlwaysTruthy()
-                    && !in_array(self::ACTION_LEAVE_LOOP, $control_actions, true)
-                ) {
-                    //infinite while loop that only return don't have an exit path
-                    $have_exit_path = (bool)array_diff(
-                        $control_actions,
-                        [self::ACTION_END, self::ACTION_RETURN],
-                    );
-
-                    if (!$have_exit_path) {
-                        // a loop nothing leaves and nothing returns from never ends
-                        return array_values(array_unique($control_actions ?: [self::ACTION_END]));
-                    }
-                }
-
-                if ($stmt instanceof PhpParser\Node\Stmt\For_
-                    && $nodes
-                    && !in_array(self::ACTION_LEAVE_LOOP, $control_actions, true)
-                ) {
-                    $is_infinite_loop = true;
-                    if ($stmt->cond) {
-                        // only the last of the comma separated conditions decides whether the loop goes on
-                        $stmt_expr_type = $nodes->getType($stmt->cond[array_key_last($stmt->cond)]);
-                        if (!$stmt_expr_type || !$stmt_expr_type->isAlwaysTruthy()) {
-                            $is_infinite_loop = false;
-                        }
-                    }
-
-                    if ($is_infinite_loop) {
-                        //infinite while loop that only return don't have an exit path
-                        $have_exit_path = (bool)array_diff(
-                            $control_actions,
-                            [self::ACTION_END, self::ACTION_RETURN],
-                        );
-
-                        if (!$have_exit_path) {
-                            return array_values(array_unique($control_actions ?: [self::ACTION_END]));
-                        }
-                    }
-                }
-
-                $control_actions = [
-                    ...$enclosing_actions,
-                    ...array_filter(
-                        $loop_actions,
-                        static fn(string $action): bool => $action !== self::ACTION_NONE
-                            && $action !== self::ACTION_LEAVE_LOOP,
-                    ),
-                ];
-            }
-
-            if ($stmt instanceof PhpParser\Node\Stmt\TryCatch) {
-                $try_statement_actions = self::getControlActions(
-                    $stmt->stmts,
-                    $nodes,
-                    $break_types,
-                    $return_is_exit,
-                    $skip_impossible_else,
-                );
-
-                $try_leaves = !in_array(self::ACTION_NONE, $try_statement_actions, true);
-
-                if ($stmt->catches) {
-                    $all_leave = $try_leaves;
-                    $all_catch_actions = [];
-
-                    foreach ($stmt->catches as $catch) {
-                        $catch_actions = self::getControlActions(
-                            $catch->stmts,
-                            $nodes,
-                            $break_types,
-                            $return_is_exit,
-                            $skip_impossible_else,
-                        );
-
-                        $all_leave = $all_leave
-                            && !in_array(self::ACTION_NONE, $catch_actions, true);
-
-                        if (!$all_leave) {
-                            $control_actions = [...$control_actions, ...$catch_actions];
-                        } else {
-                            $all_catch_actions = [...$all_catch_actions, ...$catch_actions];
-                        }
-                    }
-
-                    if ($all_leave && $try_statement_actions !== [self::ACTION_NONE]) {
-                        return array_values(
-                            array_unique(
-                                [...$control_actions, ...$try_statement_actions, ...$all_catch_actions],
-                            ),
-                        );
-                    }
-                } elseif ($try_leaves) {
-                    return array_values(array_unique([...$control_actions, ...$try_statement_actions]));
-                }
-
-                if ($stmt->finally && $stmt->finally->stmts) {
-                    $finally_statement_actions = self::getControlActions(
-                        $stmt->finally->stmts,
-                        $nodes,
-                        $break_types,
-                        $return_is_exit,
-                        $skip_impossible_else,
-                    );
-
-                    if (!in_array(self::ACTION_NONE, $finally_statement_actions, true)) {
-                        return [...array_diff($control_actions, [self::ACTION_NONE]), ...$finally_statement_actions];
-                    }
-                }
-
-                $control_actions = array_diff([...$control_actions, ...$try_statement_actions], [self::ACTION_NONE]);
-            }
+            $end_is_reached = isset($stmt_actions[self::ACTION_NONE]);
+            unset($stmt_actions[self::ACTION_NONE]);
+            $actions += $stmt_actions;
         }
 
-        $control_actions[] = self::ACTION_NONE;
+        if ($end_is_reached) {
+            $actions[self::ACTION_NONE] = true;
+        }
 
-        return array_values(array_unique($control_actions));
+        return $actions;
+    }
+
+    /**
+     * @return non-empty-array<string, true>
+     * @psalm-capabilities read-props
+     */
+    private static function getExpressionActions(
+        PhpParser\Node\Stmt\Expression $stmt,
+        ?NodeDataProvider $nodes,
+    ): array {
+        if ($stmt->expr instanceof PhpParser\Node\Expr\Exit_) {
+            return [self::ACTION_EXIT => true];
+        }
+
+        // a call of a function that always exits is an exit itself
+        $exits = $stmt->expr instanceof PhpParser\Node\Expr\Throw_
+            || self::neverReturns($nodes?->getType($stmt->expr));
+
+        return [$exits ? self::ACTION_END : self::ACTION_NONE => true];
+    }
+
+    /**
+     * @return non-empty-array<string, true>
+     * @psalm-capabilities read-props
+     */
+    private static function getReturnActions(PhpParser\Node\Stmt\Return_ $stmt, ?NodeDataProvider $nodes): array
+    {
+        // don't consider a return if the expression never returns (e.g. a throw inside a short closure)
+        $exits = $stmt->expr && self::neverReturns($nodes?->getType($stmt->expr));
+
+        return [$exits ? self::ACTION_END : self::ACTION_RETURN => true];
+    }
+
+    /**
+     * @return non-empty-array<string, true>
+     * @psalm-capabilities read-props
+     */
+    private static function getJumpActions(
+        PhpParser\Node\Stmt\Break_|PhpParser\Node\Stmt\Continue_ $stmt,
+        int $depth,
+    ): array {
+        $action = $stmt instanceof PhpParser\Node\Stmt\Break_ ? self::ACTION_BREAK : self::ACTION_CONTINUE;
+
+        $target = match (true) {
+            $stmt->num === null => $depth - 1,
+            $stmt->num instanceof PhpParser\Node\Scalar\Int_ => $depth - $stmt->num->value,
+            default => -1,
+        };
+
+        return [$target >= 0 ? $action . ':' . $target : $action => true];
+    }
+
+    /**
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    private static function getIfActions(
+        PhpParser\Node\Stmt\If_ $stmt,
+        ?NodeDataProvider $nodes,
+        int $depth,
+        bool $skip_impossible_else,
+        bool $is_analysed,
+    ): array {
+        $actions = self::getActions($stmt->stmts, $nodes, $depth, $skip_impossible_else, $is_analysed);
+
+        foreach ($stmt->elseifs as $elseif) {
+            $actions += self::getActions($elseif->stmts, $nodes, $depth, $skip_impossible_else, $is_analysed);
+        }
+
+        return $actions + match (true) {
+            $stmt->else !== null => self::getActions(
+                $stmt->else->stmts,
+                $nodes,
+                $depth,
+                $skip_impossible_else,
+                $is_analysed,
+            ),
+            $skip_impossible_else && $nodes?->isImplicitElseImpossible($stmt) => [self::ACTION_END => true],
+            default => [self::ACTION_NONE => true],
+        };
+    }
+
+    /**
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    private static function getSwitchActions(
+        PhpParser\Node\Stmt\Switch_ $stmt,
+        ?NodeDataProvider $nodes,
+        int $depth,
+        bool $skip_impossible_else,
+        bool $is_analysed,
+    ): array {
+        $actions = [];
+        $last_case_actions = [];
+        $always_enters_a_case = $is_analysed && $stmt->getAttribute('allMatched', false);
+
+        foreach ($stmt->cases as $case) {
+            $last_case_actions = self::getActions(
+                $case->stmts,
+                $nodes,
+                $depth + 1,
+                $skip_impossible_else,
+                $is_analysed,
+            );
+            $actions += $last_case_actions;
+            $always_enters_a_case = $always_enters_a_case || !$case->cond;
+        }
+
+        $break = self::ACTION_BREAK . ':' . $depth;
+        $continue = self::ACTION_CONTINUE . ':' . $depth;
+
+        // the end of a case that is not the last one is the start of the next one
+        $end_is_reached = !$always_enters_a_case
+            || !$last_case_actions
+            || isset($last_case_actions[self::ACTION_NONE])
+            || isset($actions[$break])
+            || isset($actions[$continue]);
+
+        unset($actions[self::ACTION_NONE], $actions[$break], $actions[$continue]);
+
+        return $end_is_reached || !$actions ? $actions + [self::ACTION_NONE => true] : $actions;
+    }
+
+    /**
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    private static function getLoopActions(
+        PhpParser\Node\Stmt\Foreach_|PhpParser\Node\Stmt\For_|PhpParser\Node\Stmt\While_|PhpParser\Node\Stmt\Do_ $stmt,
+        ?NodeDataProvider $nodes,
+        int $depth,
+        bool $skip_impossible_else,
+        bool $is_analysed,
+    ): array {
+        $actions = self::getActions($stmt->stmts, $nodes, $depth + 1, $skip_impossible_else, $is_analysed);
+
+        $break = self::ACTION_BREAK . ':' . $depth;
+        $continue = self::ACTION_CONTINUE . ':' . $depth;
+
+        $has_break = isset($actions[$break]);
+        $reaches_the_condition = isset($actions[self::ACTION_NONE]) || isset($actions[$continue]);
+
+        unset($actions[self::ACTION_NONE], $actions[$break], $actions[$continue]);
+
+        $end_is_reached = $has_break
+            || !(self::isConditionAlwaysTrue($stmt, $nodes)
+                || (!$reaches_the_condition
+                    && ($stmt instanceof PhpParser\Node\Stmt\Do_
+                        || ($is_analysed && $stmt->getAttribute('alwaysEntered', false)))));
+
+        if ($end_is_reached) {
+            return $actions + [self::ACTION_NONE => true];
+        }
+
+        // a loop nothing leaves never ends
+        return $actions ?: [self::ACTION_END => true];
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isConditionAlwaysTrue(
+        PhpParser\Node\Stmt\Foreach_|PhpParser\Node\Stmt\For_|PhpParser\Node\Stmt\While_|PhpParser\Node\Stmt\Do_ $stmt,
+        ?NodeDataProvider $nodes,
+    ): bool {
+        if (!$nodes || $stmt instanceof PhpParser\Node\Stmt\Foreach_) {
+            return false;
+        }
+
+        if ($stmt instanceof PhpParser\Node\Stmt\For_) {
+            if (!$stmt->cond) {
+                return true;
+            }
+
+            // only the last of the comma separated conditions decides whether the loop goes on
+            $cond = $stmt->cond[array_key_last($stmt->cond)];
+        } else {
+            $cond = $stmt->cond;
+        }
+
+        return (bool) $nodes->getType($cond)?->isAlwaysTruthy();
+    }
+
+    /**
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    private static function getTryActions(
+        PhpParser\Node\Stmt\TryCatch $stmt,
+        ?NodeDataProvider $nodes,
+        int $depth,
+        bool $skip_impossible_else,
+        bool $is_analysed,
+    ): array {
+        $actions = self::getActions($stmt->stmts, $nodes, $depth, $skip_impossible_else, $is_analysed);
+
+        foreach ($stmt->catches as $catch) {
+            $actions += self::getActions($catch->stmts, $nodes, $depth, $skip_impossible_else, $is_analysed);
+        }
+
+        if (!$stmt->finally || $actions === [self::ACTION_EXIT => true]) {
+            return $actions;
+        }
+
+        $finally_actions = self::getActions(
+            $stmt->finally->stmts,
+            $nodes,
+            $depth,
+            $skip_impossible_else,
+            $is_analysed,
+        );
+
+        // a finally that always leaves replaces how the try and the catches leave
+        if (!isset($finally_actions[self::ACTION_NONE])) {
+            return $finally_actions + array_intersect_key($actions, [self::ACTION_EXIT => true]);
+        }
+
+        unset($finally_actions[self::ACTION_NONE]);
+
+        return $actions + $finally_actions;
     }
 
     /**
@@ -520,30 +436,27 @@ final class ScopeAnalyzer
      */
     public static function onlyThrowsOrExits(NodeTypeProvider $type_provider, array $stmts): bool
     {
-        if ($stmts === []) {
-            return false;
-        }
-
-        for ($i = count($stmts) - 1; $i >= 0; --$i) {
-            $stmt = $stmts[$i];
-
+        foreach ($stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Expression
                 && ($stmt->expr instanceof PhpParser\Node\Expr\Exit_
-                    || $stmt->expr instanceof PhpParser\Node\Expr\Throw_)
+                    || $stmt->expr instanceof PhpParser\Node\Expr\Throw_
+                    || self::neverReturns($type_provider->getType($stmt->expr)))
             ) {
                 return true;
-            }
-
-            if ($stmt instanceof PhpParser\Node\Stmt\Expression) {
-                $stmt_type = $type_provider->getType($stmt->expr);
-
-                if ($stmt_type && $stmt_type->isNever()) {
-                    return true;
-                }
             }
         }
 
         return false;
+    }
+
+    /**
+     * Whether an expression of the type never returns: PHP doesn't check what only a docblock says has no value
+     *
+     * @psalm-pure
+     */
+    public static function neverReturns(?Union $type): bool
+    {
+        return $type !== null && $type->isNever() && !$type->kind_from_docblock;
     }
 
     /**
@@ -552,17 +465,8 @@ final class ScopeAnalyzer
      */
     public static function onlyThrows(array $stmts): bool
     {
-        $stmts_count = count($stmts);
-        if ($stmts_count !== 1) {
-            return false;
-        }
+        $stmt = count($stmts) === 1 ? reset($stmts) : null;
 
-        foreach ($stmts as $stmt) {
-            if ($stmt instanceof PhpParser\Node\Stmt\Expression && $stmt->expr instanceof PhpParser\Node\Expr\Throw_) {
-                return true;
-            }
-        }
-
-        return false;
+        return $stmt instanceof PhpParser\Node\Stmt\Expression && $stmt->expr instanceof PhpParser\Node\Expr\Throw_;
     }
 }

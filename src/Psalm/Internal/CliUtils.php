@@ -1205,6 +1205,12 @@ final class CliUtils
         $threads = Psalm::getThreads($options, $config, false);
         $scan_threads = Psalm::getThreads($options, $config, true);
 
+        $progress = self::getAlterProgress($options, $in_ci);
+
+        foreach ($config->config_warnings as $warning) {
+            $progress->warning($warning);
+        }
+
         $project_analyzer = new ProjectAnalyzer(
             $config,
             $providers,
@@ -1212,7 +1218,7 @@ final class CliUtils
             [],
             $threads,
             $scan_threads,
-            self::getAlterProgress($options, $in_ci),
+            $progress,
         );
 
         if (array_key_exists('debug-by-line', $options)) {
@@ -1226,6 +1232,16 @@ final class CliUtils
         self::initPhpVersion($options, $config, $project_analyzer);
 
         return $project_analyzer;
+    }
+
+    /**
+     * The notices of the configuration, on STDERR where STDOUT carries a protocol
+     */
+    public static function printConfigWarningsToStderr(Config $config): void
+    {
+        foreach ($config->config_warnings as $warning) {
+            fwrite(STDERR, 'Warning: ' . $warning . PHP_EOL);
+        }
     }
 
     /**
@@ -1437,7 +1453,7 @@ final class CliUtils
 
         $missing_extensions = array_filter(
             $required_extensions,
-            static fn(string $ext) => !extension_loaded($ext),
+            static fn(string $ext): bool => !extension_loaded($ext),
         );
 
         if ($missing_extensions) {

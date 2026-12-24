@@ -208,6 +208,7 @@ final class WrittenCode
      * The type of a function-like, which its return node is at, may be in its docblock
      *
      * @param list<Node> $nodes
+     * @psalm-pure
      */
     private static function getChildAround(array $nodes, int $start, int $end): ?Node
     {
@@ -480,6 +481,7 @@ final class WrittenCode
      * The offsets the specialization keys of a call may have
      *
      * @return list<int>
+     * @psalm-capabilities read-props
      */
     private static function getKeyOffsets(Expr\CallLike $call): array
     {
@@ -545,6 +547,8 @@ final class WrittenCode
 
     /**
      * The lowercase name of the builtin function $call calls, null if it calls anything else
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function getBuiltinFunction(Expr\FuncCall $call): ?string
     {
@@ -561,6 +565,8 @@ final class WrittenCode
 
     /**
      * The id of the function declared in the code $call calls, null if it calls anything else
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function getDeclaredFunction(Expr\FuncCall $call): ?string
     {
@@ -714,7 +720,6 @@ final class WrittenCode
     {
         return $this->codebase->functions->getCallMapFunctionCapabilities(
             null,
-            null,
             $this->codebase,
             $function_id,
             null,
@@ -805,8 +810,9 @@ final class WrittenCode
      * refuses
      *
      * @template T
-     * @param callable(WrittenExpr): T $read
+     * @param callable[_](WrittenExpr): T $read
      * @return T|null
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function read(WrittenExpr $constant, callable $read): mixed
     {
@@ -855,6 +861,8 @@ final class WrittenCode
 
     /**
      * The id of the method giving the string the object $new creates is converted to, null if its class has none
+     *
+     * @psalm-capabilities read-props
      */
     public function getStringConversion(WrittenExpr $value, Expr\New_ $new): ?string
     {
@@ -930,6 +938,9 @@ final class WrittenCode
         return null;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private function getFetchedClass(Node\Name $name, ?string $class): ?string
     {
         $special_name = strtolower($name->toString());

@@ -446,6 +446,7 @@ final class FunctionCallReturnTypeFetcher
                     $stmt->getArgs(),
                     new CodeLocation($statements_analyzer, $stmt),
                     $stmt_type,
+                    $context,
                 );
             }
         }
@@ -918,6 +919,7 @@ final class FunctionCallReturnTypeFetcher
             $node_location,
             $specialization_location,
             $stmt_type,
+            $context,
         );
 
         self::taintCallableByRefParams(
@@ -948,7 +950,12 @@ final class FunctionCallReturnTypeFetcher
             return;
         }
 
-        $params = InternalCallMapHandler::getCallablesFromCallMap($callable_id)[0]->params ?? [];
+        $params = InternalCallMapHandler::getCallableFromCallMapById(
+            $statements_analyzer->codebase,
+            $callable_id,
+            $stmt->getArgs(),
+            $statements_analyzer->node_data,
+        )->params ?? [];
 
         foreach ($params as $i => $param) {
             if ($param->sinks === 0 || ($storage->params[$i] ?? null)?->location !== null) {
@@ -1170,11 +1177,7 @@ final class FunctionCallReturnTypeFetcher
 
         $callee_type = $statements_analyzer->node_data->getType($stmt->name);
 
-        if ($callee_type === null || ($calls_known && !array_any(
-            $callee_type->getAtomicTypes(),
-            static fn(Atomic $atomic): bool => ($atomic instanceof TClosure || $atomic instanceof TCallable)
-                && $atomic->callable_id === null,
-        ))) {
+        if ($callee_type === null || ($calls_known && !self::mayBeUnknownCallable($callee_type))) {
             return;
         }
 
@@ -1216,6 +1219,35 @@ final class FunctionCallReturnTypeFetcher
                 $callee_nodes,
             );
         }
+    }
+
+    /**
+     * Whether the callee may be a closure or a callable the analysis doesn't know the target of
+     *
+     * @psalm-pure
+     */
+    public static function mayBeUnknownCallable(Union $callee_type): bool
+    {
+        return array_any(
+            $callee_type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => ($atomic instanceof TClosure || $atomic instanceof TCallable)
+                && $atomic->callable_id === null,
+        );
+    }
+
+    /**
+     * Whether the closure of the callable holds the object its method is called on (see
+     * MethodCallReturnTypeFetcher::getClosureOfCall())
+     *
+     * @param non-empty-lowercase-string $callable_id
+     */
+    public static function isMethodHeldWithItsObject(
+        StatementsAnalyzer $statements_analyzer,
+        string $callable_id,
+    ): bool {
+        $storage = self::getCallableTarget($statements_analyzer, $callable_id)[0] ?? null;
+
+        return $storage instanceof MethodStorage && $storage->specialize_call && !$storage->is_static;
     }
 
     /**
@@ -2068,6 +2100,8 @@ final class FunctionCallReturnTypeFetcher
 
     /**
      * The class a `@psalm-flow proxy` annotation names, null if it is unknown
+     *
+     * @psalm-capabilities read-props
      */
     private static function getProxiedClass(
         StatementsAnalyzer $statements_analyzer,
@@ -2084,15 +2118,15 @@ final class FunctionCallReturnTypeFetcher
     /**
      * The indices of the arguments among $args given to the parameter at offset $i of $params: the one at its
      * position or named after it, and if it is variadic those after it and those named after no other parameter. An
-     * unpacked argument may hold the arguments of every parameter from its position on, and of a variadic one before
-     * it.
+     * unpacked argument may hold the arguments of every parameter from its position on that no argument is named after,
+     * and of a variadic one before it.
      *
      * @param array<int, FunctionLikeParameter> $params
      * @param array<int, PhpParser\Node\Arg> $args
      * @return list<int>
      * @psalm-mutation-free
      */
-    private static function callableArgIndices(array $params, array $args, int $i): array
+    public static function callableArgIndices(array $params, array $args, int $i): array
     {
         $param = $params[$i] ?? null;
         $indices = [];
@@ -2104,6 +2138,10 @@ final class FunctionCallReturnTypeFetcher
                 $given = $arg->name === null && $arg_index === $i;
             } else {
                 $given = ArgumentsAnalyzer::getParamOffsetOfArg($params, $arg, $arg_index) === $i;
+
+                if ($given && $arg->name !== null && !$param->is_variadic) {
+                    return [$arg_index];
+                }
             }
 
             if ($given) {
@@ -2469,6 +2507,12 @@ final class FunctionCallReturnTypeFetcher
 
         if ($function_id === 'array_column'
             && self::taintArrayColumn($statements_analyzer, $graph, $stmt, $stmt_type)
+        ) {
+            return;
+        }
+
+        if ($function_id === 'filter_var_array'
+            && FilterInputTaints::filtersVarArray($statements_analyzer, $stmt->getArgs())
         ) {
             return;
         }
@@ -3116,6 +3160,7 @@ final class FunctionCallReturnTypeFetcher
             $node_location,
             $specialization_location,
             $stmt_type,
+            $context,
         );
 
         return $function_call_node;
@@ -3139,6 +3184,7 @@ final class FunctionCallReturnTypeFetcher
         CodeLocation $call_location,
         ?CodeLocation $specialization_location,
         Union $stmt_type,
+        ?Context $context = null,
     ): Union {
         // the stores (`static::$data`) and the statements of a method may depend on the object or the class it is
         // called on, which a callable doesn't tell
@@ -3163,6 +3209,7 @@ final class FunctionCallReturnTypeFetcher
                 $args,
                 $call_location,
                 $stmt_type,
+                $context,
             );
         }
 
@@ -3306,14 +3353,23 @@ final class FunctionCallReturnTypeFetcher
 
             // the flows are by parameter: the values of vsprintf() are its second, even before a named format
             $param_offset = $values_in_array ? 1 : $i;
-            $arg_context = $arg_contexts[$param_offset] ?? StringContext::getUnknown();
+            $contexts = $arg_contexts[$param_offset] ?? [StringContext::getUnknown()];
+            // the value only loses what it loses in each of its positions
+            $removed_by_context = TaintKind::ALL;
+            $position_removed_by_context = TaintKind::ALL;
+
+            foreach ($contexts as $arg_context) {
+                $removed_by_context &= $arg_context->getRemovedTaints();
+                $position_removed_by_context &= $arg_context->getPositionRemovedTaints();
+            }
+
             $removed_by_format = $arg_removed_taints[$i] ?? 0;
             unset($arg_removed_taints[$i]);
-            $arg_removed_taints[$param_offset] = $removed_by_format | $arg_context->getRemovedTaints();
+            $arg_removed_taints[$param_offset] = $removed_by_format | $removed_by_context;
             $arg_position_removed_taints[$param_offset] = ($arg_position_removed_taints[$param_offset] ?? 0)
-                | $arg_context->getPositionRemovedTaints();
+                | $position_removed_by_context;
 
-            if ($arg_context->getSinkTaints() !== 0) {
+            if (array_any($contexts, static fn(StringContext $context): bool => $context->getSinkTaints() !== 0)) {
                 // the node of the argument has what the string an object converts to has
                 $argument_node = self::addArgumentNode(
                     $function_storage,
@@ -3325,7 +3381,7 @@ final class FunctionCallReturnTypeFetcher
 
                 ConcatAnalyzer::addPositionSinks(
                     $statements_analyzer,
-                    $arg_context,
+                    $contexts,
                     [$argument_node->id => $argument_node],
                     $removed_by_format,
                     new CodeLocation($statements_analyzer, $arg->value),

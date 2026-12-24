@@ -12,7 +12,7 @@ use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
 
-use function strpos;
+use function str_contains;
 
 final class ClassMoveTest extends DeferredAnalyzerTestCase
 {
@@ -28,7 +28,7 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
         array $migrations,
     ): void {
         $test_name = $this->getTestName();
-        if (strpos($test_name, 'SKIPPED-') !== false) {
+        if (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
@@ -463,6 +463,726 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\C' => 'Other\C',
                 ],
             ],
+            'renameClassInAssertionsAndOutTypes' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    /** @template T */
+                    class A {}
+
+                    /** @psalm-assert !A $value */
+                    function f(mixed $value): void {
+                        if ($value instanceof A) {
+                            throw new \Exception();
+                        }
+                    }
+
+                    /**
+                     * @psalm-assert-if-true =A<int> $value
+                     * @phpstan-assert-if-false string $value
+                     */
+                    function g(mixed $value): bool {
+                        return $value instanceof A;
+                    }
+
+                    /** @param-out A<int> $value */
+                    function h(mixed &$value): void {
+                        /** @var A<int> */
+                        $value = new A();
+                        /** @psalm-check-type $value = A<int> */
+                    }
+
+                    /** @template T */
+                    class Box {
+                        /**
+                         * @psalm-self-out self<A<int>>
+                         * @psalm-if-this-is self<A<string>>
+                         */
+                        public function set(): void {}
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    /** @template T */
+                    class B {}
+
+                    /** @psalm-assert !B $value */
+                    function f(mixed $value): void {
+                        if ($value instanceof B) {
+                            throw new \Exception();
+                        }
+                    }
+
+                    /**
+                     * @psalm-assert-if-true =B<int> $value
+                     * @phpstan-assert-if-false string $value
+                     */
+                    function g(mixed $value): bool {
+                        return $value instanceof B;
+                    }
+
+                    /** @param-out B<int> $value */
+                    function h(mixed &$value): void {
+                        /** @var B<int> */
+                        $value = new B();
+                        /** @psalm-check-type $value = B<int> */
+                    }
+
+                    /** @template T */
+                    class Box {
+                        /**
+                         * @psalm-self-out self<B<int>>
+                         * @psalm-if-this-is self<B<string>>
+                         */
+                        public function set(): void {}
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassInTheReferencesOfADocblock' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        const C = 1;
+                        public int $p = 1;
+                        public function m(): void {}
+                    }
+
+                    /**
+                     * See {@see A} and {@link \Ns\A::m() the method}.
+                     *
+                     * @see A
+                     * @see A::m()
+                     * @see A::$p the property
+                     * @link A the class
+                     * @uses \Ns\A::C
+                     */
+                    function f(): void {
+                        /** @see A */
+                        echo 1;
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {
+                        const C = 1;
+                        public int $p = 1;
+                        public function m(): void {}
+                    }
+
+                    /**
+                     * See {@see B} and {@link \Ns\B::m() the method}.
+                     *
+                     * @see B
+                     * @see B::m()
+                     * @see B::$p the property
+                     * @link B the class
+                     * @uses \Ns\B::C
+                     */
+                    function f(): void {
+                        /** @see B */
+                        echo 1;
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassInTheTagsOfClassLikes' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    /** @template T */
+                    interface I {}
+
+                    /** @template T */
+                    trait Tr {}
+
+                    /**
+                     * @template T
+                     * @mixin T
+                     */
+                    class P {}
+
+                    /**
+                     * The docblock *  keeps   its spacing
+                     *
+                     * @mixin A
+                     * @property A $one
+                     * @property-read ?A $two the two
+                     * @psalm-property-write list<A> $three
+                     * @method A foo(A $a, callable(A): A $b = null)
+                     * @method static bar(): A|int
+                     * @extends P<A>
+                     * @implements I<\Ns\A>
+                     * @psalm-type Foo = array{
+                     *     A: A, // the key A
+                     *     \'A\': \'A\',
+                     *     b?: list<A>,
+                     * }
+                     */
+                    class C extends P implements I {
+                        /** @use Tr<A> */
+                        use Tr;
+                    }
+
+                    /** @psalm-import-type Foo from C */
+                    class D {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+
+                    /** @template T */
+                    interface I {}
+
+                    /** @template T */
+                    trait Tr {}
+
+                    /**
+                     * @template T
+                     * @mixin T
+                     */
+                    class P {}
+
+                    /**
+                     * The docblock *  keeps   its spacing
+                     *
+                     * @mixin B
+                     * @property B $one
+                     * @property-read ?B $two the two
+                     * @psalm-property-write list<B> $three
+                     * @method B foo(B $a, callable(B): B $b = null)
+                     * @method static bar(): B|int
+                     * @extends P<B>
+                     * @implements I<\Ns\B>
+                     * @psalm-type Foo = array{
+                     *     A: B, // the key A
+                     *     \'A\': \'A\',
+                     *     b?: list<B>,
+                     * }
+                     */
+                    class C extends P implements I {
+                        /** @use Tr<B> */
+                        use Tr;
+                    }
+
+                    /** @psalm-import-type Foo from C */
+                    class D {}',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassKeepsTheSameWordInDocblocks' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    /**
+                     * A class with A in its description, @mixin A
+                     *
+                     * @template A2
+                     * @property int $A the A
+                     * @method int A(string $A = \'A\') an A
+                     * @see https://example.com/A
+                     * @see A/readme.md
+                     * @see a thing
+                     * @see Other\A
+                     * @author A
+                     */
+                    class C {
+                        /**
+                         * @template A
+                         * @param A $value
+                         * @psalm-assert !A $other
+                         * @return A
+                         */
+                        public function m($value, mixed $other) { return $value; }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+
+                    /**
+                     * A class with A in its description, @mixin A
+                     *
+                     * @template A2
+                     * @property int $A the A
+                     * @method int A(string $A = \'A\') an A
+                     * @see https://example.com/A
+                     * @see A/readme.md
+                     * @see a thing
+                     * @see Other\A
+                     * @author A
+                     */
+                    class C {
+                        /**
+                         * @template A
+                         * @param A $value
+                         * @psalm-assert !A $other
+                         * @return A
+                         */
+                        public function m($value, mixed $other) { return $value; }
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameEnum' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    enum Suit: string {
+                        case Hearts = \'h\';
+                        case Spades = \'s\';
+                        const Wild = self::Spades;
+
+                        public static function first(): self {
+                            return Suit::Hearts;
+                        }
+
+                        public function label(): string {
+                            return match ($this) {
+                                self::Hearts => \'Suit\',
+                                Suit::Spades => $this->value,
+                            };
+                        }
+                    }
+
+                    class Card {
+                        /** @var list<Suit> */
+                        private array $all = [Suit::Hearts];
+
+                        public function __construct(private Suit $suit = Suit::Wild) {}
+
+                        /** @param Suit::Hearts $suit */
+                        public function is(Suit $suit): bool {
+                            return $this->suit === $suit && Suit::from(\'h\') instanceof Suit;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    enum Color: string {
+                        case Hearts = \'h\';
+                        case Spades = \'s\';
+                        const Wild = self::Spades;
+
+                        public static function first(): self {
+                            return Color::Hearts;
+                        }
+
+                        public function label(): string {
+                            return match ($this) {
+                                self::Hearts => \'Suit\',
+                                Color::Spades => $this->value,
+                            };
+                        }
+                    }
+
+                    class Card {
+                        /** @var list<Color> */
+                        private array $all = [Color::Hearts];
+
+                        public function __construct(private Color $suit = Color::Wild) {}
+
+                        /** @param Color::Hearts $suit */
+                        public function is(Color $suit): bool {
+                            return $this->suit === $suit && Color::from(\'h\') instanceof Color;
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\Suit' => 'Ns\Color',
+                ],
+            ],
+            'renameInterfaceAndMoveIt' => [
+                'input' => '<?php
+                    namespace Ns {
+                        interface A {
+                            const C = 1;
+                            public static function make(): static;
+                            public function same(self $a, A $b): self;
+                        }
+                    }
+
+                    namespace Other {
+                        use Ns\A;
+
+                        interface Child extends A, \Countable {}
+
+                        abstract class Foo implements A {
+                            public A $a;
+
+                            public function get(?A $a): A|int {
+                                return $a instanceof A ? $a : A::C;
+                            }
+                        }
+
+                        function f(\Ns\A $a): string {
+                            return A::class;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Lib\Deep {
+                        interface B {
+                            const C = 1;
+                            public static function make(): static;
+                            public function same(self $a, self $b): self;
+                        }
+                    }
+
+                    namespace Other {
+                        use Lib\Deep\B;
+
+                        interface Child extends B, \Countable {}
+
+                        abstract class Foo implements B {
+                            public B $a;
+
+                            public function get(?B $a): B|int {
+                                return $a instanceof B ? $a : B::C;
+                            }
+                        }
+
+                        function f(B $a): string {
+                            return B::class;
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Lib\Deep\B',
+                ],
+            ],
+            'moveEnumWithTheConstantsAndTheTraitsItUses' => [
+                'input' => '<?php
+                    namespace Ns {
+                        enum Suit: int {
+                            use Tr;
+                            use Tr2, \Ns\Tr3 {
+                                Tr2::foo insteadof Tr3;
+                                Tr3::foo as bar;
+                            }
+
+                            const Z = D::Q;
+                            case A = D::Q;
+                            case B = self::Z + 1;
+                            case C = \Ns\D::Q + 2;
+                        }
+                    }
+
+                    namespace Ns {
+                        class D { const Q = 1; }
+                        trait Tr {}
+                        trait Tr2 { public function foo(): void {} }
+                        trait Tr3 { public function foo(): void {} }
+                    }',
+                'output' => '<?php
+                    namespace Other {
+                        enum Color: int {
+                            use \Ns\Tr;
+                            use \Ns\Tr2, \Ns\Tr3 {
+                                \Ns\Tr2::foo insteadof \Ns\Tr3;
+                                \Ns\Tr3::foo as bar;
+                            }
+
+                            const Z = \Ns\D::Q;
+                            case A = \Ns\D::Q;
+                            case B = self::Z + 1;
+                            case C = \Ns\D::Q + 2;
+                        }
+                    }
+
+                    namespace Ns {
+                        class D { const Q = 1; }
+                        trait Tr {}
+                        trait Tr2 { public function foo(): void {} }
+                        trait Tr3 { public function foo(): void {} }
+                    }',
+                'migrations' => [
+                    'Ns\Suit' => 'Other\Color',
+                ],
+            ],
+            'renameClassInThePropertiesAndTheConstantsOfATrait' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class Suit { const A = 1; }
+
+                    trait Tr {
+                        /** @var Suit|null */
+                        public $t = null;
+                        public int $u = Suit::A;
+                        public ?Suit $v = null;
+                        /** @var list<Suit::*> */
+                        const X = [Suit::A, self::Y];
+                        const Y = 1;
+                    }
+
+                    final class User { use Tr; }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class Color { const A = 1; }
+
+                    trait Tr {
+                        /** @var Color|null */
+                        public $t = null;
+                        public int $u = Color::A;
+                        public ?Color $v = null;
+                        /** @var list<Color::*> */
+                        const X = [Color::A, self::Y];
+                        const Y = 1;
+                    }
+
+                    final class User { use Tr; }',
+                'migrations' => [
+                    'Ns\Suit' => 'Ns\Color',
+                ],
+            ],
+            'renameClassInTheTagsThatAnotherOneHides' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    class C {
+                        /**
+                         * @var A[]
+                         * @psalm-var list<A>
+                         */
+                        public $all = [];
+
+                        /**
+                         * @param A[] $a the A
+                         * @param A $b
+                         * @param A[] $c
+                         * @phpstan-param list<A> $c
+                         * @psalm-param list<A> $a
+                         * @return A[]
+                         * @psalm-return list<A>
+                         */
+                        public function foo($a, $b, $c) { return $a; }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+
+                    class C {
+                        /**
+                         * @var B[]
+                         * @psalm-var list<B>
+                         */
+                        public $all = [];
+
+                        /**
+                         * @param B[] $a the A
+                         * @param B $b
+                         * @param B[] $c
+                         * @phpstan-param list<B> $c
+                         * @psalm-param list<B> $a
+                         * @return B[]
+                         * @psalm-return list<B>
+                         */
+                        public function foo($a, $b, $c) { return $a; }
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassIntoTheNameOfATemplate' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    /**
+                     * @template B
+                     * @mixin A
+                     */
+                    class C {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+
+                    /**
+                     * @template B
+                     * @mixin \Ns\B
+                     */
+                    class C {}',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassKeepsTheShapeKeyAfterAComment' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    /**
+                     * @psalm-type Foo = array{
+                     *     a: A, // first, it\'s an A
+                     *     A: int, // key after a comment
+                     *     A?: A,
+                     * }
+                     */
+                    class C {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+
+                    /**
+                     * @psalm-type Foo = array{
+                     *     a: B, // first, it\'s an A
+                     *     A: int, // key after a comment
+                     *     A?: B,
+                     * }
+                     */
+                    class C {}',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassKeepsTheTextAfterAMethodTag' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    /**
+                     * @method A foo
+                     * @author A Person
+                     * @property int $z A number, not a class
+                     *
+                     * A paragraph starting with A
+                     *
+                     * @extends a class
+                     * @method static A gen<T>(T $x, A $y) a gen(A)
+                     * @method int bar() a bar (A)
+                     * @method baz(A $a): A a baz(A)
+                     * @sealed
+                     *
+                     * A last paragraph
+                     */
+                    class C {}',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+
+                    /**
+                     * @method B foo
+                     * @author A Person
+                     * @property int $z A number, not a class
+                     *
+                     * A paragraph starting with A
+                     *
+                     * @extends a class
+                     * @method static B gen<T>(T $x, B $y) a gen(A)
+                     * @method int bar() a bar (A)
+                     * @method baz(B $a): B a baz(A)
+                     * @sealed
+                     *
+                     * A last paragraph
+                     */
+                    class C {}',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'moveClassWithTheTraitOfItsNamespace' => [
+                'input' => '<?php
+                    namespace Ns {
+                        trait Tr {}
+                        class Near {}
+
+                        /** @mixin Near */
+                        class C {
+                            use Tr, Far;
+                        }
+                    }
+
+                    namespace Ns {
+                        trait Far {}
+                    }',
+                'output' => '<?php
+                    namespace Other {
+                        trait Tr {}
+                        class Near {}
+
+                        /** @mixin Near */
+                        class D {
+                            use Tr, \Ns\Far;
+                        }
+                    }
+
+                    namespace Ns {
+                        trait Far {}
+                    }',
+                'migrations' => [
+                    'Ns\C' => 'Other\D',
+                ],
+            ],
+            'renameClassKeepsTheWordsWrittenLikeAnImport' => [
+                'input' => '<?php
+                    namespace Ns {
+                        class A {}
+                    }
+
+                    namespace App {
+                        use Ns\A;
+                        use Ns as Lib;
+
+                        /**
+                         * @see a thing
+                         * @extends a parent
+                         * @property A $a
+                         * @property Lib\A $b
+                         * @property \Ns\A $c
+                         * @use lib\a thing
+                         */
+                        class C {}
+                    }
+
+                    namespace ns {
+                        /** @mixin A */
+                        class D {}
+                    }',
+                'output' => '<?php
+                    namespace Ns {
+                        class B {}
+                    }
+
+                    namespace App {
+                        use Ns\B;
+                        use Ns as Lib;
+
+                        /**
+                         * @see a thing
+                         * @extends a parent
+                         * @property B $a
+                         * @property B $b
+                         * @property \Ns\B $c
+                         * @use lib\a thing
+                         */
+                        class C {}
+                    }
+
+                    namespace ns {
+                        /** @mixin B */
+                        class D {}
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
             'renameClassInTheParamTypeOfAParameterOfAConditionalReturnType' => [
                 'input' => '<?php
                     namespace Ns;
@@ -775,6 +1495,47 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                         public function c(): void {
                             throw $this;
                         }
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassKeepsTheTypeAliasInThrows' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A extends \Exception {}
+
+                    /** @psalm-type Failure = \LogicException|A */
+                    class C {
+                        /** @throws Failure */
+                        public function a(): void {}
+
+                        /** @throws A */
+                        public function b(): void {}
+                    }
+
+                    class D extends \Exception {
+                        /** @throws self|A */
+                        public function c(): void {}
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B extends \Exception {}
+
+                    /** @psalm-type Failure = \LogicException|B */
+                    class C {
+                        /** @throws Failure */
+                        public function a(): void {}
+
+                        /** @throws B */
+                        public function b(): void {}
+                    }
+
+                    class D extends \Exception {
+                        /** @throws self|A */
+                        public function c(): void {}
                     }',
                 'migrations' => [
                     'Ns\A' => 'Ns\B',
@@ -1364,6 +2125,641 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     }',
                 'migrations' => [
                     'Bar\Bat' => 'Bar\Baz\Bahh',
+                ],
+            ],
+            'renameClassImportedWithItsOwnNameAsAlias' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat as Bat;
+                        use Bar\Cat as CAT;
+
+                        /** @param list<Bat|CAT> $all */
+                        function doSomething(Bat $b, CAT $c, array $all) : void {}
+                    }
+                    namespace Bar {
+                        class Bat {}
+                        class Cat {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Baz\Bahh as Bat;
+                        use Bar\Baz\Cahh as CAT;
+
+                        /** @param list<Bat|CAT> $all */
+                        function doSomething(Bat $b, CAT $c, array $all) : void {}
+                    }
+                    namespace Bar\Baz {
+                        class Bahh {}
+                        class Cahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bahh',
+                    'Bar\Cat' => 'Bar\Baz\Cahh',
+                ],
+            ],
+            'renameImportedClassWhoseNewNameIsImported' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+                        use Other\Bahh;
+
+                        /** @param Bat $c */
+                        function doSomething(Bat $b, $c, Bahh $d): void {}
+
+                        new Bat();
+                        new Bahh();
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Baz\Bahh as Bat;
+                        use Other\Bahh;
+
+                        /** @param Bat $c */
+                        function doSomething(Bat $b, $c, Bahh $d): void {}
+
+                        new Bat();
+                        new Bahh();
+                    }
+                    namespace Bar\Baz {
+                        class Bahh {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bahh',
+                ],
+            ],
+            'renameImportedClassWhoseNewNameIsAClassOfTheNamespace' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        class BAHH {}
+
+                        new Bat();
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Baz\Bahh as Bat;
+
+                        class BAHH {}
+
+                        new Bat();
+                    }
+                    namespace Bar\Baz {
+                        class Bahh {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bahh',
+                ],
+            ],
+            'renameImportedClassWhoseNewNameIsANamespace' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        new Bat();
+                        new Bahh\Thing();
+                    }
+                    namespace Foo\Bahh {
+                        class Thing {}
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Baz\Bahh as Bat;
+
+                        new Bat();
+                        new Bahh\Thing();
+                    }
+                    namespace Foo\Bahh {
+                        class Thing {}
+                    }
+                    namespace Bar\Baz {
+                        class Bahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bahh',
+                ],
+            ],
+            'renameImportedClassWhoseNewNameIsInADocblock' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        /** @param Bahh $c */
+                        function doSomething(Bat $b, $c): void {}
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Baz\Bahh as Bat;
+
+                        /** @param Bahh $c */
+                        function doSomething(Bat $b, $c): void {}
+                    }
+                    namespace Bar\Baz {
+                        class Bahh {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bahh',
+                ],
+            ],
+            'renameImportedClassWhoseNewNameIsOnlyAFunctionOrAWordOfADocblock' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        /** Makes a bahh, see Bat::Bahh */
+                        function bahh(Bat $b): void {}
+
+                        bahh(new Bat());
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Baz\Bahh;
+
+                        /** Makes a bahh, see Bat::Bahh */
+                        function bahh(Bahh $b): void {}
+
+                        bahh(new Bahh());
+                    }
+                    namespace Bar\Baz {
+                        class Bahh {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bahh',
+                ],
+            ],
+            'renameImportedClassWhoseNameIsAPrefix' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        new Bat();
+                        new Bat\Sub();
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        new \Bar\Baz\Bahh();
+                        new Bat\Sub();
+                    }
+                    namespace Bar\Baz {
+                        class Bahh {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bahh',
+                ],
+            ],
+            'renameImportedClassWhoseAliasIsAPrefixOfAConstant' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat as Kappa;
+
+                        new Kappa();
+                        echo Kappa\SIZE;
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Bat as Kappa;
+
+                        new \Bar\Baz\Bahh();
+                        echo Kappa\SIZE;
+                    }
+                    namespace Bar\Baz {
+                        class Bahh {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                        const SIZE = 1;
+                    }
+                    namespace Other {
+                        class Bahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bahh',
+                ],
+            ],
+            'renameTwoImportedClassesToTheSameShortName' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+                        use Bar\Cat;
+
+                        new Bat();
+                        new Cat();
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar {
+                        class Cat {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use One\Bahh;
+                        use Two\Bahh as Cat;
+
+                        new Bahh();
+                        new Cat();
+                    }
+                    namespace One {
+                        class Bahh {}
+                    }
+                    namespace Two {
+                        class Bahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'One\Bahh',
+                    'Bar\Cat' => 'Two\Bahh',
+                ],
+            ],
+            'renameImportedClassAndAClassOfTheNamespaceToTheSameShortName' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        new Bat();
+                        new Dog();
+                    }
+                    namespace Foo {
+                        class Dog {}
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Baz\Bahh;
+
+                        new Bahh();
+                        new \Foo\Bahh();
+                    }
+                    namespace Foo {
+                        class Bahh {}
+                    }
+                    namespace Bar\Baz {
+                        class Bahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bahh',
+                    'Foo\Dog' => 'Foo\Bahh',
+                ],
+            ],
+            'renameImportedClassAndTheClassDeclaredNextToItToTheSameShortName' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        class Cat {}
+
+                        new Bat();
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Baz\Bahh as Bat;
+
+                        class Bahh {}
+
+                        new Bat();
+                    }
+                    namespace Bar\Baz {
+                        class Bahh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bahh',
+                    'Foo\Cat' => 'Foo\Bahh',
+                ],
+            ],
+            'moveImportedClassAndRenameAClassUnderIt' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        new Bat();
+                        new Bat\Sub();
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use New\Bat;
+
+                        new Bat();
+                        new \Bar\Bat\Other();
+                    }
+                    namespace New {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Other {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'New\Bat',
+                    'Bar\Bat\Sub' => 'Bar\Bat\Other',
+                ],
+            ],
+            'renameImportedClassWhoseNewNameInADocblockIsNotAscii' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        /** @param Bähh $c */
+                        function doSomething(Bat $b, $c): void {}
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Baz\Bähh as Bat;
+
+                        /** @param Bähh $c */
+                        function doSomething(Bat $b, $c): void {}
+                    }
+                    namespace Bar\Baz {
+                        class Bähh {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Bar\Baz\Bähh',
+                ],
+            ],
+            'moveImportedClassWhoseAliasIsAPrefixAndTheTypeOfAProperty' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        class A {
+                            public Bat $a;
+                            public ?Bat $b = null;
+                            /** @var Bat|null */
+                            public ?Bat $c = null;
+
+                            public function __construct(public Bat|int $d) {
+                                new Bat\Sub();
+                            }
+                        }
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        class A {
+                            public \Target\Bat $a;
+                            public ?\Target\Bat $b = null;
+                            /** @var \Target\Bat|null */
+                            public ?\Target\Bat $c = null;
+
+                            public function __construct(public \Target\Bat|int $d) {
+                                new Bat\Sub();
+                            }
+                        }
+                    }
+                    namespace Target {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Target\Bat',
+                ],
+            ],
+            'moveImportedClassWhoseAliasIsAPrefixAndTheTypeOfAConstantOrOfAPropertyOfATrait' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        interface I {
+                            const Bat|null C = null;
+                            public Bat $i { get; }
+                        }
+                        trait T {
+                            const ?Bat D = null;
+                            public Bat $t;
+                        }
+                        class A {
+                            use T;
+                            const ?Bat E = null;
+                        }
+                        new Bat\Sub();
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        interface I {
+                            const \Target\Bat|null C = null;
+                            public \Target\Bat $i { get; }
+                        }
+                        trait T {
+                            const ?\Target\Bat D = null;
+                            public \Target\Bat $t;
+                        }
+                        class A {
+                            use T;
+                            const ?\Target\Bat E = null;
+                        }
+                        new Bat\Sub();
+                    }
+                    namespace Target {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'Target\Bat',
+                ],
+            ],
+            'renameTheClassesUsingATraitAndTheirParentsAndTheTypeOfItsProperty' => [
+                'input' => '<?php
+                    namespace Foo {
+                        trait T {
+                            public ?self $a = null;
+                            public ?parent $b = null;
+                            public ?Near $c = null;
+
+                            public function doSomething(?self $a, ?parent $b, ?Near $c): void {}
+                        }
+                        class Near {}
+                        class P {}
+                        class A extends P {
+                            use T;
+                        }
+                        class B extends Near {
+                            use T;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        trait T {
+                            public ?self $a = null;
+                            public ?parent $b = null;
+                            public ?Far $c = null;
+
+                            public function doSomething(?self $a, ?parent $b, ?Far $c): void {}
+                        }
+                        class Far {}
+                        class Q {}
+                        class C extends Q {
+                            use T;
+                        }
+                        class B extends Far {
+                            use T;
+                        }
+                    }',
+                'migrations' => [
+                    'Foo\Near' => 'Foo\Far',
+                    'Foo\P' => 'Foo\Q',
+                    'Foo\A' => 'Foo\C',
+                ],
+            ],
+            'moveImportedClassWithTheClassesUnderIt' => [
+                'input' => '<?php
+                    namespace Foo {
+                        use Bar\Bat;
+
+                        new Bat();
+                        new Bat\Sub();
+                    }
+                    namespace Bar {
+                        class Bat {}
+                    }
+                    namespace Bar\Bat {
+                        class Sub {}
+                    }',
+                'output' => '<?php
+                    namespace Foo {
+                        use New\Bat;
+
+                        new Bat();
+                        new Bat\Sub();
+                    }
+                    namespace New {
+                        class Bat {}
+                    }
+                    namespace New\Bat {
+                        class Sub {}
+                    }',
+                'migrations' => [
+                    'Bar\Bat' => 'New\Bat',
+                    'Bar\Bat\Sub' => 'New\Bat\Sub',
                 ],
             ],
             'moveClassDeeperIntoNamespaceDontAdjustGroupUse' => [

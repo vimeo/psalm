@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\StringRefinement;
@@ -356,7 +357,8 @@ final class AtomicTypeComparator
             return false;
         }
 
-        if ($input_type_part instanceof TNull) {
+        // null is compared with the types a conditional type stands for below, like other types are
+        if ($input_type_part instanceof TNull && !$container_type_part instanceof TConditional) {
             if ($container_type_part instanceof TNull) {
                 return true;
             }
@@ -375,8 +377,22 @@ final class AtomicTypeComparator
             return false;
         }
 
-        if ($container_type_part instanceof TNull) {
+        if ($container_type_part instanceof TNull && !$input_type_part instanceof TConditional) {
             return false;
+        }
+
+        if ($container_type_part instanceof TCallable
+            && $input_type_part instanceof TObjectWithProperties
+            && ($called_member = CallableTypeComparator::getCalledMember($codebase, $input_type_part)) !== null
+        ) {
+            return self::isContainedBy(
+                $codebase,
+                $called_member,
+                $container_type_part,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+                $atomic_comparison_result,
+            );
         }
 
         if (($container_type_part instanceof TCallable
@@ -549,13 +565,14 @@ final class AtomicTypeComparator
             return false;
         }
 
-        // an object with properties that is also an instance of a class is contained by that class
+        // an object with properties that is also an instance of a class is contained by that class, and by a callable
+        // object if it is also one
         if ($input_type_part instanceof TObjectWithProperties
             && $input_type_part->extra_types
-            && $container_type_part instanceof TNamedObject
+            && ($container_type_part instanceof TNamedObject || $container_type_part instanceof TCallableObject)
         ) {
             foreach ($input_type_part->extra_types as $extra_type) {
-                if ($extra_type instanceof TNamedObject
+                if (($extra_type instanceof TNamedObject || $extra_type instanceof TCallableObject)
                     && self::isContainedBy(
                         $codebase,
                         $extra_type,
@@ -607,18 +624,6 @@ final class AtomicTypeComparator
                 || $container_type_part instanceof TIterable
             ) {
                 return $type_params_contained;
-            }
-
-            if ($container_type_part instanceof TNamedObject
-                && $input_type_part instanceof TNamedObject
-                && $container_type_part->is_static
-                && !$input_type_part->is_static
-            ) {
-                if ($atomic_comparison_result) {
-                    $atomic_comparison_result->type_coerced = true;
-                }
-
-                return false;
             }
 
             if ($atomic_comparison_result) {
@@ -1082,7 +1087,7 @@ final class AtomicTypeComparator
     /**
      * Whether a class, an enum or an interface extends or implements $parent
      */
-    private static function isChildOf(Codebase $codebase, string $child, string $parent): bool
+    public static function isChildOf(Codebase $codebase, string $child, string $parent): bool
     {
         // a class can exist without being scanned
         if (!$codebase->classOrInterfaceOrEnumExists($parent)
@@ -1570,6 +1575,19 @@ final class AtomicTypeComparator
         if ($template instanceof TTemplateParamClass && $other instanceof TTemplateParamClass) {
             $template = $template->getTemplateParam();
             $other = $other->getTemplateParam();
+        } elseif ($template instanceof TTemplateParamClass
+            && ($other instanceof TClassString || $other instanceof TLiteralClassString)
+        ) {
+            $bound_class_strings = ClassLikeStringComparator::expandUnionBound($template);
+
+            if ($bound_class_strings !== []) {
+                return UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $codebase,
+                    new Union($bound_class_strings),
+                    new Union([$other]),
+                    $allow_interface_equality,
+                );
+            }
         }
 
         if (!$template instanceof TTemplateParam) {
@@ -1634,6 +1652,13 @@ final class AtomicTypeComparator
         Atomic $type2_part,
         bool $allow_interface_equality,
     ): bool {
+        $object1 = self::withoutPossibleMethods($codebase, $type1_part, $type2_part);
+        $object2 = self::withoutPossibleMethods($codebase, $type2_part, $type1_part);
+
+        if ($object1 !== $type1_part || $object2 !== $type2_part) {
+            return self::canBeIdentical($codebase, $object1, $object2, $allow_interface_equality);
+        }
+
         // e.g. callable and string can both be a callable-string
         $type1_parts = AtomicParts::split($type1_part, $type2_part, $codebase);
         $type2_parts = $type1_parts === null ? AtomicParts::split($type2_part, $type1_part, $codebase) : null;
@@ -1697,6 +1722,53 @@ final class AtomicTypeComparator
     }
 
     /**
+     * Whether a class could be of every part of two intersections: the parts that no object is of both are unrelated
+     * types that can share a child
+     */
+    public static function mayShareAChild(Codebase $codebase, TNamedObject $first, TNamedObject $second): bool
+    {
+        $second_parts = [$second->setIntersectionTypes([]), ...array_values($second->extra_types)];
+
+        foreach ([$first->setIntersectionTypes([]), ...array_values($first->extra_types)] as $first_part) {
+            foreach ($second_parts as $second_part) {
+                if ($first_part instanceof TNamedObject
+                    && $second_part instanceof TNamedObject
+                    && !self::canBeIdentical($codebase, $first_part, $second_part, false)
+                    && (!AssertionReconciler::canBeIntersected($codebase, $first_part, $second_part)
+                        || self::isClosedToTheClass($codebase, $first_part, $second_part)
+                        || self::isClosedToTheClass($codebase, $second_part, $first_part)
+                        || !self::canUnrelatedObjectsShareAChild($codebase, $first_part, $second_part))
+                ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether PHP keeps $interface for its own classes and their children, and $class is not one of them
+     */
+    private static function isClosedToTheClass(Codebase $codebase, TNamedObject $interface, TNamedObject $class): bool
+    {
+        if (!$codebase->interfaceExists($interface->value) || !$codebase->classExists($class->value)) {
+            return false;
+        }
+
+        foreach (['DateTimeInterface', 'Throwable'] as $closed_interface) {
+            if ((strtolower($interface->value) === strtolower($closed_interface)
+                    || $codebase->interfaceExtends($interface->value, $closed_interface))
+                && !$codebase->classImplements($class->value, $closed_interface)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Whether a class could be both of two types neither of which extends the other, as `Producer<int>` and
      * `Consumer<string>`: one of them is an interface, the other one is not final, and the type arguments they give the
      * generic interfaces they both extend can be the same
@@ -1755,28 +1827,44 @@ final class AtomicTypeComparator
 
     /**
      * Whether a $callable (`callable`, `callable-object`) may be an $object: a child of its class, or an implementation
-     * of its interface, may declare __invoke()
+     * of its interface, may declare __invoke(), as may an object of a shape
      *
-     * @psalm-assert-if-true TNamedObject $object
+     * @psalm-assert-if-true TNamedObject|TObjectWithProperties $object
      * @psalm-capabilities read-props
      */
     public static function mayBeTheSameCallableObject(Codebase $codebase, Atomic $callable, Atomic $object): bool
     {
         return ($callable instanceof TCallableObject || $callable::class === TCallable::class)
-            && $object instanceof TNamedObject
-            && $codebase->classlike_storage_provider->has($object->value)
-            && !$codebase->classlike_storage_provider->get($object->value)->final;
+            && ($object instanceof TObjectWithProperties
+                || ($object instanceof TNamedObject
+                    && $codebase->classlike_storage_provider->has($object->value)
+                    && !$codebase->classlike_storage_provider->get($object->value)->final));
     }
 
     /**
-     * @psalm-capabilities read-props
+     * Whether an object of a shape may be an $object: a child of its class may declare the properties, and a final
+     * class may have them through __get()
      */
     private static function mayBeTheSameShapedObject(Codebase $codebase, Atomic $shape, Atomic $object): bool
     {
         return $shape instanceof TObjectWithProperties
             && $object instanceof TNamedObject
             && $codebase->classlike_storage_provider->has($object->value)
-            && !$codebase->classlike_storage_provider->get($object->value)->final;
+            && (!$codebase->classlike_storage_provider->get($object->value)->final
+                || AssertionReconciler::getShapedObject($codebase, $shape, $object) !== null);
+    }
+
+    /**
+     * The object without the methods `method_exists()` found (`A&object{foo()}`) if $other, or a child of it, may
+     * have them
+     */
+    private static function withoutPossibleMethods(Codebase $codebase, Atomic $object, Atomic $other): Atomic
+    {
+        return $object instanceof TNamedObject
+            && ($methods = AssertionReconciler::getCheckedMethods($object)) !== null
+            && AssertionReconciler::getShapedObject($codebase, $methods, $other) !== null
+                ? AssertionReconciler::withoutCheckedMethods($object)
+                : $object;
     }
 
     /**
@@ -1804,7 +1892,7 @@ final class AtomicTypeComparator
      * A list has every key below the highest it has, so it can only be identical to a shape that allows all the
      * keys below the highest int key the shape requires (`array{0: int, 2: int}` is not a list).
      */
-    private static function listCanHaveTheRequiredKeysOf(
+    public static function listCanHaveTheRequiredKeysOf(
         Codebase $codebase,
         TKeyedArray $list,
         TKeyedArray $other,
@@ -2084,6 +2172,7 @@ final class AtomicTypeComparator
         ];
 
         $failed_result = null;
+        $casts_to_string = false;
 
         foreach ($container_type_parts as $container_part) {
             if (!$container_part instanceof TGenericObject && !$container_part instanceof TIterable) {
@@ -2091,6 +2180,8 @@ final class AtomicTypeComparator
             }
 
             $part_failed_result = null;
+            $matching_offset = null;
+            $matching_result = null;
 
             foreach ($input_type_parts as $i => $input_part) {
                 $part_comparison_result = new TypeComparisonResult();
@@ -2106,9 +2197,15 @@ final class AtomicTypeComparator
                         $part_comparison_result,
                         $allow_interface_equality,
                     )) {
-                        $atomic_comparison_result?->addTypeVariableBounds($part_comparison_result);
+                        if (!$part_comparison_result->to_string_cast) {
+                            $matching_offset = $i;
+                            $matching_result = $part_comparison_result;
 
-                        continue 2;
+                            break;
+                        }
+
+                        $matching_offset ??= $i;
+                        $matching_result ??= $part_comparison_result;
                     }
 
                     continue;
@@ -2135,28 +2232,45 @@ final class AtomicTypeComparator
                     $part_comparison_result,
                     $allow_float_int_equality,
                 )) {
-                    if ($atomic_comparison_result) {
-                        $atomic_comparison_result->addTypeVariableBounds($part_comparison_result);
+                    // a part that fits without a __toString() cast is preferred, whatever their order
+                    if (!$part_comparison_result->to_string_cast) {
+                        $matching_offset = $i;
+                        $matching_result = $part_comparison_result;
 
-                        // the params the part is widened to, with the other parts kept
-                        $replacement = $part_comparison_result->replacement_atomic_type;
-
-                        if (!$atomic_comparison_result->replacement_atomic_type
-                            && ($replacement instanceof TNamedObject || $replacement instanceof TIterable)
-                        ) {
-                            $atomic_comparison_result->replacement_atomic_type = self::replaceIntersectionPart(
-                                $input_type_parts,
-                                $i,
-                                $replacement,
-                            );
-                        }
+                        break;
                     }
 
-                    continue 2;
+                    $matching_offset ??= $i;
+                    $matching_result ??= $part_comparison_result;
+
+                    continue;
                 }
 
                 $part_failed_result ??= new TypeComparisonResult();
                 $part_failed_result->mergeFailedPart($part_comparison_result);
+            }
+
+            if ($matching_result !== null && $matching_offset !== null) {
+                $casts_to_string = $casts_to_string || $matching_result->to_string_cast === true;
+
+                if ($atomic_comparison_result) {
+                    $atomic_comparison_result->addTypeVariableBounds($matching_result);
+
+                    // the params the part is widened to, with the other parts kept
+                    $replacement = $matching_result->replacement_atomic_type;
+
+                    if (!$atomic_comparison_result->replacement_atomic_type
+                        && ($replacement instanceof TNamedObject || $replacement instanceof TIterable)
+                    ) {
+                        $atomic_comparison_result->replacement_atomic_type = self::replaceIntersectionPart(
+                            $input_type_parts,
+                            $matching_offset,
+                            $replacement,
+                        );
+                    }
+                }
+
+                continue;
             }
 
             if (!$part_failed_result) {
@@ -2172,6 +2286,11 @@ final class AtomicTypeComparator
             $atomic_comparison_result?->mergeFailedPart($failed_result);
 
             return false;
+        }
+
+        // the comparison of the classes may have needed a cast in a part that another one makes useless
+        if ($atomic_comparison_result) {
+            $atomic_comparison_result->to_string_cast = $casts_to_string;
         }
 
         return true;

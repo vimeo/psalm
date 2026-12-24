@@ -54,11 +54,13 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
 use function array_diff;
+use function array_fill;
 use function array_filter;
 use function array_map;
 use function array_shift;
@@ -136,7 +138,8 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             // an invokable object maps through its __invoke, unless the arguments are yet to bind its return type
             if ($function_call_type->isSingleAtomic()
                 && (($callback = $function_call_type->getSingleAtomic()) instanceof TNamedObject
-                    || $callback instanceof TCallableObject)
+                    || $callback instanceof TCallableObject
+                    || $callback instanceof TObjectWithProperties)
                 && !$callback instanceof TClosure
                 && ($invoke = CallableTypeComparator::getCallableFromAtomic(
                     $statements_source->getCodebase(),
@@ -191,13 +194,11 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 $mapping_return_type = $closure_return_type->addParentNodes(
                     self::getCallableReturnNodes($statements_source, $event, $function_call_type),
                 );
-            } elseif ($function_call_arg->value instanceof PhpParser\Node\Scalar\String_
-                || $function_call_arg->value instanceof PhpParser\Node\Expr\Array_
-                || $function_call_arg->value instanceof PhpParser\Node\Expr\BinaryOp\Concat
-            ) {
-                $mapping_function_ids = CallAnalyzer::getFunctionIdsFromCallableArg(
+            } else {
+                $mapping_function_ids = CallAnalyzer::getFunctionIdsFromCallable(
                     $statements_source,
                     $function_call_arg->value,
+                    $function_call_type,
                 );
 
                 if ($mapping_function_ids) {
@@ -208,6 +209,12 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                         $function_call_arg,
                         array_slice($call_args, 1),
                     );
+                } else {
+                    $return_nodes = self::getCallableReturnNodes($statements_source, $event, $function_call_type);
+
+                    if ($return_nodes !== []) {
+                        $mapping_return_type = Type::getMixed()->addParentNodes($return_nodes);
+                    }
                 }
 
                 if ($function_call_arg->value instanceof PhpParser\Node\Expr\Array_
@@ -236,12 +243,6 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                             break;
                         }
                     }
-                }
-            } else {
-                $return_nodes = self::getCallableReturnNodes($statements_source, $event, $function_call_type);
-
-                if ($return_nodes !== []) {
-                    $mapping_return_type = Type::getMixed()->addParentNodes($return_nodes);
                 }
             }
         }
@@ -306,12 +307,12 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             if ($call_arg_type->isSingleAtomic()
                 && ($call_arg_atomic = $call_arg_type->getSingleAtomic()) instanceof TKeyedArray
                 && $call_arg_atomic->fallback_params === null
-                && ($call_arg_atomic->is_list || !array_filter(
-                    $call_arg_atomic->properties,
-                    static fn(Union $property): bool => $property->possibly_undefined,
-                ))
+                && ($call_arg_atomic->is_list || $call_arg_atomic->allShapeKeysAlwaysDefined())
             ) {
-                $array_arg_types []= array_values($call_arg_atomic->properties);
+                // a shape that is not a list doesn't fix the order of its keys
+                $array_arg_types []= $call_arg_atomic->is_list
+                    ? array_values($call_arg_atomic->properties)
+                    : array_fill(0, count($call_arg_atomic->properties), $call_arg_atomic->getGenericValueType());
             } elseif ($call_arg_type->isSingleAtomic()
                 && ($call_arg_atomic = $call_arg_type->getSingleAtomic()) instanceof TArray
                 && $call_arg_atomic->isEmptyArray()
@@ -872,9 +873,12 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         if ($array_arg_atomic_type instanceof TKeyedArray) {
             // each shape keeps its own keys, and the empty array stays empty
             return TypeCombiner::combine(array_map(
-                static fn(TKeyedArray|TArray $shape): Atomic => $shape instanceof TArray
-                    ? $shape
-                    : TKeyedArray::make(
+                static function (TKeyedArray|TArray $shape) use ($mapping_return_type): Atomic {
+                    if ($shape instanceof TArray) {
+                        return $shape;
+                    }
+
+                    $mapped = TKeyedArray::make(
                         array_map(
                             static fn(Union $in): Union => $mapping_return_type->setPossiblyUndefined(
                                 $in->possibly_undefined,
@@ -886,7 +890,10 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                             ? null
                             : [$shape->fallback_params[0], $mapping_return_type],
                         $shape->is_list,
-                    ),
+                    );
+
+                    return $mapped instanceof TKeyedArray && $shape->isNonEmpty() ? $mapped->setNonEmpty() : $mapped;
+                },
                 $array_arg_atomic_type->getDisjointMembers(),
             ), $codebase);
         }

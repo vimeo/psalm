@@ -439,7 +439,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
      *
      * @psalm-pure
      */
-    private static function isOfKind(Atomic $type, Atomic $kind): bool
+    public static function isOfKind(Atomic $type, Atomic $kind): bool
     {
         return match ($kind::class) {
             TObject::class => $type->isObjectType(),
@@ -655,10 +655,10 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             }
 
             $list = $properties
-                ? TKeyedArray::make($properties, null, null, true, $array_type->from_docblock)
+                ? $array_type->withItems($properties, null)
                 : Type::getEmptyArrayAtomic();
             $narrowed_type->removeType('array');
-            $narrowed_type->addType($list instanceof TKeyedArray ? $list->keepFlagsOf($array_type) : $list);
+            $narrowed_type->addType($list);
         } elseif ($count === 1) {
             $narrowed_type->removeType('array');
             $narrowed_type->addType(Type::getEmptyArrayAtomic());
@@ -1110,52 +1110,6 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         $failed_reconciliation = Reconciler::RECONCILIATION_EMPTY;
 
         return $existing_var_type;
-    }
-
-    /**
-     * Reports a redundant assertion, or one that leaves no type, and returns $result, or never when there is none
-     *
-     * @param string[] $suppressed_issues
-     * @param Reconciler::RECONCILIATION_* $failed_reconciliation
-     */
-    private static function finishReconciliation(
-        ?Union $result,
-        bool $redundant,
-        bool $report,
-        Union $existing_var_type,
-        ?string $key,
-        Assertion $assertion,
-        bool $negated,
-        ?CodeLocation $code_location,
-        array $suppressed_issues,
-        int &$failed_reconciliation,
-    ): Union {
-        if ($redundant || $result === null) {
-            if ($report && $key && $code_location) {
-                self::triggerIssueForImpossible(
-                    $existing_var_type,
-                    $existing_var_type->getId(),
-                    $key,
-                    $assertion,
-                    $redundant,
-                    $negated,
-                    $code_location,
-                    $suppressed_issues,
-                );
-            }
-
-            if ($redundant) {
-                $failed_reconciliation = Reconciler::RECONCILIATION_REDUNDANT;
-            }
-        }
-
-        if ($result !== null) {
-            return $result;
-        }
-
-        $failed_reconciliation = Reconciler::RECONCILIATION_EMPTY;
-
-        return Type::getNever();
     }
 
     /**

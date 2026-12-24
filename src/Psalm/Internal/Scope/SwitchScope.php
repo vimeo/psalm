@@ -107,6 +107,46 @@ final class SwitchScope
     public array $fall_through_negated_clauses = [];
 
     /**
+     * Variables assigned in earlier case conditions, which have already run before later conditions, default,
+     * or exiting the switch when no case matches
+     *
+     * @var array<string, Union>
+     */
+    public array $cond_vars_in_scope = [];
+
+    /**
+     * The types, where the condition of the last case analysed is false, of the variables it may assign. They only
+     * narrow $cond_vars_in_scope for what runs next, as the statements of the case run where the condition is true
+     *
+     * @var array<string, Union>
+     */
+    public array $cond_types_where_false = [];
+
+    /**
+     * @var array<string, bool>
+     */
+    public array $cond_vars_possibly_in_scope = [];
+
+    /**
+     * @var array<string, int>
+     */
+    public array $cond_assigned_var_ids = [];
+
+    /**
+     * The variables that the analysis of the case conditions changed, those written out of sight included: through a
+     * reference, or a global by a call
+     *
+     * @var array<string, true>
+     */
+    public array $vars_changed_by_conditions = [];
+
+    /**
+     * Whether a case condition reads a variable once a condition changed it: what it says of the others may then relate
+     * them to the value the variable had before
+     */
+    public bool $has_condition_reading_a_changed_var = false;
+
+    /**
      * The offsets and properties known before the switch that a way out of a case to the code after it forgot (e.g.
      * a case assigned the variable they are keyed by)
      *

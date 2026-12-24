@@ -18,10 +18,10 @@ use const DIRECTORY_SEPARATOR;
 /**
  * @internal
  */
-final class FileStorageCacheProvider
+final readonly class FileStorageCacheProvider
 {
     /** @var Cache<FileStorage> */
-    private readonly Cache $cache;
+    private Cache $cache;
 
     private const FILE_STORAGE_CACHE_DIRECTORY = 'file_cache';
 
@@ -30,7 +30,7 @@ final class FileStorageCacheProvider
         $this->cache = new Cache(
             $config,
             self::FILE_STORAGE_CACHE_DIRECTORY,
-            self::getStorageCacheDependencies($config, $composerLock),
+            $mode === CacheMode::Memory ? [] : self::getStorageCacheDependencies($config, $composerLock),
             $mode,
         );
     }
@@ -67,6 +67,7 @@ final class FileStorageCacheProvider
         return [
             $composerLock,
             ...$config->getPluginCacheDependencies(),
+            ...$config->getPluginFileReads()->getCacheDependencies(),
             (int) $config->run_taint_analysis,
             ...Cache::hashFiles($dependent_files),
         ];

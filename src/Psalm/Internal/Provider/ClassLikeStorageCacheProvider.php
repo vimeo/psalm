@@ -15,17 +15,19 @@ use function strtolower;
 /**
  * @internal
  */
-final class ClassLikeStorageCacheProvider
+final readonly class ClassLikeStorageCacheProvider
 {
     /** @var Cache<ClassLikeStorage> */
-    private readonly Cache $cache;
+    private Cache $cache;
 
     public function __construct(Config $config, string $composerLock, CacheMode $mode = CacheMode::Persistent)
     {
         $this->cache = new Cache(
             $config,
             'classlike_cache',
-            FileStorageCacheProvider::getStorageCacheDependencies($config, $composerLock),
+            $mode === CacheMode::Memory
+                ? []
+                : FileStorageCacheProvider::getStorageCacheDependencies($config, $composerLock),
             $mode,
         );
     }

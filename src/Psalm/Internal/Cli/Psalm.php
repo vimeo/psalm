@@ -20,7 +20,9 @@ use Psalm\Internal\CliUtils;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\ReferenceMapGenerator;
 use Psalm\Internal\Composer;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\ErrorHandler;
+use Psalm\Internal\Fork\ThreadCount;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Mcp\ProcessGroup;
 use Psalm\Internal\Perf;
@@ -31,6 +33,7 @@ use Psalm\Internal\Provider\FileStorageCacheProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Stubs\Generator\StubsGenerator;
+use Psalm\Internal\Testing\TestRun;
 use Psalm\Internal\VersionUtils;
 use Psalm\IssueBuffer;
 use Psalm\Progress\DebugProgress;
@@ -56,7 +59,6 @@ use function array_sum;
 use function array_values;
 use function chdir;
 use function count;
-use function ctype_digit;
 use function defined;
 use function dirname;
 use function extension_loaded;
@@ -74,10 +76,8 @@ use function in_array;
 use function ini_get;
 use function is_array;
 use function is_dir;
-use function is_int;
 use function is_string;
 use function json_encode;
-use function max;
 use function microtime;
 use function mkdir;
 use function number_format;
@@ -107,6 +107,7 @@ use const STDERR;
 require_once __DIR__ . '/../ErrorHandler.php';
 require_once __DIR__ . '/../CliUtils.php';
 require_once __DIR__ . '/../Composer.php';
+require_once __DIR__ . '/../Deadline.php';
 require_once __DIR__ . '/../IncludeCollector.php';
 require_once __DIR__ . '/../../IssueBuffer.php';
 require_once __DIR__ . '/../../Report.php';
@@ -160,6 +161,7 @@ final class Psalm
         'no-reflection-cache',
         'no-file-cache',
         'no-reference-cache',
+        'read-only-cache',
         'output-format:',
         'plugin:',
         'report:',
@@ -171,9 +173,12 @@ final class Psalm
         'stats',
         'threads:',
         'scan-threads:',
+        'timeout:',
         'update-baseline',
         'use-baseline:',
         'use-ini-defaults',
+        'test::',
+        'test-receipt:',
         'version',
         'php-version:',
         'generate-json-map:',
@@ -244,6 +249,9 @@ final class Psalm
         self::startPerformanceCollector($options, $given_option_names);
 
         $min_type_coverage = self::parseMinTypeCoverageOption($options);
+
+        // before the autoloaders of the project, which may block too
+        self::startDeadline($options);
 
         CliUtils::setMemoryLimit($options);
 
@@ -318,6 +326,8 @@ final class Psalm
             $config->cache_directory = null;
         }
 
+        $config->read_only_cache = isset($options['read-only-cache']);
+
         $config->min_type_coverage = $min_type_coverage ?? $config->min_type_coverage;
 
         $config->setIncludeCollector($include_collector);
@@ -381,6 +391,8 @@ final class Psalm
                 'Paths cannot be given with overlays: the overlays name the files',
             );
         }
+
+        $receipt_path = self::initTest($options, $paths_to_check !== null, $overlay_cwd);
 
         if ($paths_to_check !== null && isset($options['min-type-coverage'])) {
             fwrite(STDERR, 'Cannot check the minimum type coverage when checking specific files' . PHP_EOL);
@@ -448,7 +460,7 @@ final class Psalm
             $options,
             $config,
             $current_dir,
-            $overlay_mode ? CacheMode::ReadOnly : CacheMode::Persistent,
+            $overlay_mode || $config->read_only_cache ? CacheMode::ReadOnly : CacheMode::Persistent,
         );
 
         if (isset($options['record-references'])
@@ -460,6 +472,10 @@ final class Psalm
                     . ' --no-reference-cache, no noCache="true" in the config' . PHP_EOL,
             );
             exit(1);
+        }
+
+        if ($config->read_only_cache && $providers->file_storage_provider->cache?->isCold() === true) {
+            fwrite(STDERR, '--read-only-cache found no cache for this run: Psalm scans every file' . PHP_EOL);
         }
 
         $stdout_report_options = self::initStdoutReportOptions($options, $show_info, $output_format, $in_ci);
@@ -491,6 +507,10 @@ final class Psalm
         );
 
         $project_analyzer->record_references = isset($options['record-references']);
+
+        $project_analyzer->test_run = isset($options['test'])
+            ? new TestRun($project_analyzer->getCodebase(), $receipt_path)
+            : null;
 
         $start_time = microtime(true);
 
@@ -646,42 +666,57 @@ final class Psalm
     }
 
     /** @return int<1, max> */
-    public static function getThreads(array $options, Config $config, bool $for_scan): int
-    {
+    public static function getThreads(
+        array $options,
+        Config $config,
+        bool $for_scan,
+        ?CpuCoreCounter $counter = null,
+    ): int {
         // validated before the platform checks, so that a wrong value is an error everywhere
         $scan_threads = self::parseThreadsOption($options, 'scan-threads');
         $analysis_threads = self::parseThreadsOption($options, 'threads');
 
-        if (defined('PHP_WINDOWS_VERSION_MAJOR')) {
-            // No support desired for Windows at the moment
-            return 1;
-        } elseif (!extension_loaded('pcntl') || !extension_loaded('posix') || !function_exists('pcntl_fork')) {
-            // the worker pool forks its workers and kills them with posix_kill()
-            return 1;
-        }
-
         $requested = $for_scan ? ($scan_threads ?? $analysis_threads) : $analysis_threads;
 
-        if (is_int($requested)) {
-            return $requested;
+        if ($requested === null || $requested === 'auto') {
+            // the default
+            $requested = isset($options['debug']) ? 1 : ($for_scan
+                ? $config->scan_threads ?? $config->relative_scan_threads
+                : $config->threads ?? $config->relative_threads) ?? 'auto';
         }
 
-        // not given, or `auto`: the default
-        if (isset($options['debug'])) {
+        if (defined('PHP_WINDOWS_VERSION_MAJOR')
+            || !extension_loaded('pcntl')
+            || !extension_loaded('posix')
+            || !function_exists('pcntl_fork')
+        ) {
+            // the worker pool forks its workers and kills them with posix_kill(); no support desired for Windows
+            if ($requested !== 'auto' && $requested !== 1) {
+                self::addThreadsNotice($config, 'Using 1 thread: forking isn\'t available');
+            }
+
             return 1;
         }
 
-        $config_threads = $for_scan ? $config->scan_threads : $config->threads;
+        $notices = [];
+        $threads = ThreadCount::resolve($requested, $notices, $counter);
 
-        if ($config_threads) {
-            return $config_threads;
+        foreach ($notices as $notice) {
+            self::addThreadsNotice($config, $notice);
         }
 
-        return max(1, (new CpuCoreCounter())->getCountWithFallback(1));
+        return $threads;
+    }
+
+    private static function addThreadsNotice(Config $config, string $notice): void
+    {
+        if (!in_array($notice, $config->config_warnings, true)) {
+            $config->config_warnings[] = $notice;
+        }
     }
 
     /**
-     * @return int<1, max>|'auto'|null null if the option isn't given
+     * @return int<1, max>|non-empty-string|null the number, or `auto`, `-N` or `N%`; null if the option isn't given
      */
     private static function parseThreadsOption(array $options, string $name): int|string|null
     {
@@ -689,20 +724,18 @@ final class Psalm
             return null;
         }
 
-        if ($options[$name] === 'auto') {
-            return 'auto';
+        $threads = is_string($options[$name]) ? ThreadCount::parse($options[$name]) : null;
+
+        if ($threads === null) {
+            fwrite(
+                STDERR,
+                '--' . $name . ' must be ' . ThreadCount::VALUES . ', got '
+                    . (is_string($options[$name]) ? '"' . $options[$name] . '"' : 'several values') . PHP_EOL,
+            );
+            exit(1);
         }
 
-        if (is_string($options[$name]) && ctype_digit($options[$name])) {
-            $threads = (int) $options[$name];
-
-            if ($threads >= 1) {
-                return $threads;
-            }
-        }
-
-        fwrite(STDERR, '--' . $name . ' expects a positive integer or "auto"' . PHP_EOL);
-        exit(1);
+        return $threads;
     }
 
     /**
@@ -728,6 +761,80 @@ final class Psalm
 
         fwrite(STDERR, '--min-type-coverage expects a percentage from 0 to 100 with at most two decimals' . PHP_EOL);
         exit(1);
+    }
+
+    private static function startDeadline(array $options): void
+    {
+        if (!isset($options['timeout'])) {
+            return;
+        }
+
+        if (!is_string($options['timeout']) || !preg_match('/^[1-9][0-9]{0,8}\z/', $options['timeout'])) {
+            fwrite(STDERR, '--timeout expects a number of seconds, once' . PHP_EOL);
+            exit(1);
+        }
+
+        // these read or write what a stopped run leaves incomplete (the short options aren't synced yet)
+        $complete_run_options = [
+            'init',
+            'i',
+            'set-baseline',
+            'update-baseline',
+            'find-references-to',
+            'generate-stubs',
+            'generate-json-map',
+            'dump-taint-graph',
+            'test',
+        ];
+
+        foreach ($complete_run_options as $name) {
+            if (isset($options[$name])) {
+                fwrite(STDERR, '--timeout cannot be used with ' . ($name === 'i' ? '-' : '--') . $name . PHP_EOL);
+                exit(1);
+            }
+        }
+
+        Deadline::start((int) $options['timeout']);
+    }
+
+    /**
+     * @param array<string, false|list<false|string>|string> $options
+     * @param-out array<string, false|list<false|string>|string> $options
+     * @return ?string the absolute path of the receipt that `--test-receipt=PATH` asks for
+     */
+    private static function initTest(array &$options, bool $has_paths, string $cwd): ?string
+    {
+        $test = $options['test'] ?? null;
+        $receipt = $options['test-receipt'] ?? null;
+
+        if ($test === null && $receipt === null) {
+            return null;
+        }
+
+        $path = is_string($receipt) ? Path::makeAbsolute($receipt, $cwd) : null;
+        $error = match (true) {
+            $test === null => '--test-receipt needs --test',
+            $test !== false => '--test takes no value',
+            $path === null && $receipt !== null => '--test-receipt takes one path',
+            $path !== null && file_exists($path) => $path . ' already exists',
+            $has_paths || isset($options['set-baseline']) || isset($options['update-baseline'])
+                || isset($options['clear-cache']) || isset($options['clear-global-cache'])
+                || isset($options['consolidate-cache'])
+                => '--test cannot be combined with file paths, --set-baseline, --update-baseline, --clear-cache,'
+                    . ' --clear-global-cache or --consolidate-cache',
+            default => null,
+        };
+
+        if ($error !== null) {
+            fwrite(STDERR, $error . PHP_EOL);
+            exit(1);
+        }
+
+        // the baseline hides errors, and a server must not reuse the issues of this run, which hold its witnesses
+        $options['ignore-baseline'] = false;
+        $options['no-reference-cache'] = false;
+
+        return $path;
     }
 
     /**
@@ -1511,7 +1618,7 @@ final class Psalm
         if ($flow_graph !== null && $dump_taint_graph !== null) {
             file_put_contents($dump_taint_graph, "digraph Taints {\n\t".
                 implode("\n\t", array_map(
-                    static fn(array $edges) => '"'.implode('" -> "', $edges).'"',
+                    static fn(array $edges): string => '"'.implode('" -> "', $edges).'"',
                     $flow_graph->summarizeEdges(),
                 )) .
                 "\n}\n");
@@ -1588,13 +1695,18 @@ final class Psalm
             --force-jit
                 Enable JIT acceleration. Exits immediately if JIT cannot be enabled.
 
-            --threads=INT|auto
+            --threads=INT|auto|-INT|INT%
                 If greater than one, Psalm will run the scan and analysis on multiple threads, speeding things up.
-                `auto` (the default) uses the threads setting of the config, or else one thread per CPU core.
+                `auto` (the default) uses the threads setting of the config, or else one thread per CPU Psalm may
+                use (within a CPU limit of the container). `-2` is two fewer than those CPUs, `50%` half of them.
 
-            --scan-threads=INT|auto
+            --scan-threads=INT|auto|-INT|INT%
                 If greater than one, Psalm will run the scan on multiple threads, speeding things up (if specified, takes priority over the --threads flag).
-                `auto` (the default) uses the scanThreads setting of the config, or else one thread per CPU core.
+                `auto` (the default) uses the scanThreads setting of the config, or else one thread per CPU Psalm may
+                use. `-INT` and `INT%` are as for --threads.
+
+            --timeout=SECONDS
+                Stop after this many seconds: report the files analysed so far and exit with status 124.
 
             --diff, --no-diff
                 Accepted for compatibility and ignored: diff mode is disabled, every run checks all files.
@@ -1661,6 +1773,15 @@ final class Psalm
 
                 Add --include-php-versions to also include a list of PHP extension versions
 
+        Testing:
+            --test
+                Test a plugin or stubs: check the `// error: IssueType "text"` comments and the
+                Psalm\Testing\assertType() calls in fixtures/ next to the config.
+                Exits with 0 if they hold, 2 if not, 255 if not all was analyzed.
+
+            --test-receipt=PATH
+                With --test: write what Psalm found to the new file PATH, as JSON for test runners.
+
         Plugins:
             --plugin=PATH
                 Executes a plugin, an alternative to using the Psalm config
@@ -1721,6 +1842,9 @@ final class Psalm
 
             --no-cache
                 Runs Psalm without using cache
+
+            --read-only-cache
+                Reads the cache of an earlier run and writes nothing to the cache directory
 
             --no-reflection-cache
                 Runs Psalm without using cached representations of unchanged classes and files.

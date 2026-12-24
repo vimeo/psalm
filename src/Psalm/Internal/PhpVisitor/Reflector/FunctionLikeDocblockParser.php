@@ -47,7 +47,7 @@ use function trim;
  * @internal
  * @psalm-import-type VariableTag from FunctionDocblockComment
  */
-final class FunctionLikeDocblockParser
+final readonly class FunctionLikeDocblockParser
 {
     /**
      * The assertion target of `PHP_SAPI` and `php_sapi_name()`. The `$` of a parameter target is dropped, so
@@ -55,17 +55,17 @@ final class FunctionLikeDocblockParser
      */
     public const PHP_SAPI_ASSERTION_TARGET = '\\PHP_SAPI';
 
-    private readonly FunctionDocblockComment $info;
+    private FunctionDocblockComment $info;
 
     /**
      * @psalm-capabilities read-props
      */
     private function __construct(
-        private readonly Codebase $codebase,
-        private readonly ParsedDocblock $parsed_docblock,
-        private readonly PhpParser\Comment\Doc $comment,
-        private readonly CodeLocation $code_location,
-        private readonly string $cased_function_id,
+        private Codebase $codebase,
+        private ParsedDocblock $parsed_docblock,
+        private PhpParser\Comment\Doc $comment,
+        private CodeLocation $code_location,
+        private string $cased_function_id,
     ) {
         $this->info = new FunctionDocblockComment();
     }
@@ -307,23 +307,7 @@ final class FunctionLikeDocblockParser
      */
     private function readTags(array $tags, Closure $read): array
     {
-        $read_tags = [];
-
-        foreach ($tags as $offset => $tag) {
-            try {
-                $read_tag = $read($tag, $offset);
-            } catch (DocblockParseException $e) {
-                $this->addException($e);
-
-                continue;
-            }
-
-            if ($read_tag !== null) {
-                $read_tags[] = $read_tag;
-            }
-        }
-
-        return $read_tags;
+        return DocblockParser::readTags($tags, $read, $this->addException(...));
     }
 
     private function addIssue(string $message): void
@@ -340,14 +324,16 @@ final class FunctionLikeDocblockParser
     }
 
     /**
+     * @param string|null $cased_function_id the function whose docblock it is, or null for another docblock
      * @psalm-pure
      */
     public static function getDocblockIssue(
         DocblockParseException $e,
-        string $cased_function_id,
+        ?string $cased_function_id,
         CodeLocation $location,
     ): InvalidDocblock|MissingDocblockType {
-        $message = $e->getMessage() . ' in docblock for ' . $cased_function_id;
+        $message = $e->getMessage()
+            . ($cased_function_id !== null ? ' in docblock for ' . $cased_function_id : '');
 
         return $e instanceof IncorrectDocblockException
             ? new MissingDocblockType($message, $location)

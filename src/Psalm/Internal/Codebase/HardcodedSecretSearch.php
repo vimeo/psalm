@@ -225,6 +225,9 @@ final class HardcodedSecretSearch
     /** How many literals were read, whether found already or not */
     private int $read_literals = 0;
 
+    /** @var array<string, list<string>>|null the ids of the sources of hardcoded secrets, by their place in the code */
+    private ?array $sources_by_place = null;
+
     /** The node of the hash the search for the key of a MAC goes back to, and from there to what it hashes */
     private ?string $hash_id = null;
 
@@ -773,7 +776,6 @@ final class HardcodedSecretSearch
                 && !self::isDispatch($origin_id)
                 && !str_contains($origin_id, ' from ')
                 && !str_contains($origin_id, TaintFlowGraph::SPECIALIZATION_SEPARATOR)
-                && !str_starts_with($origin_id, 'specialized ' . self::DISPATCH)
             ) {
                 $this->contexts[$context][0][self::getFunction($origin_id)] = true;
                 $this->reach($context, $origin_id, $this->states[$state][2], $state);
@@ -903,7 +905,7 @@ final class HardcodedSecretSearch
         if (!isset($this->arguments[$param_id])) {
             $this->arguments[$param_id] = [];
             foreach ((array) ($this->origins[$param_id] ?? []) as $origin_id) {
-                if (self::isDispatch($origin_id) || str_starts_with($origin_id, 'specialized ' . self::DISPATCH)) {
+                if (self::isDispatch($origin_id)) {
                     $place = self::getFunction($origin_id);
                 } else {
                     [, $file_path, $start] = $this->getPlace($origin_id);
@@ -1434,6 +1436,7 @@ final class HardcodedSecretSearch
      * The index in the array unpacked into the arguments of a call of the one given to the parameter $state leads to
      *
      * @param list<Node> $around
+     * @psalm-capabilities read-props
      */
     private function getUnpackedIndex(int $state, array $around): ?int
     {
@@ -1582,6 +1585,7 @@ final class HardcodedSecretSearch
 
         if ($expr instanceof Expr\FuncCall) {
             if ($this->code->getBuiltinFunction($expr) !== null) {
+                $this->reachSourcesAt($state, $value, $keys);
                 $this->readCall($state, $value, $keys);
 
                 return false;
@@ -1602,6 +1606,33 @@ final class HardcodedSecretSearch
             $constant,
             fn(WrittenExpr $constant_value): bool => $this->read($state, $constant_value, $keys),
         ) ?? true);
+    }
+
+    /**
+     * Goes to the sources a plugin added for the call $value (see Codebase::addTaintSource()): readCall() only goes on
+     * to its arguments
+     *
+     * @param list<string> $keys
+     */
+    private function reachSourcesAt(int $state, WrittenExpr $value, array $keys): void
+    {
+        if ($this->sources_by_place === null) {
+            $this->sources_by_place = [];
+            foreach ($this->sources as $id => $source) {
+                $location = ($this->table->getTaints($source) & TaintKind::HARDCODED_SECRET) === 0
+                    ? null
+                    : $this->table->getLocation($source);
+                if ($location !== null) {
+                    $place = $location->file_path . ':' . $location->raw_file_start . '-' . $location->raw_file_end;
+                    $this->sources_by_place[$place][] = $id;
+                }
+            }
+        }
+
+        $place = $value->file_path . ':' . $value->expr->getStartFilePos() . '-' . $value->expr->getEndFilePos();
+        foreach ($this->sources_by_place[$place] ?? [] as $id) {
+            $this->reach($this->states[$state][0], $id, $keys, $state);
+        }
     }
 
     private function readString(

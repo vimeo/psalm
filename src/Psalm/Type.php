@@ -11,6 +11,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
+use Psalm\Internal\Type\Comparator\ClassLikeStringComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\IntMask;
@@ -819,6 +820,13 @@ abstract class Type
             $combined_type->from_docblock = true;
         }
 
+        // that a docblock leaves no value to one type says nothing of the values of the other one
+        if (($type_1->kind_from_docblock && (!$type_1->isNever() || $type_2->isNever()))
+            || ($type_2->kind_from_docblock && (!$type_2->isNever() || $type_1->isNever()))
+        ) {
+            $combined_type->kind_from_docblock = true;
+        }
+
         if ($type_1->from_calculation || $type_2->from_calculation) {
             $combined_type->from_calculation = true;
         }
@@ -827,11 +835,18 @@ abstract class Type
             $combined_type->from_array_key = true;
         }
 
-        if ($type_1->ignore_nullable_issues || $type_2->ignore_nullable_issues) {
+        // a null or false that only one of the types ignores is still reported
+        if ($type_1->ignore_nullable_issues
+            ? $type_2->ignore_nullable_issues || !$type_2->isNullable()
+            : $type_2->ignore_nullable_issues && !$type_1->isNullable()
+        ) {
             $combined_type->ignore_nullable_issues = true;
         }
 
-        if ($type_1->ignore_falsable_issues || $type_2->ignore_falsable_issues) {
+        if ($type_1->ignore_falsable_issues
+            ? $type_2->ignore_falsable_issues || !$type_2->isFalsable()
+            : $type_2->ignore_falsable_issues && !$type_1->isFalsable()
+        ) {
             $combined_type->ignore_falsable_issues = true;
         }
 
@@ -1512,6 +1527,31 @@ abstract class Type
         bool $allow_interface_equality,
         bool $allow_float_int_equality,
     ): ?Atomic {
+        if ($type_1_atomic::class === TClassString::class
+            && $type_2_atomic::class === TClassString::class
+            && $type_1_atomic->as_type
+            && $type_2_atomic->as_type
+        ) {
+            if (!ClassLikeStringComparator::canBeOfTheSameKind($codebase, $type_1_atomic, $type_2_atomic)) {
+                return null;
+            }
+
+            // class-string<User> and class-string<HasId> are class-string<User&HasId>
+            $as_type = self::intersectUnionTypes(
+                new Union([$type_1_atomic->as_type]),
+                new Union([$type_2_atomic->as_type]),
+                $codebase,
+                $allow_interface_equality,
+            )?->getSingleAtomic();
+
+            return $as_type instanceof TNamedObject
+                ? $type_1_atomic->setAs($as_type->value, $as_type)->setKind(
+                    $type_1_atomic->is_interface || $type_2_atomic->is_interface,
+                    $type_1_atomic->is_enum || $type_2_atomic->is_enum,
+                )
+                : null;
+        }
+
         if ($type_1_atomic instanceof TString && $type_2_atomic instanceof TString) {
             return self::intersectOverlappingStrings($type_1_atomic, $type_2_atomic);
         }

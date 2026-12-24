@@ -12,6 +12,8 @@ use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Type\ParseTreeCreator;
+use Psalm\Internal\Type\TemplateBound;
+use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
@@ -43,16 +45,19 @@ use ReflectionParameter;
 use Stringable;
 use Traversable;
 
+use function array_column;
 use function array_keys;
 use function array_map;
 use function function_exists;
 use function gc_collect_cycles;
+use function implode;
 use function is_int;
 use function mb_substr;
 use function print_r;
 use function serialize;
 use function str_repeat;
 use function stripos;
+use function strpos;
 use function unserialize;
 
 use const PHP_INT_MAX;
@@ -366,6 +371,51 @@ final class TypeParseTest extends TestCase
         $from_docblock_text = Type::parseString($docblock_text)->getSingleAtomic();
         $this->assertInstanceOf(TLiteralString::class, $from_docblock_text);
         $this->assertSame($value, $from_docblock_text->value);
+    }
+
+    #[DataProvider('providerNamespacedGenericTypes')]
+    public function testGenericTypeToNamespacedString(string $type, string $psalm_format, string $phpdoc_format): void
+    {
+        $parsed_type = Type::parseString($type);
+
+        $this->assertSame($psalm_format, $parsed_type->toNamespacedString(null, [], null, false));
+        $this->assertSame($phpdoc_format, $parsed_type->toNamespacedString(null, [], null, true));
+        $this->assertSame($parsed_type->getId(), Type::parseString($psalm_format)->getId());
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function providerNamespacedGenericTypes(): iterable
+    {
+        yield 'array' => ['array<array-key, mixed>', 'array', 'array'];
+        yield 'array of a value' => ['array<int>', 'array<int>', 'int[]'];
+        yield 'array of a key' => ['array<int, mixed>', 'array<int, mixed>', 'array'];
+        yield 'non-empty array' => ['non-empty-array', 'non-empty-array', 'array'];
+        yield 'non-empty array of a value' => ['non-empty-array<int>', 'non-empty-array<int>', 'int[]'];
+        yield 'non-empty array of a key and a value' => [
+            'non-empty-array<string, A|B>',
+            'non-empty-array<string, A|B>',
+            '(A|B)[]',
+        ];
+        yield 'iterable' => ['iterable<int, string>', 'iterable<int, string>', 'iterable'];
+        yield 'intersection of an iterable' => [
+            'iterable<int, string>&Countable',
+            'iterable<int, string>&Countable',
+            'iterable&Countable',
+        ];
+        yield 'intersection of a generic object' => ['A<int>&B<string>', 'A<int>&B<string>', 'A&B'];
+        yield 'intersection of a generic object and callable-objects' => [
+            'A<int>&(callable-object(int): string)&B',
+            'A<int>&B&(callable-object(int):string)',
+            'A&B&callable-object',
+        ];
+        yield 'intersection of static and an iterable' => [
+            'static&iterable<int, string>',
+            'static&iterable<int, string>',
+            'static&iterable',
+        ];
     }
 
     public function testGenericWithTrailingComma(): void
@@ -2713,6 +2763,57 @@ final class TypeParseTest extends TestCase
         );
     }
 
+    public function testTokensKeepSpacesOnRequest(): void
+    {
+        $type = 'array<int, \Foo>';
+
+        $without_spaces = TypeTokenizer::tokenize($type);
+        $with_spaces = TypeTokenizer::tokenize($type, false);
+
+        $this->assertSame('array<int,\Foo>', implode('', array_column($without_spaces, 0)));
+        $this->assertSame($type, implode('', array_column($with_spaces, 0)));
+        $this->assertSame($without_spaces, TypeTokenizer::tokenize($type));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function typeAfterKeywordProvider(): iterable
+    {
+        yield 'is' => ['(T is Foo ? int : string)', 'Foo'];
+        yield 'is not' => ['(T is  not  Foo ? int : string)', 'Foo'];
+        yield 'as' => ['class-string-map<T as Foo, T>', 'Foo'];
+        yield 'of' => ['callable<T of Foo>(T): T', 'Foo'];
+        yield 'super' => ['callable<T super Foo>(T): T', 'Foo'];
+        yield 'the keyword itself' => ['(T is Foo ? int : string)', 'is'];
+        yield '$this' => ['(T is $this ? int : string)', '$this'];
+        yield 'literal' => ["(T is 'a' ? int : string)", "'a'"];
+    }
+
+    #[DataProvider('typeAfterKeywordProvider')]
+    public function testTokenAfterKeywordHasItsOffset(string $type, string $token): void
+    {
+        $this->assertContains([$token, strpos($type, $token)], TypeTokenizer::tokenize($type));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function keywordWithoutTypeProvider(): iterable
+    {
+        yield 'at the end' => ['T is '];
+        yield 'before a parameter name' => ['(T is $x ? int : string)'];
+    }
+
+    #[DataProvider('keywordWithoutTypeProvider')]
+    public function testKeywordWithoutType(string $type): void
+    {
+        $this->expectExceptionObject(new TypeParseTreeException('Missing type after is'));
+        TypeTokenizer::getFullyQualifiedTokens($type, new Aliases());
+    }
+
     public function testBadFullStop(): void
     {
         $this->expectException(TypeParseTreeException::class);
@@ -4123,6 +4224,47 @@ final class TypeParseTest extends TestCase
             Type::parseString('object{a: int}&I')->toNamespacedString(null, [], null, false),
         );
         $this->assertSame('object', Type::parseString('object{a: int}&I')->toNamespacedString(null, [], null, true));
+    }
+
+    #[DataProvider('objectShapePropertyNameProvider')]
+    public function testNamespacedStringOfAnObjectShapeKeepsThePropertyName(string $name, string $expected): void
+    {
+        $string = (new TObjectWithProperties([$name => Type::getInt()]))->toNamespacedString(null, [], null, false);
+        $this->assertSame($expected, $string);
+
+        $shape = Type::parseString($string)->getSingleAtomic();
+        $this->assertInstanceOf(TObjectWithProperties::class, $shape);
+        $this->assertSame([$name], array_keys($shape->properties));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function objectShapePropertyNameProvider(): iterable
+    {
+        yield 'identifier' => ['a', 'object{a:int}'];
+        yield 'space' => ['first name', "object{'first name':int}"];
+        yield 'dash' => ['content-type', "object{'content-type':int}"];
+        yield 'syntax of a shape' => ['a:int, b', "object{'a:int, b':int}"];
+        yield 'end of a docblock' => ['a*/', 'object{"a*\\057":int}'];
+    }
+
+    public function testReplacedTemplateOfAnObjectShapeKeepsItsDocblockOrigin(): void
+    {
+        $shape = new TObjectWithProperties(
+            ['a' => new Union([new TTemplateParam('T', Type::getMixed(), 'fn-foo')])],
+            ['foo' => 'object::foo'],
+            [],
+            true,
+        );
+        $template_result = new TemplateResult([], []);
+        $template_result->lower_bounds['T']['fn-foo'] = [new TemplateBound(Type::getInt())];
+
+        $replaced = $shape->replaceTemplateTypesWithArgTypes($template_result, null);
+
+        $this->assertSame('object{a:int, foo()}', $replaced->getId());
+        $this->assertTrue($replaced->from_docblock);
     }
 
     public function testNamespacedStringOfAnObjectShapeWithMethodsParsesBack(): void

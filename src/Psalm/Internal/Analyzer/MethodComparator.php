@@ -46,7 +46,9 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Storage\NamedArguments;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -66,6 +68,7 @@ use function count;
 use function implode;
 use function in_array;
 use function interface_exists;
+use function max;
 use function preg_match;
 use function preg_replace;
 use function reset;
@@ -119,14 +122,7 @@ final class MethodComparator
             strtolower($cased_guide_method_id),
         );
 
-        // a native method a later PHP version introduces sets no contract for the analysed one
-        $guide_since_php_version_id = MethodAnalyzer::getMethodSincePhpVersionId(
-            $codebase,
-            new MethodIdentifier($guide_classlike_storage->name, $guide_method_name_lc),
-        );
-        if ($guide_since_php_version_id !== null
-            && $guide_since_php_version_id > $codebase->analysis_php_version_id
-        ) {
+        if (self::isIntroducedLater($codebase, $guide_classlike_storage, $guide_method_name_lc)) {
             return;
         }
 
@@ -188,21 +184,12 @@ final class MethodComparator
             $suppressed_issues,
         );
 
-        $guide_signature_return_type = $guide_method_storage->signature_return_type;
-        $guide_has_tentative_return_type = $guide_method_storage->has_tentative_return_type;
-        if (!$guide_classlike_storage->user_defined) {
-            $kind = InternalCallMapHandler::getReturnTypeKind($cased_guide_method_id);
-            // A known absence takes precedence over a stub; an unreflected API can still use its stub contract.
-            if ($kind !== null) {
-                $guide_signature_return_type = InternalCallMapHandler::getSignatureReturnType($cased_guide_method_id);
-                $guide_has_tentative_return_type = $kind === 'tentative';
-            }
-        }
-
-        $return_type_will_change = array_find(
-            $implementer_method_storage->attributes,
-            static fn(AttributeStorage $s): bool => $s->fq_class_name === 'ReturnTypeWillChange',
+        [$guide_signature_return_type, $guide_has_tentative_return_type] = self::getSignatureReturnType(
+            $guide_classlike_storage,
+            $guide_method_storage,
         );
+
+        $return_type_will_change = self::getReturnTypeWillChange($implementer_method_storage);
         $ignore_tentative_return_type = $guide_has_tentative_return_type && $return_type_will_change !== null;
 
         if ($guide_signature_return_type && $prevent_method_signature_mismatch
@@ -452,6 +439,7 @@ final class MethodComparator
         if (($guide_classlike_storage->is_interface
              || $guide_classlike_storage->preserve_constructor_signature
              || $guide_method_storage->abstract
+             || $guide_method_storage->cased_name !== '__construct'
              || $implementer_method_storage->cased_name !== '__construct')
             && $implementer_method_storage->required_param_count > $guide_method_storage->required_param_count
         ) {
@@ -1780,36 +1768,22 @@ final class MethodComparator
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        $guide_self_storage = self::getSelfStorage($codebase, $guide_classlike_storage, $implementer_class_storage);
-
-        $guide_param_signature_type = $guide_param->signature_type
-            ? TypeExpander::expandUnion(
-                $codebase,
-                $guide_param->signature_type,
-                $guide_self_storage->name,
-                $guide_self_storage->name,
-                $guide_self_storage->parent_class,
-            )
-            : null;
-
-        $implementer_self_storage = self::getSelfStorage(
+        [$guide_param_signature_type, $implementer_param_signature_type] = self::expandSignatureParamTypes(
             $codebase,
+            $guide_classlike_storage,
             $implementer_classlike_storage,
             $implementer_class_storage,
-        );
-        $implementer_param_signature_type = TypeExpander::expandUnion(
-            $codebase,
+            $guide_method_storage,
+            $implementer_method_storage,
+            $guide_param->signature_type,
             $implementer_param_signature_type,
-            $implementer_self_storage->name,
-            $implementer_self_storage->name,
-            $implementer_self_storage->parent_class,
         );
 
-        // a param without a type takes anything
-        if ($guide_param_signature_type === null
-            ? !$implementer_param_signature_type->isMixed()
-            : !self::isNativeTypeContainedBy($codebase, $guide_param_signature_type, $implementer_param_signature_type)
-        ) {
+        if (!self::isSignatureParamTypeAccepted(
+            $codebase,
+            $guide_param_signature_type,
+            $implementer_param_signature_type,
+        )) {
             $message = 'Argument ' . ($i + 1) . ' of '
                 . $cased_implementer_method_id
                 . ' has wrong type \''
@@ -1833,6 +1807,179 @@ final class MethodComparator
                 $suppressed_issues,
             );
         }
+    }
+
+    /**
+     * The native types of a param, null for none, with their `self` and `parent` resolved
+     *
+     * @return array{?Union, Union}
+     */
+    private static function expandSignatureParamTypes(
+        Codebase $codebase,
+        ClassLikeStorage $guide_classlike_storage,
+        ClassLikeStorage $implementer_classlike_storage,
+        ClassLikeStorage $implementer_class_storage,
+        MethodStorage $guide_method_storage,
+        MethodStorage $implementer_method_storage,
+        ?Union $guide_param_signature_type,
+        Union $implementer_param_signature_type,
+    ): array {
+        $guide_self_storage = self::getGuideSelfStorage(
+            $codebase,
+            $guide_classlike_storage,
+            $guide_method_storage,
+            $implementer_class_storage,
+            $implementer_method_storage,
+        );
+
+        $guide_param_signature_type = $guide_param_signature_type
+            ? TypeExpander::expandUnion(
+                $codebase,
+                $guide_param_signature_type,
+                $guide_self_storage->name,
+                $guide_self_storage->name,
+                $guide_self_storage->parent_class,
+            )
+            : null;
+
+        $implementer_self_storage = self::getSelfStorage(
+            $codebase,
+            $implementer_classlike_storage,
+            $implementer_class_storage,
+        );
+        $implementer_param_signature_type = TypeExpander::expandUnion(
+            $codebase,
+            $implementer_param_signature_type,
+            $implementer_self_storage->name,
+            $implementer_self_storage->name,
+            $implementer_self_storage->parent_class,
+        );
+
+        return [$guide_param_signature_type, $implementer_param_signature_type];
+    }
+
+    private static function isSignatureParamTypeAccepted(
+        Codebase $codebase,
+        ?Union $guide_param_signature_type,
+        Union $implementer_param_signature_type,
+    ): bool {
+        // a param without a type takes anything
+        return $guide_param_signature_type === null
+            ? $implementer_param_signature_type->isMixed()
+            : self::isNativeTypeContainedBy(
+                $codebase,
+                $guide_param_signature_type,
+                $implementer_param_signature_type,
+            );
+    }
+
+    /**
+     * Whether PHP accepts $type as the native type of the param at $offset of $method_id, which is either
+     * $guide_method_id or the $implementer_method_id that overrides it in $class_storage
+     */
+    public static function canDeclareParamType(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        MethodIdentifier $guide_method_id,
+        MethodIdentifier $implementer_method_id,
+        MethodIdentifier $method_id,
+        int $offset,
+        Union $type,
+    ): bool {
+        $guide_classlike_storage = $codebase->classlike_storage_provider->get($guide_method_id->fq_class_name);
+        $guide_method_storage = $codebase->methods->getStorage($guide_method_id);
+        $implementer_method_storage = $codebase->methods->getStorage($implementer_method_id);
+        $is_guide = strtolower((string) $guide_method_id) === strtolower((string) $method_id);
+        $guide_params = $guide_method_storage->params;
+        $implementer_params = $implementer_method_storage->params;
+
+        for ($i = $offset, $count = max(count($guide_params), count($implementer_params)); $i < $count; $i++) {
+            $guide_offset = self::getParamOffset($guide_params, $i);
+            $implementer_offset = self::getParamOffset($implementer_params, $i);
+
+            if ($guide_offset === null
+                || $implementer_offset === null
+                || ($is_guide ? $guide_offset : $implementer_offset) !== $offset
+            ) {
+                break;
+            }
+
+            $implementer_type = $is_guide ? $implementer_params[$implementer_offset]->signature_type : $type;
+
+            if ($implementer_type === null) {
+                // an override may leave the type out from PHP 7.2 on
+                if ($codebase->analysis_php_version_id < 7_02_00) {
+                    return false;
+                }
+
+                continue;
+            }
+
+            [$guide_type, $implementer_type] = self::expandSignatureParamTypes(
+                $codebase,
+                $guide_classlike_storage,
+                $codebase->classlike_storage_provider->get($implementer_method_id->fq_class_name),
+                $class_storage,
+                $guide_method_storage,
+                $implementer_method_storage,
+                $is_guide ? $type : self::getSignatureParamType(
+                    $codebase,
+                    $guide_classlike_storage,
+                    $guide_method_storage,
+                    $guide_offset,
+                ),
+                $implementer_type,
+            );
+
+            if (!self::isSignatureParamTypeAccepted($codebase, $guide_type, $implementer_type)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The offset of the param that takes the argument at $offset, which may be a variadic one before it
+     *
+     * @param list<FunctionLikeParameter> $params
+     * @psalm-mutation-free
+     */
+    private static function getParamOffset(array $params, int $offset): ?int
+    {
+        if (isset($params[$offset])) {
+            return $offset;
+        }
+
+        $last_offset = array_key_last($params);
+
+        return $last_offset !== null && $params[$last_offset]->is_variadic ? $last_offset : null;
+    }
+
+    private static function getSignatureParamType(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        MethodStorage $method_storage,
+        int $offset,
+    ): ?Union {
+        if ($class_storage->user_defined) {
+            return $method_storage->params[$offset]->signature_type;
+        }
+
+        $native_type = self::getNativeParamType(
+            $codebase,
+            $class_storage->name,
+            (string) $method_storage->cased_name,
+            $offset,
+        );
+
+        if ($native_type !== null) {
+            return $native_type;
+        }
+
+        return self::hasSignatureParamTypes($class_storage, $class_storage->name . '::' . $method_storage->cased_name)
+            ? $method_storage->params[$offset]->signature_type
+            : null;
     }
 
     /**
@@ -1867,7 +2014,13 @@ final class MethodComparator
             $implementer_self_storage->parent_class,
         );
 
-        $guide_self_storage = self::getSelfStorage($codebase, $guide_classlike_storage, $implementer_class_storage);
+        $guide_self_storage = self::getGuideSelfStorage(
+            $codebase,
+            $guide_classlike_storage,
+            $guide_method_storage,
+            $implementer_class_storage,
+            $implementer_method_storage,
+        );
 
         $guide_method_storage_param_type = TypeExpander::expandUnion(
             $codebase,
@@ -1941,7 +2094,14 @@ final class MethodComparator
 
         $is_coerced = $comparison_result->type_coerced && !$comparison_result->to_string_cast;
 
-        if ($is_coerced && !$guide_classlike_storage->user_defined) {
+        if ($is_coerced
+            && !$guide_classlike_storage->user_defined
+            && !self::isBoolOrIntRangeNarrowed(
+                $codebase,
+                $guide_method_storage_param_type,
+                $implementer_method_storage_param_type,
+            )
+        ) {
             return;
         }
 
@@ -1980,6 +2140,21 @@ final class MethodComparator
     }
 
     /**
+     * Whether the method takes only some values of a `bool` or an int range that the builtin method it overrides takes
+     */
+    private static function isBoolOrIntRangeNarrowed(
+        Codebase $codebase,
+        Union $guide_type,
+        Union $implementer_type,
+    ): bool {
+        return array_any(
+            $guide_type->getAtomicTypes(),
+            static fn(Atomic $part): bool => ($part::class === TBool::class || $part instanceof TIntRange)
+                && !UnionTypeComparator::isContainedBy($codebase, new Union([$part]), $implementer_type),
+        );
+    }
+
+    /**
      * The class that `self` and `parent` are about in a method of $declaring: for a trait, the class using it, which
      * is $class or a parent of it
      *
@@ -1999,6 +2174,31 @@ final class MethodComparator
         return $class_using_trait === null
             ? $class
             : $codebase->classlike_storage_provider->get($class_using_trait);
+    }
+
+    /**
+     * The class that `self` and `parent` are about in a method that one of $class overrides: when a trait gives it a
+     * body, $class overrides the one its parent takes from the trait, even if $class uses that trait too
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getGuideSelfStorage(
+        Codebase $codebase,
+        ClassLikeStorage $guide_classlike_storage,
+        MethodStorage $guide_method_storage,
+        ClassLikeStorage $class,
+        MethodStorage $implementer_method_storage,
+    ): ClassLikeStorage {
+        $parent_storage = $class->parent_class !== null
+            && $guide_classlike_storage->is_trait
+            && !$guide_method_storage->abstract
+            // a `@method` may also describe the method its own class takes from the trait
+            && !in_array($implementer_method_storage, $class->pseudo_methods, true)
+            && !in_array($implementer_method_storage, $class->pseudo_static_methods, true)
+            ? $codebase->classlikes->getStorageFor($class->parent_class)
+            : null;
+
+        return self::getSelfStorage($codebase, $guide_classlike_storage, $parent_storage ?? $class);
     }
 
     /**
@@ -2077,59 +2277,19 @@ final class MethodComparator
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        // PHP 8.5 allows a final class to satisfy a `static` return type with `self`
-        // or its own class name. Earlier versions reject that substitution.
-        $resolve_static_to_final_class = $codebase->analysis_php_version_id >= 8_05_00
-            && $implementer_classlike_storage->final
-            && !$implementer_classlike_storage->final_from_docblock;
-
-        $guide_self_storage = self::getSelfStorage($codebase, $guide_classlike_storage, $implementer_class_storage);
-        $implementer_self_storage = self::getSelfStorage(
+        if (!self::isSignatureReturnTypeContainedBy(
             $codebase,
+            $guide_classlike_storage,
+            $guide_method_storage,
             $implementer_classlike_storage,
             $implementer_class_storage,
-        );
-
-        $declared_guide_signature_return_type = $guide_signature_return_type;
-
-        $guide_signature_return_type = TypeExpander::expandUnion(
-            $codebase,
+            $implementer_method_storage,
             $guide_signature_return_type,
-            $guide_self_storage->name,
-            $guide_classlike_storage->is_trait
-                || $guide_classlike_storage->final
-                || $resolve_static_to_final_class
-                ? $implementer_class_storage->name
-                : $guide_classlike_storage->name,
-            $guide_self_storage->parent_class,
-            true,
-            true,
-            $resolve_static_to_final_class,
-        );
-
-        $implementer_signature_return_type = $implementer_method_storage->signature_return_type
-            ? TypeExpander::expandUnion(
-                $codebase,
-                $implementer_method_storage->signature_return_type,
-                $implementer_self_storage->name,
-                // an inherited method returns `static` of the class it is called on
-                new TNamedObject($implementer_called_class_name),
-                $implementer_self_storage->parent_class,
-            ) : null;
-
-        // no return type never satisfies a declared one, not even `mixed`
-        $is_contained_by = $implementer_signature_return_type
-            && self::isNativeTypeContainedBy(
-                $codebase,
-                $implementer_signature_return_type,
-                $guide_signature_return_type,
-            )
-            // `void` is no value, which `mixed` does not say
-            && (!$implementer_signature_return_type->isVoid() || $guide_signature_return_type->isVoid());
-
-        if (!$is_contained_by) {
+            $implementer_method_storage->signature_return_type,
+            $implementer_called_class_name,
+        )) {
             // the types as declared, where `static` and `self` are not resolved yet
-            $guide_declared_return_type = self::getNativeTypeId($codebase, $declared_guide_signature_return_type);
+            $guide_declared_return_type = self::getNativeTypeId($codebase, $guide_signature_return_type);
             $message = $implementer_method_storage->signature_return_type === null
                 ? 'Method ' . $cased_implementer_method_id . ' has no return type, but inherited method '
                     . $cased_guide_method_id . ' declares \'' . $guide_declared_return_type . '\''
@@ -2151,6 +2311,166 @@ final class MethodComparator
                 $suppressed_issues,
             );
         }
+    }
+
+    /**
+     * Whether PHP accepts the method, as a method of $class_storage overriding $guide_method_id, with the native
+     * return type $return_type (null for none). A tentative return type counts, unless the method has
+     * #[ReturnTypeWillChange].
+     */
+    public static function canDeclareReturnType(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        ClassLikeStorage $declaring_class_storage,
+        MethodStorage $method_storage,
+        ?Union $return_type,
+        MethodIdentifier $guide_method_id,
+    ): bool {
+        $guide_classlike_storage = $codebase->classlike_storage_provider->get($guide_method_id->fq_class_name);
+        $guide_method_storage = $codebase->methods->getStorage($guide_method_id);
+
+        if (self::isIntroducedLater($codebase, $guide_classlike_storage, $guide_method_id->method_name)) {
+            return true;
+        }
+
+        [$guide_return_type, $is_tentative] = self::getSignatureReturnType(
+            $guide_classlike_storage,
+            $guide_method_storage,
+        );
+
+        return $guide_return_type === null
+            || ($is_tentative && self::getReturnTypeWillChange($method_storage) !== null)
+            || self::isSignatureReturnTypeContainedBy(
+                $codebase,
+                $guide_classlike_storage,
+                $guide_method_storage,
+                $declaring_class_storage,
+                $class_storage,
+                $method_storage,
+                $guide_return_type,
+                $return_type,
+                $class_storage->name,
+            );
+    }
+
+    /**
+     * Whether a native method is only in later PHP versions than the analysed one, for which it sets no contract
+     *
+     * @param lowercase-string $method_name_lc
+     */
+    private static function isIntroducedLater(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $method_name_lc,
+    ): bool {
+        $since_php_version_id = MethodAnalyzer::getMethodSincePhpVersionId(
+            $codebase,
+            new MethodIdentifier($class_storage->name, $method_name_lc),
+        );
+
+        return $since_php_version_id !== null && $since_php_version_id > $codebase->analysis_php_version_id;
+    }
+
+    /**
+     * @return array{?Union, bool} the native return type, and whether it is tentative
+     */
+    private static function getSignatureReturnType(
+        ClassLikeStorage $class_storage,
+        MethodStorage $method_storage,
+    ): array {
+        if (!$class_storage->user_defined) {
+            $cased_method_id = $class_storage->name . '::' . $method_storage->cased_name;
+            $kind = InternalCallMapHandler::getReturnTypeKind($cased_method_id);
+            // A known absence takes precedence over a stub; an unreflected API can still use its stub contract.
+            if ($kind !== null) {
+                return [InternalCallMapHandler::getSignatureReturnType($cased_method_id), $kind === 'tentative'];
+            }
+        }
+
+        return [$method_storage->signature_return_type, $method_storage->has_tentative_return_type];
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function getReturnTypeWillChange(MethodStorage $method_storage): ?AttributeStorage
+    {
+        return array_find(
+            $method_storage->attributes,
+            static fn(AttributeStorage $s): bool => $s->fq_class_name === 'ReturnTypeWillChange',
+        );
+    }
+
+    /**
+     * Whether PHP accepts the native return type of a method where the one it overrides declares
+     * $guide_signature_return_type
+     */
+    public static function isSignatureReturnTypeContainedBy(
+        Codebase $codebase,
+        ClassLikeStorage $guide_classlike_storage,
+        MethodStorage $guide_method_storage,
+        ClassLikeStorage $implementer_classlike_storage,
+        ClassLikeStorage $implementer_class_storage,
+        MethodStorage $implementer_method_storage,
+        Union $guide_signature_return_type,
+        ?Union $implementer_signature_return_type,
+        string $implementer_called_class_name,
+    ): bool {
+        // no return type never satisfies a declared one, not even `mixed`
+        if ($implementer_signature_return_type === null) {
+            return false;
+        }
+
+        // PHP 8.5 allows a final class to satisfy a `static` return type with `self`
+        // or its own class name. Earlier versions reject that substitution.
+        $resolve_static_to_final_class = $codebase->analysis_php_version_id >= 8_05_00
+            && $implementer_classlike_storage->final
+            && !$implementer_classlike_storage->final_from_docblock;
+
+        $guide_self_storage = self::getGuideSelfStorage(
+            $codebase,
+            $guide_classlike_storage,
+            $guide_method_storage,
+            $implementer_class_storage,
+            $implementer_method_storage,
+        );
+        $implementer_self_storage = self::getSelfStorage(
+            $codebase,
+            $implementer_classlike_storage,
+            $implementer_class_storage,
+        );
+
+        $guide_signature_return_type = TypeExpander::expandUnion(
+            $codebase,
+            $guide_signature_return_type,
+            $guide_self_storage->name,
+            $guide_classlike_storage->is_trait
+                || $guide_classlike_storage->final
+                || $resolve_static_to_final_class
+                ? $implementer_class_storage->name
+                : $guide_classlike_storage->name,
+            $guide_self_storage->parent_class,
+            true,
+            true,
+            $resolve_static_to_final_class,
+        );
+
+        $implementer_signature_return_type = TypeExpander::expandUnion(
+            $codebase,
+            $implementer_signature_return_type,
+            $implementer_self_storage->name,
+            // an inherited method returns `static` of the class it is called on
+            new TNamedObject($implementer_called_class_name),
+            $implementer_self_storage->parent_class,
+        );
+
+        return self::isNativeTypeContainedBy(
+            $codebase,
+            $implementer_signature_return_type,
+            $guide_signature_return_type,
+        )
+            // `void` is no value, which `mixed` does not say
+            && (!$implementer_signature_return_type->isVoid() || $guide_signature_return_type->isVoid());
     }
 
     /**
@@ -2235,7 +2555,13 @@ final class MethodComparator
         array $suppressed_issues,
         bool $inherits_return_type,
     ): void {
-        $guide_self_storage = self::getSelfStorage($codebase, $guide_classlike_storage, $implementer_class_storage);
+        $guide_self_storage = self::getGuideSelfStorage(
+            $codebase,
+            $guide_classlike_storage,
+            $guide_method_storage,
+            $implementer_class_storage,
+            $implementer_method_storage,
+        );
         $implementer_self_storage = self::getSelfStorage(
             $codebase,
             $implementer_classlike_storage,

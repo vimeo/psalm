@@ -13,7 +13,6 @@ use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
-use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\ConstructorExits;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
@@ -22,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\ReturnTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
@@ -39,9 +39,9 @@ use Psalm\Issue\HiddenGeneratorReturn;
 use Psalm\Issue\InvalidReturnStatement;
 use Psalm\Issue\MixedReturnStatement;
 use Psalm\Issue\NoValue;
+use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\NonVariableReferenceReturn;
 use Psalm\IssueBuffer;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
@@ -66,6 +66,7 @@ use function array_all;
 use function array_any;
 use function array_filter;
 use function array_map;
+use function array_pop;
 use function array_values;
 use function count;
 use function strtolower;
@@ -127,8 +128,6 @@ final class ReturnAnalyzer
 
         // what a closure wrote to a variable it captures by reference stays written when it returns
         ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
-
-        ConstructorExits::record($statements_analyzer, $context);
     }
 
     private static function analyzeReturn(
@@ -136,7 +135,7 @@ final class ReturnAnalyzer
         PhpParser\Node\Stmt\Return_ $stmt,
         Context $context,
     ): void {
-        $var_comment_type = self::applyVarComments($statements_analyzer, $stmt, $context);
+        $var_comment_type = AssignmentAnalyzer::applyVarComments($statements_analyzer, $stmt, $context, false);
 
         if ($stmt->expr) {
             // a `return` of a file included in the returned expression must not end that expression's use
@@ -162,7 +161,7 @@ final class ReturnAnalyzer
 
         $context->finally_scope?->addVarsAtExit($context->vars_in_scope, $statements_analyzer->codebase);
 
-        $context->has_returned = true;
+        self::recordReturn($statements_analyzer, $context);
 
         $source = $statements_analyzer->getSource();
 
@@ -183,52 +182,23 @@ final class ReturnAnalyzer
     }
 
     /**
-     * Gives the variables the types the `@var` tags above the statement declare
-     *
-     * @return ?Union the type of the `@var` that names no variable: that of the returned value
+     * Records the state at a `return`, unless it isn't reached, e.g. after the call of a method that always throws
      */
-    private static function applyVarComments(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Stmt\Return_ $stmt,
-        Context $context,
-    ): ?Union {
-        $doc_comment = $stmt->getDocComment();
-
-        if ($doc_comment === null) {
-            return null;
+    private static function recordReturn(StatementsAnalyzer $statements_analyzer, Context $context): void
+    {
+        if ($context->has_returned) {
+            return;
         }
 
-        $returned_type = null;
+        $context->has_returned = true;
 
-        foreach (CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt) as $var_comment) {
-            if (!$var_comment->type) {
-                continue;
-            }
+        ConstructorExits::record($statements_analyzer, $context);
 
-            [$comment_type, $type_location] = AssignmentAnalyzer::getVarDocblockType(
-                $statements_analyzer,
-                $var_comment,
-                $var_comment->type,
-                $context,
-            );
+        $source = $statements_analyzer->getSource();
 
-            if (!$var_comment->var_id) {
-                $returned_type = $comment_type;
-                continue;
-            }
-
-            AssignmentAnalyzer::setVarTypeFromDocblock(
-                $statements_analyzer,
-                $var_comment,
-                $var_comment->var_id,
-                $comment_type,
-                $type_location,
-                $context,
-                false,
-            );
+        if ($source instanceof FunctionLikeAnalyzer) {
+            $source->addReturnTypes($context);
         }
-
-        return $returned_type;
     }
 
     private static function getReturnedType(
@@ -253,16 +223,21 @@ final class ReturnAnalyzer
 
         if ($type->isNever()) {
             IssueBuffer::maybeAdd(
-                new NoValue(
-                    'All possible types for this return were invalidated - This may be dead code',
-                    new CodeLocation($statements_analyzer, $stmt),
-                ),
+                $type->kind_from_docblock
+                    ? new NoValueGivenDocblockType(
+                        'The docblock types leave no possible value for this return',
+                        new CodeLocation($statements_analyzer, $stmt),
+                    )
+                    : new NoValue(
+                        'All possible types for this return were invalidated - This may be dead code',
+                        new CodeLocation($statements_analyzer, $stmt),
+                    ),
                 $statements_analyzer->getSuppressedIssues(),
             );
 
             return $type->isFromTypeVariable()
                 ? Type::getNever()->setParentNodes($type->parent_nodes)->setFromTypeVariable(true)
-                : Type::getNever();
+                : CastAnalyzer::getNeverFrom($type);
         }
 
         return $type->isVoid() ? Type::getNull() : $type;
@@ -279,8 +254,6 @@ final class ReturnAnalyzer
         Context $context,
     ): void {
         $codebase = $statements_analyzer->codebase;
-
-        $source->addReturnTypes($context);
 
         $source->examineParamTypes($statements_analyzer, $context, $codebase, $stmt);
 
@@ -525,11 +498,30 @@ final class ReturnAnalyzer
         string $cased_method_id,
         Context $context,
     ): Union {
-        $local_return_type = $source->getLocalReturnType(
+        $decided_return_type = self::withConditionalsOnNarrowedParamsDecided(
+            $codebase,
+            $source,
             $declared_return_type,
-            self::isStaticTheClass($codebase, $storage, $context),
-            $context->self,
+            $storage,
+            $context,
         );
+
+        $local_return_type = $decided_return_type === $declared_return_type
+            ? $source->getLocalReturnType(
+                $declared_return_type,
+                self::isStaticTheClass($codebase, $storage, $context),
+                $context->self,
+            )
+            : TypeExpander::expandUnion(
+                $codebase,
+                $decided_return_type,
+                $context->self ?? $source->getFQCLN(),
+                $context->self ?? $source->getFQCLN(),
+                $source->getParentFQCLN(),
+                true,
+                true,
+                self::isStaticTheClass($codebase, $storage, $context),
+            );
 
         if (!$storage instanceof MethodStorage) {
             return $local_return_type;
@@ -554,6 +546,89 @@ final class ReturnAnalyzer
                 $codebase,
             )
             : $local_return_type;
+    }
+
+    /**
+     * A conditional return type on a parameter is decided by the type the parameter is narrowed to where the value is
+     * returned, as a call with an argument of that type decides it
+     *
+     * @param FunctionLikeAnalyzer<*> $source
+     */
+    private static function withConditionalsOnNarrowedParamsDecided(
+        Codebase $codebase,
+        FunctionLikeAnalyzer $source,
+        Union $return_type,
+        FunctionLikeStorage $storage,
+        Context $context,
+    ): Union {
+        if (!$return_type->hasConditional()) {
+            return $return_type;
+        }
+
+        $narrowed_params = [];
+
+        foreach ($storage->params as $offset => $function_param) {
+            $var_id = '$' . $function_param->name;
+
+            // a parameter assigned to, anywhere in the body, may no longer hold the argument the conditional is on
+            if (!isset($context->vars_in_scope[$var_id])
+                || isset($context->possibly_assigned_var_ids[$var_id])
+                || $source->isParamReassigned($function_param->name)
+            ) {
+                continue;
+            }
+
+            $param = null;
+            $other_types = [];
+
+            foreach ($context->vars_in_scope[$var_id]->getAtomicTypes() as $atomic) {
+                if ($atomic instanceof TTemplateParam
+                    && $atomic->param_name === 'TGeneratedFromParam' . $offset
+                    && $atomic->extra_types === []
+                    && $param === null
+                ) {
+                    $param = $atomic;
+                } else {
+                    $other_types[] = $atomic;
+                }
+            }
+
+            // the parts a check split out of the template, like the null of `$p === null || $p instanceof A`
+            if ($param !== null) {
+                $narrowed_params[$param->param_name][$param->defining_class] = $other_types === []
+                    ? $param->as
+                    : TypeCombiner::combine(
+                        [...array_values($param->as->getAtomicTypes()), ...$other_types],
+                        $codebase,
+                    );
+            }
+        }
+
+        if ($narrowed_params === []) {
+            return $return_type;
+        }
+
+        $template_result = new TemplateResult([], $narrowed_params);
+        $types = [];
+        $decided = false;
+
+        $atomics = array_values($return_type->getAtomicTypes());
+
+        // the branch taken may be a conditional on another parameter in turn
+        while (($atomic = array_pop($atomics)) !== null) {
+            $branch = $atomic instanceof TConditional && $atomic->subject_type === null
+                ? TemplateInferredTypeReplacer::getDecidedBranch($atomic, $template_result, $codebase)
+                : null;
+
+            if ($branch === null) {
+                $types[] = $atomic;
+            } else {
+                $atomics = [...$atomics, ...array_values($branch->getAtomicTypes())];
+                $decided = true;
+            }
+        }
+
+        return $decided && $types !== [] ? $return_type->setTypes($types) : $return_type;
     }
 
     /**
@@ -724,6 +799,8 @@ final class ReturnAnalyzer
 
     /**
      * Whether `$this` is the only object the expression may give
+     *
+     * @psalm-capabilities read-props
      */
     private static function isOnlyObjectThis(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): bool
     {
@@ -1350,14 +1427,12 @@ final class ReturnAnalyzer
 
         $codebase = $statements_analyzer->codebase;
 
-        $event = new AddRemoveTaintsEvent($expr, $context, $statements_analyzer, $codebase);
-
         // what is removed from this returned expression only applies to this return, not to the function's other
         // returns or to its calls
-        $expr_removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        [$expr_added_taints, $expr_removed_taints] = $statements_analyzer->getHandlerTaints($expr, $context);
 
         // what is added to it makes the calls of the function a source (see taintUsingStorage())
-        $expr_added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event) & ~$expr_removed_taints;
+        $expr_added_taints &= ~$expr_removed_taints;
         $storage->returned_taints |= $expr_added_taints;
         $storage->added_taints |= $expr_added_taints;
 
@@ -1408,7 +1483,7 @@ final class ReturnAnalyzer
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $expr, $context) === false) {
             $statements_analyzer->addUnanalyzedExit($expr, $context);
-            $context->has_returned = true;
+            self::recordReturn($statements_analyzer, $context);
 
             return false;
         }
@@ -1621,11 +1696,12 @@ final class ReturnAnalyzer
     }
 
     /**
-     * PHP can't take a reference of a nullsafe chain
+     * Whether an expression is a link of a chain with a nullsafe access, which PHP skips with the rest of the chain
+     * when the object is null, and can't take a reference of
      *
      * @psalm-capabilities read-props
      */
-    private static function isNullsafeChain(PhpParser\Node\Expr $expr): bool
+    public static function isNullsafeChain(PhpParser\Node\Expr $expr): bool
     {
         while (true) {
             if ($expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch

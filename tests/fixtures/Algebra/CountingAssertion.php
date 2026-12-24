@@ -8,11 +8,13 @@ use Override;
 use Psalm\Storage\Assertion;
 
 /**
- * Counts how many times it is compared with another one
+ * Counts how many times it is compared with another one, and how many times it is negated
  */
 final class CountingAssertion extends Assertion
 {
     private static int $comparisons = 0;
+
+    private static int $negations = 0;
 
     public function __construct(private readonly string $name, private readonly bool $negated = false)
     {
@@ -28,9 +30,21 @@ final class CountingAssertion extends Assertion
         return self::$comparisons;
     }
 
+    public static function resetNegations(): void
+    {
+        self::$negations = 0;
+    }
+
+    public static function getNegations(): int
+    {
+        return self::$negations;
+    }
+
     #[Override]
     public function getNegation(): Assertion
     {
+        self::$negations++;
+
         return new self($this->name, !$this->negated);
     }
 

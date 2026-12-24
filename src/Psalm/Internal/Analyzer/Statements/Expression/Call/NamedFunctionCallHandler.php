@@ -12,7 +12,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
@@ -252,14 +252,12 @@ final class NamedFunctionCallHandler
         $args = ArgumentsAnalyzer::getCallMapArgs($function_id, $stmt->getArgs());
         $first_arg = $args[0] ?? null;
 
-        if ($function_id === 'method_exists') {
-            $second_arg = $args[1] ?? null;
-
-            if (!$first_arg?->value instanceof PhpParser\Node\Expr\Variable
-                || !$second_arg?->value instanceof PhpParser\Node\Scalar\String_
-            ) {
-                $context->check_methods = false;
-            }
+        if ($function_id === 'function_exists' || $function_id === 'method_exists' || $function_id === 'is_callable') {
+            $context->phantom_functions += GuardedClasses::getCheckedFunctions(
+                $statements_analyzer,
+                $function_id,
+                $args,
+            );
 
             return;
         }
@@ -305,22 +303,6 @@ final class NamedFunctionCallHandler
                 $context->check_classes = false;
             }
 
-            return;
-        }
-
-        if ($function_id === 'function_exists') {
-            if ($first_arg && $first_arg->value instanceof PhpParser\Node\Scalar\String_) {
-                $context->phantom_functions[strtolower(ltrim($first_arg->value->value, '\\'))] = true;
-            } else {
-                $context->check_functions = false;
-            }
-
-            return;
-        }
-
-        if ($function_id === 'is_callable') {
-            $context->check_methods = false;
-            $context->check_functions = false;
             return;
         }
 
@@ -556,32 +538,21 @@ final class NamedFunctionCallHandler
         PhpParser\Node\Arg $first_arg,
         Context $context,
     ): void {
-        $var_id = ExpressionIdentifier::getExtendedVarId($first_arg->value, null)
-            ?? IncludeAnalyzer::getConstantPhantomFileId($first_arg->value);
+        $path_to_file = IncludeAnalyzer::getIncludedFilePath(
+            $first_arg->value,
+            $statements_analyzer->node_data,
+            $statements_analyzer->getFilePath(),
+            $codebase->config,
+        );
 
-        if ($var_id === null) {
-            // literal string or (magic) const in file path
-            $path_to_file = IncludeAnalyzer::getPathTo(
-                $first_arg->value,
-                $statements_analyzer->node_data,
-                $statements_analyzer,
-                $statements_analyzer->getFileName(),
-                $codebase->config,
-            );
+        foreach (IncludeAnalyzer::getPhantomFileIds($first_arg->value, $path_to_file) as $phantom_file_id) {
+            $context->phantom_files[$phantom_file_id] = true;
 
-            if ($path_to_file === null || $path_to_file === '') {
-                return;
+            if ($context->inside_negation) {
+                $context->negated_phantom_files[$phantom_file_id] = true;
+            } else {
+                unset($context->negated_phantom_files[$phantom_file_id]);
             }
-
-            $var_id = IncludeAnalyzer::normalizeFilePath($path_to_file);
-        }
-
-        $context->phantom_files[$var_id] = true;
-
-        if ($context->inside_negation) {
-            $context->negated_phantom_files[$var_id] = true;
-        } else {
-            unset($context->negated_phantom_files[$var_id]);
         }
     }
 
@@ -780,7 +751,7 @@ final class NamedFunctionCallHandler
         $location = new CodeLocation($statements_analyzer, $function_name);
 
         IssueBuffer::maybeAdd(
-            $first_arg_type->from_docblock
+            $first_arg_type->from_docblock || $first_arg_type->kind_from_docblock
                 ? new RedundantFunctionCallGivenDocblockType($docblock_message, $location)
                 : new RedundantFunctionCall($message, $location),
             $statements_analyzer->getSuppressedIssues(),
@@ -1029,6 +1000,7 @@ final class NamedFunctionCallHandler
                             $atomic_type = new TDependentGetDebugType($var_id);
                         }
 
+                        Context::addVarWithTypeRead($var_id);
                         $statements_analyzer->node_data->setType($real_stmt, new Union([$atomic_type]));
 
                         return;

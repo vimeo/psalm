@@ -16,7 +16,7 @@ use function str_starts_with;
  *
  * @internal
  */
-final class PendingReturn
+final readonly class PendingReturn
 {
     /**
      * @param FunctionLikeAnalyzer<*>|null $source
@@ -25,10 +25,10 @@ final class PendingReturn
      * @psalm-mutation-free
      */
     public function __construct(
-        public readonly ?FunctionLikeAnalyzer $source,
-        public readonly ?ConstructorExits $constructor_exits,
-        public readonly array $vars_in_scope,
-        public readonly array $vars_possibly_in_scope,
+        public ?FunctionLikeAnalyzer $source,
+        public ?ConstructorExits $constructor_exits,
+        public array $vars_in_scope,
+        public array $vars_possibly_in_scope,
     ) {
     }
 

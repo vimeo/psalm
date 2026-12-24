@@ -228,20 +228,17 @@ final class DataFlowNode implements Stringable
 
     /**
      * What the virtual calls of a method on a class give a parameter of it, which goes to the parameter of the
-     * overrides of the classes extending it: shared by all those calls, so it has no location. The calls
-     * specialized to their location have one of their own, which only goes to the overrides.
+     * overrides of the classes extending it: shared by all those calls, so it has no location.
      *
      * @psalm-pure
      */
     public static function getForDispatch(
         string $cased_method_id,
         int $argument_offset,
-        bool $specialized_calls = false,
         ?string $argument_name = null,
         bool $any_following = false,
     ): self {
-        $label = ($specialized_calls ? 'specialized ' : '') . 'dispatch of ' . $cased_method_id
-            . '#' . ($argument_offset + 1);
+        $label = 'dispatch of ' . $cased_method_id . '#' . ($argument_offset + 1);
         // the names of arguments are case-sensitive
         $arguments = $argument_name !== null
             ? ' (' . $argument_name . ':)'
@@ -456,6 +453,22 @@ final class DataFlowNode implements Stringable
         return $pos === false || $offset_length === 0
             ? null
             : substr($id, 0, $pos) . substr($id, $pos + 1 + $offset_length);
+    }
+
+    /**
+     * Whether the node of the unspecialized id $id is one of what a call gives the body of a function-like: an argument
+     * (see getForMethodArgument()), or what a callable passed returns (see getForCallableParamReturn())
+     *
+     * @psalm-pure
+     */
+    public static function isGivenToBody(string $id): bool
+    {
+        // not what the body gives a callable: `f#1 call#1`
+        return preg_match(
+            '/(?<! call)#\d+(?: call|(?: for [^ ]+)?(?:' . self::VARIADIC_ARGUMENTS . ')?(?:'
+                . self::OBJECT_ARGUMENTS . ')?)$/D',
+            $id,
+        ) === 1;
     }
 
     /**
@@ -1000,14 +1013,20 @@ final class DataFlowNode implements Stringable
     }
 
     /**
-     * $id without the suffixes of getTraitUserSuffix(): the same for all the classes using a trait
+     * $id without the suffixes of a body analyzed for several classes (see $location_suffix and $method_suffixes): the
+     * same for all the classes using a trait or inheriting a method
      *
      * @psalm-pure
      */
-    public static function withoutTraitUser(string $id): string
+    public static function withoutClassOfBody(string $id): string
     {
-        return str_contains($id, self::TRAIT_USER)
-            ? (string) preg_replace('/' . self::TRAIT_USER . '[0-9a-f]{8}/', '', $id)
+        if (str_contains($id, self::TRAIT_USER)) {
+            $id = (string) preg_replace('/' . self::TRAIT_USER . '[0-9a-f]{8}/', '', $id);
+        }
+
+        // after a method, a parameter or a location: a key or the id a plugin gives a source may have a ` for ` too
+        return str_contains($id, ' for ')
+            ? (string) preg_replace('/(^[^ ]+::[^ ]+|:\d+(?:-\d+)?) for [\\\\\w\x80-\xff]+/', '$1', $id)
             : $id;
     }
 

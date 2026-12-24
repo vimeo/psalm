@@ -69,7 +69,7 @@ final class ParseTreeCreator
      * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
      * @psalm-mutation-free
      */
-    public function __construct(private array $type_tokens)
+    public function __construct(private readonly array $type_tokens)
     {
         $this->type_token_count = count($type_tokens);
         $this->parse_tree = new Root();
@@ -690,7 +690,7 @@ final class ParseTreeCreator
         if ($next_token !== null
             && $next_token[0] === '<'
             && isset(self::CALLABLE_KEYWORDS[$generic_leaf->value])
-            && ($header_end = $this->findTemplateHeaderEnd($this->t + 1)) !== null
+            && ($header_end = TypeTokenizer::findTemplateHeaderEnd($this->type_tokens, $this->t + 1)) !== null
         ) {
             // `Closure[purity]<T>(params): return`
             $callable_leaf = $this->replaceWithCallableTree($generic_leaf);
@@ -702,30 +702,6 @@ final class ParseTreeCreator
         } else {
             $generic_leaf->terminated = true;
         }
-    }
-
-    /**
-     * The `>` that ends the templates of a callable type starting at the `<` at $start, if followed by `(`
-     *
-     * @psalm-mutation-free
-     */
-    private function findTemplateHeaderEnd(int $start): ?int
-    {
-        $depth = 0;
-
-        for ($i = $start; $i < $this->type_token_count; ++$i) {
-            $token = $this->type_tokens[$i][0];
-
-            if ($token === '<' || $token === '(' || $token === '{' || $token === '[') {
-                ++$depth;
-            } elseif ($token === '>' || $token === ')' || $token === '}' || $token === ']') {
-                if (--$depth === 0) {
-                    return $token === '>' && ($this->type_tokens[$i + 1][0] ?? null) === '(' ? $i : null;
-                }
-            }
-        }
-
-        return null;
     }
 
     /**
@@ -1152,30 +1128,6 @@ final class ParseTreeCreator
         $next = $this->nextSignificantToken();
 
         return $next !== null && !in_array($next[0], ['|', '&', ',', ')', '>', '}', ']'], true);
-    }
-
-    /**
-     * Whether the token at `$i` is the key of an array shape, as the `$a` of `array{$a: int}`
-     *
-     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
-     * @psalm-pure
-     */
-    public static function isShapeKeyAt(array $type_tokens, int $i): bool
-    {
-        $before = $i - 1;
-
-        while (($type_tokens[$before][0] ?? null) === ' ') {
-            --$before;
-        }
-
-        $after = $i + 1;
-
-        while (in_array($type_tokens[$after][0] ?? null, [' ', '?'], true)) {
-            ++$after;
-        }
-
-        return in_array($type_tokens[$before][0] ?? null, ['{', ','], true)
-            && ($type_tokens[$after][0] ?? null) === ':';
     }
 
     private function handleColon(): void
@@ -1614,7 +1566,7 @@ final class ParseTreeCreator
         switch ($next_token[0] ?? null) {
             case '<':
                 if (isset(self::CALLABLE_KEYWORDS[$type_token[0]])
-                    && ($header_end = $this->findTemplateHeaderEnd($this->t + 1)) !== null
+                    && ($header_end = TypeTokenizer::findTemplateHeaderEnd($this->type_tokens, $this->t + 1)) !== null
                 ) {
                     // `Closure<T>(params): return`
                     $new_leaf = new CallableTree($type_token[0]);
