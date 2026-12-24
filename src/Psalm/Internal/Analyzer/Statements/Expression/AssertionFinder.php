@@ -1248,7 +1248,7 @@ final class AssertionFinder
                     $code_location,
                     $dupe_key,
                 );
-        } elseif ($var_type->from_docblock) {
+        } elseif ($var_type->from_docblock || ($var_type->kind_from_docblock && !$value_type->isAlwaysFalsy())) {
             $issue = new DocblockTypeContradiction(
                 $var_type->getId() . ' does not contain ' . $value_name,
                 $code_location,
