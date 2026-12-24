@@ -2143,7 +2143,9 @@ final class ArgumentAnalyzer
 
                     foreach ($function_ids as $function_id) {
                         if (str_contains($function_id, '::')) {
-                            if ($function_id[0] === '$') {
+                            $is_instance = $function_id[0] === '$';
+
+                            if ($is_instance) {
                                 $function_id = substr($function_id, 1);
                             }
 
@@ -2154,32 +2156,28 @@ final class ArgumentAnalyzer
                             foreach ($function_id_parts as $function_id_part) {
                                 [$callable_fq_class_name, $method_name] = explode('::', $function_id_part);
 
-                                switch ($callable_fq_class_name) {
-                                    case 'self':
-                                    case 'static':
-                                    case 'parent':
-                                        $container_class = $statements_analyzer->getFQCLN();
+                                $class_in_scope = CallableStringResolver::getClassInScope(
+                                    $codebase,
+                                    $callable_fq_class_name,
+                                    $context->self,
+                                );
 
-                                        if ($callable_fq_class_name === 'parent') {
-                                            $container_class = $statements_analyzer->getParentFQCLN();
-                                            if ($container_class === null) {
-                                                IssueBuffer::accepts(
-                                                    new ParentNotFound(
-                                                        'Cannot call method on parent'
-                                                        . ' as this class does not extend another',
-                                                        $arg_location,
-                                                    ),
-                                                    $statements_analyzer->getSuppressedIssues(),
-                                                );
-                                            }
-                                        }
+                                if ($class_in_scope === null) {
+                                    if (strtolower($callable_fq_class_name) === 'parent') {
+                                        IssueBuffer::accepts(
+                                            new ParentNotFound(
+                                                'Cannot call method on parent'
+                                                . ' as this class does not extend another',
+                                                $arg_location,
+                                            ),
+                                            $statements_analyzer->getSuppressedIssues(),
+                                        );
+                                    }
 
-                                        if (!$container_class) {
-                                            continue 2;
-                                        }
-
-                                        $callable_fq_class_name = $container_class;
+                                    continue;
                                 }
+
+                                $callable_fq_class_name = $class_in_scope;
 
                                 if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                                     $statements_analyzer,
@@ -2213,6 +2211,8 @@ final class ArgumentAnalyzer
 
                                 if (!$codebase->methodExists($function_id_part, with_pseudo: true)
                                     && !$codebase->methodExists($call_method_id)
+                                    && ($is_instance
+                                        || !self::isMagicStaticMethod($codebase, $function_id_part))
                                     && !$codebase->methods->isPrivateMethodOfScope(
                                         $callable_fq_class_name,
                                         $method_name,
@@ -2258,6 +2258,17 @@ final class ArgumentAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * Whether the method is a `@method static` that __callStatic() runs
+     */
+    private static function isMagicStaticMethod(Codebase $codebase, MethodIdentifier $method_id): bool
+    {
+        $class_storage = $codebase->classlikes->getStorageFor($method_id->fq_class_name);
+
+        return isset($class_storage?->pseudo_static_methods[$method_id->method_name])
+            && $codebase->methodExists(new MethodIdentifier($method_id->fq_class_name, '__callstatic'));
     }
 
     /**

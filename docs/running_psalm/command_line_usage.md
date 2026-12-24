@@ -54,9 +54,10 @@ At the end of a run Psalm prints (except [for an AI agent](ai_agents.md#what-cha
 
 ## Exit status
 
-Psalm exits with status `0` when it successfully completed and found no issues,
+Psalm exits with status `0` when it successfully completed and found no errors (it may have found
+[info issues](error_levels.md), which `--show-info=true` prints),
 `1` when there was a problem running Psalm and `2` when it completed
-successfully but found issues or the [type coverage](#minimum-type-coverage) is
+successfully but found errors or the [type coverage](#minimum-type-coverage) is
 below the minimum, and `124` when it stopped at its [time limit](#time-limit).
 Any exit status apart from those indicates some internal problem.
 
@@ -87,7 +88,7 @@ With `--overlay` or `--overlays-from` the exit statuses differ: `0` no new error
 
 With formats other than `console`, `phpstorm` and `github` the last line goes to stderr, unless [an AI agent](ai_agents.md) runs Psalm; a SARIF report has `executionSuccessful: false`. A stopped run reports no issue that needs the whole project (unused code, taint analysis, unused suppressions and baseline entries), prints no `--stats`, sends nothing to Shepherd and writes no cache of the results. `--init`, `--set-baseline`, `--update-baseline`, `--alter`, `--find-references-to`, `--generate-stubs`, `--generate-json-map` and `--dump-taint-graph` can't be combined with it. If the limit passes while files are being scanned, no file is analysed.
 
-Only a file a worker analyses is interrupted at the limit. A file that hangs is not interrupted with `--threads=1`, on Windows or without `pcntl`, when there are no more files than threads (`psalm --timeout=60 src/Foo.php`), in a scan of 512 files or fewer, or in the autoloaders, the plugin boot and the taint resolution.
+Only a file a worker analyses is interrupted at the limit. A file that hangs is not interrupted with `--threads=1`, on Windows or without `pcntl` or `posix`, when there are no more files than threads (`psalm --timeout=60 src/Foo.php`), in a scan of 512 files or fewer, or in the autoloaders, the plugin boot and the taint resolution.
 
 ## Overlay analysis
 

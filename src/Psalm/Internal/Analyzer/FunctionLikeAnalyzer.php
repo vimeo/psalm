@@ -128,6 +128,7 @@ use function is_string;
 use function ltrim;
 use function max;
 use function preg_match;
+use function preg_split;
 use function sort;
 use function str_ends_with;
 use function str_starts_with;
@@ -140,6 +141,7 @@ use function substr;
 
 use const ARRAY_FILTER_USE_KEY;
 use const PHP_INT_MAX;
+use const PREG_SPLIT_NO_EMPTY;
 
 /**
  * @internal
@@ -307,6 +309,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      * @var array<string, list<PhpParser\Node\Expr>>|null
      */
     private ?array $foreach_values = null;
+
+    /**
+     * The variables the body passes by reference to a call, as its analysis finds them
+     *
+     * @var array<string, true>
+     */
+    private array $vars_passed_by_reference = [];
 
     /**
      * The docblock types of the parameters as written, or their native types, lazily computed.
@@ -1721,12 +1730,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         );
                     }
 
-                    // `self`, `static` and `parent` stay right when a class is renamed
+                    // `self`, a template or a type alias stays right when the class it stands for is renamed
                     if ($codebase->alter_code
                         && !preg_match(
                             '/(?<![\w\\\\])(?:self|static|parent)(?![\w\\\\])/i',
                             $throw_location->getSelectedText(),
                         )
+                        && $this->namesClass($throw_location->getSelectedText(), $expected_exception)
                     ) {
                         $codebase->classlikes->handleDocblockTypeInMigration(
                             $codebase,
@@ -1753,6 +1763,23 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             'parent' => $context->parent ?? $class_name,
             default => $class_name,
         };
+    }
+
+    /**
+     * Whether a docblock type written in this file has the name of the class, qualified or imported
+     *
+     * @psalm-capabilities read-props
+     */
+    private function namesClass(string $docblock_type, string $fq_class_name): bool
+    {
+        $aliases = $this->getAliases();
+        $names = preg_split('/[^\w\\\\]+/', $docblock_type, -1, PREG_SPLIT_NO_EMPTY);
+
+        return $names !== false && array_any(
+            $names,
+            static fn(string $name): bool
+                => strtolower(Type::getFQCLNFromString($name, $aliases)) === strtolower($fq_class_name),
+        );
     }
 
     /**
@@ -4132,14 +4159,25 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Whether the body may give the parameter another value than the argument: by assigning or
-     * unsetting it, iterating into it, or capturing it by reference.
+     * Whether the body may give the parameter another value than the argument: by assigning,
+     * incrementing or unsetting it, iterating into it, or capturing it by reference. A call taking it
+     * by reference counts once its analysis got to it.
      */
     public function isParamReassigned(string $param_name): bool
     {
         $this->findAssignments();
 
-        return isset($this->reassigned_params[$param_name]) || isset($this->foreach_values[$param_name]);
+        return isset($this->reassigned_params[$param_name])
+            || isset($this->foreach_values[$param_name])
+            || isset($this->vars_passed_by_reference[$param_name]);
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    public function markPassedByReference(string $var_name): void
+    {
+        $this->vars_passed_by_reference[$var_name] = true;
     }
 
     /**
@@ -4235,6 +4273,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 || $node instanceof PhpParser\Node\Expr\AssignOp
                 || $node instanceof PhpParser\Node\Stmt\Foreach_
                 || $node instanceof PhpParser\Node\Stmt\Unset_
+                || $node instanceof PhpParser\Node\Expr\PreInc
+                || $node instanceof PhpParser\Node\Expr\PreDec
+                || $node instanceof PhpParser\Node\Expr\PostInc
+                || $node instanceof PhpParser\Node\Expr\PostDec
                 || ($node instanceof PhpParser\Node\ClosureUse && $node->byRef),
         ) as $node) {
             if ($node instanceof PhpParser\Node\Stmt\Foreach_) {
@@ -4260,13 +4302,64 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             } elseif ($node instanceof PhpParser\Node\Expr\Assign
                 || $node instanceof PhpParser\Node\Expr\AssignRef
                 || $node instanceof PhpParser\Node\Expr\AssignOp
+                || $node instanceof PhpParser\Node\Expr\PreInc
+                || $node instanceof PhpParser\Node\Expr\PreDec
+                || $node instanceof PhpParser\Node\Expr\PostInc
+                || $node instanceof PhpParser\Node\Expr\PostDec
                 || $node instanceof PhpParser\Node\ClosureUse
             ) {
                 $targets[] = $node->var;
+
+                // writing the reference writes the variable it refers into, not the keys it names
+                if ($node instanceof PhpParser\Node\Expr\AssignRef) {
+                    $referenced = $node->expr;
+
+                    while ($referenced instanceof PhpParser\Node\Expr\ArrayDimFetch
+                        || $referenced instanceof PhpParser\Node\Expr\PropertyFetch
+                    ) {
+                        $referenced = $referenced->var;
+                    }
+
+                    $targets[] = $referenced;
+                }
             }
         }
 
-        foreach ($finder->findInstanceOf($targets, PhpParser\Node\Expr\Variable::class) as $variable) {
+        foreach ($targets as $target) {
+            $this->markWrittenVariables($target);
+        }
+    }
+
+    /**
+     * Writing into an offset or a property changes the variable they are of, not the ones naming them
+     * (`$a[$k] = 1` doesn't change `$k`)
+     */
+    private function markWrittenVariables(PhpParser\Node\Expr $target): void
+    {
+        while ($target instanceof PhpParser\Node\Expr\ArrayDimFetch
+            || $target instanceof PhpParser\Node\Expr\PropertyFetch
+        ) {
+            $target = $target->var;
+        }
+
+        if ($target instanceof PhpParser\Node\Expr\List_ || $target instanceof PhpParser\Node\Expr\Array_) {
+            foreach ($target->items as $item) {
+                if ($item !== null) {
+                    $this->markWrittenVariables($item->value);
+                }
+            }
+
+            return;
+        }
+
+        if ($target instanceof PhpParser\Node\Expr\Variable && is_string($target->name)) {
+            $this->reassigned_params[$target->name] = true;
+
+            return;
+        }
+
+        // `$$name = ...` or `$class::$property = ...`
+        foreach ((new NodeFinder())->findInstanceOf($target, PhpParser\Node\Expr\Variable::class) as $variable) {
             if (is_string($variable->name)) {
                 $this->reassigned_params[$variable->name] = true;
             }
@@ -4813,6 +4906,48 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * The abstract constructor that binds every constructor below it, even when a parent implements it,
+     * unless an interface declares it first: ClassAnalyzer compares with that one
+     *
+     * @psalm-capabilities read-props
+     * @return array<string, MethodIdentifier>
+     */
+    private static function getFirstAbstractConstructor(Codebase $codebase, string $fq_class_name): array
+    {
+        $constructor_id = null;
+        $interfaces = [];
+
+        // the closest parent comes first
+        foreach ($codebase->classlike_storage_provider->get($fq_class_name)->parent_classes as $parent_class) {
+            if (!$codebase->classlike_storage_provider->has($parent_class)) {
+                continue;
+            }
+
+            $parent_storage = $codebase->classlike_storage_provider->get($parent_class);
+            $parent_constructor_id = $parent_storage->declaring_method_ids['__construct'] ?? null;
+
+            if ($parent_constructor_id !== null && $codebase->methods->getStorage($parent_constructor_id)->abstract) {
+                $constructor_id = $parent_constructor_id;
+                $interfaces = $parent_storage->class_implements;
+            }
+        }
+
+        if ($constructor_id === null) {
+            return [];
+        }
+
+        foreach ($interfaces as $interface) {
+            if ($codebase->classlike_storage_provider->has($interface)
+                && isset($codebase->classlike_storage_provider->get($interface)->methods['__construct'])
+            ) {
+                return [];
+            }
+        }
+
+        return [$constructor_id->fq_class_name => $constructor_id];
+    }
+
+    /**
      * Compares the method, as the one the class has under the name of $method_id, with those of that name it overrides
      *
      * @param MethodIdentifier $real_method_id The method of the class or trait declaring it
@@ -4826,14 +4961,20 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         ?ClassMethod $stmt = null,
     ): void {
         $classlike_storage_provider = $codebase->classlike_storage_provider;
+        $overridden_method_ids = $codebase->methods->getOverriddenMethodIds($method_id);
 
-        foreach ($codebase->methods->getOverriddenMethodIds($method_id) as $overridden_method_id) {
+        if ($method_id->method_name === '__construct') {
+            $overridden_method_ids += self::getFirstAbstractConstructor($codebase, $method_id->fq_class_name);
+        }
+
+        foreach ($overridden_method_ids as $overridden_method_id) {
             $parent_method_storage = $codebase->methods->getStorage($overridden_method_id);
             $parent_storage = $classlike_storage_provider->get($overridden_method_id->fq_class_name);
 
             if ($method_id->method_name === '__construct'
                 && !$parent_storage->preserve_constructor_signature
                 && !$parent_method_storage->abstract
+                && !$parent_method_storage->final
             ) {
                 continue;
             }

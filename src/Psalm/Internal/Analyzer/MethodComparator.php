@@ -119,14 +119,7 @@ final class MethodComparator
             strtolower($cased_guide_method_id),
         );
 
-        // a native method a later PHP version introduces sets no contract for the analysed one
-        $guide_since_php_version_id = MethodAnalyzer::getMethodSincePhpVersionId(
-            $codebase,
-            new MethodIdentifier($guide_classlike_storage->name, $guide_method_name_lc),
-        );
-        if ($guide_since_php_version_id !== null
-            && $guide_since_php_version_id > $codebase->analysis_php_version_id
-        ) {
+        if (self::isIntroducedLater($codebase, $guide_classlike_storage, $guide_method_name_lc)) {
             return;
         }
 
@@ -188,21 +181,12 @@ final class MethodComparator
             $suppressed_issues,
         );
 
-        $guide_signature_return_type = $guide_method_storage->signature_return_type;
-        $guide_has_tentative_return_type = $guide_method_storage->has_tentative_return_type;
-        if (!$guide_classlike_storage->user_defined) {
-            $kind = InternalCallMapHandler::getReturnTypeKind($cased_guide_method_id);
-            // A known absence takes precedence over a stub; an unreflected API can still use its stub contract.
-            if ($kind !== null) {
-                $guide_signature_return_type = InternalCallMapHandler::getSignatureReturnType($cased_guide_method_id);
-                $guide_has_tentative_return_type = $kind === 'tentative';
-            }
-        }
-
-        $return_type_will_change = array_find(
-            $implementer_method_storage->attributes,
-            static fn(AttributeStorage $s): bool => $s->fq_class_name === 'ReturnTypeWillChange',
+        [$guide_signature_return_type, $guide_has_tentative_return_type] = self::getSignatureReturnType(
+            $guide_classlike_storage,
+            $guide_method_storage,
         );
+
+        $return_type_will_change = self::getReturnTypeWillChange($implementer_method_storage);
         $ignore_tentative_return_type = $guide_has_tentative_return_type && $return_type_will_change !== null;
 
         if ($guide_signature_return_type && $prevent_method_signature_mismatch
@@ -2115,65 +2099,19 @@ final class MethodComparator
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        // PHP 8.5 allows a final class to satisfy a `static` return type with `self`
-        // or its own class name. Earlier versions reject that substitution.
-        $resolve_static_to_final_class = $codebase->analysis_php_version_id >= 8_05_00
-            && $implementer_classlike_storage->final
-            && !$implementer_classlike_storage->final_from_docblock;
-
-        $guide_self_storage = self::getGuideSelfStorage(
+        if (!self::isSignatureReturnTypeContainedBy(
             $codebase,
             $guide_classlike_storage,
             $guide_method_storage,
-            $implementer_class_storage,
-            $implementer_method_storage,
-        );
-        $implementer_self_storage = self::getSelfStorage(
-            $codebase,
             $implementer_classlike_storage,
             $implementer_class_storage,
-        );
-
-        $declared_guide_signature_return_type = $guide_signature_return_type;
-
-        $guide_signature_return_type = TypeExpander::expandUnion(
-            $codebase,
+            $implementer_method_storage,
             $guide_signature_return_type,
-            $guide_self_storage->name,
-            $guide_classlike_storage->is_trait
-                || $guide_classlike_storage->final
-                || $resolve_static_to_final_class
-                ? $implementer_class_storage->name
-                : $guide_classlike_storage->name,
-            $guide_self_storage->parent_class,
-            true,
-            true,
-            $resolve_static_to_final_class,
-        );
-
-        $implementer_signature_return_type = $implementer_method_storage->signature_return_type
-            ? TypeExpander::expandUnion(
-                $codebase,
-                $implementer_method_storage->signature_return_type,
-                $implementer_self_storage->name,
-                // an inherited method returns `static` of the class it is called on
-                new TNamedObject($implementer_called_class_name),
-                $implementer_self_storage->parent_class,
-            ) : null;
-
-        // no return type never satisfies a declared one, not even `mixed`
-        $is_contained_by = $implementer_signature_return_type
-            && self::isNativeTypeContainedBy(
-                $codebase,
-                $implementer_signature_return_type,
-                $guide_signature_return_type,
-            )
-            // `void` is no value, which `mixed` does not say
-            && (!$implementer_signature_return_type->isVoid() || $guide_signature_return_type->isVoid());
-
-        if (!$is_contained_by) {
+            $implementer_method_storage->signature_return_type,
+            $implementer_called_class_name,
+        )) {
             // the types as declared, where `static` and `self` are not resolved yet
-            $guide_declared_return_type = self::getNativeTypeId($codebase, $declared_guide_signature_return_type);
+            $guide_declared_return_type = self::getNativeTypeId($codebase, $guide_signature_return_type);
             $message = $implementer_method_storage->signature_return_type === null
                 ? 'Method ' . $cased_implementer_method_id . ' has no return type, but inherited method '
                     . $cased_guide_method_id . ' declares \'' . $guide_declared_return_type . '\''
@@ -2195,6 +2133,166 @@ final class MethodComparator
                 $suppressed_issues,
             );
         }
+    }
+
+    /**
+     * Whether PHP accepts the method, as a method of $class_storage overriding $guide_method_id, with the native
+     * return type $return_type (null for none). A tentative return type counts, unless the method has
+     * #[ReturnTypeWillChange].
+     */
+    public static function canDeclareReturnType(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        ClassLikeStorage $declaring_class_storage,
+        MethodStorage $method_storage,
+        ?Union $return_type,
+        MethodIdentifier $guide_method_id,
+    ): bool {
+        $guide_classlike_storage = $codebase->classlike_storage_provider->get($guide_method_id->fq_class_name);
+        $guide_method_storage = $codebase->methods->getStorage($guide_method_id);
+
+        if (self::isIntroducedLater($codebase, $guide_classlike_storage, $guide_method_id->method_name)) {
+            return true;
+        }
+
+        [$guide_return_type, $is_tentative] = self::getSignatureReturnType(
+            $guide_classlike_storage,
+            $guide_method_storage,
+        );
+
+        return $guide_return_type === null
+            || ($is_tentative && self::getReturnTypeWillChange($method_storage) !== null)
+            || self::isSignatureReturnTypeContainedBy(
+                $codebase,
+                $guide_classlike_storage,
+                $guide_method_storage,
+                $declaring_class_storage,
+                $class_storage,
+                $method_storage,
+                $guide_return_type,
+                $return_type,
+                $class_storage->name,
+            );
+    }
+
+    /**
+     * Whether a native method is only in later PHP versions than the analysed one, for which it sets no contract
+     *
+     * @param lowercase-string $method_name_lc
+     */
+    private static function isIntroducedLater(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $method_name_lc,
+    ): bool {
+        $since_php_version_id = MethodAnalyzer::getMethodSincePhpVersionId(
+            $codebase,
+            new MethodIdentifier($class_storage->name, $method_name_lc),
+        );
+
+        return $since_php_version_id !== null && $since_php_version_id > $codebase->analysis_php_version_id;
+    }
+
+    /**
+     * @return array{?Union, bool} the native return type, and whether it is tentative
+     */
+    private static function getSignatureReturnType(
+        ClassLikeStorage $class_storage,
+        MethodStorage $method_storage,
+    ): array {
+        if (!$class_storage->user_defined) {
+            $cased_method_id = $class_storage->name . '::' . $method_storage->cased_name;
+            $kind = InternalCallMapHandler::getReturnTypeKind($cased_method_id);
+            // A known absence takes precedence over a stub; an unreflected API can still use its stub contract.
+            if ($kind !== null) {
+                return [InternalCallMapHandler::getSignatureReturnType($cased_method_id), $kind === 'tentative'];
+            }
+        }
+
+        return [$method_storage->signature_return_type, $method_storage->has_tentative_return_type];
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function getReturnTypeWillChange(MethodStorage $method_storage): ?AttributeStorage
+    {
+        return array_find(
+            $method_storage->attributes,
+            static fn(AttributeStorage $s): bool => $s->fq_class_name === 'ReturnTypeWillChange',
+        );
+    }
+
+    /**
+     * Whether PHP accepts the native return type of a method where the one it overrides declares
+     * $guide_signature_return_type
+     */
+    public static function isSignatureReturnTypeContainedBy(
+        Codebase $codebase,
+        ClassLikeStorage $guide_classlike_storage,
+        MethodStorage $guide_method_storage,
+        ClassLikeStorage $implementer_classlike_storage,
+        ClassLikeStorage $implementer_class_storage,
+        MethodStorage $implementer_method_storage,
+        Union $guide_signature_return_type,
+        ?Union $implementer_signature_return_type,
+        string $implementer_called_class_name,
+    ): bool {
+        // no return type never satisfies a declared one, not even `mixed`
+        if ($implementer_signature_return_type === null) {
+            return false;
+        }
+
+        // PHP 8.5 allows a final class to satisfy a `static` return type with `self`
+        // or its own class name. Earlier versions reject that substitution.
+        $resolve_static_to_final_class = $codebase->analysis_php_version_id >= 8_05_00
+            && $implementer_classlike_storage->final
+            && !$implementer_classlike_storage->final_from_docblock;
+
+        $guide_self_storage = self::getGuideSelfStorage(
+            $codebase,
+            $guide_classlike_storage,
+            $guide_method_storage,
+            $implementer_class_storage,
+            $implementer_method_storage,
+        );
+        $implementer_self_storage = self::getSelfStorage(
+            $codebase,
+            $implementer_classlike_storage,
+            $implementer_class_storage,
+        );
+
+        $guide_signature_return_type = TypeExpander::expandUnion(
+            $codebase,
+            $guide_signature_return_type,
+            $guide_self_storage->name,
+            $guide_classlike_storage->is_trait
+                || $guide_classlike_storage->final
+                || $resolve_static_to_final_class
+                ? $implementer_class_storage->name
+                : $guide_classlike_storage->name,
+            $guide_self_storage->parent_class,
+            true,
+            true,
+            $resolve_static_to_final_class,
+        );
+
+        $implementer_signature_return_type = TypeExpander::expandUnion(
+            $codebase,
+            $implementer_signature_return_type,
+            $implementer_self_storage->name,
+            // an inherited method returns `static` of the class it is called on
+            new TNamedObject($implementer_called_class_name),
+            $implementer_self_storage->parent_class,
+        );
+
+        return self::isNativeTypeContainedBy(
+            $codebase,
+            $implementer_signature_return_type,
+            $guide_signature_return_type,
+        )
+            // `void` is no value, which `mixed` does not say
+            && (!$implementer_signature_return_type->isVoid() || $guide_signature_return_type->isVoid());
     }
 
     /**

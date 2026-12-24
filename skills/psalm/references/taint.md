@@ -68,8 +68,8 @@ return file_get_contents($safe);
 
 Name each kind the check removes and only those: a path resolved inside the directory is no longer a
 user-chosen path, and `realpath()` never returns a URL. The kinds are listed in
-`docs/security_analysis/index.md`; `input` names them all at once and fits only a function that really
-removes every kind.
+`docs/security_analysis/index.md`; `input` names all the kinds of user input at once (not `pii` or the secrets)
+and fits only a function that really removes every one.
 
 ## A project-specific sanitiser or sink
 

@@ -18,7 +18,7 @@ vendor/bin/psalter --issues=MissingReturnType,MissingParamType src/Foo.php
    today, which may be narrower or wider than the intent.
 
 Fixes that delete methods and properties (`UnusedMethod`, `PossiblyUnusedMethod`, `UnusedProperty`, …)
-need `--find-unused-code`, a run on the whole project rather than single files, and a check that the
+need a check that the
 symbol has no caller outside the analysed code (`@api` in [annotations.md](annotations.md)).
 
 `--php-version=8.2` keeps added type declarations valid for the target PHP version.
@@ -74,9 +74,9 @@ reported.
 ## Baseline
 
 A baseline records the current issues so that only new ones fail the run. It is meant for adopting Psalm,
-or raising `errorLevel`, on existing code.
+or lowering `errorLevel`, on existing code.
 
-- `--set-baseline=psalm-baseline.xml` writes a fresh baseline with every current issue. It hides new
+- `--set-baseline=psalm-baseline.xml` writes a fresh baseline with every current error. It hides new
   problems as well as old ones: create or regenerate it only when the user asks.
 - `--update-baseline` only removes entries that are fixed; it never adds new ones. Safe after fixing code.
 - `--ignore-baseline` shows every issue, including the ones in the baseline.

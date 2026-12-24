@@ -492,6 +492,64 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => true,
             ],
+            'keepTheBulletsAndTheIndentationOfADescription' => [
+                'input' => '<?php
+                    /**
+                     * Counts:
+                     * * the users
+                     *   * and their groups
+                     *
+                     *     if ($users) {
+                     *         count($users);
+                     *     }
+                     *
+                     * @return int
+                     */
+                    function foo() {
+                        return "hello";
+                    }',
+                'output' => '<?php
+                    /**
+                     * Counts:
+                     * * the users
+                     *   * and their groups
+                     *
+                     *     if ($users) {
+                     *         count($users);
+                     *     }
+                     *
+                     * @return string
+                     *
+                     * @psalm-return \'hello\'
+                     */
+                    function foo() {
+                        return "hello";
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+            ],
+            'keepADescriptionThatIsZero' => [
+                'input' => '<?php
+                    /**
+                     * 0
+                     *
+                     * @return int
+                     */
+                    function foo(): string {
+                        return (string) rand();
+                    }',
+                'output' => '<?php
+                    /**
+                     * 0
+                     */
+                    function foo(): string {
+                        return (string) rand();
+                    }',
+                'php_version' => '7.0',
+                'issues_to_fix' => ['MismatchingDocblockReturnType'],
+                'safe_types' => true,
+            ],
             'addLessSpecificArrayReturnType71' => [
                 'input' => '<?php
                     namespace A\B {
@@ -1755,6 +1813,425 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                     }',
                 'php_version' => '8.0',
                 'issues_to_fix' => ['InvalidFalsableReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontFixTheReturnTypeToANullableOneTheInterfaceDoesNotAllow' => [
+                'input' => '<?php
+                    interface HasName {
+                        public function name(): string;
+                    }
+
+                    final class User implements HasName {
+                        public function name(): string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+                    }',
+                'output' => '<?php
+                    interface HasName {
+                        public function name(): string;
+                    }
+
+                    final class User implements HasName {
+                        public function name(): string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidNullableReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontFixTheReturnTypeToAFalsableOneTheParentDoesNotAllow' => [
+                'input' => '<?php
+                    abstract class Named {
+                        abstract public function name(): string;
+                    }
+
+                    class User extends Named {
+                        public function name(): string {
+                            return rand(0, 1) ? "a" : false;
+                        }
+                    }',
+                'output' => '<?php
+                    abstract class Named {
+                        abstract public function name(): string;
+                    }
+
+                    class User extends Named {
+                        public function name(): string {
+                            return rand(0, 1) ? "a" : false;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidFalsableReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontFixTheReturnTypeToOneTheGrandparentDoesNotAllow' => [
+                'input' => '<?php
+                    class A {
+                        public function id(): int {
+                            return 1;
+                        }
+                    }
+
+                    class B extends A {}
+
+                    class C extends B {
+                        public function id(): int {
+                            return "a";
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        public function id(): int {
+                            return 1;
+                        }
+                    }
+
+                    class B extends A {}
+
+                    class C extends B {
+                        public function id(): int {
+                            return "a";
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontFixTheReturnTypeToOneANativeInterfaceDoesNotAllow81' => [
+                'input' => '<?php
+                    final class C implements Countable {
+                        public function count(): int {
+                            return "a";
+                        }
+                    }',
+                'output' => '<?php
+                    final class C implements Countable {
+                        public function count(): int {
+                            return "a";
+                        }
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'fixTheReturnTypeOfAMethodWithReturnTypeWillChange81' => [
+                'input' => '<?php
+                    final class C implements Countable {
+                        #[ReturnTypeWillChange]
+                        public function count(): int {
+                            return "a";
+                        }
+                    }',
+                'output' => '<?php
+                    final class C implements Countable {
+                        #[ReturnTypeWillChange]
+                        public function count(): string {
+                            return "a";
+                        }
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'fixTheReturnTypeToANullableOneTheInterfaceAllows' => [
+                'input' => '<?php
+                    interface HasParent {
+                        public function parent(): ?self;
+                    }
+
+                    final class Node implements HasParent {
+                        public function parent(): Node {
+                            return rand(0, 1) ? new Node() : null;
+                        }
+                    }',
+                'output' => '<?php
+                    interface HasParent {
+                        public function parent(): ?self;
+                    }
+
+                    final class Node implements HasParent {
+                        public function parent(): self|null {
+                            return rand(0, 1) ? new Node() : null;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidNullableReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontRemoveTheReturnTypeTheInterfaceRequires74' => [
+                'input' => '<?php
+                    interface A {}
+                    final class B implements A {}
+                    final class C implements A {}
+
+                    interface Maker {
+                        public function make(): A;
+                    }
+
+                    final class BMaker implements Maker {
+                        public function make(): B {
+                            return rand(0, 1) ? new B() : new C();
+                        }
+                    }',
+                'output' => '<?php
+                    interface A {}
+                    final class B implements A {}
+                    final class C implements A {}
+
+                    interface Maker {
+                        public function make(): A;
+                    }
+
+                    final class BMaker implements Maker {
+                        public function make(): B {
+                            return rand(0, 1) ? new B() : new C();
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontFixTheReturnTypeToOneTheInterfaceOfAChildDoesNotAllow' => [
+                'input' => '<?php
+                    interface HasId {
+                        public function id(): int;
+                    }
+
+                    class A {
+                        public function id(): int {
+                            return "a";
+                        }
+                    }
+
+                    class B extends A implements HasId {}',
+                'output' => '<?php
+                    interface HasId {
+                        public function id(): int;
+                    }
+
+                    class A {
+                        public function id(): int {
+                            return "a";
+                        }
+                    }
+
+                    class B extends A implements HasId {}',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontFixTheReturnTypeToVoidTheInterfaceOfAChildDoesNotAllow' => [
+                'input' => '<?php
+                    interface HasId {
+                        public function id(): int;
+                    }
+
+                    class A {
+                        /** @return positive-int */
+                        public function id(): int {
+                            echo 1;
+                        }
+                    }
+
+                    class B extends A implements HasId {}',
+                'output' => '<?php
+                    interface HasId {
+                        public function id(): int;
+                    }
+
+                    class A {
+                        /** @return positive-int */
+                        public function id(): int {
+                            echo 1;
+                        }
+                    }
+
+                    class B extends A implements HasId {}',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontAddAReturnTypeTheInterfaceOfAChildDoesNotAllow' => [
+                'input' => '<?php
+                    interface HasId {
+                        public function id(string $s): int;
+                    }
+
+                    class A {
+                        public function id(string $s) {
+                            return $s;
+                        }
+                    }
+
+                    class B extends A implements HasId {}',
+                'output' => '<?php
+                    interface HasId {
+                        public function id(string $s): int;
+                    }
+
+                    class A {
+                        public function id(string $s) {
+                            return $s;
+                        }
+                    }
+
+                    class B extends A implements HasId {}',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontFixTheReturnTypeToOneTheFixOfAnOverrideMayNotRespect' => [
+                'input' => '<?php
+                    class A {
+                        public function id(int $i, bool $b): int|string {
+                            return rand(0, 1) ? $i : $b;
+                        }
+                    }
+
+                    class B extends A {
+                        public function id(int $i, bool $b): int {
+                            return (string) $i;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        public function id(int $i, bool $b): int|string {
+                            return rand(0, 1) ? $i : $b;
+                        }
+                    }
+
+                    class B extends A {
+                        /**
+                         * @psalm-return decimal-int-string
+                         */
+                        public function id(int $i, bool $b): string {
+                            return (string) $i;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontFixTheReturnTypeToOneTheAbstractMethodOfATraitDoesNotAllow' => [
+                'input' => '<?php
+                    trait T {
+                        abstract public function id(): int;
+                    }
+
+                    class A {
+                        use T;
+
+                        public function id(): int {
+                            return "a";
+                        }
+                    }',
+                'output' => '<?php
+                    trait T {
+                        abstract public function id(): int;
+                    }
+
+                    class A {
+                        use T;
+
+                        public function id(): int {
+                            return "a";
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'dontAddANativeReturnTypeAnOverrideDoesNotDeclare' => [
+                'input' => '<?php
+                    class A {
+                        /** @return int */
+                        public function id() {
+                            return "a";
+                        }
+                    }
+
+                    class B extends A {
+                        /** @return \'a\' */
+                        public function id() {
+                            return "a";
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /** @return int */
+                        public function id() {
+                            return "a";
+                        }
+                    }
+
+                    class B extends A {
+                        /** @return \'a\' */
+                        public function id() {
+                            return "a";
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+            ],
+            'fixTheReturnTypeOfAPrivateMethodNamedAsTheOneOfTheParent' => [
+                'input' => '<?php
+                    class A {
+                        private function id(): int {
+                            return 1;
+                        }
+
+                        public function get(): int {
+                            return $this->id();
+                        }
+                    }
+
+                    class B extends A {
+                        private function id(): int {
+                            return "a";
+                        }
+
+                        public function name(): string {
+                            return (string) $this->id();
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        private function id(): int {
+                            return 1;
+                        }
+
+                        public function get(): int {
+                            return $this->id();
+                        }
+                    }
+
+                    class B extends A {
+                        private function id(): string {
+                            return "a";
+                        }
+
+                        public function name(): string {
+                            return (string) $this->id();
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => false,
                 'allow_backwards_incompatible_changes' => true,
             ],

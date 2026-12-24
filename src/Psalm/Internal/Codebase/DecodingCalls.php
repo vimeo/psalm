@@ -9,7 +9,6 @@ use PhpParser\Node\Expr\ConstFetch;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Name;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\IntMask;
 use Psalm\Storage\FunctionLikeParameter;
@@ -19,7 +18,6 @@ use Psalm\Type\Union;
 
 use function array_any;
 use function array_values;
-use function in_array;
 use function preg_match;
 use function str_contains;
 use function str_split;
@@ -187,11 +185,14 @@ final class DecodingCalls
             return null;
         }
 
-        $encoder_id = strtolower($encoding->name->getLast());
+        $encoder_id = $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+            $encoding->name,
+            $statements_analyzer,
+            self::ENCODERS[$function_id],
+        );
         $encoder_args = $encoding->getArgs();
 
-        if (!in_array($encoder_id, self::ENCODERS[$function_id], true)
-            || !FunctionCallAnalyzer::callsGlobalFunction($statements_analyzer, $encoding->name, $encoder_id)
+        if ($encoder_id === null
             || array_any($encoder_args, static fn(Arg $arg): bool => $arg->unpack)
         ) {
             return null;
