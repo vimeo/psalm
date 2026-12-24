@@ -391,7 +391,7 @@ final class LoopAnalyzer
             // what the code not analysed writes may no longer be in the context, which is no change of its own
             $force_pass = $statements_analyzer->analysis_stopped;
             // what the variables held where the pass being checked started, before the conditions
-            $pass_start_types = self::copyWithoutReferences($pre_loop_context->vars_in_scope);
+            $pass_start_types = Context::copyVarsWithoutReferences($pre_loop_context->vars_in_scope);
             $settled = false;
 
             // what the post-expressions (`$i++`) assign starts the next iteration, after the continues
@@ -667,7 +667,7 @@ final class LoopAnalyzer
                     self::startNextClosureCall($loop_scope, $continue_context, $pre_loop_context);
                 }
 
-                $pass_start_types = self::copyWithoutReferences($continue_context->vars_in_scope);
+                $pass_start_types = Context::copyVarsWithoutReferences($continue_context->vars_in_scope);
 
                 $analyzer->setMixedCountsForFile($statements_analyzer->getFilePath(), $original_mixed_counts);
                 $bounds_at_kept_pass_start = $type_variable_tracker->snapshotBounds();
@@ -725,7 +725,7 @@ final class LoopAnalyzer
 
                 // only compared when the pass may be followed by one for the data-flow graph
                 $vars_at_pass_start = $statements_analyzer->data_flow_graph && !$data_flow_pass_added
-                    ? self::copyWithoutReferences($continue_context->vars_in_scope)
+                    ? Context::copyVarsWithoutReferences($continue_context->vars_in_scope)
                     : [];
 
                 self::analyzeBody(
@@ -1535,19 +1535,6 @@ final class LoopAnalyzer
         $loop_parent_context->keepReferencesReleasedOnEveryPath(
             Context::withoutReferencesReboundIn($released_references, $exprs_after_the_body),
         );
-    }
-
-    /**
-     * A copy of the types of a context that writes through a reference don't change: a copied array shares its PHP
-     * references with the original
-     *
-     * @param array<string, Union> $vars_in_scope
-     * @return array<string, Union>
-     * @psalm-pure
-     */
-    private static function copyWithoutReferences(array $vars_in_scope): array
-    {
-        return array_map(static fn(Union $type): Union => $type, $vars_in_scope);
     }
 
     /**
@@ -2976,7 +2963,7 @@ final class LoopAnalyzer
         bool $decides = true,
         bool $forgets_mixed_items = false,
     ): void {
-        $vars_before_condition = $is_do ? self::copyWithoutReferences($loop_context->vars_in_scope) : [];
+        $vars_before_condition = $is_do ? Context::copyVarsWithoutReferences($loop_context->vars_in_scope) : [];
         $pre_referenced_var_ids = $loop_context->cond_referenced_var_ids;
         $loop_context->cond_referenced_var_ids = [];
 
