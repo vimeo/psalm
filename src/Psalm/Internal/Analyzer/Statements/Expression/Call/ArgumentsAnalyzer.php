@@ -34,6 +34,7 @@ use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
+use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -390,6 +391,14 @@ final class ArgumentsAnalyzer
             && $argument_offset === 0
         ) {
             $arg->value->setAttribute(MethodCallReturnTypeFetcher::CALL_ARGUMENT_ATTRIBUTE, true);
+        }
+
+        if ($arg->value instanceof PhpParser\Node\Expr\Array_
+            && $method_id !== null
+            && ShellCommandTaints::runsCommand($method_id)
+            && ($arg->name ? $arg->name->name === 'command' : $argument_offset === 0)
+        ) {
+            $arg->value->setAttribute(ShellCommandTaints::COMMAND_ATTRIBUTE, true);
         }
     }
 

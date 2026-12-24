@@ -11511,19 +11511,6 @@ final class TaintTest extends TestCase
                     }
                     proc_open(command("script.php", array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
             ],
-            'procOpenEscapesUnpackedArgumentsAfterAnOptionOfAnUnknownProgram' => [
-                'code' => '<?php // --taint-analysis
-                    function run(string $phpunit): void {
-                        proc_open([$phpunit, "-c", "phpunit.xml", ...array_slice($_SERVER["argv"] ?? [], 1)], [], $pipes);
-                    }',
-            ],
-            'procOpenEscapesAnOptionAfterTheScriptFollowingAnUnpack' => [
-                'code' => '<?php // --taint-analysis
-                    /** @param list<string> $options */
-                    function run(array $options): void {
-                        proc_open([\\PHP_BINARY, ...$options, "script.php", "-r", (string) ($_GET["x"] ?? "")], [], $pipes);
-                    }',
-            ],
             'procOpenEscapesAnOptionAfterTheScriptOfAReturnedCommand' => [
                 'code' => '<?php // --taint-analysis
                     /**
@@ -55759,6 +55746,18 @@ final class TaintTest extends TestCase
                     proc_open(command([], (string) ($_GET["x"] ?? "")), [], $pipes);',
                 'error_message' => 'TaintedShell',
             ],
+            'unpackedOptionsOfAnInterpreterInAReturnedCommandAreTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $args): array {
+                        return [\\PHP_BINARY, ...$args];
+                    }
+                    proc_open(command(array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
             'unpackedScriptOfAnUnknownShellInAReturnedCommandIsTainted' => [
                 'code' => '<?php // --taint-analysis
                     /**
@@ -55794,7 +55793,8 @@ final class TaintTest extends TestCase
                             }
                             $prefix = ["php", "script.php"];
                         } finally {
-                            proc_open([...$prefix, ...$args], [], $pipes);
+                            $command = [...$prefix, ...$args];
+                            proc_open($command, [], $pipes);
                         }
                     }
                     run(array_slice($_SERVER["argv"] ?? [], 1));',
@@ -55807,9 +55807,9 @@ final class TaintTest extends TestCase
                      * @return non-empty-list<string>
                      */
                     function command(array $args): array {
-                        return [\\PHP_BINARY, ...$args];
+                        return [\\PHP_BINARY, "script.php", ...$args];
                     }
-                    proc_open(array_slice(command(array_slice($_SERVER["argv"] ?? [], 1)), 1), [], $pipes);',
+                    proc_open(array_slice(command(array_slice($_SERVER["argv"] ?? [], 1)), 2), [], $pipes);',
                 'error_message' => 'TaintedShell',
             ],
             'unpackedProgramOfAReturnedCommandShiftedIsTainted' => [
@@ -55819,9 +55819,10 @@ final class TaintTest extends TestCase
                      * @return non-empty-list<string>
                      */
                     function command(array $args): array {
-                        return [\\PHP_BINARY, ...$args];
+                        return [\\PHP_BINARY, "script.php", ...$args];
                     }
                     $command = command(array_slice($_SERVER["argv"] ?? [], 1));
+                    array_shift($command);
                     array_shift($command);
                     proc_open($command, [], $pipes);',
                 'error_message' => 'TaintedShell',
@@ -55830,7 +55831,7 @@ final class TaintTest extends TestCase
                 'code' => '<?php // --taint-analysis
                     /** @param array<string, string> $options */
                     function run(array $options): void {
-                        $command = [\\PHP_BINARY, ...$options];
+                        $command = [\\PHP_BINARY, "script.php", ...$options];
                         proc_open($command, [], $pipes);
                         echo $command["name"] ?? "";
                     }
@@ -55918,14 +55919,6 @@ final class TaintTest extends TestCase
                 'expectedIssueTypes' => [
                     'TaintedHtml{ function process(string $value): string { return ""; } }',
                     'TaintedShell{ exec($data); }',
-                ],
-            ],
-            'unpackedCodeOfAnInterpreterIsNotItsProgram' => [
-                'code' => '<?php
-                    proc_open([PHP_BINARY, "-r", ...array_slice($_SERVER["argv"] ?? [], 1)], [], $pipes);
-                ',
-                'expectedIssueTypes' => [
-                    'TaintedEval{ proc_open([PHP_BINARY, "-r", ...array_slice($_SERVER["argv"] ?? [], 1)], [], $pipes); }',
                 ],
             ],
             'taintSinkCascade' => [

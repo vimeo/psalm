@@ -539,25 +539,18 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $memory_streams = [];
 
     /**
-     * The lowest integer key of the values that paths put in an array literal after an unpack, PHP_INT_MIN if it isn't
-     * known: from id => to id => key (see boundKeysInCommands())
+     * The lowest integer key of the values that paths put after an unpack in an array literal that may be a command
+     * running a script, PHP_INT_MIN if it isn't known or in another literal: from id => to id => key (see
+     * boundKeysInCommands())
      *
      * @var array<string, array<string, int>>
      */
     private array $lowest_int_keys = [];
 
     /**
-     * The ids of the nodes of $lowest_int_keys in array literals with items an interpreter may run (`bash -c`)
+     * The ids of the sinks of the commands run without the shell (see ShellCommandTaints)
      *
      * @var array<string, true>
-     */
-    private array $nodes_with_code = [];
-
-    /**
-     * The ids of the sinks of the commands run without the shell (see ShellCommandTaints), and whether the type of the
-     * command may not tell the code an interpreter runs in it
-     *
-     * @var array<string, bool>
      */
     private array $command_sinks = [];
 
@@ -1865,15 +1858,10 @@ final class TaintFlowGraph extends DataFlowGraph
      * known (see $lowest_int_keys). A literal analyzed more than once, as in a `finally`, keeps the lowest.
      *
      * @param array<DataFlowNode> $from_nodes
-     * @param bool $with_code whether an interpreter may run items of the literal (see $nodes_with_code)
      * @psalm-external-mutation-free
      */
-    public function addLowestIntKey(array $from_nodes, DataFlowNode $to, ?int $key, bool $with_code): void
+    public function addLowestIntKey(array $from_nodes, DataFlowNode $to, ?int $key): void
     {
-        if ($with_code) {
-            $this->nodes_with_code[$to->id] = true;
-        }
-
         foreach ($from_nodes as $from_node) {
             $this->lowest_int_keys[$from_node->id][$to->id] = min(
                 $this->lowest_int_keys[$from_node->id][$to->id] ?? PHP_INT_MAX,
@@ -1883,36 +1871,30 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * @param bool $may_run_unknown_code see $command_sinks
      * @psalm-external-mutation-free
      */
-    public function addCommandSink(DataFlowNode $sink, bool $may_run_unknown_code): void
+    public function addCommandSink(DataFlowNode $sink): void
     {
-        $this->command_sinks[$sink->id] = $may_run_unknown_code || ($this->command_sinks[$sink->id] ?? false);
+        $this->command_sinks[$sink->id] = true;
     }
 
     /**
      * Keeps the values unpacked in an array literal after other items out of the keys of those, if the array may be
      * the command of a call: its program is the first item. The keys stay unknown in the other arrays, as the
-     * resolution tells apart the flows into each key, up to limits, and in the commands with code an interpreter runs
-     * that the call doesn't know of: the sink of the program is the only one to report it.
+     * resolution tells apart the flows into each key, up to limits.
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function boundKeysInCommands(): void
     {
         if ($this->command_sinks !== []) {
-            [$in_commands, $in_commands_with_unknown_code] = $this->getNodesInCommands();
+            $in_commands = $this->getNodesInCommands();
 
             foreach ($this->lowest_int_keys as $from_id => $keys) {
                 foreach ($keys as $to_id => $key) {
                     $path = $this->forward_edges[$from_id][$to_id] ?? null;
 
-                    if ($key > 0
-                        && isset($in_commands[$to_id])
-                        && !isset($this->nodes_with_code[$to_id], $in_commands_with_unknown_code[$to_id])
-                        && $path?->type === 'arrayvalue-assignment'
-                    ) {
+                    if ($key > 0 && isset($in_commands[$to_id]) && $path?->type === 'arrayvalue-assignment') {
                         $this->forward_edges[$from_id][$to_id] = $this->getPath(
                             'arrayvalue-assignment-' . self::getIntKeyFrom($key),
                             $path->length,
@@ -1925,21 +1907,20 @@ final class TaintFlowGraph extends DataFlowGraph
             }
         }
 
-        $this->lowest_int_keys = $this->nodes_with_code = $this->command_sinks = [];
+        $this->lowest_int_keys = $this->command_sinks = [];
     }
 
     /**
      * The nodes of the array literals with a positive key in $lowest_int_keys that flow whole into a command, with
-     * those on the way, then only those into a command that may run unknown code (see $command_sinks)
+     * those on the way
      *
-     * @return array{array<string, true>, array<string, true>}
+     * @return array<string, true>
      * @psalm-mutation-free
      */
     private function getNodesInCommands(): array
     {
         $origins = [];
         $commands = [];
-        $commands_with_unknown_code = [];
         $seen = [];
 
         foreach ($this->lowest_int_keys as $keys) {
@@ -1964,10 +1945,6 @@ final class TaintFlowGraph extends DataFlowGraph
             foreach ($this->forward_edges[$id] ?? [] as $to_id => $path) {
                 if (isset($this->command_sinks[$to_id])) {
                     $commands[$id] = true;
-
-                    if ($this->command_sinks[$to_id]) {
-                        $commands_with_unknown_code[$id] = true;
-                    }
                 } elseif (!str_starts_with($path->type, 'array')
                     || str_starts_with($path->type, self::OVERWRITE_PREFIX)
                 ) {
@@ -1985,34 +1962,18 @@ final class TaintFlowGraph extends DataFlowGraph
             }
         }
 
-        return [
-            self::withOrigins($commands, $origins),
-            self::withOrigins($commands_with_unknown_code, $origins),
-        ];
-    }
-
-    /**
-     * The nodes $ids with all those they come from
-     *
-     * @param array<string, true> $ids
-     * @param array<string, non-empty-list<string>> $origins
-     * @return array<string, true>
-     * @psalm-pure
-     */
-    private static function withOrigins(array $ids, array $origins): array
-    {
-        $queue = array_keys($ids);
+        $queue = array_keys($commands);
 
         while ($queue !== []) {
             foreach ($origins[array_pop($queue)] ?? [] as $id) {
-                if (!isset($ids[$id])) {
-                    $ids[$id] = true;
+                if (!isset($commands[$id])) {
+                    $commands[$id] = true;
                     $queue[] = $id;
                 }
             }
         }
 
-        return $ids;
+        return $commands;
     }
 
     /**
@@ -2839,11 +2800,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->closure_calls[$callee_id] = ($this->closure_calls[$callee_id] ?? []) + $arguments;
         }
 
-        $this->nodes_with_code += $other->nodes_with_code;
-
-        foreach ($other->command_sinks as $sink_id => $may_run_unknown_code) {
-            $this->command_sinks[$sink_id] = $may_run_unknown_code || ($this->command_sinks[$sink_id] ?? false);
-        }
+        $this->command_sinks += $other->command_sinks;
 
         // the workers analyze an included file again for each file including it
         foreach ($other->lowest_int_keys as $from_id => $keys) {
