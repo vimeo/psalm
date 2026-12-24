@@ -1527,6 +1527,7 @@ final class PreloaderList {
         \Psalm\Issue\NoEnumProperties::class,
         \Psalm\Issue\NoInterfaceProperties::class,
         \Psalm\Issue\NoValue::class,
+        \Psalm\Issue\NoValueGivenDocblockType::class,
         \Psalm\Issue\NonInvariantDocblockPropertyType::class,
         \Psalm\Issue\NonInvariantPropertyType::class,
         \Psalm\Issue\NonStaticSelfCall::class,
