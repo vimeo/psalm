@@ -6385,6 +6385,56 @@ final class FunctionCallTest extends TestCase
                 ],
                 'ignored_issues' => ['DeprecatedFunction'],
             ],
+            'cryptIsAStringWhateverItsArguments' => [
+                'code' => '<?php
+                    /** @param mixed $mixed */
+                    function test($mixed, ?string $nullable): void {
+                        $a = crypt($mixed, "salt");
+                        /** @psalm-check-type-exact $a = string */
+                        $b = crypt($nullable, "salt");
+                        /** @psalm-check-type-exact $b = string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'PossiblyNullArgument'],
+            ],
+            'mbInternalEncoding' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function test(mixed $mixed, ?string $nullable, string $string, array $list): void {
+                        $a = mb_internal_encoding();
+                        /** @psalm-check-type-exact $a = string */
+                        $b = mb_internal_encoding($string);
+                        /** @psalm-check-type-exact $b = true */
+                        $c = mb_internal_encoding(null);
+                        /** @psalm-check-type-exact $c = string */
+                        $d = mb_internal_encoding($nullable);
+                        /** @psalm-check-type-exact $d = string|true */
+                        $e = mb_internal_encoding($mixed);
+                        /** @psalm-check-type-exact $e = string|true */
+                        $f = mb_internal_encoding(...$list);
+                        /** @psalm-check-type-exact $f = string|true */
+                        $g = mb_internal_encoding(...)();
+                        /** @psalm-check-type-exact $g = string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.1',
+            ],
+            'mbInternalEncodingBeforePhp80' => [
+                'code' => '<?php
+                    /** @param mixed $mixed */
+                    function test($mixed, string $string): void {
+                        $a = mb_internal_encoding();
+                        /** @psalm-check-type-exact $a = string */
+                        $b = mb_internal_encoding($string);
+                        /** @psalm-check-type-exact $b = bool */
+                        $c = mb_internal_encoding($mixed);
+                        /** @psalm-check-type-exact $c = bool */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '7.4',
+            ],
             'hrtimePolyfillBeforePhp73KeepsItsDeclaredType' => [
                 'code' => '<?php
                     function hrtime(bool $as_number = false): string {

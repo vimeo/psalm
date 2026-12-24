@@ -174,12 +174,30 @@ final class ExtImagickStubTest extends TestCase
                     /** @psalm-check-type-exact $text = string */
                     PHP,
             ],
-            'ImagickPixel getColor keeps its return type provider' => [
+            'ImagickPixel getColor returns the default format' => [
                 'code' => <<<'PHP'
                     <?php
                     $color = new ImagickPixel('red');
                     $rgba = $color->getColor();
                     /** @psalm-check-type-exact $rgba = array{a: int<0, 1>, b: int<0, 255>, g: int<0, 255>, r: int<0, 255>} */
+                    PHP,
+            ],
+            'ImagickPixel getColor returns the format it is asked for' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param 0|1 $zero_or_one */
+                    function test(ImagickPixel $color, int $zero_or_one, int $any): void {
+                        $a = $color->getColor(0);
+                        /** @psalm-check-type-exact $a = array{a: int<0, 1>, b: int<0, 255>, g: int<0, 255>, r: int<0, 255>} */
+                        $b = $color->getColor(1);
+                        /** @psalm-check-type-exact $b = array{a: float, b: float, g: float, r: float} */
+                        $c = $color->getColor(2);
+                        /** @psalm-check-type-exact $c = array{a: int<0, 255>, b: int<0, 255>, g: int<0, 255>, r: int<0, 255>} */
+                        $d = $color->getColor($zero_or_one);
+                        /** @psalm-check-type-exact $d = array{a: float, b: float, g: float, r: float}|array{a: int<0, 1>, b: int<0, 255>, g: int<0, 255>, r: int<0, 255>} */
+                        $e = $color->getColor($any);
+                        /** @psalm-check-type-exact $e = array{a: float, b: float, g: float, r: float}|array{a: int<0, 255>, b: int<0, 255>, g: int<0, 255>, r: int<0, 255>} */
+                    }
                     PHP,
             ],
             'constants have ImageMagick 7 values' => [

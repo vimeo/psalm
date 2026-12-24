@@ -2106,7 +2106,17 @@ class ImagickPixel {
 
     public function destroy(): bool {}
 
-    /** @return array{a: float|int, b: float|int, g: float|int, r: float|int} */
+    /**
+     * @return (
+     *     $normalized is 0
+     *     ? array{r: int<0, 255>, g: int<0, 255>, b: int<0, 255>, a: int<0, 1>}
+     *     : (
+     *         $normalized is 1
+     *         ? array{r: float, g: float, b: float, a: float}
+     *         : array{r: int<0, 255>, g: int<0, 255>, b: int<0, 255>, a: int<0, 255>}
+     *     )
+     * )
+     */
     public function getColor(int $normalized = 0): array {}
 
     public function getColorAsString(): string {}
