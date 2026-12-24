@@ -71,6 +71,6 @@ listing and the lines around each issue, never the whole report or the whole fil
 ```
 
 Done when Psalm didn't fail, the report has no issue left in the agreed scope other than the `needs-decision` items, and
-the files outside it have no issue that `<first-report>` didn't have. The exit code is that of the whole project, not of
+there is no issue outside the scope, in the edited files too, that `<first-report>` didn't have. The exit code is that of the whole project, not of
 the scope. Report to the user: issues fixed per type (first report minus now), the `needs-decision` items with each
 subagent's proposal, and every deleted public member.

@@ -3,7 +3,8 @@
 ## Psalter
 
 `vendor/bin/psalter`, or `vendor/bin/psalm --alter`, rewrites code to fix a set of issues.
-`vendor/bin/psalter --list-supported-issues` lists them, `docs/manipulating_code/fixing.md` shows most fixes. With MCP,
+`vendor/bin/psalter --list-supported-issues` lists them, `docs/manipulating_code/fixing.md` shows most fixes, and
+those that only run when named, such as `MissingPureAnnotation`. With MCP,
 `psalm_fix` returns the diff, and `psalm_apply` writes it; it doesn't fix the issues of plugins.
 
 ```bash
@@ -38,6 +39,7 @@ Suppressing an `Unused*` issue silences the report only; code reachable only thr
 A baseline records the current errors so that only new ones fail the run.
 
 - `--set-baseline=psalm-baseline.xml` writes it again with the current errors, new problems included: only when the
-  user asks. It leaves out the types of `<unsuppressibleIssues>`.
+  user asks. It leaves out the `<unsuppressibleIssues>` without
+  `allowBaseline="true"`.
 - `--update-baseline` only removes the entries that are fixed (`UnusedBaselineEntry`): safe after fixing code.
 - `--ignore-baseline` shows every issue.

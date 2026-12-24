@@ -26,7 +26,8 @@ A question about an issue, an annotation or an option needs no run of the projec
 ## Workflow
 
 With the Psalm MCP tools, use `psalm_check` with `paths` for the runs on single files. The reports of steps 1 and 3 come
-from the command line; if you can't run it, compare the counts `psalm_check` returns without `paths`.
+from the command line; if you can't run it, compare the issues `psalm_check` returns without
+`paths`.
 
 When `composer.json` has a script running Psalm, use it for `vendor/bin/psalm`, with arguments after `--`:
 `composer psalm -- --show-info=true src/Foo.php`.

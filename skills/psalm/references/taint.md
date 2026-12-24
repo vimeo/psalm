@@ -14,10 +14,13 @@ sink, and what doesn't help. The most common ones:
 - `TaintedSql`: bound parameters (`$pdo->prepare('… WHERE name = ?')`, `execute([$name])`); an allowlist for table and
   column names.
 - `TaintedHtml`, `TaintedTextWithQuotes`: `htmlspecialchars($value, ENT_QUOTES)` where the value is put into HTML.
-- `TaintedShell`: `escapeshellarg()` per argument, or an array command for `proc_open()`.
+- `TaintedShell`: `escapeshellarg()` per argument, or an array command with a fixed program for `proc_open()`
+  (not `["bash", "-c", $command]`).
 - `TaintedFile`: resolve against a fixed directory and check the result, or map input to an allowlist.
 - `TaintedInclude`: map input to an allowlist of files. The check of the directory doesn't clear it.
-- `TaintedSSRF`, `TaintedRedirect`: a fixed server, or an allowlist of hosts.
+- `TaintedSSRF`: a fixed server, or an allowlist for the host.
+- `TaintedRedirect`: a path of the application, a fixed server, or an allowlist of whole targets. A check of the host
+  doesn't clear it.
 
 A value can only carry the taints its type can hold: `(int) $_GET['id']`, `in_array($sort, ['name', 'date'], true)` and
 an anchored `preg_match('/^[a-z0-9_]+$/', $id)` need no annotation.

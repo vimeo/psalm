@@ -11,13 +11,13 @@ propose one and explain it.
 |---|---|
 | `<projectFiles>` | analysed: issues are reported here |
 | `<projectFiles><ignoreFiles>` | inside the project directories, but not analysed |
-| `<extraFiles>` | scanned for classes and functions, never reported |
+| `<extraFiles>` | scanned for classes and functions, reported only where a project file includes one |
 | Composer `autoload` and `vendor/` | scanned on demand, never reported |
 
 - `UndefinedClass` for code that exists: check the Composer autoloader (`composer dump-autoload`) or add the
   directory to `<extraFiles>`.
-- `UnanalyzedCode`: Psalm stopped at the issue reported just before it, often a missing dependency. Fix that one
-  and run again: the code that wasn't checked may have issues of its own.
+- `UnanalyzedCode`: Psalm stopped at the issue reported just before it, or one that is suppressed,
+  often a missing dependency. Fix that one and run again: the code that wasn't checked may have issues of its own.
 - `MissingExtensionRequirement`: declare `ext-*` in the nearest `composer.json` above the file, in `require`, or in
   `suggest` when the code checks for the extension. Prefer it to `<enableExtensions>`.
 - `<stubs><file name="stubs/Legacy.phpstub"/></stubs>`: declarations Psalm should believe over the real code, such as
