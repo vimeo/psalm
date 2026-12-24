@@ -1229,13 +1229,13 @@ final class CastTest extends TestCase
         self::assertSame(
             [
                 'DocblockTypeContradiction 4:25',
-                'NoValue 5:30',
-                'NoValue 6:30',
-                'NoValue 7:30',
-                'NoValue 8:30',
-                'NoValue 9:30',
-                'NoValue 10:36',
-                'NoValue 11:52',
+                'NoValueGivenDocblockType 5:30',
+                'NoValueGivenDocblockType 6:30',
+                'NoValueGivenDocblockType 7:30',
+                'NoValueGivenDocblockType 8:30',
+                'NoValueGivenDocblockType 9:30',
+                'NoValueGivenDocblockType 10:36',
+                'NoValueGivenDocblockType 11:52',
             ],
             $issues,
         );
