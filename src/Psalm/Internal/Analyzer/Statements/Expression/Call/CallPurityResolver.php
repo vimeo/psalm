@@ -60,6 +60,8 @@ final class CallPurityResolver
      *
      * With a bound, only if the bound is the closure's purity or type (what a purity template was
      * inferred from it).
+     *
+     * @psalm-capabilities read-props
      */
     public static function getArgumentPurity(
         StatementsAnalyzer $statements_analyzer,
@@ -410,6 +412,7 @@ final class CallPurityResolver
 
     /**
      * @param array<array-key, Arg|VariadicPlaceholder> $args
+     * @psalm-capabilities read-props
      */
     private static function resolveMethodTemplateType(
         StatementsAnalyzer $statements_analyzer,

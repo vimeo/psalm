@@ -369,6 +369,9 @@ final class DocumentationTest extends TestCase
                 case 'TraitMethodSignatureMismatch':
                 case 'UnanalyzedCode': // reported after the issue that stops the analysis: see AnalysisStopTest
                 case 'UncaughtThrowInGlobalScope':
+                case 'AssertTypeMismatch': // only reported by --test, as the next two: see FixtureTestingEndToEndTest
+                case 'ErrorCommentMismatch':
+                case 'UncheckedTest':
                 case UnusedBaselineEntry::getIssueType():
                 case UnusedIssueHandlerSuppression::getIssueType():
                     continue 2;
@@ -391,6 +394,10 @@ final class DocumentationTest extends TestCase
 
                 case 'MixedStringOffsetAssignment':
                     $ignored_issues = ['MixedAssignment'];
+                    break;
+
+                case 'NoValueGivenDocblockType':
+                    $ignored_issues = ['DocblockTypeContradiction'];
                     break;
 
                 case 'ParadoxicalCondition':
@@ -593,7 +600,7 @@ final class DocumentationTest extends TestCase
 
         $dir_contents = scandir($issues_dir);
         assert($dir_contents !== false);
-        $issue_files = array_filter(array_map(function (string $issue_file) {
+        $issue_files = array_filter(array_map(function (string $issue_file): false|string {
             if ($issue_file === "." || $issue_file === "..") {
                 return false;
             }

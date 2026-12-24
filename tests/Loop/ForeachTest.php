@@ -5175,6 +5175,51 @@ final class ForeachTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyNullIterator'],
             ],
+            'foreachOverABuiltIteratorKeepsTheNullPutIntoIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<int|null> $items */
+                    function f(array $items): void {
+                        foreach (new ArrayIterator($items) as $k => $v) {
+                            /** @psalm-check-type-exact $k = int<0, max> */
+                            /** @psalm-check-type-exact $v = int|null */
+                        }
+
+                        $queue = new SplQueue();
+                        $queue->enqueue(1);
+                        $queue->enqueue(null);
+                        foreach ($queue as $queued) {
+                            if ($queued === null) {
+                                echo "null";
+                            }
+                        }
+
+                        if (in_array(null, iterator_to_array(new ArrayIterator($items)), true)) {
+                            echo "null";
+                        }
+                    }
+                    PHP,
+            ],
+            'foreachOverABuiltIteratorWithoutNullLeavesOutTheNullOfItsEnd' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<int> $items */
+                    function f(array $items): void {
+                        foreach (new ArrayIterator($items) as $v) {
+                            /** @psalm-check-type-exact $v = int */
+                        }
+                    }
+                    PHP,
+            ],
+            'iteratorToArrayOfABuiltEmptyIterator' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $a = iterator_to_array(new ArrayIterator([]));
+                    PHP,
+                'assertions' => [
+                    '$a===' => 'array<never, never>',
+                ],
+            ],
             'foreachOverANullableIteratorTakesItsKeyAndValue' => [
                 'code' => <<<'PHP'
                     <?php

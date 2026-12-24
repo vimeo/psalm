@@ -8,6 +8,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Crash\CrashContext;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\Fork\InitScannerTask;
 use Psalm\Internal\Fork\Pool;
@@ -22,6 +23,7 @@ use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\IssueBuffer;
+use Psalm\Progress\Phase;
 use Psalm\Progress\Progress;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
@@ -466,7 +468,7 @@ final class Scanner
     public function scanFiles(ClassLikes $classlikes, int $pool_size = 1): bool
     {
         $has_changes = false;
-        while ($this->files_to_scan || $this->classes_to_scan) {
+        while (($this->files_to_scan || $this->classes_to_scan) && !Deadline::hasStopped()) {
             if ($this->files_to_scan) {
                 if ($this->scanFilePaths($pool_size)) {
                     $has_changes = true;
@@ -644,6 +646,13 @@ final class Scanner
             $this->scanInPool($files_to_scan, $pool_size);
         } else {
             foreach ($files_to_scan as $file_path => $_) {
+                // a worker scans what its file needs, and stops with the parent
+                if (!$this->is_forked && Deadline::passed()) {
+                    Deadline::stop(Phase::SCAN);
+
+                    break;
+                }
+
                 $this->scanAPath($file_path);
                 $this->progress->taskDone(0);
             }
@@ -694,7 +703,7 @@ final class Scanner
         await($pool->runAll(new InitScannerTask));
         Perf\Collector::poolStep('init_us');
         $remaining = count($files_to_scan);
-        $pool->run(
+        $scanned = $pool->run(
             $files_to_scan,
             ScannerTask::class,
             function () use (&$remaining): void {
@@ -714,6 +723,10 @@ final class Scanner
                 Perf\Collector::mergeDone();
             },
         );
+
+        if ($scanned < count($files_to_scan)) {
+            Deadline::stop(Phase::SCAN);
+        }
 
         $this->file_storage_provider->orderScanned(
             $earlier_file_storages,

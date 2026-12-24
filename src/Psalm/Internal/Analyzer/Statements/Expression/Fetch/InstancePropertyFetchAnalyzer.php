@@ -225,7 +225,7 @@ final class InstancePropertyFetchAnalyzer
 
         if ($stmt_var_type->isNever()) {
             // a property of a value that can't exist is never fetched (a loop's first pass narrowing null away)
-            $statements_analyzer->node_data->setType($stmt, Type::getNever());
+            $statements_analyzer->node_data->setType($stmt, CastAnalyzer::getNeverFrom($stmt_var_type));
 
             IssueBuffer::maybeAdd(
                 new MixedPropertyFetch(
@@ -488,6 +488,9 @@ final class InstancePropertyFetchAnalyzer
         return true;
     }
 
+    /**
+     * @psalm-capabilities read-props|write-props
+     */
     private static function addNodeType(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\PropertyFetch $stmt,
@@ -809,7 +812,10 @@ final class InstancePropertyFetchAnalyzer
             $statements_analyzer->getSuppressedIssues(),
         );
 
-        return $stmt_type->getBuilder()->addType(new TNull)->freeze();
+        // reading a property with a native type throws, only one without starts as null
+        return $codebase->properties->findStorage($property_id)?->signature_type === null
+            ? $stmt_type->getBuilder()->addType(new TNull)->freeze()
+            : $stmt_type;
     }
 
     /**
