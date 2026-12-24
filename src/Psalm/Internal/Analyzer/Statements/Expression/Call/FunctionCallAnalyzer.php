@@ -433,6 +433,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $template_result = new TemplateResult([], []);
         }
 
+        // the bounds given by the call this one is an argument of
+        $context_lower_bounds = $template_result->lower_bounds;
+
         if (!$is_first_class_callable) {
             $template_result->template_types += $function_call_info->callable_template_types;
 
@@ -612,17 +615,18 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context,
         );
 
-        // the arguments are matched without what is known already (the bounds of the outer call would reject those of
-        // another type): both count, but a constraint standing for a missing bound says nothing more
+        // the arguments are matched without the bounds of the outer call, which would reject those of another type:
+        // both count here. A constraint standing for a missing bound says nothing about the template
         foreach ($already_inferred_lower_bounds as $template_name => $bounds_by_class) {
             foreach ($bounds_by_class as $defining_class => $bounds) {
-                $template_result->lower_bounds[$template_name][$defining_class] = [
-                    ...$bounds,
-                    ...array_filter(
-                        $template_result->lower_bounds[$template_name][$defining_class] ?? [],
-                        static fn(TemplateBound $bound): bool => !$bound->from_constraint_fallback,
-                    ),
-                ];
+                $matched_bounds = array_filter(
+                    $template_result->lower_bounds[$template_name][$defining_class] ?? [],
+                    static fn(TemplateBound $bound): bool => !$bound->from_constraint_fallback,
+                );
+
+                if ($matched_bounds === [] || isset($context_lower_bounds[$template_name][$defining_class])) {
+                    $template_result->lower_bounds[$template_name][$defining_class] = [...$bounds, ...$matched_bounds];
+                }
             }
         }
 
