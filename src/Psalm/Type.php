@@ -835,11 +835,18 @@ abstract class Type
             $combined_type->from_array_key = true;
         }
 
-        if ($type_1->ignore_nullable_issues || $type_2->ignore_nullable_issues) {
+        // a null or false that only one of the types ignores is still reported
+        if ($type_1->ignore_nullable_issues
+            ? $type_2->ignore_nullable_issues || !$type_2->isNullable()
+            : $type_2->ignore_nullable_issues && !$type_1->isNullable()
+        ) {
             $combined_type->ignore_nullable_issues = true;
         }
 
-        if ($type_1->ignore_falsable_issues || $type_2->ignore_falsable_issues) {
+        if ($type_1->ignore_falsable_issues
+            ? $type_2->ignore_falsable_issues || !$type_2->isFalsable()
+            : $type_2->ignore_falsable_issues && !$type_1->isFalsable()
+        ) {
             $combined_type->ignore_falsable_issues = true;
         }
 
