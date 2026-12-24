@@ -287,8 +287,8 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      * and the offset or name of the argument the parameter is, null when
      * the method is called on the parameter itself. When the argument is a property of the parameter, which the call
      * writes if it takes it by reference: the path of the property (`a`, or `a->b` for one of the object `a` holds),
-     * and false if only an item of it is passed. The name of the parameter is `::` for a static property passed by a
-     * method, and that of the property is the one it has in MethodStorage::$static_property_mutations.
+     * and false if only an item of it is passed. The name of the parameter is `::` for a static property, and that of
+     * the property is the one static_property_mutations records for it.
      *
      * @var list<array{string, lowercase-string, int|string|null, array{string, bool}|null}>
      */
