@@ -1140,6 +1140,7 @@ final class Populator
         // a storage populated again still holds the `@method`s it inherited the last time
         self::removeInheritedPseudoMethods($storage);
         MethodSignatureInheritor::reset($storage);
+        self::removePseudoMethodsShadowedByStub($storage);
         $this->resolveAliasesOfTemplatedParents($storage);
         $this->populated_storages[$fq_classlike_name_lc] = $storage;
 
@@ -2057,6 +2058,48 @@ final class Populator
                 );
             }
         }
+    }
+
+    /**
+     * A stub refines the class it declares: a public method the stub declares replaces the `@method` of the same name
+     * that another declaration of the class has, like a method of the stub replaces the method of that declaration.
+     * The `@method` of the stub itself keeps winning over the method it declares alongside, as in any other class.
+     */
+    private static function removePseudoMethodsShadowedByStub(ClassLikeStorage $storage): void
+    {
+        foreach ($storage->pseudo_methods as $method_name => $pseudo_method) {
+            if (self::isShadowedByStubMethod($storage, $method_name, $pseudo_method)) {
+                unset($storage->pseudo_methods[$method_name], $storage->declaring_pseudo_method_ids[$method_name]);
+            }
+        }
+
+        foreach ($storage->pseudo_static_methods as $method_name => $pseudo_method) {
+            if (self::isShadowedByStubMethod($storage, $method_name, $pseudo_method)) {
+                unset(
+                    $storage->pseudo_static_methods[$method_name],
+                    $storage->declaring_pseudo_static_method_ids[$method_name],
+                );
+            }
+        }
+    }
+
+    /**
+     * Static and instance methods are not told apart: a public method of the class can't be reached through `__call`
+     * or `__callStatic`, whichever of them the `@method` says.
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isShadowedByStubMethod(
+        ClassLikeStorage $storage,
+        string $method_name,
+        MethodStorage $pseudo_method,
+    ): bool {
+        $method = $storage->methods[$method_name] ?? null;
+
+        return $method !== null
+            && $method->stubbed
+            && !$pseudo_method->stubbed
+            && $method->visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC;
     }
 
     /**

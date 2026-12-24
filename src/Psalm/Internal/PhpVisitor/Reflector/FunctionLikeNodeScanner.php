@@ -1602,6 +1602,8 @@ final class FunctionLikeNodeScanner
             }
 
             $storage = $this->storage = new MethodStorage();
+            $storage->stubbed = $this->codebase->register_stub_files
+                && $this->codebase->scanner->isStubFile($this->file_path);
             $storage->defining_fqcln = '';
             $storage->is_static = $stmt->isStatic();
             $storage->final = $this->classlike_storage && $this->classlike_storage->final;
