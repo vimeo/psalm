@@ -331,6 +331,8 @@ final class PartialApplicationAnalyzer
 
     /**
      * The method the first-class callable of a method call refers to, when its class is known
+     *
+     * @psalm-capabilities read-props
      */
     private static function getMethodId(
         StatementsAnalyzer $statements_analyzer,

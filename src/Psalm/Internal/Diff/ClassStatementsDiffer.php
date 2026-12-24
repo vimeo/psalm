@@ -84,6 +84,7 @@ final class ClassStatementsDiffer extends AstDiffer
     /**
      * @param array<int, PhpParser\Node\Stmt> $stmts
      * @return list<string>
+     * @psalm-capabilities read-props
      */
     public static function getMemberIds(string $name, array $stmts): array
     {
@@ -129,6 +130,8 @@ final class ClassStatementsDiffer extends AstDiffer
      * Whether two statements of a class or file are the same member with the same signature, and whether its body
      * changed. The body of a method or a function starts at the brace: an edit of the whitespace before its first
      * statement moves its code, but not its signature. The body of a property is its default value.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public static function isSameMember(
         PhpParser\Node\Stmt $a,
@@ -154,6 +157,7 @@ final class ClassStatementsDiffer extends AstDiffer
      * The range of an unchanged member in the old code, and the offset and the line by which it moves in the new
      *
      * @return array{int, int, int, int}
+     * @psalm-pure
      */
     public static function getShift(PhpParser\Node\Stmt $old, PhpParser\Node\Stmt $new): array
     {
@@ -169,6 +173,8 @@ final class ClassStatementsDiffer extends AstDiffer
 
     /**
      * The code of a statement, without the body of a method or a function or the default value of a property
+     *
+     * @psalm-capabilities read-props
      */
     private static function getSignature(PhpParser\Node\Stmt $stmt, string $code): string
     {
@@ -192,6 +198,8 @@ final class ClassStatementsDiffer extends AstDiffer
 
     /**
      * The start of the first comment of a statement, or of the statement without one
+     *
+     * @psalm-pure
      */
     private static function getStart(PhpParser\Node\Stmt $stmt): int
     {

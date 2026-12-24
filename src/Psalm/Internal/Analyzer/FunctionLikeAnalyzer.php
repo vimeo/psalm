@@ -3091,6 +3091,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $graph->addStackTraceSink($sink, $arguments);
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function typeAllowsNull(
         PhpParser\Node\ComplexType|PhpParser\Node\Identifier|PhpParser\Node\Name $type,
     ): bool {
@@ -4118,6 +4121,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         return $leaving_stmts;
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function containsPosition(PhpParser\Node $node, int $position): bool
     {
         return $node->getStartFilePos() <= $position && $node->getEndFilePos() >= $position;
@@ -4135,6 +4141,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         return null;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     public function getCorrectlyCasedMethodId(?string $context_self = null): string
     {
         if ($this->function instanceof ClassMethod) {
@@ -5106,6 +5115,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
     /**
      * @return array<int,CodeLocation>
+     * @psalm-capabilities read-props
      */
     private function detectUnusedParameters(
         StatementsAnalyzer $statements_analyzer,

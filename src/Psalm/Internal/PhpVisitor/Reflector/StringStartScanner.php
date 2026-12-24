@@ -655,6 +655,7 @@ final class StringStartScanner
      * The properties only the class can set: private or readonly
      *
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getKnownProperties(ClassLike $class): array
     {
@@ -704,6 +705,7 @@ final class StringStartScanner
      * in the methods, which have names of their own, nor those of the default values of the parameters.
      *
      * @return array<int, string>
+     * @psalm-capabilities read-props
      */
     private static function getMagicConstants(
         ClassLike $class,

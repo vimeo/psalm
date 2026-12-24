@@ -1409,6 +1409,8 @@ final class AssignmentAnalyzer
 
     /**
      * Whether an assignment of the chain `$a = $b->p = 1` is to a property PHP converts what is assigned to
+     *
+     * @psalm-capabilities read-props
      */
     private static function chainStoresAConvertedValue(PhpParser\Node\Expr $assign_value): bool
     {
@@ -3259,6 +3261,9 @@ final class AssignmentAnalyzer
         return self::getDestructuredOffsetValue($statements_analyzer, $item, $offset);
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function isChangedByLoop(PhpParser\Node\Expr $key): bool
     {
         return $key->getAttribute(self::CHANGED_BY_LOOP_ATTRIBUTE) === true;
@@ -3770,6 +3775,7 @@ final class AssignmentAnalyzer
      * and the first entry decides whether the entries are keyed.
      *
      * @param PhpParser\Node\Expr\List_|PhpParser\Node\Expr\Array_ $assign_var
+     * @psalm-capabilities read-props
      */
     private static function getDestructuringCompileError(
         PhpParser\Node\Expr $assign_var,
