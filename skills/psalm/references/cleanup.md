@@ -36,10 +36,9 @@ so the user can answer them up front: suppressions, a baseline, deleting public 
 
 ## Phase 2 — Fix, one file per subagent, in sequence
 
-Every file goes to a subagent, however small or mechanical its fixes look: here the subagents are the cheaper
-path. Each file the main agent reads and each edit it makes stays in its context for every later turn, so a
-cleanup done inline costs several times more by its end. The main agent runs Psalm and `summary.php`, spawns,
-and reads verdicts.
+Fix what Psalter can first ([fixing.md](fixing.md)), and refresh the report. The files that still have issues go to
+subagents: each file the main agent reads and each edit it makes stays in its context for every later turn, so a long
+cleanup done inline costs more. A few trivial leftovers are cheaper to fix yourself.
 
 Repeat until no in-scope issue is left:
 

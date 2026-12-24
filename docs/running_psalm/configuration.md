@@ -1129,7 +1129,8 @@ Optional. If your codebase uses global variables that are accessed with the `glo
 </globals>
 ```
 
-In a function, `global` gives the variable this type, whatever the file scope assigned to it:
+In a function, `global` gives the variable this type, whatever the file scope assigned to it, unless an inline `@var` or a
+`@global` tag of the function gives another:
 ```php
 // <var name="x" type="int|null" />
 $x = null;
