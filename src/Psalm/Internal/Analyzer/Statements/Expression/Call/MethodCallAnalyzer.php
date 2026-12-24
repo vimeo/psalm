@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalysisResult;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
@@ -251,7 +252,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             self::reportInvalidReceiver($statements_analyzer, $stmt, $result, $lhs_var_id);
         }
 
-        if ($context->check_methods) {
+        if ($context->check_methods && !GuardedClasses::isMethodChecked($context, $stmt->name)) {
             self::reportMissingMethod($statements_analyzer, $stmt, $result);
         }
 
@@ -433,7 +434,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
         ) {
             $receiver_state->afterLink($stmt_type)->markOn($stmt);
 
-            if ($stmt_type && !$stmt_type->isNullable()) {
+            if ($stmt_type && (!$stmt_type->isNullable() || $stmt_type->ignore_nullable_issues)) {
                 $stmt_type = Type::combineUnionTypes($stmt_type, Type::getNull());
             }
         }

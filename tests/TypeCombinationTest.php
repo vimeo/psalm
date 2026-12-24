@@ -169,6 +169,24 @@ final class TypeCombinationTest extends TestCase
         }
     }
 
+    public function testIntersectionsOfTheSameTypesInAnotherOrderAreOneType(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+
+        foreach ([null, $codebase] as $combining_codebase) {
+            foreach ([['Foo&Bar', 'Bar&Foo'], ['Foo&Bar&Baz', 'Foo&Baz&Bar'], ['Foo&Bar', 'Bar&Foo', 'Foo&Bar']] as $ids) {
+                $combined = TypeCombiner::combine(array_map(self::getAtomic(...), $ids), $combining_codebase);
+
+                $this->assertCount(1, $combined->getAtomicTypes());
+                $this->assertContains($combined->getId(), $ids);
+            }
+
+            $types = [self::getAtomic('Foo&Bar'), self::getAtomic('Foo&Baz')];
+
+            $this->assertSame('Foo&Bar|Foo&Baz', TypeCombiner::combine($types, $combining_codebase)->getId());
+        }
+    }
+
     public function testClassStringOfATemplateStaysBesideTheScalarsOfADeclaredTypeOnly(): void
     {
         $template = new TTemplateParamClass('T', 'object', null, 'fn-f');

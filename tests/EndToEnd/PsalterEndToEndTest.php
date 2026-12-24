@@ -730,6 +730,27 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString("\n       2 files changed        \n", $process->getOutput());
     }
 
+    public function testPsalterWritesNoReturnTypeInAnIgnoredFile(): void
+    {
+        $this->runPsalmInit();
+        $psalmXml = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        $psalmXml = str_replace('<psalm', '<psalm runTaintAnalysis="false"', $psalmXml);
+        $psalmXml = str_replace('<ignoreFiles>', '<ignoreFiles><directory name="src/generated"/>', $psalmXml);
+        file_put_contents(self::$tmpDir . '/psalm.xml', $psalmXml);
+        file_put_contents(self::$tmpDir . '/src/A.php', "<?php\n\nfunction a() {\n    return 1;\n}\n");
+        mkdir(self::$tmpDir . '/src/generated');
+        $ignored = "<?php\n\nfunction b() {\n    return 2;\n}\n";
+        file_put_contents(self::$tmpDir . '/src/generated/B.php', $ignored);
+
+        self::newProcess([PHP_BINARY, $this->psalter, '--issues=MissingReturnType', 'src'], self::$tmpDir)->mustRun();
+
+        $this->assertSame(
+            "<?php\n\nfunction a(): int {\n    return 1;\n}\n",
+            file_get_contents(self::$tmpDir . '/src/A.php'),
+        );
+        $this->assertSame($ignored, file_get_contents(self::$tmpDir . '/src/generated/B.php'));
+    }
+
     public function testPsalterKeepsACastAnotherWorkerFindsNeeded(): void
     {
         $this->runPsalmInit();
