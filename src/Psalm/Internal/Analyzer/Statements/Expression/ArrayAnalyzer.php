@@ -136,7 +136,7 @@ final class ArrayAnalyzer
             $stmt,
             $array_type instanceof TArray && $array_type->isEmptyArray()
                 ? Type::getEmptyArray()
-                : self::getArrayType($statements_analyzer, $array_creation_info, $array_type),
+                : self::getArrayType($statements_analyzer, $array_creation_info, $stmt, $array_type),
         );
 
         return true;
@@ -1149,6 +1149,7 @@ final class ArrayAnalyzer
     private static function getArrayType(
         StatementsAnalyzer $statements_analyzer,
         ArrayCreationInfo $array_creation_info,
+        PhpParser\Node\Expr\Array_ $stmt,
         TArray|TKeyedArray $array_type,
     ): Union {
         $parent_nodes = $array_creation_info->parent_taint_nodes;
@@ -1214,15 +1215,49 @@ final class ArrayAnalyzer
         if ($array_creation_info->lowest_int_keys !== []
             && ($taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
         ) {
-            // the type of a command built apart from its call may not tell the code an interpreter runs (`bash -c`)
-            $runs_code = $array_type instanceof TKeyedArray && InterpreterArguments::getSinks($array_type) !== [];
+            $may_run_code = InterpreterArguments::mayRunItems(self::getItemTypes($statements_analyzer, $stmt));
 
             foreach ($array_creation_info->lowest_int_keys as [$from_nodes, $node, $lowest_int_key]) {
-                $taint_flow_graph->addLowestIntKey($from_nodes, $node, $runs_code ? null : $lowest_int_key);
+                $taint_flow_graph->addLowestIntKey($from_nodes, $node, $lowest_int_key, $may_run_code);
             }
         }
 
         return new Union([$array_type], ['parent_nodes' => $parent_nodes]);
+    }
+
+    /**
+     * The types of the items in order, those of an unpacked shape included, with a null for the items an unpacked
+     * array has that aren't known
+     *
+     * @return list<Union|null>
+     */
+    private static function getItemTypes(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Array_ $stmt,
+    ): array {
+        $types = [];
+
+        foreach ($stmt->items as $item) {
+            $type = $statements_analyzer->node_data->getType($item->value);
+
+            if (!$item->unpack) {
+                $types[] = $type ?? Type::getMixed();
+
+                continue;
+            }
+
+            $array_type = $type?->isSingleAtomic() ? $type->getSingleAtomic() : null;
+
+            if ($array_type instanceof TKeyedArray) {
+                array_push($types, ...array_values($array_type->properties));
+            }
+
+            if (!$array_type instanceof TKeyedArray || $array_type->fallback_params !== null) {
+                $types[] = null;
+            }
+        }
+
+        return $types;
     }
 
     private static function handleUnpackedArray(

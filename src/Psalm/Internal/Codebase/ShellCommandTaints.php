@@ -13,7 +13,9 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_key_first;
+use function array_keys;
 use function count;
 use function strlen;
 use function strtolower;
@@ -69,6 +71,13 @@ final class ShellCommandTaints
             }
         }
 
+        // the type of a command built apart from the call may not tell its arguments
+        $may_run_unknown_code = array_keys($paths) === ["arrayvalue-fetch-'0'"] && array_any(
+            $input_type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic instanceof TKeyedArray
+                && !(isset($atomic->properties[1]) && $atomic->properties[1]->allStringLiterals()),
+        );
+
         // the flows into the whole command, or into any value of it, are also those into each of its elements
         $covering_path = isset($paths['arg']) ? 'arg' : 'arrayvalue-fetch';
         $covered_taints = $paths[$covering_path] ?? 0;
@@ -93,7 +102,7 @@ final class ShellCommandTaints
                 $sink = DataFlowNode::getForAssignment($label . $cased_function_id . $element, $arg_location)
                     ->setTaints($taint);
                 $graph->addSink($sink);
-                $graph->addCommandSink($sink);
+                $graph->addCommandSink($sink, $may_run_unknown_code);
                 $graph->addPath($argument_node, $sink, $path);
             }
         }

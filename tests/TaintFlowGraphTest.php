@@ -459,6 +459,33 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
+     * A file included by two others is analyzed by the worker of each, with the variables they have: what is unpacked
+     * in an array literal of it may be its first item for one of them only
+     */
+    public function testCommandOfAnIncludedFileKeepsTheLowestKeyOfEveryWorker(): void
+    {
+        $include = static fn(string $prefix): string => '<?php
+            $args = [(string) $_GET["a"]];
+            $prefix = ' . $prefix . ';
+            include __DIR__ . "/command.php";
+            proc_open($command, [], $pipes);';
+        $files = [
+            'command.php' => '<?php
+                /** @var list<string> $args */
+                $command = [...$prefix ?? [], ...$args];',
+            'program.php' => $include('[]'),
+            'script.php' => $include('["php", "script.php"]'),
+        ];
+
+        foreach ([false, true] as $reversed) {
+            $issues = $this->analyzeWithMergeOrder($files, $reversed, true);
+
+            $this->assertNotEmpty($issues);
+            $this->assertStringContainsString('program.php', implode('', $issues));
+        }
+    }
+
+    /**
      * The comparisons of the files are merged with their graphs, also those with an operand nothing flows into
      */
     public function testTimingComparisonsAreMerged(): void
