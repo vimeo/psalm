@@ -5294,6 +5294,18 @@ final class MethodSignatureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'narrowerIntRangeParamOfANativeMethod' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int<0, max>, bool> */
+                    final class Flags implements ArrayAccess {
+                        /** @param positive-int $offset */
+                        public function offsetExists($offset): bool { return $offset > 1; }
+                        public function offsetGet($offset): bool { return true; }
+                        public function offsetSet($offset, $value): void {}
+                        public function offsetUnset($offset): void {}
+                    }',
+                'error_message' => 'MoreSpecificImplementedParamType',
+            ],
             'nativeMysqliRequiresReturnSignature' => [
                 'code' => '<?php
                     final class Connection extends mysqli {
