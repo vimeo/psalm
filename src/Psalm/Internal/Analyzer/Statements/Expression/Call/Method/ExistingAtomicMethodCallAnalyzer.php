@@ -156,7 +156,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             && !$stmt->isFirstClassCallable()
             && ($new_this_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 0, 'newThis')) !== null
             // it is analysed first
-            && ($new_this_arg === $args[0]
+            && ($new_this_arg === ($args[0] ?? null)
                 || !BuiltinCallArguments::dependOnTheirOrder($statements_analyzer, $args))
         ) {
             MethodCallProhibitionAnalyzer::checkForbidden(
