@@ -12,6 +12,7 @@ use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
@@ -20,9 +21,12 @@ use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_any;
+use function array_keys;
 use function array_reverse;
 use function array_values;
 use function count;
+use function is_int;
 
 /**
  * @internal
@@ -195,6 +199,12 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
 
         if (!$has_int) {
             // no key to renumber, or array-key, which already covers the new keys
+            if ($first_arg_array instanceof TKeyedArray
+                && array_any(array_keys($first_arg_array->properties), static fn(int|string $key): bool => is_int($key))
+            ) {
+                return new Union([$generic_array]);
+            }
+
             return self::reverseWithPreservingKeys($first_arg_array, $first_arg_type);
         }
 
@@ -224,6 +234,17 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
             )]);
         }
 
-        return new Union([$first_arg_array->getGenericArrayType()]);
+        if (array_any(
+            $first_arg_array->getDisjointMembers(),
+            static fn(Atomic $member): bool => $member instanceof TKeyedArray && $member->is_list,
+        )) {
+            // that list is no longer one
+            $combined_shape = $first_arg_array->setDisjointShapes([]);
+
+            return new Union([$first_arg_array->isNonEmpty() ? $combined_shape->setNonEmpty() : $combined_shape]);
+        }
+
+        // a shape that is not a list doesn't fix the order of its keys
+        return new Union([$first_arg_array]);
     }
 }
