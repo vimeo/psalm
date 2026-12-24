@@ -1239,7 +1239,7 @@ final class AssertionFinder
             $message = ($from_docblock ? 'Docblock-defined type ' : '')
                 . $var_type->getId() . ' can never be ' . $value_name;
         } else {
-            $from_docblock = self::isMismatchGivenByDocblock($var_type, $value_type);
+            $from_docblock = self::isComparisonGivenByDocblock($var_type, $value_type);
             $message = $var_type->getId() . ' does not contain ' . $value_name;
         }
 
@@ -1782,7 +1782,7 @@ final class AssertionFinder
         $dupe_key = $type_id . ' ' . $expected_id;
 
         $redundant = $always_holds !== $negate;
-        $from_docblock = $first_var_type->from_docblock;
+        $from_docblock = self::isComparisonGivenByDocblock($first_var_type, $expected_type);
 
         if ($redundant) {
             $message = $type_id . ($always_holds ? ' always contains ' : ' can never contain ') . $expected_id;
@@ -6191,7 +6191,7 @@ final class AssertionFinder
                             $instanceof_type,
                             self::withoutTypeArguments($var_type),
                         )) {
-                            $from_docblock = self::isMismatchGivenByDocblock($var_type, $instanceof_type);
+                            $from_docblock = self::isComparisonGivenByDocblock($var_type, $instanceof_type);
 
                             IssueBuffer::maybeAdd(
                                 ConditionIssueFactory::create(
@@ -6314,8 +6314,8 @@ final class AssertionFinder
         $other_type_id = $other_type->getId();
         $code_location = new CodeLocation($source, $conditional);
         $dupe_key = $var_type_id . ' ' . $other_type_id;
-        $from_docblock = self::isMismatchGivenByDocblock($var_type, $other_type)
-            || self::isMismatchGivenByDocblock($other_type, $var_type);
+        $from_docblock = self::isComparisonGivenByDocblock($var_type, $other_type)
+            || self::isComparisonGivenByDocblock($other_type, $var_type);
         $redundant = $conditional instanceof NotEqual || $conditional instanceof NotIdentical;
 
         if ($redundant) {
@@ -6334,11 +6334,11 @@ final class AssertionFinder
     }
 
     /**
-     * Whether only the docblock of a type says that it never contains the other one
+     * Whether only the docblock of a type says that it always or never contains the other one
      *
      * @psalm-pure
      */
-    private static function isMismatchGivenByDocblock(Union $type, Union $other_type): bool
+    private static function isComparisonGivenByDocblock(Union $type, Union $other_type): bool
     {
         // that a value is not empty is no news where a condition checked it, whatever its docblock says
         return $type->from_docblock || ($type->kind_from_docblock && !$other_type->isAlwaysFalsy());
