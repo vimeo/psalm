@@ -3661,32 +3661,32 @@ class Reconciler
             || (isset($existing_var_atomic_types[$assertion_string])
                 && $existing_var_atomic_types[$assertion_string]->from_docblock);
 
-        if ($redundant) {
-            if ($existing_var_type->from_property
-                && ($assertion instanceof IsIsset || $assertion instanceof IsNotIsset)
-            ) {
-                if ($existing_var_type->from_static_property) {
-                    IssueBuffer::maybeAdd(
-                        new RedundantPropertyInitializationCheck(
-                            'Static property ' . $key . ' with type '
-                                . $old_var_type_string
-                                . ' has unexpected isset check — should it be nullable?',
-                            $code_location,
-                        ),
-                        $suppressed_issues,
-                    );
-                } else {
-                    IssueBuffer::maybeAdd(
-                        new RedundantPropertyInitializationCheck(
-                            'Property ' . $key . ' with type '
-                                . $old_var_type_string . ' should already be set in the constructor',
-                            $code_location,
-                        ),
-                        $suppressed_issues,
-                    );
-                }
-                return;
+        if ($redundant
+            && $existing_var_type->from_property
+            && ($assertion instanceof IsIsset || $assertion instanceof IsNotIsset)
+        ) {
+            if ($existing_var_type->from_static_property) {
+                IssueBuffer::maybeAdd(
+                    new RedundantPropertyInitializationCheck(
+                        'Static property ' . $key . ' with type '
+                            . $old_var_type_string
+                            . ' has unexpected isset check — should it be nullable?',
+                        $code_location,
+                    ),
+                    $suppressed_issues,
+                );
+            } else {
+                IssueBuffer::maybeAdd(
+                    new RedundantPropertyInitializationCheck(
+                        'Property ' . $key . ' with type '
+                            . $old_var_type_string . ' should already be set in the constructor',
+                        $code_location,
+                    ),
+                    $suppressed_issues,
+                );
             }
+
+            return;
         }
 
         $message = ($from_docblock ? 'Docblock-defined type ' : 'Type ') . $old_var_type_string
@@ -3694,15 +3694,15 @@ class Reconciler
             . ' is ' . ($redundant === $not ? 'never ' : 'always ') . $described_assertion;
         $dupe_key = $old_var_type_string . ' ' . $assertion_string;
 
-        if (!$redundant && !$from_docblock && !$not && $assertion_string === 'null') {
-            $issue = new TypeDoesNotContainNull($message, $code_location, $dupe_key);
-        } else {
-            if (!$redundant && !$from_docblock && $not) {
-                $message .= ', so its negation can never be true';
-            }
+        $is_native_contradiction = !$redundant && !$from_docblock;
 
-            $issue = ConditionIssueFactory::create($redundant, $from_docblock, $message, $code_location, $dupe_key);
+        if ($is_native_contradiction && $not) {
+            $message .= ', so its negation can never be true';
         }
+
+        $issue = $is_native_contradiction && !$not && $assertion_string === 'null'
+            ? new TypeDoesNotContainNull($message, $code_location, $dupe_key)
+            : ConditionIssueFactory::create($redundant, $from_docblock, $message, $code_location, $dupe_key);
 
         IssueBuffer::maybeAdd($issue, $suppressed_issues);
     }
