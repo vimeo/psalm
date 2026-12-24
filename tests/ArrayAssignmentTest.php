@@ -3111,6 +3111,60 @@ final class ArrayAssignmentTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyNullArrayAssignment'],
             ],
+            'writeUnderSeveralLiteralKeysOfANullableArrayKeepsTheItemsApart' => [
+                'code' => '<?php
+                    /**
+                     * @param "x"|"y" $k
+                     * @param array{x: list<int>, y: list<string>}|null $a
+                     * @return list<int>
+                     */
+                    function append(?array $a, string $k): array {
+                        $a[$k][] = 1;
+
+                        return $a["x"] ?? [];
+                    }
+
+                    /**
+                     * @param "x"|"y" $k
+                     * @param array{x: array{i: int}, y: array{s: string}}|null $a
+                     */
+                    function literalKey(?array $a, string $k): void {
+                        $a[$k]["n"] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: array{i: int, n?: 1}, y: array{n?: 1, s: string}}|array{x?: array{n: 1}, y?: array{n: 1}} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
+            'objectKeyWrittenIntoAnOptionalObjectStorageKeepsOnlyTheObject' => [
+                'code' => '<?php
+                    /** @param array{x?: SplObjectStorage<object, int>} $a */
+                    function optional(array $a, stdClass $o): int {
+                        $a["x"][$o] = 1;
+
+                        return $a["x"]->count();
+                    }
+
+                    /** @param array{x: SplObjectStorage<object, int>}|null $a */
+                    function underNull(?array $a, stdClass $o): int {
+                        $a["x"][$o] = 1;
+
+                        return $a["x"]->count();
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param array{x?: SplObjectStorage<T, int>} $a
+                     * @param T $o
+                     */
+                    function ofATemplate(array $a, object $o): int {
+                        $a["x"][$o] = 1;
+
+                        return $a["x"]->count();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
             'offsetZeroAssignedToANullableListKeepsItAList' => [
                 'code' => '<?php
                     /** @return list<int>|null */
@@ -10857,6 +10911,18 @@ final class ArrayAssignmentTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyInvalidPropertyAssignmentValue',
+            ],
+            'writeIntoAnOptionalArrayAccessItemOfAPropertyMayMakeAnArrayOfIt' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array{x?: ArrayObject<int, int>} */
+                        public array $q = [];
+
+                        public function w(): void {
+                            $this->q["x"][1] = 1;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
             ],
             'missingKeyReadAfterNestedAssignmentUnderMixed' => [
                 'code' => '<?php
