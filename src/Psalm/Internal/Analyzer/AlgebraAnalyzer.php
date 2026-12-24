@@ -30,6 +30,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
+use WeakMap;
 
 use function array_any;
 use function array_column;
@@ -48,6 +49,14 @@ use function spl_object_id;
  */
 final class AlgebraAnalyzer
 {
+    /**
+     * What isCertain() found for each type, by the statements analyzer whose templates it was reconciled with: each
+     * condition reconciling a variable checks again every clause naming it
+     *
+     * @var WeakMap<StatementsAnalyzer, array<string, bool>>|null
+     */
+    private static ?WeakMap $certainties = null;
+
     /**
      * Context::removeReconciledClauses() for the variables a condition's reconciliation changed, keeping the clauses
      * the new types do not express: `$x` truthy makes an `int|null` an `int`, which can still be falsy
@@ -138,6 +147,26 @@ final class AlgebraAnalyzer
             return true;
         }
 
+        self::$certainties ??= new WeakMap();
+        $certainties = self::$certainties[$statements_analyzer] ?? [];
+        // an isset() of a possibly undefined variable narrows it, which its id doesn't say
+        $key = $var_id . ' ' . $possibility->__toString() . ' ' . (int) $type->possibly_undefined . ' '
+            . $type->getId();
+
+        if (!isset($certainties[$key])) {
+            $certainties[$key] = self::reconcileWithCertainty($var_id, $possibility, $type, $statements_analyzer);
+            self::$certainties[$statements_analyzer] = $certainties;
+        }
+
+        return $certainties[$key];
+    }
+
+    private static function reconcileWithCertainty(
+        string $var_id,
+        Assertion $possibility,
+        Union $type,
+        StatementsAnalyzer $statements_analyzer,
+    ): bool {
         $failed_reconciliation = Reconciler::RECONCILIATION_OK;
 
         // truthiness is uncertain when its negation narrows the type. The negations of the other assertions are not

@@ -2081,6 +2081,43 @@ final class ConditionalTest extends TestCase
                         return null;
                     }',
             ],
+            'flagABranchSetsFromADocblockMakesNoContradictionLater' => [
+                'code' => '<?php
+                    /** @return true */
+                    function docTrue(): bool {
+                        return true;
+                    }
+
+                    function f(bool $c): void {
+                        $s = false;
+                        if ($c) {
+                            $s = docTrue();
+                        }
+                        if ($c && !$s) {
+                            echo "x";
+                        }
+                    }',
+            ],
+            'varDefinedUnderAFlagCheckedThroughAnotherFlagIsDefined' => [
+                'code' => '<?php
+                    function f(?string $exposed, bool $locked, bool $two): void {
+                        $which = "all";
+                        if ($exposed) {
+                            $identifier = "id" . $exposed;
+                            if ($locked) {
+                                $which = $two ? "minmax" : "value";
+                            }
+                        }
+                        $available = $which === "all" || $which === "minmax";
+                        if ($available) {
+                            if ($exposed) {
+                                echo $identifier;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
             'flagOfABranchNarrowsItsCondition' => [
                 'code' => '<?php
                     $c = (bool) rand(0, 1);

@@ -1388,7 +1388,22 @@ final class LoopAnalyzer
             $context->self,
         );
 
-        $ends_an_iteration = $loop_scope->final_actions !== [ScopeAnalyzer::ACTION_BREAK];
+        // what the variables hold after an iteration, whichever way it leaves
+        $vars_after_an_iteration = $loop_scope->vars_at_breaks;
+
+        if ($loop_scope->final_actions !== [ScopeAnalyzer::ACTION_BREAK]) {
+            $vars_after_an_iteration = LoopScope::addVarsAtJump(
+                $vars_after_an_iteration,
+                $inner_loop_context->vars_in_scope,
+            );
+
+            if ($loop_scope->vars_at_continues !== null) {
+                $vars_after_an_iteration = LoopScope::addVarsAtJump(
+                    $vars_after_an_iteration,
+                    $loop_scope->vars_at_continues,
+                );
+            }
+        }
 
         $before_assertions = [];
         $after_assertions = [];
@@ -1404,35 +1419,9 @@ final class LoopAnalyzer
                 $before_assertions[$var_id] = $assertion;
             }
 
-            $types_after_an_iteration = [];
+            $type_after_an_iteration = $vars_after_an_iteration[$var_id] ?? null;
 
-            if ($ends_an_iteration) {
-                $types_after_an_iteration[] = $inner_loop_context->vars_in_scope[$var_id] ?? null;
-
-                if ($loop_scope->vars_at_continues !== null) {
-                    $types_after_an_iteration[] = $loop_scope->vars_at_continues[$var_id] ?? null;
-                }
-            }
-
-            if ($loop_scope->vars_at_breaks !== null) {
-                $types_after_an_iteration[] = $loop_scope->vars_at_breaks[$var_id] ?? null;
-            }
-
-            $type_after_an_iteration = null;
-
-            foreach ($types_after_an_iteration as $type_at_exit) {
-                if ($type_at_exit === null
-                    || $type_at_exit->possibly_undefined
-                    || ($type_after_an_iteration !== null
-                        && $type_after_an_iteration->getId() !== $type_at_exit->getId())
-                ) {
-                    continue 2;
-                }
-
-                $type_after_an_iteration = $type_at_exit;
-            }
-
-            if ($type_after_an_iteration === null) {
+            if ($type_after_an_iteration === null || $type_after_an_iteration->possibly_undefined) {
                 continue;
             }
 

@@ -1133,50 +1133,66 @@ final class IfElseAnalyzer
         array $negated_clauses,
         array $pre_if_vars,
     ): void {
-        if (!$negated_clauses) {
-            return;
-        }
-
-        foreach ($negated_clauses as $negated_clause) {
-            if ($negated_clause->wedge || !$negated_clause->reconcilable) {
-                return;
-            }
-        }
-
         $defined = new ArrayKeyExists();
-        $new_clauses = [];
+        $assertions = [];
 
         foreach (array_diff_key($context->vars_in_scope, $pre_if_vars) as $var_id => $type) {
-            if (!$type->possibly_undefined
-                || $type->possibly_undefined_from_try
-                || !isset($if_context->vars_in_scope[$var_id])
-                || $if_context->vars_in_scope[$var_id]->possibly_undefined
-                || strpbrk($var_id, '[-:') !== false
+            if ($type->possibly_undefined
+                && !$type->possibly_undefined_from_try
+                && isset($if_context->vars_in_scope[$var_id])
+                && !$if_context->vars_in_scope[$var_id]->possibly_undefined
+                && strpbrk($var_id, '[-:') === false
             ) {
-                continue;
-            }
-
-            foreach ($negated_clauses as $negated_clause) {
-                if (isset($negated_clause->possibilities[$var_id])) {
-                    continue 2;
-                }
-            }
-
-            foreach ($negated_clauses as $negated_clause) {
-                $possibilities = $negated_clause->possibilities;
-                $possibilities[$var_id] = [(string) $defined => $defined];
-
-                $new_clauses[] = new Clause(
-                    $possibilities,
-                    $negated_clause->creating_conditional_id,
-                    $negated_clause->creating_object_id,
-                );
+                $assertions[$var_id] = $defined;
             }
         }
+
+        $new_clauses = self::getGuardedClauses($negated_clauses, $assertions);
 
         if ($new_clauses) {
             $context->clauses = Algebra::simplifyCNF([...$context->clauses, ...$new_clauses]);
         }
+    }
+
+    /**
+     * `guard || assertion` for each variable's assertion, one clause per clause of the guard: none if one of these is
+     * a wedge or can't be reconciled, and none for a variable the guard names
+     *
+     * @param list<Clause> $guard_clauses
+     * @param array<string, Assertion> $assertions
+     * @return list<Clause>
+     * @psalm-pure
+     */
+    private static function getGuardedClauses(array $guard_clauses, array $assertions): array
+    {
+        foreach ($guard_clauses as $guard_clause) {
+            if ($guard_clause->wedge || !$guard_clause->reconcilable) {
+                return [];
+            }
+        }
+
+        $new_clauses = [];
+
+        foreach ($assertions as $var_id => $assertion) {
+            foreach ($guard_clauses as $guard_clause) {
+                if (isset($guard_clause->possibilities[$var_id])) {
+                    continue 2;
+                }
+            }
+
+            foreach ($guard_clauses as $guard_clause) {
+                $possibilities = $guard_clause->possibilities;
+                $possibilities[$var_id] = [(string) $assertion => $assertion];
+
+                $new_clauses[] = new Clause(
+                    $possibilities,
+                    $guard_clause->creating_conditional_id,
+                    $guard_clause->creating_object_id,
+                );
+            }
+        }
+
+        return $new_clauses;
     }
 
     /**
@@ -1223,41 +1239,23 @@ final class IfElseAnalyzer
         $new_clauses = [];
 
         foreach ($branches as [$branch_context, $guard_clauses]) {
-            foreach ($guard_clauses as $guard_clause) {
-                if ($guard_clause->wedge || !$guard_clause->reconcilable) {
-                    continue 2;
-                }
-            }
+            $assertions = [];
 
             foreach ($context->vars_in_scope as $var_id => $type) {
-                if (!isset($branch_context->vars_in_scope[$var_id])
-                    || strpbrk($var_id, '[-:') !== false
-                    || ($assertion = self::getAssertionOfTheValue(
+                if (isset($branch_context->vars_in_scope[$var_id])
+                    && strpbrk($var_id, '[-:') === false
+                    && ($assertion = self::getAssertionOfTheValue(
                         $branch_context->vars_in_scope[$var_id],
                         $type,
-                    )) === null
+                    )) !== null
                 ) {
-                    continue;
-                }
-
-                foreach ($guard_clauses as $guard_clause) {
-                    if (isset($guard_clause->possibilities[$var_id])) {
-                        continue 2;
-                    }
-                }
-
-                foreach ($guard_clauses as $guard_clause) {
-                    $possibilities = $guard_clause->possibilities;
-                    $possibilities[$var_id] = [(string) $assertion => $assertion];
-
-                    $new_clauses[] = new Clause(
-                        $possibilities,
-                        $guard_clause->creating_conditional_id,
-                        $guard_clause->creating_object_id,
-                    );
+                    $assertions[$var_id] = $assertion;
                 }
             }
+
+            $new_clauses = [...$new_clauses, ...self::getGuardedClauses($guard_clauses, $assertions)];
         }
+
 
         if ($new_clauses) {
             $context->clauses = Algebra::simplifyCNF([...$context->clauses, ...$new_clauses]);
@@ -1266,7 +1264,9 @@ final class IfElseAnalyzer
 
     /**
      * The assertion a condition checking the value a way into the code after a branching leaves a variable with
-     * makes, if it is one literal and the variable may have another after the branching
+     * makes, if it is one literal and the variable may have another after the branching. A value only a docblock gives
+     * makes none: a check contradicting it would be reported as a TypeDoesNotContainType, not as a
+     * DocblockTypeContradiction.
      *
      * @psalm-pure
      */
@@ -1275,6 +1275,7 @@ final class IfElseAnalyzer
         $atomics = $branch_type->getAtomicTypes();
 
         if ($branch_type->possibly_undefined
+            || $branch_type->from_docblock
             || count($atomics) !== 1
             || $branch_type->getId() === $type->getId()
         ) {
@@ -1282,6 +1283,10 @@ final class IfElseAnalyzer
         }
 
         $atomic = reset($atomics);
+
+        if ($atomic->from_docblock) {
+            return null;
+        }
 
         if ($atomic instanceof TTrue || $atomic instanceof TFalse) {
             if ($type->isBool()) {

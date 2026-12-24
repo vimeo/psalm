@@ -3683,6 +3683,44 @@ final class ForeachTest extends TestCase
                         return 0;
                     }',
             ],
+            'flagAnIterationSetsDefinesWhatEachExitOfTheIterationDefinesWithAnotherType' => [
+                'code' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs): void {
+                        $ran = false;
+                        foreach ($xs as $x) {
+                            $ran = true;
+                            if ($x > 5) {
+                                $last = "big";
+                                break;
+                            }
+                            $last = $x;
+                        }
+                        if ($ran) {
+                            echo $last;
+                        }
+                    }',
+            ],
+            'flagAnIterationSetsFromADocblockMakesNoContradictionLater' => [
+                'code' => '<?php
+                    /** @return true */
+                    function docTrue(): bool {
+                        return true;
+                    }
+
+                    /** @param list<int> $xs */
+                    function f(array $xs): void {
+                        $s = false;
+                        $ran = false;
+                        foreach ($xs as $_) {
+                            $ran = true;
+                            $s = docTrue();
+                        }
+                        if ($ran && !$s) {
+                            echo "x";
+                        }
+                    }',
+            ],
             'possiblyUndefinedVariableInForeachDueToBreakAfter' => [
                 'code' => '<?php
                     foreach ([1, 2, 3, 4] as $b) {
