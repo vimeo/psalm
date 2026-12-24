@@ -977,6 +977,21 @@ final class UnionTypeComparator
                 continue;
             }
 
+            if ($input_part instanceof TTemplateParamClass
+                && !array_any(
+                    $container_parts,
+                    static fn(Atomic $container_part): bool => $container_part instanceof TTypeVariable
+                        || $container_part instanceof TTemplateParamClass,
+                )
+            ) {
+                $bound_class_strings = ClassLikeStringComparator::expandUnionBound($input_part);
+
+                if ($bound_class_strings !== []) {
+                    $input_parts = [...$input_parts, ...$bound_class_strings];
+                    continue;
+                }
+            }
+
             $parts[] = $input_part;
         }
 
@@ -1123,6 +1138,7 @@ final class UnionTypeComparator
     {
         foreach ($input_type->getAtomicTypes() as $part) {
             if ($part instanceof TTemplateParam
+                || ($part instanceof TTemplateParamClass && $part->getEffectiveUnionBound() !== null)
                 || $part instanceof TConditional
                 || $part instanceof TDependentGetClass
                 || $part instanceof TTemplateKeyOf

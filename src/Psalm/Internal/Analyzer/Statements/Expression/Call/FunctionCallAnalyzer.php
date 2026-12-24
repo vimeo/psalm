@@ -3030,24 +3030,17 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $potential_method_id = null;
 
                     if ($var_type_part instanceof TKeyedArray) {
-                        $potential_method_id = CallableTypeComparator::getCallableMethodIdFromTKeyedArray(
+                        self::analyzeKeyedArrayCallable(
+                            $statements_analyzer,
+                            $context,
+                            $stmt,
+                            $function_name,
                             $var_type_part,
-                            $codebase,
-                            $context->calling_method_id,
-                            $statements_analyzer->getFilePath(),
+                            $function_call_info,
+                            $real_stmt,
                         );
-
-                        if ($potential_method_id instanceof MethodIdentifier) {
-                            $codebase->methodExists(
-                                $potential_method_id,
-                                $context->calling_method_id,
-                                null,
-                                $statements_analyzer,
-                                $statements_analyzer->getFilePath(),
-                            );
-                        } else {
-                            $potential_method_id = null;
-                        }
+                        $has_valid_function_call_type = true;
+                        continue;
                     } elseif ($var_type_part instanceof TLiteralString) {
                         if (!$var_type_part->value) {
                             $invalid_function_call_types[] = '\'\'';
@@ -3076,7 +3069,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     if ($potential_method_id) {
                         $function_call_info->callable_methods[] = [
                             $potential_method_id,
-                            $var_type_part instanceof TKeyedArray ? array_values($var_type_part->properties)[0] : null,
+                            null,
                         ];
                     }
 
@@ -3156,6 +3149,54 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         return $function_call_info;
+    }
+
+    private static function analyzeKeyedArrayCallable(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        PhpParser\Node\Expr $function_name,
+        TKeyedArray $var_type_part,
+        FunctionCallInfo $function_call_info,
+        PhpParser\Node\Expr\FuncCall $real_stmt,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+
+        foreach (CallableTypeComparator::expandUnionBoundClassStringPair($var_type_part) ?? [$var_type_part] as $pair) {
+            $pair_method_id = CallableTypeComparator::getCallableMethodIdFromTKeyedArray(
+                $pair,
+                $codebase,
+                $context->calling_method_id,
+                $statements_analyzer->getFilePath(),
+            );
+
+            if ($pair_method_id instanceof MethodIdentifier) {
+                $codebase->methodExists(
+                    $pair_method_id,
+                    $context->calling_method_id,
+                    null,
+                    $statements_analyzer,
+                    $statements_analyzer->getFilePath(),
+                );
+                $function_call_info->callable_methods[] = [
+                    $pair_method_id,
+                    array_values($pair->properties)[0],
+                ];
+            } else {
+                $pair_method_id = null;
+            }
+
+            self::signalCallableArrayCall(
+                $statements_analyzer,
+                $context,
+                $stmt,
+                $function_name,
+                $pair,
+                $pair_method_id,
+                $function_call_info,
+                $real_stmt,
+            );
+        }
     }
 
     /**
