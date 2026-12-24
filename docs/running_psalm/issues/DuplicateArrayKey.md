@@ -23,7 +23,7 @@ function foo($bar, ...$baz): array
 }
 ```
 
-An item can override a string key of an array unpacked before it, but not an integer key, since unpacking renumbers them:
+Psalm does not report an item that overrides a string key of an array unpacked before it. It still reports an integer key, since unpacking renumbers integer keys:
 
 ```php
 <?php
