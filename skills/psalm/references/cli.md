@@ -21,6 +21,9 @@ Run Psalm on the PHP version CI uses: a Psalm installed in a tool directory (`to
   pays off first in the files with the most `mixed`.
 - `--find-references-to=` takes a class (`App\Foo`), a method (`App\Foo::bar`), a property with its `$`
   (`'App\Foo::$bar'`) or a function.
+- `--test` checks a plugin, stubs or a config against the files in `fixtures/` next to the config:
+  `// error: IssueType "text"` for an error of the line, `Psalm\Testing\assertType('T', $value)` for a type. Exit
+  `0`: all hold, `2`: one does not, or another error, `255`: something was not checked.
 - Every run checks all files: `--diff` has no effect. Threads: always one on Windows and without the `pcntl` and
   `posix` extensions.
 - `--timeout=SECONDS` stops the run at the limit and exits `124`, with the issues of the files it analysed
