@@ -1886,7 +1886,7 @@ final class TaintFlowResolution
 
         if ($depths !== $previous) {
             $this->observable_depths[$id] = $depths;
-            // next, even if it was already queued: kept further down, the nodes leading to it get raised more times
+            // moved to the end even if already queued: left in its place, the nodes leading to it are usually raised more
             unset($queue[$id]);
             $queue[$id] = true;
         }
