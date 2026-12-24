@@ -416,6 +416,10 @@ abstract class CallAnalyzer
             );
 
             if ($arg_var_id === null) {
+                if ($mutations !== []) {
+                    $context->forgetResultsOfImmutableObjectsHoldingMutableOnes($statements_analyzer->getCodebase());
+                }
+
                 continue;
             }
 
@@ -499,10 +503,11 @@ abstract class CallAnalyzer
             if ($arg_var_id !== null) {
                 $context->forgetMethodResultsDependingOn(
                     $arg_var_id . '->' . ParamPropertyMutationResolver::UNKNOWN_PROPERTY,
-                    $statements_analyzer->getCodebase(),
                 );
             }
         }
+
+        $context->forgetResultsOfImmutableObjectsHoldingMutableOnes($statements_analyzer->getCodebase());
     }
 
     /**
@@ -632,12 +637,16 @@ abstract class CallAnalyzer
         string $var_id,
         array $mutations,
     ): void {
+        if ($mutations !== []) {
+            $context->forgetResultsOfImmutableObjectsHoldingMutableOnes($statements_analyzer->getCodebase());
+        }
+
         foreach ($mutations as $name => $writes_property) {
             $property_id = $var_id . '->' . $name;
 
             if ($name === ParamPropertyMutationResolver::UNKNOWN_PROPERTY) {
                 // a builtin changes what the methods return, not the properties user code declares
-                $context->forgetMethodResultsDependingOn($property_id, $statements_analyzer->getCodebase());
+                $context->forgetMethodResultsDependingOn($property_id);
                 continue;
             }
 
@@ -674,7 +683,7 @@ abstract class CallAnalyzer
                 );
             }
 
-            $context->forgetMethodResultsDependingOn($property_id, $statements_analyzer->getCodebase());
+            $context->forgetMethodResultsDependingOn($property_id);
 
             if ($context->inside_conditional) {
                 $context->assigned_var_ids[$property_id] ??= 0;

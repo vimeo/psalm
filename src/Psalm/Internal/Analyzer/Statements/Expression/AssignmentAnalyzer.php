@@ -1019,7 +1019,7 @@ final class AssignmentAnalyzer
         }
 
         if ($extended_var_id !== null) {
-            $context->forgetMethodResultsDependingOn($extended_var_id, $statements_analyzer->getCodebase());
+            $context->forgetMethodResultsDependingOn($extended_var_id);
             $context->forgetFunctionCallsDependingOn($extended_var_id);
 
             // the union of an array with another (`$a += $b`, `$a = $b + $a`) keeps the slots of its items; other
@@ -2199,6 +2199,10 @@ final class AssignmentAnalyzer
             return false;
         }
 
+        if (InstancePropertyAssignmentAnalyzer::isPropertyOrItemOfOne($stmt->var)) {
+            $context->forgetResultsOfImmutableObjectsHoldingMutableOnes($statements_analyzer->getCodebase());
+        }
+
         $lhs_var_id = ExpressionIdentifier::getExtendedVarId(
             $stmt->var,
             $statements_analyzer->getFQCLN(),
@@ -2966,7 +2970,7 @@ final class AssignmentAnalyzer
                     $by_ref_out_type,
                     $statements_analyzer,
                 );
-                $context->forgetMethodResultsDependingOn($property_var_id, $statements_analyzer->getCodebase());
+                $context->forgetMethodResultsDependingOn($property_var_id);
             }
 
             return;
@@ -4095,6 +4099,8 @@ final class AssignmentAnalyzer
                 $context->remove($assigned_var_id);
                 $context->forgetPropertiesAliasedBy($assigned_var_id, $assign_value_type);
             }
+
+            $context->forgetResultsOfImmutableObjectsHoldingMutableOnes($statements_analyzer->getCodebase());
 
             $possible_prop_names = InstancePropertyAssignmentAnalyzer::getPossiblePropertyNames(
                 $statements_analyzer,

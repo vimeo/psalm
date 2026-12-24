@@ -146,6 +146,11 @@ final class InstancePropertyAssignmentAnalyzer
             ? null
             : ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
 
+        // `clone with` writes the new object only
+        if ($stmt->getAttribute(self::CLONE_WITH) !== true) {
+            $context->forgetResultsOfImmutableObjectsHoldingMutableOnes($codebase);
+        }
+
         if ($assigned_var_id !== null) {
             $context->forgetNarrowedShapeProperty($assigned_var_id);
             $context->forgetPropertiesAliasedBy($assigned_var_id);
@@ -169,6 +174,21 @@ final class InstancePropertyAssignmentAnalyzer
             $assigned_properties,
             $var_id,
         );
+    }
+
+    /**
+     * Whether writing the expression writes a property, or an item of one, which is state of its object, unlike an
+     * item of a variable whose key is a property (`$by_id[$o->id]`)
+     *
+     * @psalm-mutation-free
+     */
+    public static function isPropertyOrItemOfOne(Expr $target): bool
+    {
+        while ($target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $target = $target->var;
+        }
+
+        return $target instanceof PropertyFetch;
     }
 
     /**
