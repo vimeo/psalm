@@ -43,6 +43,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
 use function array_values;
@@ -894,6 +895,17 @@ final class StaticPropertyFetchAnalyzer
      */
     private static function getClassNamesFromClassStringType(Atomic $class_type): ?array
     {
+        if ($class_type instanceof TTemplateParamClass) {
+            $bound_objects = $class_type->getBoundNamedObjects();
+            if ($bound_objects !== null) {
+                $fq_class_names = [];
+                foreach ($bound_objects as $bound_object) {
+                    $fq_class_names[] = $bound_object->value;
+                }
+                return $fq_class_names;
+            }
+        }
+
         if ($class_type instanceof TClassString) {
             return $class_type->as_type !== null ? [$class_type->as_type->value] : null;
         }
