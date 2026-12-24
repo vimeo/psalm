@@ -44,7 +44,8 @@ Or resolve the path, and check that it is still in the directory:
 ```php
 <?php
 
-$path = realpath('/var/app/data/' . (string) $_GET['name']);
+$name = $_GET['name'] ?? '';
+$path = is_string($name) ? realpath('/var/app/data/' . $name) : false;
 if ($path !== false && str_starts_with($path, '/var/app/data/')) {
     unlink($path); // no issue
 }

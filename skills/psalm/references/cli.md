@@ -11,6 +11,7 @@ Run Psalm on the PHP version CI uses: a Psalm installed in a tool directory (`to
 | `console` | snippets and the source → sink path of `SECURITY` findings |
 | `count` | issue type → count, the size of a cleanup |
 | `by-issue-level` | sorted by the `errorLevel` from which each type is an error, for lowering `errorLevel` |
+| `json-summary` | counts per type plus mixed / total expressions, as JSON |
 | `json` | every field of every issue, `taint_trace` included |
 
 - `--report=FILE.json` writes a JSON report next to the normal output, for `scripts/summary.php`.
@@ -18,5 +19,7 @@ Run Psalm on the PHP version CI uses: a Psalm installed in a tool directory (`to
   the final run goes without it.
 - `--stats` (with `--output-format=console`) prints the share of expressions with a known type per file: typing
   pays off first in the files with the most `mixed`.
+- `--find-references-to=` takes a class (`App\Foo`), a method (`App\Foo::bar`), a property with its `$`
+  (`'App\Foo::$bar'`) or a function.
 - Every run checks all files: `--diff` has no effect. Threads: always one on Windows and without the `pcntl` and
   `posix` extensions.

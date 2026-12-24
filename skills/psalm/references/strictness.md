@@ -6,8 +6,8 @@ is its own pass through the phases below. Tightening the types of code that alre
 unchanged: [Tightening passing types](#tightening-passing-types).
 
 The goal is `1`. Once the climb is agreed or asked for, go on from level to level without asking again; only a higher
-level, a suppression or a baseline is the user's call. The taint analysis can't follow a call on a `mixed` value, which
-is only reported at levels 1 and 2.
+level, a suppression or a baseline is the user's call. The taint analysis can't follow a call on a `mixed` value; `Mixed*` issues
+are reported at levels 1 and 2 by default (`reportMixedIssues`).
 
 ## Stricter options
 

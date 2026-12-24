@@ -1,6 +1,7 @@
 # psalm.xml
 
-Every element and attribute has a section in `docs/running_psalm/configuration.md`: search it for the name.
+Elements and attributes: search `docs/running_psalm/configuration.md` for the name, or `vendor/vimeo/psalm/config.xsd`,
+which has all of them.
 Changing `psalm.xml` changes what is reported for the whole team: make the change the user asked for, or
 propose one and explain it.
 
@@ -31,5 +32,8 @@ propose one and explain it.
 - `allowAddBaselineEntries="false"`: the baseline can only shrink.
 - `<classesComparedByValue>`: classes whose objects may be compared with `==` (`LooseEqualityComparison`).
 - `<forbiddenFunctions>`: functions and methods to report, such as `dd`.
-- `maxShapedArraySize`, `maxDisjointShapes`: raise them when a large array shape turns into a generic array.
+- `maxShapedArraySize`: raise it when a large array shape turns into a generic array. `maxDisjointShapes`: when a check of
+  a tag key no longer narrows a union of many shapes.
+- `allowInternalNamedArgumentCalls="false"` reports named arguments in calls to `@internal` code, except where a tag such
+  as `@arguments-by-name` asks for them.
 - Stricter options: [strictness.md](strictness.md). `issueHandlers` and baselines: [fixing.md](fixing.md).

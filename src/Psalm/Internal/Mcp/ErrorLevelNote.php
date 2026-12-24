@@ -30,8 +30,8 @@ final class ErrorLevelNote
                     . ' that this level only downgrades.'
                 : 'the stricter levels report more issues, which this level downgrades to INFO or hides.')
             . ' Fix those of the files you change like errors. When your task is done, tell the user the level and the'
-            . ' INFO count, and offer to bring the project to errorLevel 1. If the user agrees, or asked for a cleanup'
-            . ' or strictness: lower errorLevel by one each time the whole project passes, without asking again, until'
-            . ' errorLevel is 1.';
+            . ' INFO count, and offer to bring the project to errorLevel 1. If the user agrees, or the request is about'
+            . ' a cleanup, strictness or Psalm itself, not a narrow task: lower errorLevel by one each time the whole'
+            . ' project passes, without asking again, until errorLevel is 1.';
     }
 }

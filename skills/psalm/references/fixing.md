@@ -2,8 +2,9 @@
 
 ## Psalter
 
-`psalm_fix`, `vendor/bin/psalter`, or `vendor/bin/psalm --alter` rewrites code to fix a set of issues.
-`vendor/bin/psalter --list-supported-issues` lists them, `docs/manipulating_code/fixing.md` shows each fix.
+`vendor/bin/psalter`, or `vendor/bin/psalm --alter`, rewrites code to fix a set of issues.
+`vendor/bin/psalter --list-supported-issues` lists them, `docs/manipulating_code/fixing.md` shows most fixes. With MCP,
+`psalm_fix` returns the diff, and `psalm_apply` writes it; it doesn't fix the issues of plugins.
 
 ```bash
 vendor/bin/psalter --issues=MissingReturnType,MissingParamType --dry-run src/Foo.php
@@ -15,7 +16,7 @@ vendor/bin/psalter --issues=MissingReturnType,MissingParamType --dry-run src/Foo
 4. Before a fix that deletes code (`UnusedMethod`, `PossiblyUnusedMethod`, …), check that the symbol has no caller
    outside the analysed code.
 
-Moving and renaming: `psalm_rename`, `psalm_move`, or `vendor/bin/psalm-refactor --dry-run`
+Moving and renaming: `psalm_rename` or `psalm_move`, then `psalm_apply`, or `vendor/bin/psalm-refactor --dry-run`
 (`docs/manipulating_code/refactoring.md`).
 
 ## Order of fixes
@@ -36,7 +37,7 @@ Suppressing an `Unused*` issue silences the report only; code reachable only thr
 
 A baseline records the current errors so that only new ones fail the run.
 
-- `--set-baseline=psalm-baseline.xml` writes it again with every current error, new problems included: only when
-  the user asks.
+- `--set-baseline=psalm-baseline.xml` writes it again with the current errors, new problems included: only when the
+  user asks. It leaves out the types of `<unsuppressibleIssues>`.
 - `--update-baseline` only removes the entries that are fixed (`UnusedBaselineEntry`): safe after fixing code.
 - `--ignore-baseline` shows every issue.

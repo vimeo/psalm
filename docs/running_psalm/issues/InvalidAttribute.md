@@ -26,11 +26,13 @@ class A {
 }
 
 final class B extends A {
+    #[\Override]
     #[\ReturnTypeWillChange] // InvalidAttribute: A::run() is not native
     public function run(): int { return 1; }
 }
 
 final class Items implements Countable {
+    #[\Override]
     #[\ReturnTypeWillChange] // no issue: Countable::count() has a tentative return type
     public function count() { return 1; }
 }

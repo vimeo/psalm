@@ -77,14 +77,15 @@ function make(string $class): object { … } // a check `$service instanceof $cl
 - `new Collection()` needs no annotation: Psalm infers `T` from how the function uses the object.
 - Extending: `@extends Collection<User>`, `@implements IteratorAggregate<int, User>`, `@use SomeTrait<User>`.
 - To accept `Collection<Child>` for `Collection<Parent>`: `@template-covariant T` on a class whose methods only return
-  `T`, or `Collection<covariant Parent>` on one parameter. Any `Collection`: `Collection<*>`.
+  `T` (its constructor may take it), or `Collection<covariant Parent>` on one parameter. Any `Collection`: `Collection<*>`.
 - A callable with its own templates: `Closure<T>(T): T` (`docs/annotating_code/type_syntax/callable_types.md`).
 
 ## Assertions and conditional types
 
 - `@psalm-assert User $value`: the function throws unless `$value` is a `User`. `@psalm-assert-if-true` and
   `@psalm-assert-if-false`: it is when the function returns that. See `docs/annotating_code/adding_assertions.md`.
-- `@return ($asString is true ? string : int)`: `docs/annotating_code/type_syntax/conditional_types.md`.
+- `@return ($asString is true ? string : int)`: `docs/annotating_code/type_syntax/conditional_types.md`, and "Variable
+  templates" in `docs/annotating_code/type_syntax/utility_types.md`.
 
 ## Other tags
 

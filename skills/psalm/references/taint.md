@@ -15,7 +15,8 @@ sink, and what doesn't help. The most common ones:
   column names.
 - `TaintedHtml`, `TaintedTextWithQuotes`: `htmlspecialchars($value, ENT_QUOTES)` where the value is put into HTML.
 - `TaintedShell`: `escapeshellarg()` per argument, or an array command for `proc_open()`.
-- `TaintedFile`, `TaintedInclude`: resolve against a fixed directory and check the result, or map input to an allowlist.
+- `TaintedFile`: resolve against a fixed directory and check the result, or map input to an allowlist.
+- `TaintedInclude`: map input to an allowlist of files. The check of the directory doesn't clear it.
 - `TaintedSSRF`, `TaintedRedirect`: a fixed server, or an allowlist of hosts.
 
 A value can only carry the taints its type can hold: `(int) $_GET['id']`, `in_array($sort, ['name', 'date'], true)` and

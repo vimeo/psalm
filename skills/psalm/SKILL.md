@@ -25,8 +25,10 @@ A question about an issue, an annotation or an option needs no run of the projec
 
 ## Workflow
 
-With the Psalm MCP tools, use `psalm_check` for the runs below: with `paths` for single files, without for the whole
-project. When `composer.json` has a script running Psalm, use it for `vendor/bin/psalm`, with arguments after `--`:
+With the Psalm MCP tools, use `psalm_check` with `paths` for the runs on single files. The reports of steps 1 and 3 come
+from the command line; if you can't run it, compare the counts `psalm_check` returns without `paths`.
+
+When `composer.json` has a script running Psalm, use it for `vendor/bin/psalm`, with arguments after `--`:
 `composer psalm -- --show-info=true src/Foo.php`.
 
 1. **First report.** Run the whole project once, with the report in the directory
@@ -50,9 +52,10 @@ project. When `composer.json` has a script running Psalm, use it for `vendor/bin
    ```
 
 3. **Gate.** Run the whole project after your last edit, with a second report (`<tmp>/psalm-after.json`): only a
-   full run reports unused code and taint paths that cross files. Done when Psalm didn't fail, the project has no
-   issue that the first report didn't have, the files you changed have no issue left, INFO included, and the user
-   agreed to every change that hides an issue. Old issues in other files don't block a narrow task.
+   full run reports unused code and all taint paths. Done when Psalm didn't fail, the project has no
+   issue that the first report didn't have, the files you changed have no issue left, INFO included (those of an
+   existing baseline can stay), and the user agreed to every change that hides an issue. Old issues in other files
+   don't block a narrow task.
 4. **Summary.** If `errorLevel` isn't `1` or INFO issues are left, end your summary with the level, their count and an
    offer to bring the project to `errorLevel="1"`.
 
@@ -61,7 +64,8 @@ Reading a run:
 - Exit code `0`: no errors, but INFO issues may be left. `2`: errors, or a type coverage below the minimum. `1`:
   Psalm itself failed, which says nothing about the code. Read it straight after the command: a pipe such as
   `| tail` reports its own, and empty output can be a clean run or a crash.
-- The command line hides INFO issues without `--show-info=true`; `psalm_check` and the JSON report have them.
+- The command line hides INFO issues without `--show-info=true`; `psalm_check` and the JSON report have them. The
+  command line also shows the issues of the baseline as INFO, which `psalm_check` leaves out.
 - After changing `psalm.xml`, stubs or `composer.json`, add `--no-cache` once.
 - Output formats, speed, type coverage: [references/cli.md](references/cli.md).
 
