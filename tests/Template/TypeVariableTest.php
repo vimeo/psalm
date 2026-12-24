@@ -1773,6 +1773,35 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => ['MixedAssignment', 'MixedArgument', 'UnusedParam', 'UnusedVariable', 'PossiblyUnusedProperty', 'UnusedClass', 'UnusedMethod'],
                 'php_version' => '8.1',
             ],
+            'nestedVariableAmphpIterateReductionIsNotAFalsePositive' => [
+                'code' => '<?php
+                    /** @template-covariant T */ final class Fut {}
+                    /** @template T */ final class WeakRef {
+                        /** @param T $v */ private function __construct(private mixed $v) {}
+                        /** @template V @param V $v @return WeakRef<V> */
+                        public static function create(mixed $v): self { return new self($v); }
+                        /** @return T|null */ public function get(): mixed { return $this->v; }
+                    }
+                    /** @template Tk of array-key @template Tv */ final class It {
+                        /** @param Tk $key @param Fut<Tv> $future */
+                        public function enqueue(int|string $key, Fut $future): void {}
+                    }
+                    /** @template Tk of array-key @template Tv @param iterable<Tk, Fut<Tv>> $futures */
+                    function iterate(iterable $futures): void {
+                        $iterator = new It();
+                        if (\is_array($futures)) {
+                            foreach ($futures as $key => $future) { $iterator->enqueue($key, $future); }
+                        } else {
+                            $ref = WeakRef::create($iterator);
+                            $enqueue = static function (Fut $future, int|string $key) use ($ref): void {
+                                $ref->get()?->enqueue($key, $future);
+                            };
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedArgument', 'UnusedParam', 'UnusedVariable', 'PossiblyUnusedProperty', 'UnusedClass', 'UnusedMethod', 'UnusedFunction', 'MixedMethodCall', 'LessSpecificReturnType'],
+                'php_version' => '8.1',
+            ],
             'objectBuiltEmptyTakesTheTypeOfThePropertyOfAGenericObject' => [
                 'code' => '<?php
                     /** @template T */
