@@ -1812,7 +1812,6 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             ' ',
             array_map(
                 /**
-                 * @param string $issue_name
                  * @return string
                  */
                 static fn(string $issue_name): string => '<' . $issue_name . ' errorLevel="suppress" />' . "\n",
