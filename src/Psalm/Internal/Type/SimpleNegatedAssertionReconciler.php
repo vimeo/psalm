@@ -787,8 +787,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         }
         if (isset($types['bool'])) {
             $redundant = false;
-            $from_docblock = $types['bool']->from_docblock;
-            $types[] = $value ? new TFalse($from_docblock) : new TTrue($from_docblock);
+            $types[] = $value ? new TFalse() : new TTrue();
             unset($types['bool']);
         }
         $literal_key = $value ? 'true' : 'false';
@@ -943,9 +942,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
         foreach ($types as $type) {
             if (!$type instanceof TTemplateParam) {
-                foreach (self::getFalsyParts($type) as $falsy_type) {
-                    $falsy_types[] = $falsy_type->setFromDocblock($type->from_docblock);
-                }
+                array_push($falsy_types, ...self::getFalsyParts($type));
 
                 continue;
             }

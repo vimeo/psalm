@@ -504,6 +504,7 @@ class Union implements TypeNode
     public function setFromDocblock(bool $fromDocblock = true): self
     {
         $cloned = clone $this;
+        $cloned->kind_from_docblock = false;
         /** @psalm-suppress ImpureMethodCall Acting on clone */
         (new FromDocblockSetter($fromDocblock))->traverse($cloned);
         return $cloned;
