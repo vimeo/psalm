@@ -230,6 +230,7 @@ final class ElseIfAnalyzer
         );
 
         $newly_reconciled_var_ids = [];
+        $entry_types = $elseif_context->vars_in_scope;
 
         // if the elseif has an || in the conditional, we cannot easily reason about it
         if ($reconcilable_elseif_types) {
@@ -325,7 +326,7 @@ final class ElseIfAnalyzer
                 $outer_context,
                 array_merge($new_stmts_assigned_var_ids, $assigned_in_conditional_var_ids),
                 $elseif_context->possibly_assigned_var_ids,
-                $newly_reconciled_var_ids,
+                IfAnalyzer::getVarsNarrowedByTheCondition($entry_types, $newly_reconciled_var_ids, $outer_context),
                 assigned_in_conditional_var_ids: $assigned_in_conditional_var_ids,
                 branch_nodes: $branch_nodes,
             );

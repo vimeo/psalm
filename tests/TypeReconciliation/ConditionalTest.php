@@ -4307,6 +4307,63 @@ final class ConditionalTest extends TestCase
                     'DocblockTypeContradiction',
                 ],
             ],
+            'instanceofOnTheLeftOfAnAndDoesNotNarrowTheTypeAfterTheIf' => [
+                'code' => '<?php
+                    interface Data {}
+                    interface A {}
+                    interface B {}
+
+                    function data(): Data {
+                        throw new RuntimeException();
+                    }
+
+                    $x = (bool) rand(0, 1);
+                    $y = (bool) rand(0, 1);
+
+                    $d = data();
+                    if ($d instanceof A && $x) {
+                        echo "a";
+                    }
+                    if ($d instanceof B && $y) {
+                        echo "b";
+                    }
+
+                    $e = data();
+                    if ($x) {
+                        echo "x";
+                    } elseif ($e instanceof A && $y) {
+                        echo "a";
+                    }',
+                'assertions' => [
+                    '$d===' => 'Data',
+                    '$e===' => 'Data',
+                ],
+            ],
+            'instanceofOnTheLeftOfAnAndNarrowsTheTypeAfterAnIfWhoseElseLeaves' => [
+                'code' => '<?php
+                    interface Data {}
+                    interface A {}
+
+                    function f(Data $d, bool $x, bool $y): void {
+                        if ($d instanceof A && $x) {
+                            echo "a";
+                        } else {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $d = Data&A */;
+                    }
+
+                    function g(Data $d, bool $x, bool $y): void {
+                        if ($y) {
+                            return;
+                        } elseif ($d instanceof A && $x) {
+                            echo "a";
+                        } else {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $d = Data&A */;
+                    }',
+            ],
             'redundantNotInArrayDoesNotDiscardTheBranchWhereItHolds' => [
                 'code' => '<?php
                     /** @return list<string> */

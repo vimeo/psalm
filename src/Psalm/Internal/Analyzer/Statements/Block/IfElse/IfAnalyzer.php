@@ -132,6 +132,7 @@ final class IfAnalyzer
         );
 
         $changed_var_ids = [];
+        $entry_types = $if_context->vars_in_scope;
 
         // if the if has an || in the conditional, we cannot easily reason about it
         if ($reconcilable_if_types) {
@@ -242,7 +243,7 @@ final class IfAnalyzer
                 $outer_context,
                 array_merge($new_assigned_var_ids, $if_conditional_scope->assigned_in_conditional_var_ids),
                 $new_possibly_assigned_var_ids,
-                $changed_var_ids,
+                self::getVarsNarrowedByTheCondition($entry_types, $changed_var_ids, $outer_context),
                 assigned_in_conditional_var_ids: $if_conditional_scope->assigned_in_conditional_var_ids,
                 branch_nodes: $stmt->stmts,
             );
@@ -537,6 +538,32 @@ final class IfAnalyzer
         }
 
         return new VirtualBooleanNot($expr, $expr->getAttributes());
+    }
+
+    /**
+     * The variables the reconciliation of the condition changed, and those the condition already narrowed while it was
+     * analysed: the left side of an `&&` narrows the right one, and the branch
+     *
+     * @param array<string, Union> $entry_types the types of the branch before the reconciliation
+     * @param array<string, bool> $changed_var_ids
+     * @return array<string, bool>
+     * @psalm-capabilities read-props
+     */
+    public static function getVarsNarrowedByTheCondition(
+        array $entry_types,
+        array $changed_var_ids,
+        Context $outer_context,
+    ): array {
+        foreach ($entry_types as $var_id => $type) {
+            if (!isset($changed_var_ids[$var_id])
+                && isset($outer_context->vars_in_scope[$var_id])
+                && !$type->equals($outer_context->vars_in_scope[$var_id], false, false)
+            ) {
+                $changed_var_ids[$var_id] = true;
+            }
+        }
+
+        return $changed_var_ids;
     }
 
     /**
