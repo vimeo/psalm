@@ -711,6 +711,20 @@ final class Context
     }
 
     /**
+     * A copy of the variables that writes through a reference don't change: a copied array shares its PHP references
+     * with the original
+     *
+     * @internal
+     * @param array<string, Union> $vars_in_scope
+     * @return array<string, Union>
+     * @psalm-pure
+     */
+    public static function copyVarsWithoutReferences(array $vars_in_scope): array
+    {
+        return array_map(static fn(Union $type): Union => $type, $vars_in_scope);
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function isMutationFree(): bool
@@ -1614,7 +1628,7 @@ final class Context
         // another context may hold the PHP references of the variables too, and __clone() only separates the variables
         // of a context with references
         if ($had_references && $this->references_in_scope === []) {
-            $this->vars_in_scope = array_map(static fn(Union $type): Union => $type, $this->vars_in_scope);
+            $this->vars_in_scope = self::copyVarsWithoutReferences($this->vars_in_scope);
         }
     }
 

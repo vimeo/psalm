@@ -1974,6 +1974,61 @@ final class ReferenceTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAccess'],
             ],
+            'aReferenceUnsetInATryDoesNotShareWhatTheFinallyChecks' => [
+                'code' => '<?php
+                    function mayThrow(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(int|string|null $record): void {
+                        $node = &$record;
+                        try {
+                            unset($node);
+                            mayThrow();
+                        } finally {
+                            if (is_int($record)) {
+                                echo "int";
+                            }
+                            if (is_string($record)) {
+                                echo "string";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'aReferenceReboundInATryWithAFinallyKeepsWhatACatchChecks' => [
+                'code' => '<?php
+                    function mayThrow(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(int|string $record, ?int $other): int {
+                        $node = &$record;
+                        try {
+                            if (rand(0, 1)) {
+                                $node = &$other;
+                            }
+                            mayThrow();
+                        } catch (Exception $e) {
+                            if (is_int($record)) {
+                                return 0;
+                            }
+                            return strlen($record);
+                        } finally {
+                            echo "done";
+                        }
+                        return 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'referenceReboundInEveryBranchDoesNotWriteToTheVariableItWasBoundTo' => [
                 'code' => '<?php
                     $a = 1;
