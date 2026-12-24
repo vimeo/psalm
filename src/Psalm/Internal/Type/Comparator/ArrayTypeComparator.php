@@ -245,7 +245,7 @@ final class ArrayTypeComparator
         // the array isn't known to have the keys the shape requires
         if (array_any($container->properties, static fn(Union $property): bool => !$property->possibly_undefined)) {
             if ($atomic_comparison_result) {
-                $atomic_comparison_result->type_coerced = self::canHaveTheRequiredKeysOf($codebase, $input, $container);
+                $atomic_comparison_result->type_coerced = true;
             }
 
             return false;
