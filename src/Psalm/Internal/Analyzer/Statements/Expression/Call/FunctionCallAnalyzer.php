@@ -612,19 +612,23 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context,
         );
 
-        // the arguments are matched without what is known already (the bounds of the outer call would reject those of
-        // another type): both count, but a constraint standing for a missing bound says nothing more
-        foreach ($already_inferred_lower_bounds as $template_name => $bounds_by_class) {
-            foreach ($bounds_by_class as $defining_class => $bounds) {
-                $template_result->lower_bounds[$template_name][$defining_class] = [
-                    ...$bounds,
-                    ...array_filter(
-                        $template_result->lower_bounds[$template_name][$defining_class] ?? [],
-                        static fn(TemplateBound $bound): bool => !$bound->from_constraint_fallback,
-                    ),
-                ];
+        // an unpacked argument may be empty and leave the default of a parameter, which is only read when the arguments
+        // are matched
+        if (array_any($stmt->getArgs(), static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)) {
+            foreach ($already_inferred_lower_bounds as $template_name => $bounds_by_class) {
+                foreach ($bounds_by_class as $defining_class => $bounds) {
+                    $already_inferred_lower_bounds[$template_name][$defining_class] = [
+                        ...$bounds,
+                        ...array_filter(
+                            $template_result->lower_bounds[$template_name][$defining_class] ?? [],
+                            static fn(TemplateBound $bound): bool => !$bound->from_constraint_fallback,
+                        ),
+                    ];
+                }
             }
         }
+
+        $template_result->lower_bounds = [...$template_result->lower_bounds, ...$already_inferred_lower_bounds];
 
         if ($function_call_info->callable_return_type !== null) {
             $statements_analyzer->node_data->setType(

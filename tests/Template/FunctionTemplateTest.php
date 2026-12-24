@@ -2393,6 +2393,88 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nullAnOutputParamOfAFunctionHoldsBeforeTheCallIsNotReturned' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param callable(): T $make
+                     * @return T
+                     */
+                    function lazy(mixed &$slot, callable $make): mixed {
+                        return $slot ??= $make();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param T $value
+                     * @return T
+                     */
+                    function put(mixed &$slot, mixed $value): mixed {
+                        return $slot = $value;
+                    }
+
+                    final class User {
+                        public int $id = 1;
+                    }
+
+                    $made = lazy($undefined, fn() => new User);
+                    $null = null;
+                    $made_for_null = lazy($null, fn() => new User);
+                    $put = put($other, new User);',
+                'assertions' => [
+                    '$made===' => 'User',
+                    '$made_for_null===' => 'User',
+                    '$put===' => 'User',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureBetweenByReferenceArgumentsDoesNotKeepAnotherOneFromWaiting' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     * @param array<T> $list
+                     * @param callable(T): void $on_old
+                     * @param callable(U): void $on_new
+                     * @param U $new
+                     * @param array<T> $rest
+                     */
+                    function split(
+                        array &$list,
+                        callable $on_old,
+                        callable $on_new,
+                        mixed $new,
+                        array &$rest,
+                    ): void {
+                        foreach ($list as $old) {
+                            $on_old($old);
+                        }
+                        $on_new($new);
+                        $rest = $list;
+                    }
+
+                    final class User {
+                        public int $id = 1;
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    /** @var list<int> $rest */
+                    $rest = [];
+                    split(
+                        $ints,
+                        function (int $old): void { echo $old; },
+                        function ($user): void { echo $user->id; },
+                        new User,
+                        $rest,
+                    );',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType'],
+                'php_version' => '8.0',
+            ],
             'closureWaitsForTheLaterParamAnUnpackedArgumentGoesOnTo' => [
                 'code' => '<?php
                     final class Call {
