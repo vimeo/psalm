@@ -383,7 +383,7 @@ final class LoopAnalyzer
             $string_passes = 0;
             $growing_string_var_ids = [];
             $propagation_passes = 0;
-            // what each iteration assigns again before the body carries nothing to the next one
+            // each pass starts over with the same type for these: they carry nothing to the next one
             $feeding_var_ids = array_diff_key(
                 $assignment_mapper->getFeedingVarIds(),
                 array_flip($always_assigned_before_loop_body_vars),
