@@ -6020,6 +6020,28 @@ final class BinaryOperationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'functionNamedSubstrOfAnotherNamespaceReturnsAnyLength' => [
+                'code' => '<?php
+                    namespace Lib {
+                        function substr(string $s, int $offset, int $length): string { return $s . $offset . $length; }
+                    }
+
+                    namespace App {
+                        function substr(string $s, int $offset, int $length): string { return $s . $offset . $length; }
+
+                        function f(string $s): bool {
+                            return substr($s, 0, 2) === "abcdef" || \Lib\substr($s, 0, 2) === "abcdef";
+                        }
+                    }
+
+                    namespace Other {
+                        use function Lib\substr;
+
+                        function f(string $s): bool {
+                            return substr($s, 0, 2) === "abcdef";
+                        }
+                    }',
+            ],
             'substrShorterLiteralIsPossible' => [
                 'code' => '<?php
                     function f(string $s): bool {
@@ -7505,6 +7527,26 @@ final class BinaryOperationTest extends TestCase
                         }
                     }',
                     'error_message' => 'TypeDoesNotContainType',
+            ],
+            'substrImportedUnderAnotherNameImpossible' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function substr as part;
+
+                    function f(string $s): bool {
+                        return part($s, 0, 2) === "abc";
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'qualifiedSubstrImpossible' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function f(string $s): bool {
+                        return \substr($s, 0, 2) === "abc";
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'substrUnionOfLongerLiteralsImpossible' => [
                 'code' => '<?php

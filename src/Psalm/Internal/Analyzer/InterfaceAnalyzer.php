@@ -81,6 +81,8 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
             );
         }
 
+        $this->migrateDeclaration($codebase);
+
         $class_context = $this->createClassLikeContext($global_context);
 
         foreach ($this->class->extends as $extended_interface) {
@@ -100,6 +102,16 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 new ClassLikeNameOptions(required_at_runtime: true),
             ) === false) {
                 continue;
+            }
+
+            if ($codebase->alter_code) {
+                $codebase->classlikes->handleClassLikeReferenceInMigration(
+                    $codebase,
+                    $this,
+                    $extended_interface,
+                    $extended_interface_name,
+                    null,
+                );
             }
 
             try {

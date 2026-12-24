@@ -1,6 +1,6 @@
 # Large cleanups
 
-For hundreds of issues, a whole-codebase cleanup or raising `errorLevel`. The main agent keeps only the report
+For hundreds of issues, a whole-codebase cleanup or lowering `errorLevel`. The main agent keeps only the report
 and one verdict line per file; each file is fixed by a subagent that reads that file and its issues and
 nothing else.
 
@@ -61,8 +61,10 @@ listing and the lines around each issue, never the whole report or the whole fil
 ## Phase 3 — Gate
 
 ```bash
-<psalm> --no-progress --no-cache --output-format=count
+<psalm> --no-progress --no-cache --output-format=count --report=<report>
+<php> scripts/summary.php <report>
 ```
 
-Done when it exits `0` for the agreed scope. Report to the user: issues fixed per type (baseline minus now),
+Done when the report has no issue left in the agreed scope, other than the `needs-decision` items, and no new one
+outside it. The exit code is that of the whole project: `0` only when the scope is everything. Report to the user: issues fixed per type (baseline minus now),
 the `needs-decision` items with each subagent's proposal, and every deleted public member.

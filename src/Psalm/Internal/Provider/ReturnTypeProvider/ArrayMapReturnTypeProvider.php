@@ -54,6 +54,7 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
@@ -136,7 +137,8 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             // an invokable object maps through its __invoke, unless the arguments are yet to bind its return type
             if ($function_call_type->isSingleAtomic()
                 && (($callback = $function_call_type->getSingleAtomic()) instanceof TNamedObject
-                    || $callback instanceof TCallableObject)
+                    || $callback instanceof TCallableObject
+                    || $callback instanceof TObjectWithProperties)
                 && !$callback instanceof TClosure
                 && ($invoke = CallableTypeComparator::getCallableFromAtomic(
                     $statements_source->getCodebase(),
