@@ -36,6 +36,7 @@ use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type;
+use Psalm\Type\Atomic\DependentType;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClosure;
@@ -1114,6 +1115,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             self::captureReadVariables($statements_analyzer, $stmt, $context, $use_context);
         }
 
+        self::forgetVarsNotCaptured($use_context);
+
         self::inheritEnvironment($context, $use_context);
 
         $use_context->calling_method_id = $context->calling_method_id;
@@ -1441,6 +1444,24 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 DataFlowNode::getForClosureUse(),
                 'closure-use',
             );
+        }
+    }
+
+    /**
+     * With `$type = gettype($a)` captured, the `$a` of the closure is another variable unless it is captured by value
+     */
+    private static function forgetVarsNotCaptured(Context $use_context): void
+    {
+        foreach ($use_context->vars_in_scope as $var_id => $type) {
+            foreach ($type->getAtomicTypes() as $atomic_type) {
+                if ($atomic_type instanceof DependentType
+                    && (!isset($use_context->vars_in_scope[$atomic_type->getVarId()])
+                        || isset($use_context->captured_by_ref[$atomic_type->getVarId()]))
+                ) {
+                    $type = Context::getTypeIndependentOf($type, $atomic_type->getVarId());
+                    $use_context->vars_in_scope[$var_id] = $type;
+                }
+            }
         }
     }
 

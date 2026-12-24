@@ -1068,6 +1068,9 @@ final class AssignmentAnalyzer
         }
 
         if ($extended_var_id !== null) {
+            // `$a = gettype($a)`
+            $assign_value_type = Context::getTypeIndependentOf($assign_value_type, $extended_var_id);
+
             $context->forgetMethodResultsDependingOn($extended_var_id);
             $context->forgetFunctionCallsDependingOn($extended_var_id);
 
