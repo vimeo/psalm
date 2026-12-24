@@ -81,7 +81,7 @@ final class IntMask
     /**
      * The type without its mask bits if a type that replaced one of its templates may hold other bits
      *
-     * @psalm-external-mutation-free
+     * @psalm-pure
      */
     public static function forgetUnfitBits(Union $type): Union
     {

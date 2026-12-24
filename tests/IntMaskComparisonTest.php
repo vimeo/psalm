@@ -414,6 +414,22 @@ final class IntMaskComparisonTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'propertyThatIsAnIntMaskOrATemplateReplacedByAnInt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var int-mask<1, 2>|T */
+                        public mixed $flags = 1;
+                    }
+
+                    /** @param Box<int> $box */
+                    function isEight(Box $box): bool {
+                        return $box->flags === 8;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'intMaskOrATemplateResolvedToAnIntInAnArray' => [
                 'code' => '<?php
                     /** @template T */
