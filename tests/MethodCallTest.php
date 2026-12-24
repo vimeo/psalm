@@ -2140,6 +2140,41 @@ final class MethodCallTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedArrayOffset', 'MixedArrayTypeCoercion', 'MixedAssignment'],
             ],
+            'aByReferenceArgumentHoldsWhatAnyTypeOfATemplateBoundLeavesInIt' => [
+                'code' => '<?php
+                    interface Named {}
+
+                    final class A implements Named {
+                        /** @param-out int $out */
+                        public function fill(mixed &$out): void {
+                            $out = 1;
+                        }
+                    }
+
+                    final class B implements Named {
+                        /** @param-out string $out */
+                        public function fill(mixed &$out): void {
+                            $out = "";
+                        }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param T $t
+                     * @param Named&T $u
+                     */
+                    function f($t, $u): void {
+                        $x = null;
+                        $t->fill($x);
+                        /** @psalm-check-type-exact $x = int|string */;
+                        $y = null;
+                        $u->fill($y);
+                        /** @psalm-check-type-exact $y = int|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'aReferenceStaysBoundAfterACallWithSeveralTargets' => [
                 'code' => '<?php
                     final class A {
@@ -5224,6 +5259,53 @@ final class MethodCallTest extends TestCase
                     function ofFalsable($sheet): int {
                         return $sheet->total();
                     }',
+            ],
+            'methodOfEachClassInTheUnionBoundOfATemplateNextToOtherTypes' => [
+                'code' => '<?php
+                    interface Sheet {}
+
+                    interface A {
+                        public function total(): int;
+                        /** @return static */
+                        public function same(): static;
+                    }
+
+                    interface B {
+                        public function total(): string;
+                        /** @return static */
+                        public function same(): static;
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @template N of A|null
+                     * @param iterable<int>&T $iterable
+                     * @param callable-object&T $callable
+                     * @param object{a: int}&Sheet&T $shape
+                     * @param Sheet&N $nullable
+                     */
+                    function f($iterable, $callable, $shape, $nullable): void {
+                        $of_iterable = $iterable->total();
+                        /** @psalm-check-type-exact $of_iterable = int|string */;
+                        $of_callable = $callable->total();
+                        /** @psalm-check-type-exact $of_callable = int|string */;
+                        $of_shape = $shape->total();
+                        /** @psalm-check-type-exact $of_shape = int|string */;
+                        $of_nullable = $nullable->total();
+                        /** @psalm-check-type-exact $of_nullable = int */;
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param T $t
+                     * @return T
+                     */
+                    function same($t) {
+                        return $t->same()->same();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'methodOfAnInterfaceIntersectedWithAnIterable' => [
                 'code' => '<?php
@@ -9739,6 +9821,29 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'instanceCallOfAMethodNamedForEachTypeOfATemplateBound' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Validator {
+                        public function validate(): int { return 0; }
+                    }
+                    final class Runner {
+                        public function run(): string { return ""; }
+                    }
+
+                    /**
+                     * @template T of Validator|Runner
+                     * @param T $o
+                     */
+                    function f(object $o): int|string {
+                        $m = $o instanceof Validator ? 'validate' : 'run';
+                        return $o->$m();
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'instanceCallOfAMethodNamedForEachReceiver' => [
                 'code' => <<<'PHP'
                     <?php
@@ -11476,6 +11581,29 @@ final class MethodCallTest extends TestCase
                         return $document->reason();
                     }',
                 'error_message' => 'PossiblyUndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:43 - Method Invoice::reason does not exist',
+            ],
+            'methodMissingFromATypeOfTheBoundOfATemplateNextToAnInterface' => [
+                'code' => '<?php
+                    interface Sheet {}
+
+                    final class Invoice implements Sheet {
+                        public function total(): int { return 1; }
+                    }
+
+                    final class CreditNote implements Sheet {
+                        public function total(): int { return -1; }
+                        public function reason(): string { return ""; }
+                    }
+
+                    /**
+                     * @template T of CreditNote|Invoice
+                     * @param Sheet&T $document
+                     * @return mixed
+                     */
+                    function reason($document) {
+                        return $document->reason();
+                    }',
+                'error_message' => 'PossiblyUndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:43',
             ],
             'mysqliBindResultRequiresOutputVariable' => [
                 'code' => '<?php
