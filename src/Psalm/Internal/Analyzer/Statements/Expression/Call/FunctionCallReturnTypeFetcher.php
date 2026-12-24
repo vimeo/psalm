@@ -2100,6 +2100,8 @@ final class FunctionCallReturnTypeFetcher
 
     /**
      * The class a `@psalm-flow proxy` annotation names, null if it is unknown
+     *
+     * @psalm-capabilities read-props
      */
     private static function getProxiedClass(
         StatementsAnalyzer $statements_analyzer,
