@@ -1207,7 +1207,10 @@ final class ArrayFetchAnalyzer
 
             // a value that cannot be has no item either
             if ($type instanceof TNever) {
-                $array_access_type = Type::combineUnionTypes($array_access_type, Type::getNever());
+                $array_access_type = Type::combineUnionTypes(
+                    $array_access_type,
+                    CastAnalyzer::getNeverFrom($array_type),
+                );
                 $has_valid_expected_offset = true;
 
                 continue;
