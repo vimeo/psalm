@@ -9,23 +9,21 @@ use PHPUnit\Framework\TestCase as BaseTestCase;
 use Psalm\Internal\Cli\Psalm;
 use Psalm\Internal\Cli\Psalter;
 use ReflectionClassConstant;
+use Symfony\Component\Process\Process;
 
 use function array_map;
 use function basename;
 use function dirname;
-use function escapeshellarg;
 use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
 use function glob;
-use function implode;
 use function json_decode;
 use function json_encode;
 use function preg_match;
 use function preg_match_all;
 use function preg_replace;
 use function rtrim;
-use function shell_exec;
 use function str_contains;
 use function str_ends_with;
 use function sys_get_temp_dir;
@@ -162,9 +160,9 @@ final class AgentSkillTest extends BaseTestCase
         $file = (string) tempnam(sys_get_temp_dir(), 'psalm-summary');
         file_put_contents($file, $report);
         try {
-            $command = [PHP_BINARY, self::SKILL_DIR . '/scripts/summary.php', $file, ...$arguments];
-
-            return (string) shell_exec(implode(' ', array_map(escapeshellarg(...), $command)));
+            return (new Process([PHP_BINARY, self::SKILL_DIR . '/scripts/summary.php', $file, ...$arguments]))
+                ->mustRun()
+                ->getOutput();
         } finally {
             unlink($file);
         }
