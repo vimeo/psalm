@@ -225,7 +225,7 @@ final class TryCatchTest extends TestCase
         );
     }
 
-    public function testAConditionOnAPureCallInTheTryBodyDoesNotNarrowTheCallAfterATryFinally(): void
+    public function testAConditionOnAPureCallInTheTryBodyStillNarrowsTheCallAfterATryFinally(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
 
