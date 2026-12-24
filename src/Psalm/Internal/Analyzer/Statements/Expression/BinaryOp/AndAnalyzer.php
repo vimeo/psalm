@@ -80,6 +80,7 @@ final class AndAnalyzer
         }
 
         $context->calculateClauseNegations();
+        $pre_left_clauses = $context->clauses;
 
         $left_context = clone $context;
         $left_context->inside_logical_operand = true;
@@ -258,6 +259,20 @@ final class AndAnalyzer
         $context->intersectNullArrayOffsets($right_context);
         $context->intersectReleasedReferences($right_context);
         $context->removeClausesOfVarsChangedIn($left_context);
+
+        // what the assignments of the left side say of their variables holds whatever the result
+        if ($left_context->assigned_var_ids) {
+            foreach ($left_context->clauses as $clause) {
+                if (!in_array($clause, $pre_left_clauses, true)
+                    && !array_any(
+                        array_keys($right_removed_vars),
+                        static fn(string $var_id): bool => Context::filterClauses($var_id, [$clause]) === [],
+                    )
+                ) {
+                    $context->clauses[] = $clause;
+                }
+            }
+        }
 
         // what a right side that never returns changes is never seen after the expression
         if (!$right_context->has_returned) {
