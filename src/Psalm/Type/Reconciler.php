@@ -3529,14 +3529,14 @@ class Reconciler
             || $assertion instanceof IsLessThanOrEqualTo
             || $assertion instanceof IsNotIdentical
             || $assertion instanceof IsNotLooselyEqual
-            || ($assertion instanceof IsNotType
-                && ($assertion->type instanceof TTrue || $assertion->type instanceof TFalse));
+            // that the value is not of a type doesn't prove what it is
+            || $assertion instanceof IsNotType;
     }
 
     /**
      * Whether a part of a type other than an empty value, like `null` or `false`, comes from a docblock
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function isKindFromDocblock(Union $type): bool
     {
