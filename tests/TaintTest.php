@@ -11511,6 +11511,30 @@ final class TaintTest extends TestCase
                     }
                     proc_open(command("script.php", array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
             ],
+            'procOpenEscapesUnpackedArgumentsAfterAnOptionOfAnUnknownProgram' => [
+                'code' => '<?php // --taint-analysis
+                    function run(string $phpunit): void {
+                        proc_open([$phpunit, "-c", "phpunit.xml", ...array_slice($_SERVER["argv"] ?? [], 1)], [], $pipes);
+                    }',
+            ],
+            'procOpenEscapesAnOptionAfterTheScriptFollowingAnUnpack' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param list<string> $options */
+                    function run(array $options): void {
+                        proc_open([\\PHP_BINARY, ...$options, "script.php", "-r", (string) ($_GET["x"] ?? "")], [], $pipes);
+                    }',
+            ],
+            'procOpenEscapesAnOptionAfterTheScriptOfAReturnedCommand' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $options
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $options, string $config): array {
+                        return [\\PHP_BINARY, "script.php", ...$options, "-r", $config];
+                    }
+                    proc_open(command([], (string) ($_GET["x"] ?? "")), [], $pipes);',
+            ],
             'procOpenEscapesTheItemAppendedAfterAnUnpackInAReturnedCommand' => [
                 'code' => '<?php // --taint-analysis
                     /**
@@ -55723,6 +55747,30 @@ final class TaintTest extends TestCase
                     proc_open(command(array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
                 'error_message' => 'TaintedShell',
             ],
+            'scriptOfAShellWithItsOptionAfterAnUnpackInAReturnedCommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $options
+                     * @return non-empty-list<string>
+                     */
+                    function command(array $options, string $script): array {
+                        return ["sudo", ...$options, "bash", "-c", $script];
+                    }
+                    proc_open(command([], (string) ($_GET["x"] ?? "")), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedScriptOfAnUnknownShellInAReturnedCommandIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param list<string> $args
+                     * @return non-empty-list<string>
+                     */
+                    function command(string $shell, array $args): array {
+                        return [$shell, "-c", ...$args];
+                    }
+                    proc_open(command("zsh", array_slice($_SERVER["argv"] ?? [], 1)), [], $pipes);',
+                'error_message' => 'TaintedShell',
+            ],
             'scriptOfAShellAfterAnUnpackInAReturnedCommandIsTainted' => [
                 'code' => '<?php // --taint-analysis
                     /**
@@ -55870,6 +55918,14 @@ final class TaintTest extends TestCase
                 'expectedIssueTypes' => [
                     'TaintedHtml{ function process(string $value): string { return ""; } }',
                     'TaintedShell{ exec($data); }',
+                ],
+            ],
+            'unpackedCodeOfAnInterpreterIsNotItsProgram' => [
+                'code' => '<?php
+                    proc_open([PHP_BINARY, "-r", ...array_slice($_SERVER["argv"] ?? [], 1)], [], $pipes);
+                ',
+                'expectedIssueTypes' => [
+                    'TaintedEval{ proc_open([PHP_BINARY, "-r", ...array_slice($_SERVER["argv"] ?? [], 1)], [], $pipes); }',
                 ],
             ],
             'taintSinkCascade' => [
