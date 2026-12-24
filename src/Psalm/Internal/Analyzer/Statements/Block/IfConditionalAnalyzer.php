@@ -14,6 +14,7 @@ use Psalm\Exception\ScopeAnalysisException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
+use Psalm\Internal\Analyzer\ConditionIssueFactory;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
@@ -26,10 +27,6 @@ use Psalm\Internal\Scope\IfConditionalScope;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
-use Psalm\Issue\DocblockTypeContradiction;
-use Psalm\Issue\RedundantCondition;
-use Psalm\Issue\RedundantConditionGivenDocblockType;
-use Psalm\Issue\TypeDoesNotContainType;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Falsy;
@@ -1086,17 +1083,10 @@ final class IfConditionalAnalyzer
 
         $location = new CodeLocation($statements_analyzer, $reported_stmt);
 
-        if ($is_always_falsy) {
-            $issue = $type->from_docblock
-                ? new DocblockTypeContradiction($message, $location, $dupe_key)
-                : new TypeDoesNotContainType($message, $location, $dupe_key);
-        } else {
-            $issue = $type->from_docblock
-                ? new RedundantConditionGivenDocblockType($message, $location, $dupe_key)
-                : new RedundantCondition($message, $location, $dupe_key);
-        }
-
-        IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
+        IssueBuffer::maybeAdd(
+            ConditionIssueFactory::create(!$is_always_falsy, $type->from_docblock, $message, $location, $dupe_key),
+            $statements_analyzer->getSuppressedIssues(),
+        );
     }
 
     /**
