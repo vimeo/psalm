@@ -27,6 +27,7 @@ use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\UndefinedTrait;
@@ -2381,9 +2382,14 @@ final class Populator
 
                 foreach ($parent_extended_params as $t_storage_class => $type_map) {
                     $needs_omitted_argument = false;
+                    $named_templates = [];
 
-                    foreach ($type_map as $type) {
-                        foreach ($type->getTemplateTypes() as $template) {
+                    foreach ($type_map as $template_name => $type) {
+                        $template_collector = new TemplateTypeCollector(with_derived: true);
+                        $template_collector->traverse($type);
+                        $named_templates[$template_name] = $template_collector->getTemplateTypes();
+
+                        foreach ($named_templates[$template_name] as $template) {
                             if ($template->defining_class !== $parent_storage->name
                                 || !isset($parent_storage->template_defaults[$template->param_name])
                             ) {
@@ -2409,7 +2415,7 @@ final class Populator
                             ? $type
                             : self::extendType($type, $storage, $parent_extended_params)
                         )->setProperties([
-                            'from_docblock' => $type->from_docblock && $type->getTemplateTypes() === [],
+                            'from_docblock' => $type->from_docblock && $named_templates[$template_name] === [],
                         ]);
                     }
                 }
