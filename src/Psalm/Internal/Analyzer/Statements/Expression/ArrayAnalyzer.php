@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\InterpreterArguments;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
+use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\AtomicParts;
@@ -99,6 +100,7 @@ final class ArrayAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         $array_creation_info = new ArrayCreationInfo();
+        $array_creation_info->is_command = $stmt->hasAttribute(ShellCommandTaints::COMMAND_ATTRIBUTE);
 
         // the array built with each shape kept apart in the arrays unpacked, once one has such shapes
         $shape_creation_infos = null;
@@ -136,7 +138,7 @@ final class ArrayAnalyzer
             $stmt,
             $array_type instanceof TArray && $array_type->isEmptyArray()
                 ? Type::getEmptyArray()
-                : self::getArrayType($statements_analyzer, $array_creation_info, $stmt, $array_type),
+                : self::getArrayType($statements_analyzer, $array_creation_info, $array_type),
         );
 
         return true;
@@ -667,6 +669,18 @@ final class ArrayAnalyzer
                         ? '-\'' . $item_key_value . '\''
                         : ArrayFetchAnalyzer::getKeyPrefixPathSuffix($statements_analyzer, $item->key) ?? '';
 
+                    // without an explicit key, a ranged key comes from the offset after an unpack
+                    $min_int_key = $key_path_suffix === ''
+                        && $item->key === null
+                        && $key_type->isSingleAtomic()
+                        && ($single_key_type = $key_type->getSingleAtomic()) instanceof TIntRange
+                        ? $single_key_type->min_bound
+                        : null;
+
+                    if ($min_int_key !== null && $array_creation_info->is_command) {
+                        $key_path_suffix = '-' . DataFlowGraph::getIntKeyFrom($min_int_key);
+                    }
+
                     $item_node = self::addItemPaths(
                         $statements_analyzer,
                         $context,
@@ -679,16 +693,11 @@ final class ArrayAnalyzer
                         NosqlEqualityOperand::getRemovedTaints($statements_analyzer, $item),
                     );
 
-                    // without an explicit key, a ranged key comes from the offset after an unpack
-                    if ($key_path_suffix === ''
-                        && $item->key === null
-                        && $key_type->isSingleAtomic()
-                        && ($single_key_type = $key_type->getSingleAtomic()) instanceof TIntRange
-                    ) {
+                    if ($key_path_suffix === '' && $item->key === null && !$array_creation_info->is_command) {
                         $array_creation_info->lowest_int_keys[] = [
                             $item_value_type->parent_nodes,
                             $item_node,
-                            $single_key_type->min_bound,
+                            $min_int_key,
                         ];
                     }
                 }
@@ -1149,7 +1158,6 @@ final class ArrayAnalyzer
     private static function getArrayType(
         StatementsAnalyzer $statements_analyzer,
         ArrayCreationInfo $array_creation_info,
-        PhpParser\Node\Expr\Array_ $stmt,
         TArray|TKeyedArray $array_type,
     ): Union {
         $parent_nodes = $array_creation_info->parent_taint_nodes;
@@ -1200,8 +1208,17 @@ final class ArrayAnalyzer
                         $graph->addPath($unpacked_parent_node, $key_node, 'arraykey-fetch', 0, $removed_taints);
                     }
 
-                    $graph->addPath($value_node, $unpacked_node, 'arrayvalue-assignment');
-                    $array_creation_info->lowest_int_keys[] = [[$value_node], $unpacked_node, $min_int_key];
+                    // a command is run with its values in order, so those unpacked come after the items before them
+                    $assignment_path_type = $min_int_key !== null && $array_creation_info->is_command
+                        ? 'arrayvalue-assignment-' . DataFlowGraph::getIntKeyFrom($min_int_key)
+                        : 'arrayvalue-assignment';
+
+                    $graph->addPath($value_node, $unpacked_node, $assignment_path_type);
+
+                    if (!$array_creation_info->is_command) {
+                        $array_creation_info->lowest_int_keys[] = [[$value_node], $unpacked_node, $min_int_key];
+                    }
+
                     $graph->addPath($key_node, $unpacked_node, 'arraykey-assignment');
                 } elseif (!$has_item_paths) {
                     continue;
@@ -1215,49 +1232,15 @@ final class ArrayAnalyzer
         if ($array_creation_info->lowest_int_keys !== []
             && ($taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
         ) {
-            $may_run_code = InterpreterArguments::mayRunItems(self::getItemTypes($statements_analyzer, $stmt));
+            // where the array is run as a command, its type may not tell the code an interpreter runs (`bash -c`)
+            $runs_script = $array_type instanceof TKeyedArray && InterpreterArguments::runsScript($array_type);
 
             foreach ($array_creation_info->lowest_int_keys as [$from_nodes, $node, $lowest_int_key]) {
-                $taint_flow_graph->addLowestIntKey($from_nodes, $node, $lowest_int_key, $may_run_code);
+                $taint_flow_graph->addLowestIntKey($from_nodes, $node, $runs_script ? $lowest_int_key : null);
             }
         }
 
         return new Union([$array_type], ['parent_nodes' => $parent_nodes]);
-    }
-
-    /**
-     * The types of the items in order, those of an unpacked shape included, with a null for the items an unpacked
-     * array has that aren't known
-     *
-     * @return list<Union|null>
-     */
-    private static function getItemTypes(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\Array_ $stmt,
-    ): array {
-        $types = [];
-
-        foreach ($stmt->items as $item) {
-            $type = $statements_analyzer->node_data->getType($item->value);
-
-            if (!$item->unpack) {
-                $types[] = $type ?? Type::getMixed();
-
-                continue;
-            }
-
-            $array_type = $type?->isSingleAtomic() ? $type->getSingleAtomic() : null;
-
-            if ($array_type instanceof TKeyedArray) {
-                array_push($types, ...array_values($array_type->properties));
-            }
-
-            if (!$array_type instanceof TKeyedArray || $array_type->fallback_params !== null) {
-                $types[] = null;
-            }
-        }
-
-        return $types;
     }
 
     private static function handleUnpackedArray(
