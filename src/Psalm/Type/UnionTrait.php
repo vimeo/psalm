@@ -153,6 +153,10 @@ trait UnionTrait
             $properties['from_docblock'] = true;
         }
 
+        if ($this->kind_from_docblock) {
+            $properties['kind_from_docblock'] = true;
+        }
+
         if ($this->from_calculation) {
             $properties['from_calculation'] = true;
         }

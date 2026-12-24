@@ -1248,7 +1248,7 @@ final class AssertionFinder
                     $code_location,
                     $dupe_key,
                 );
-        } elseif ($var_type->from_docblock) {
+        } elseif ($var_type->from_docblock || ($var_type->kind_from_docblock && !$value_type->isAlwaysFalsy())) {
             $issue = new DocblockTypeContradiction(
                 $var_type->getId() . ' does not contain ' . $value_name,
                 $code_location,
@@ -6212,7 +6212,7 @@ final class AssertionFinder
                             $instanceof_type,
                             self::withoutTypeArguments($var_type),
                         )) {
-                            if ($var_type->from_docblock) {
+                            if ($var_type->from_docblock || $var_type->kind_from_docblock) {
                                 IssueBuffer::maybeAdd(
                                     new RedundantConditionGivenDocblockType(
                                         $var_type->getId() . ' does not contain '
@@ -6342,7 +6342,11 @@ final class AssertionFinder
         $other_type_id = $other_type->getId();
         $code_location = new CodeLocation($source, $conditional);
         $dupe_key = $var_type_id . ' ' . $other_type_id;
-        $from_docblock = $var_type->from_docblock || $other_type->from_docblock;
+        // that a value is not empty is no news where a condition checked it, whatever its docblock says
+        $from_docblock = $var_type->from_docblock
+            || $other_type->from_docblock
+            || ($var_type->kind_from_docblock && !$other_type->isAlwaysFalsy())
+            || ($other_type->kind_from_docblock && !$var_type->isAlwaysFalsy());
 
         if ($conditional instanceof NotEqual || $conditional instanceof NotIdentical) {
             $message = $var_type_id . ' can never contain ' . $other_type_id;
