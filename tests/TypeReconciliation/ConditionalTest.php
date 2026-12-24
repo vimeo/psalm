@@ -11281,6 +11281,16 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'ifBodyKnowsAVarDefinedInANegatedLowPrecedenceAndCondition' => [
+                'code' => '<?php
+                    function get(): ?string { return rand(0, 1) ? "a" : null; }
+                    function run(bool $y): void {
+                        if (!(($tag = get()) !== null and $y)) {
+                            /** @psalm-check-type-exact $tag = null|string */
+                            echo $tag === null ? "none" : $tag;
+                        }
+                    }',
+            ],
             'ifBodyKnowsAVarDefinedByReferenceInANegatedAndCondition' => [
                 'code' => '<?php
                     function run(string $s, bool $y): int {
@@ -15581,6 +15591,45 @@ final class ConditionalTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullArgument',
+            ],
+            'ifBodyOfNegatedAndDoesNotKnowTheFunctionItChecked' => [
+                'code' => '<?php
+                    function run(bool $y): void {
+                        if (!(function_exists("missing_function") && $y)) {
+                            missing_function();
+                        }
+                    }',
+                'error_message' => 'UndefinedFunction',
+            ],
+            'ifBodyOfNegatedAndDoesNotKnowTheFunctionsADynamicCheckMayFind' => [
+                'code' => '<?php
+                    function run(string $name, bool $y): void {
+                        if (!(function_exists($name) && $y)) {
+                            missing_function();
+                        }
+                    }',
+                'error_message' => 'UndefinedFunction',
+            ],
+            'ifBodyOfNegatedAndDoesNotKnowTheConstantItChecked' => [
+                'code' => '<?php
+                    function run(bool $y): void {
+                        if (!(defined("MISSING_CONSTANT") && $y)) {
+                            var_dump(MISSING_CONSTANT);
+                        }
+                    }',
+                'error_message' => 'UndefinedConstant',
+            ],
+            'mixedVarTestedByAConditionThatMayAssignAnotherVarIsReported' => [
+                'code' => '<?php
+                    function run(array $row): void {
+                        $file = $row["file"];
+                        $n = null;
+                        if (!$file || ($row === [] ? ($n = rand(0, 1)) === 0 : false)) {
+                            return;
+                        }
+                        echo $n === null ? "skipped" : $n;
+                    }',
+                'error_message' => 'MixedAssignment',
             ],
             'elseOfNegatedOrDoesNotKnowVarAssignedInCondition' => [
                 'code' => '<?php
