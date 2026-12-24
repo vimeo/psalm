@@ -2966,7 +2966,7 @@ final class IntRangeTest extends TestCase
                     function shareOfSquaredLength(string $text): int {
                         return share(strlen($text) ** 2);
                     }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'intRangeOneAboveLiteralsIsNotContained' => [
                 'code' => '<?php
@@ -2975,7 +2975,7 @@ final class IntRangeTest extends TestCase
 
                     /** @param int<1, 5> $i */
                     function give(int $i): void { takes($i); }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'intRangeUpToPhpIntMaxIsNotContainedInPhpIntMax' => [
                 'code' => '<?php
@@ -2984,7 +2984,7 @@ final class IntRangeTest extends TestCase
 
                     /** @param int<9223372036854775806, 9223372036854775807> $i */
                     function give(int $i): void { takes($i); }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'intRangeFromPhpIntMinIsNotContainedInPhpIntMin' => [
                 'code' => '<?php
@@ -2993,7 +2993,7 @@ final class IntRangeTest extends TestCase
 
                     /** @param int<-9223372036854775808, -9223372036854775807> $i */
                     function give(int $i): void { takes($i); }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'comparisonBelowTheRangeNamesLessThan' => [
                 'code' => '<?php
@@ -3130,12 +3130,107 @@ final class IntRangeTest extends TestCase
                     /**
                      * @param int<1,12> $a
                      * @return int<-1, 11>
-                     * @psalm-suppress InvalidReturnStatement
+                     * @psalm-suppress LessSpecificReturnStatement
                      */
                     function scope(int $a){
                         return $a;
                     }',
-                'error_message' => 'InvalidReturnType',
+                'error_message' => 'MoreSpecificReturnType',
+            ],
+            'disjointIntRangeReturned' => [
+                'code' => '<?php
+                    /**
+                     * @param int<-5, 0> $a
+                     * @return positive-int
+                     */
+                    function scope(int $a): int {
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'intRangeAssignedToAPropertyOfAnOverlappingRange' => [
+                'code' => '<?php
+                    final class Page {
+                        /** @var positive-int */
+                        public int $size = 10;
+                    }
+
+                    /** @param list<string> $items */
+                    function resize(Page $page, array $items): void {
+                        $page->size = count($items);
+                    }',
+                'error_message' => 'PropertyTypeCoercion',
+            ],
+            'intRangeAssignedToAPropertyOfADisjointRange' => [
+                'code' => '<?php
+                    final class Page {
+                        /** @var positive-int */
+                        public int $size = 10;
+                    }
+
+                    /** @param int<-5, 0> $size */
+                    function resize(Page $page, int $size): void {
+                        $page->size = $size;
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'intRangeForADisjointRange' => [
+                'code' => '<?php
+                    /** @param positive-int $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<-5, 0> $i */
+                    function give(int $i): void { takes($i); }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'intRangeForLiteralsOutsideOfIt' => [
+                'code' => '<?php
+                    /** @param 1|2 $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<3, 9> $i */
+                    function give(int $i): void { takes($i); }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'intRangeOrStringForAnOverlappingRange' => [
+                'code' => '<?php
+                    /** @param positive-int $i */
+                    function takes($i): void { echo $i; }
+
+                    /** @param int<0, max>|string $i */
+                    function give($i): void { takes($i); }',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'returnTypeOfAnOverrideOverlappingTheInheritedRange' => [
+                'code' => '<?php
+                    interface Sized {
+                        /** @return positive-int */
+                        public function size(): int;
+                    }
+
+                    final class Items implements Sized {
+                        /** @return int<0, max> */
+                        public function size(): int { return 0; }
+                    }',
+                'error_message' => 'LessSpecificImplementedReturnType',
+            ],
+            'literalIntOffsetOfAShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array{0: string, 1: string} $names
+                     * @param literal-int $i
+                     */
+                    function name(array $names, int $i): string { return $names[$i]; }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'intRangeOffsetOverlappingTheKeysOfAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array<positive-int, string> $names
+                     * @param int<0, max> $i
+                     */
+                    function name(array $names, int $i): string { return $names[$i]; }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
             ],
             'assertOutOfRange' => [
                 'code' => '<?php
