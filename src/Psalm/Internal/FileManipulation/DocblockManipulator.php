@@ -16,11 +16,11 @@ use function explode;
 use function in_array;
 use function ltrim;
 use function str_replace;
-use function strtolower;
-use function trim;
 use function strlen;
 use function strpos;
 use function strrpos;
+use function strtolower;
+use function trim;
 use function strspn;
 use function substr;
 
