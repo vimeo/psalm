@@ -3509,10 +3509,9 @@ final class ArgumentsAnalyzer
         $templates = [];
 
         foreach ($function_params as $offset => $param) {
-            $param_template = $param->type?->isSingleAtomic() ? $param->type->getSingleAtomic() : null;
+            $param_template = $param->type !== null ? self::getGeneratedTemplate($param->type) : null;
 
-            if (!$param_template instanceof TTemplateParam
-                || !str_starts_with($param_template->param_name, 'TGeneratedFromParam')
+            if ($param_template === null
                 || $param->is_variadic
                 || !$param_template->as->isSingleAtomic()
             ) {
@@ -3558,6 +3557,21 @@ final class ArgumentsAnalyzer
         }
 
         return $templates;
+    }
+
+    /**
+     * The template a conditional return type reads a parameter of this type through
+     *
+     * @psalm-pure
+     */
+    private static function getGeneratedTemplate(Union $param_type): ?TTemplateParam
+    {
+        $param_template = $param_type->isSingleAtomic() ? $param_type->getSingleAtomic() : null;
+
+        return $param_template instanceof TTemplateParam
+            && str_starts_with($param_template->param_name, 'TGeneratedFromParam')
+            ? $param_template
+            : null;
     }
 
     /**
@@ -5978,14 +5992,19 @@ final class ArgumentsAnalyzer
                 $default_type = $param->resolveDefaultType($codebase->classlikes, $statements_analyzer);
 
                 if ($default_type) {
+                    // the template a conditional return type reads the parameter through stands for the argument
+                    // itself: the default still binds it
+                    $param_template = self::getGeneratedTemplate($param->type);
+                    $declared_type = $param_template->as ?? $param->type;
+
                     // a default that is one of the own atomic types of the parameter (`null` for `T|null`) says
                     // nothing about a template that an argument bound already, and that has no default of its own
                     // to fall back to
                     if ($default_type->isSingleAtomic()
-                        && !$param->type->isSingleAtomic()
-                        && isset($param->type->getAtomicTypes()[$default_type->getSingleAtomic()->getKey()])
+                        && !$declared_type->isSingleAtomic()
+                        && isset($declared_type->getAtomicTypes()[$default_type->getSingleAtomic()->getKey()])
                         && array_all(
-                            $param->type->getTemplateTypes(),
+                            $declared_type->getTemplateTypes(),
                             static fn(TTemplateParam $template_type): bool
                                 => !isset($function_storage->template_defaults[$template_type->param_name])
                                 && isset(
@@ -5995,6 +6014,12 @@ final class ArgumentsAnalyzer
                                 ),
                         )
                     ) {
+                        if ($param_template !== null) {
+                            $template_result->lower_bounds[$param_template->param_name][
+                                $param_template->defining_class
+                            ][] = new TemplateBound($default_type, 0, $i);
+                        }
+
                         continue;
                     }
 

@@ -2284,6 +2284,28 @@ final class ArgTest extends TestCase
                 'ignored_issues' => ['MixedArgument'],
                 'php_version' => '8.0',
             ],
+            'conditionalReturnOnANullableParamAnUnpackedArrayMayGiveKeepsBothBranches' => [
+                'code' => '<?php
+                    /** @return ($y is null ? "none" : "some") */
+                    function describe(int $x = 0, ?int $y = null): string {
+                        return $y === null ? "none" : "some";
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    /** @var array{0: int, 1?: int} $optional */
+                    $optional = [1];
+                    $list = describe(...$ints);
+                    $shape = describe(...$optional);
+                    $omitted = describe(1);',
+                'assertions' => [
+                    '$list===' => "'none'|'some'",
+                    '$shape===' => "'none'|'some'",
+                    '$omitted===' => "'none'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'variadicTemplateIsBoundByAllTheElementsOfAnUnpackedShape' => [
                 'code' => '<?php
                     /**
