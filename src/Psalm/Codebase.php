@@ -55,6 +55,7 @@ use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Codebase\TaintedCall;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\LanguageServer\PHPMarkdownContent;
 use Psalm\Internal\LanguageServer\PositionConverter;
 use Psalm\Internal\LanguageServer\Reference;
@@ -1533,7 +1534,8 @@ final class Codebase
 
         Perf\Collector::stage('scan.populate');
 
-        if ($has_changes) {
+        // the deadline passed while scanning: what was scanned may name classes that weren't
+        if ($has_changes && !Deadline::hasStopped()) {
             $this->populateAfterScan($threads);
         }
 
