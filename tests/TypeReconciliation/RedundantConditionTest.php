@@ -861,7 +861,7 @@ final class RedundantConditionTest extends TestCase
             '!is_string($v * 2)',
             'RedundantConditionGivenDocblockType',
         ];
-        yield 'type of max()' => ['is_int(max(1, $v))', 'RedundantConditionGivenDocblockType'];
+        yield 'other type of a bitwise not' => ['is_string(~$v)', 'DocblockTypeContradiction'];
         yield 'gettype()' => ['gettype($v * 2) === "string"', 'DocblockTypeContradiction'];
         yield 'negated gettype()' => ['gettype($v * 2) !== "string"', 'RedundantConditionGivenDocblockType'];
         yield 'get_debug_type()' => ['get_debug_type($v | $w) === "int"', 'RedundantConditionGivenDocblockType'];
