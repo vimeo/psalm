@@ -112,6 +112,7 @@ use function assert;
 use function count;
 use function explode;
 use function implode;
+use function in_array;
 use function is_int;
 use function is_string;
 use function preg_match;
@@ -1387,7 +1388,26 @@ abstract class CallAnalyzer
             ? self::getFunctionIdsFromCallableArg($statements_analyzer, $callable)
             : [];
 
-        return $function_ids ?: self::getFunctionIdsFromCallableType($callable_type);
+        if ($function_ids !== []) {
+            return $function_ids;
+        }
+
+        $function_ids = self::getFunctionIdsFromCallableType($callable_type);
+
+        foreach ($function_ids as $function_id) {
+            $class_name = explode('::', $function_id)[0];
+
+            // a class only a string names isn't scanned: it may exist
+            if ($class_name !== $function_id
+                && $class_name[0] !== '$'
+                && !in_array(strtolower($class_name), ['self', 'static', 'parent'], true)
+                && !$statements_analyzer->codebase->classlikes->classOrInterfaceOrEnumExists($class_name)
+            ) {
+                return [];
+            }
+        }
+
+        return $function_ids;
     }
 
     /**
@@ -1395,7 +1415,7 @@ abstract class CallAnalyzer
      * callables it may be isn't known
      *
      * @return list<non-empty-string>
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getFunctionIdsFromCallableType(Union $callable_type): array
     {
@@ -1420,7 +1440,7 @@ abstract class CallAnalyzer
 
     /**
      * @return list<non-empty-string>
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getMethodIdsFromPair(TKeyedArray $pair): array
     {
@@ -1458,7 +1478,7 @@ abstract class CallAnalyzer
                     $atomic_ids = $class_name === '' ? [] : [$class_name . '::' . $method_name->value];
                 } else {
                     $atomic_ids = self::getMethodIdsFromObjectType(
-                        $class_atomic_type instanceof TTemplateParam
+                        $class_atomic_type instanceof TTemplateParam && $class_atomic_type->extra_types === []
                             ? $class_atomic_type->as
                             : new Union([$class_atomic_type]),
                         $method_name->value,
