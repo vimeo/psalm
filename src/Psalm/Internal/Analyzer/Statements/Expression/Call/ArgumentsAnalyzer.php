@@ -4785,6 +4785,16 @@ final class ArgumentsAnalyzer
                     $context->calling_method_id ?: $context->calling_function_id,
                 );
 
+                if ($input_type && $template_result->lower_bounds) {
+                    TemplateStandinTypeReplacer::markBoundsFromReplaceableValue(
+                        $codebase,
+                        $template_result,
+                        self::getGeneratedTemplate($type)->as ?? $type,
+                        $input_type,
+                        $param_offset,
+                    );
+                }
+
                 $joined_template_result = TemplateLowerBoundInference::preview(
                     $codebase,
                     $template_result,
