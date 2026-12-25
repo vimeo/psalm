@@ -270,6 +270,8 @@ final class IfScope
     /**
      * What a branch that reaches its end possibly defines is possibly defined after the if. A break or a continue
      * gives it to the loop it lands in itself
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function recordVarsPossiblyInScope(Context $branch_context, Context $outer_context): void
     {
