@@ -64,6 +64,30 @@ final class LibraryPhpVersionTest extends TestCase
         );
     }
 
+    public function testBodyOfATraitNewerThanTheAnalysedVersion(): void
+    {
+        $this->analyzeWithLibrary(
+            '7.1',
+            'trait Sized {
+                public ?\ReflectionMethod $method = null;
+
+                public function size(int $i): int {
+                    $code = (int) $this->method?->getDeclaringClass()->hasMethod($this->method->name);
+
+                    return match (true) {
+                        $i > 1 => $i,
+                        default => $code,
+                    };
+                }
+            }',
+            'final class Collection {
+                use \Lib\Sized;
+            }
+
+            echo (new Collection())->size(1);',
+        );
+    }
+
     public function testNameReservedInTheNewestVersion(): void
     {
         $this->analyzeWithLibrary(
