@@ -3017,13 +3017,62 @@ final class ArgTest extends TestCase
                     function h(array $o): void { g($o + ["a" => 1]); }',
                 'error_message' => 'InvalidArgument',
             ],
-            'numericPassedToAnArrayKeyParamIsInvalid' => [
+            'numericPassedToAnArrayKeyParamIsPossiblyInvalid' => [
                 'code' => '<?php
                     /** @param array-key $k */
                     function takesKey($k): void {}
                     /** @param numeric $n */
                     function a($n): void { takesKey($n); }',
-                'error_message' => 'Argument 1 of takesKey expects array-key, but numeric provided',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:53 - Argument 1 of '
+                    . 'takesKey expects array-key, but possibly different type numeric provided',
+            ],
+            'numericPassedToAnIntOrStringParamIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /** @param int|string $id */
+                    function takes($id): void { echo $id; }
+
+                    /** @param numeric $value */
+                    function f($value): void {
+                        takes($value);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31 - Argument 1 of '
+                    . 'takes expects int|string, but possibly different type numeric provided',
+            ],
+            'arrayKeyPassedToANumericParamIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /** @param numeric $n */
+                    function takesNumeric($n): void { echo $n; }
+
+                    /** @param array-key $key */
+                    function f($key): void {
+                        takesNumeric($key);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:38 - Argument 1 of '
+                    . 'takesNumeric expects numeric, but possibly different type array-key provided',
+            ],
+            'numericPassedToAnArrayParamIsInvalid' => [
+                'code' => '<?php
+                    function takesArray(array $a): void {}
+
+                    /** @param numeric $value */
+                    function f($value): void {
+                        takesArray($value);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36 - Argument 1 of '
+                    . 'takesArray expects array<array-key, mixed>, but numeric provided',
+            ],
+            'numericAssignedToAnIntOrStringPropertyIsPossiblyInvalid' => [
+                'code' => '<?php
+                    final class Row {
+                        /** @var int|string */
+                        public $id = 0;
+
+                        /** @param numeric $value */
+                        public function set($value): void {
+                            $this->id = $value;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyAssignmentValue',
             ],
             'numericReturnedAsAnArrayKeyIsInvalid' => [
                 'code' => '<?php
