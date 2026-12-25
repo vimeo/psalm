@@ -166,8 +166,6 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     /**
      * Whether the value is a mixed or one of its other parts, at least one of which fits the expected type (its null
      * and false have their own issues)
-     *
-     * @psalm-capabilities read-props
      */
     private function hasAMixedPartAndAPartThatFits(): bool
     {
