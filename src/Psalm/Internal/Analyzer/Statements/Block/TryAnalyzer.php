@@ -1288,9 +1288,11 @@ final class TryAnalyzer
                 $catch_context->vars_in_scope[$array_var_id]->getId(),
                 $array_var_id,
                 $catch_context->parent_remove_vars,
-                $key_existed
-                    && isset($old_context->vars_in_scope[$item_var_id])
-                    && !$old_context->vars_in_scope[$item_var_id]->possibly_undefined,
+                $key_existed === null
+                    ? null
+                    : $key_existed
+                        && isset($old_context->vars_in_scope[$item_var_id])
+                        && !$old_context->vars_in_scope[$item_var_id]->possibly_undefined,
             ];
         }
     }
