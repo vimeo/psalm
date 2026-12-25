@@ -18,8 +18,8 @@ use PhpParser\Node\IntersectionType;
 use PhpParser\Node\Name;
 use PhpParser\Node\NullableType;
 use PhpParser\Node\Param;
+use PhpParser\Node\PropertyHook;
 use PhpParser\Node\Stmt;
-use PhpParser\Node\Stmt\PropertyHook;
 use PhpParser\Node\UnionType;
 use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
@@ -116,7 +116,7 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
      */
     public static function migrate(Codebase $codebase, StatementsSource $source, array $stmts): void
     {
-        $trait_usage = ClassLikes::getTraitUsageForMigration($codebase);
+        $trait_usage = $codebase->classlikes->getTraitUsageForMigration();
 
         $traverser = new NodeTraverser();
         $traverser->addVisitor(new self(
@@ -149,10 +149,7 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
             $trait_name = end($this->trait_names);
             $this->unanalysed_method_flags[] = $trait_name !== false
                 && $trait_name !== null
-                && $node->name !== null
-                && !isset($this->analysed_trait_methods[
-                    strtolower($trait_name . '::' . $node->name->name)
-                ]);
+                && $this->isUnanalysedMethod($trait_name, $node);
         }
 
         if ($node instanceof Stmt\ClassLike || $node instanceof FunctionLike) {
@@ -161,7 +158,7 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
                 + ($outer_type_names === false ? [] : $outer_type_names);
         }
 
-        $migrates_analysed = $this->migratesAnalysedReferences($node);
+        $migrates_analysed = $this->needsSyntacticMigration($node);
 
         foreach ($node->getComments() as $comment) {
             if ($comment instanceof Doc) {
@@ -208,12 +205,21 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
         }
     }
 
+    /** @psalm-capabilities read-props */
+    private function isUnanalysedMethod(string $trait_name, Stmt\ClassMethod $method): bool
+    {
+        return !isset($this->analysed_trait_methods[strtolower($trait_name . '::' . $method->name->name)]);
+    }
+
     /**
-     * Whether the analysis migrates the names in the current trait member, so the syntactic pass must do it.
+     * Whether the syntactic pass must migrate names skipped by analysis.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     *
      * Analysis decides per method: a trait method is analysed only when a non-trait class-like has it as a
      * declared method, and trait properties/constants are only migrated when a class-like uses the trait.
      */
-    private function migratesAnalysedReferences(Node $node): bool
+    private function needsSyntacticMigration(Node $node): bool
     {
         $unanalysed_method = end($this->unanalysed_method_flags);
         if ($unanalysed_method !== false) {
@@ -247,11 +253,7 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
 
         foreach ($trait->stmts as $stmt) {
             if ($stmt instanceof Stmt\ClassMethod) {
-                if ($stmt->name !== null
-                    && !isset($this->analysed_trait_methods[
-                        strtolower($trait_name . '::' . $stmt->name->name)
-                    ])
-                ) {
+                if ($this->isUnanalysedMethod($trait_name, $stmt)) {
                     $unanalysed_stmts[] = $stmt;
                 }
             } elseif ((!$trait_is_used)
@@ -479,10 +481,25 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
     private static function getTypeRanges(string $tag, string $declaration): array
     {
         if (in_array($tag, ['template', 'template-covariant', 'template-contravariant'], true)) {
-            // `@template T of A`: migrate only the bound, not the template name
-            return preg_match('/^[ \t]*[a-zA-Z_\x80-\xff][\w\x80-\xff]*\s+of\s+/', $declaration, $matches) === 1
-                ? [strlen($matches[0]) => self::getTypeLength(substr($declaration, strlen($matches[0])))]
-                : [];
+            if (preg_match('/^[ \t]*[a-zA-Z_\x80-\xff][\w\x80-\xff]*\s*/', $declaration, $matches) !== 1) {
+                return [];
+            }
+
+            $offset = strlen($matches[0]);
+            $ranges = [];
+            if (preg_match('/\G(?:of|as|super)\s+/', $declaration, $matches, 0, $offset) === 1) {
+                $offset += strlen($matches[0]);
+                $length = self::getTypeLength(substr($declaration, $offset));
+                $ranges[$offset] = $length;
+                $offset += $length;
+            }
+
+            if (preg_match('/\G\s*=\s*/', $declaration, $matches, 0, $offset) === 1) {
+                $offset += strlen($matches[0]);
+                $ranges[$offset] = self::getTypeLength(substr($declaration, $offset));
+            }
+
+            return $ranges;
         }
 
         if ($tag === 'method') {

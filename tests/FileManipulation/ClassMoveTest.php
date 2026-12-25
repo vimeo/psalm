@@ -2749,6 +2749,7 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
 
                             /**
                              * @template T of A
+                             * @template U as A = A
                              * @param T $a
                              * @return T
                              */
@@ -2767,7 +2768,7 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     namespace Ns {
                         class B {
                             public const C = 1;
-                            public static function make(): B { return new B(); }
+                            public static function make(): self { return new B(); }
                         }
                         trait Used {
                             public function g(?B $a): B { return $a ?? new B(); }
@@ -2781,6 +2782,7 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
 
                             /**
                              * @template T of B
+                             * @template U as B = B
                              * @param T $a
                              * @return T
                              */

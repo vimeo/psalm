@@ -56,7 +56,6 @@ use Psalm\IssueBuffer;
 use Psalm\Node\VirtualNode;
 use Psalm\Progress\Progress;
 use Psalm\StatementsSource;
-use WeakMap;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\ClassLikeStorage;
@@ -228,8 +227,8 @@ final class ClassLikes
 
     private ?UnshippedCode $unshipped_code = null;
 
-    /** @var WeakMap<Codebase, array{used_traits: array<lowercase-string, true>, analysed_trait_methods: array<lowercase-string, true>}>|null */
-    private static ?WeakMap $trait_usage_for_migration = null;
+    /** @var array{used_traits: array<lowercase-string, true>, analysed_trait_methods: array<lowercase-string, true>}|null */
+    private ?array $trait_usage_for_migration = null;
 
     /**
      * The used traits and the trait methods analysed by the codebase, built once per codebase
@@ -237,20 +236,13 @@ final class ClassLikes
      *
      * @return array{used_traits: array<lowercase-string, true>, analysed_trait_methods: array<lowercase-string, true>}
      */
-    public static function getTraitUsageForMigration(Codebase $codebase): array
+    public function getTraitUsageForMigration(): array
     {
-        self::$trait_usage_for_migration ??= new WeakMap();
+        if ($this->trait_usage_for_migration !== null) {
+            return $this->trait_usage_for_migration;
+        }
 
-        return self::$trait_usage_for_migration[$codebase]
-            ??= self::buildTraitUsageForMigration($codebase);
-    }
-
-    /**
-     * @return array{used_traits: array<lowercase-string, true>, analysed_trait_methods: array<lowercase-string, true>}
-     */
-    private static function buildTraitUsageForMigration(Codebase $codebase): array
-    {
-        $storage_provider = $codebase->classlike_storage_provider;
+        $storage_provider = $this->classlike_storage_provider;
         /** @var list<lowercase-string> $queue */
         $queue = [];
         $analysed_trait_methods = [];
@@ -293,7 +285,10 @@ final class ClassLikes
             }
         }
 
-        return ['used_traits' => $used_traits, 'analysed_trait_methods' => $analysed_trait_methods];
+        return $this->trait_usage_for_migration = [
+            'used_traits' => $used_traits,
+            'analysed_trait_methods' => $analysed_trait_methods,
+        ];
     }
 
     public function __construct(
@@ -2797,7 +2792,7 @@ final class ClassLikes
                             if ($parent_method_storage->location
                                 && !$project_analyzer->canReportIssues($parent_method_storage->location->file_path)
                             ) {
-                                // here we just don’t know
+                                // here we just donâ€™t know
                                 $has_parent_references = true;
                                 break;
                             }
