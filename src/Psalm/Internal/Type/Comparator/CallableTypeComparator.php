@@ -132,11 +132,16 @@ final class CallableTypeComparator
         ) {
             // A first-class callable of a builtin with several signatures fits when the signature that
             // takes the parameters of the expected callable does, as a string callable does (#18377)
-            $input_type_part = self::getCallableFromCallMap(
+            $matching_callable = self::getCallableFromCallMap(
                 $codebase,
                 $input_type_part->callable_id,
                 $container_type_part,
                 null,
+            );
+            // Keep the Closure so its arity and purity are still checked
+            $input_type_part = $input_type_part->replace(
+                $matching_callable->params,
+                $matching_callable->return_type,
             );
         }
 
