@@ -3011,6 +3011,76 @@ final class ArrayAssignmentTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyNullArrayAssignment'],
             ],
+            'writeOnANullToIgnoreKeepsTheOtherKeys' => [
+                'code' => '<?php
+                    /**
+                     * @return array{a: string, b: string}|null
+                     * @psalm-ignore-nullable-return
+                     */
+                    function row(): ?array {
+                        return rand(0, 1) ? ["a" => "x", "b" => "y"] : null;
+                    }
+
+                    /**
+                     * @return array{a: array{x: int, y: int}, b: int}|null
+                     * @psalm-ignore-nullable-return
+                     */
+                    function nested(): ?array {
+                        return rand(0, 1) ? ["a" => ["x" => 1, "y" => 2], "b" => 3] : null;
+                    }
+
+                    /**
+                     * @return null
+                     * @psalm-ignore-nullable-return
+                     */
+                    function onlyNull() {
+                        return null;
+                    }
+
+                    /** @return array{a: string, b: string}|null */
+                    function honest(): ?array {
+                        return row();
+                    }
+
+                    $row = row();
+                    $row["a"] = "z";
+
+                    $nested = nested();
+                    $nested["a"]["x"] = 5;
+
+                    $only_null = onlyNull();
+                    $only_null["a"] = "z";
+
+                    $honest = honest();
+                    $honest["a"] = "z";',
+                'assertions' => [
+                    '$row===' => "array{a: 'z', b: string}",
+                    '$nested===' => 'array{a: array{x: 5, y: int}, b: int}',
+                    '$only_null===' => "array{a: 'z'}",
+                    '$honest===' => "array{a: 'z', b?: string}",
+                ],
+            ],
+            'itemOfAWeakMapIsNotNull' => [
+                'code' => '<?php
+                    /**
+                     * @param WeakMap<object, array{a: string, b: string}> $map
+                     * @return array{a: string, b: string}
+                     */
+                    function f(WeakMap $map, object $key): array {
+                        $row = $map[$key] ?? null;
+                        if ($row === null) {
+                            return ["a" => "", "b" => ""];
+                        }
+
+                        $row = $map[$key];
+                        $row["a"] = "z";
+
+                        return $row;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'variableKeyWrittenUnderANullableArrayKeepsTheOffsetsItHas' => [
                 'code' => '<?php
                     /** @param array{x: array{z: string}}|null $a */

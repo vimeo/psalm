@@ -606,8 +606,7 @@ final class WeakMap implements ArrayAccess, Countable, IteratorAggregate, Traver
 
     /**
      * @param TKey $object
-     * @return TVal|null
-     * @psalm-ignore-nullable-return
+     * @return TVal
      *
      * @psalm-mutation-free
      */
