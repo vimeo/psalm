@@ -1029,21 +1029,22 @@ final class TemplateStandinTypeReplacer
                 self::hasKnownReturnType($codebase, $input_atomic_type)
                     ? $generic_atomic_types
                     : $non_callable_atomic_types,
-            ) || (self::isClosure($input_atomic_type)
+            ) || (self::isClosureWithoutSignature($input_atomic_type)
                 && count($non_callable_atomic_types) < count($generic_atomic_types)),
         );
     }
 
     /**
-     * A closure is called by a callable atom, unlike a string or an array that may be data, even when what it returns
-     * is not known
+     * A closure is called by a callable atom, unlike a string or an array that may be data, even when nothing is known
+     * of what it takes and returns
      *
      * @psalm-pure
      */
-    private static function isClosure(Atomic $atomic_type): bool
+    private static function isClosureWithoutSignature(Atomic $atomic_type): bool
     {
         return $atomic_type instanceof TClosure
-            || ($atomic_type instanceof TNamedObject && strtolower($atomic_type->value) === 'closure');
+            ? $atomic_type->params === null && $atomic_type->return_type === null
+            : $atomic_type instanceof TNamedObject && strtolower($atomic_type->value) === 'closure';
     }
 
     private static function hasKnownReturnType(Codebase $codebase, Atomic $atomic_type): bool
