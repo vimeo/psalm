@@ -674,6 +674,43 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
     }
 
+    public function testMethodAStubAddsToAParentWinsOverTheOneOfItsAncestor(): void
+    {
+        $context = $this->analyzeStubPseudoMethodCode(
+            '<?php
+                use StubPseudoMethod\ChildDB;
+                use StubPseudoMethod\DB;
+                use StubPseudoMethod\GreetingDB;
+
+                $parent = DB::inherited();
+                $child = ChildDB::inherited();
+                $child_instance = (new ChildDB())->inheritedOnInstance();
+
+                // the methods the child declares or takes from a trait stay
+                $own = GreetingDB::inherited();
+                $trait = (new GreetingDB())->greet();
+                $trait_alias = (new GreetingDB())->hello();
+
+                // a method and `@method` of the real class the stub leaves out
+                $not_in_stub = DB::notInStub();
+                $child_not_in_stub = ChildDB::notInStub();',
+        );
+
+        $this->assertContextVars(
+            [
+                '$parent===' => 'non-empty-string',
+                '$child===' => 'non-empty-string',
+                '$child_instance===' => 'non-empty-string',
+                '$own===' => 'numeric-string',
+                '$trait===' => 'int',
+                '$trait_alias===' => 'int',
+                '$not_in_stub===' => 'non-empty-string',
+                '$child_not_in_stub===' => 'non-empty-string',
+            ],
+            $context,
+        );
+    }
+
     public function testInstanceMethodOfAStubWinsOverStaticPseudoMethodOfTheRealClass(): void
     {
         $context = $this->analyzeStubPseudoMethodCode(
