@@ -16,6 +16,7 @@ use function array_column;
 use function array_diff_key;
 use function array_filter;
 use function array_map;
+use function array_reverse;
 use function array_values;
 use function assert;
 use function basename;
@@ -836,6 +837,266 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame('parent', file_get_contents(self::$tmpDir . '/psalm.xml'));
     }
 
+    public function testInitMergesWhatThePluginsContributeInAnyOrder(): void
+    {
+        $plugins = [
+            'mockery/mockery' => <<<'PHP'
+                new PluginInitConfig(
+                    projectFiles: ['tests', 'app'],
+                    findUnusedCode: true,
+                    issueLevels: [Issue\REDUNDANTCAST::class => 'suppress', Issue\MixedAssignment::class => 'info'],
+                    notes: ['A note of Mockery'],
+                )
+                PHP,
+            'laravel/framework' => <<<'PHP'
+                new PluginInitConfig(
+                    projectFiles: [$context->projectDir . '/app/', 'missing', 'artisan'],
+                    ignoreFiles: ['storage'],
+                    findUnusedCode: false,
+                    ensureOverrideAttribute: false,
+                    issueLevels: [Issue\RedundantCast::class => 'info', Issue\ClassMustBeFinal::class => 'info'],
+                    forbiddenFunctions: ['var_dump', 'dd'],
+                    notes: ['A note of Laravel with errorLevel="1"'],
+                )
+                PHP,
+        ];
+
+        foreach ([
+            [$plugins, ['--error-level=3']],
+            // an empty source directory is none
+            [array_reverse($plugins), ['', '3']],
+        ] as [$ordered_plugins, $args]) {
+            $project_dir = self::createProjectWithInitPlugins($ordered_plugins);
+            mkdir($project_dir . '/app');
+            mkdir($project_dir . '/storage');
+            mkdir($project_dir . '/tests');
+            file_put_contents($project_dir . '/artisan', '');
+
+            $process = self::newProcess(
+                [PHP_BINARY, $this->psalm, '--init', ...$args],
+                $project_dir,
+                self::agentEnvVarsToUnset(),
+            );
+            $process->run();
+            $contents = file_get_contents($project_dir . '/psalm.xml');
+            self::recursiveRemoveDirectory($project_dir);
+
+            // an analysis would show its progress there
+            $this->assertSame('', $process->getErrorOutput());
+            $this->assertStringContainsString(
+                'A note of Laravel with errorLevel="1"' . PHP_EOL
+                    . 'A note of Mockery' . PHP_EOL
+                    . 'The plugins disagree about findUnusedCode, so it keeps the default of Psalm:'
+                    . ' false (Psalm\LaravelPlugin\Plugin) or true (Psalm\MockeryPlugin\Plugin)' . PHP_EOL
+                    . 'The plugins disagree about the level of RedundantCast, so it keeps the default of Psalm:'
+                    . ' info (Psalm\LaravelPlugin\Plugin) or suppress (Psalm\MockeryPlugin\Plugin)' . PHP_EOL,
+                $process->getOutput(),
+            );
+            $this->assertSame(<<<'XML'
+                <?xml version="1.0"?>
+                <psalm
+                    errorLevel="3"
+                    resolveFromConfigFile="true"
+                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                    xmlns="https://getpsalm.org/schema/config"
+                    xsi:schemaLocation="https://getpsalm.org/schema/config vendor/vimeo/psalm/config.xsd"
+                    findUnusedBaselineEntry="true"
+                    findUnusedCode="true"
+                    ensureOverrideAttribute="false"
+                >
+                    <projectFiles>
+                        <directory name="app" />
+                        <directory name="src" />
+                        <directory name="tests" />
+                        <file name="artisan" />
+                        <ignoreFiles allowMissingFiles="true">
+                            <directory name="storage" />
+                            <directory name="vendor" />
+                        </ignoreFiles>
+                    </projectFiles>
+                    <issueHandlers>
+                        <ClassMustBeFinal errorLevel="info" />
+                        <MixedAssignment errorLevel="info" />
+                    </issueHandlers>
+                    <forbiddenFunctions>
+                        <function name="dd" />
+                        <function name="var_dump" />
+                    </forbiddenFunctions>
+                </psalm>
+
+                XML, $contents);
+        }
+    }
+
+    /**
+     * @param array<string, string> $files
+     * @param list<string> $args
+     */
+    #[DataProvider('providePluginsThatChangeTheLevelOfInit')]
+    public function testInitPicksTheLevelWithTheConfigItWrites(
+        string $init_config,
+        array $files,
+        array $args,
+        int $level,
+    ): void {
+        $project_dir = self::createProjectWithInitPlugins(['mockery/mockery' => $init_config]);
+        mkdir($project_dir . '/src/cache');
+        foreach ($files as $file => $contents) {
+            file_put_contents($project_dir . '/src/' . $file, $contents);
+        }
+
+        $output = $this->runPsalm(['--init', '--no-cache', ...$args], $project_dir, false, false)['STDOUT'];
+
+        $this->assertStringContainsString('Created psalm.xml with errorLevel ' . $level . ' (picked', $output);
+        $this->assertStringContainsString(
+            "<psalm\n    errorLevel=\"" . $level . "\"\n",
+            (string) file_get_contents($project_dir . '/psalm.xml'),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, array<string, string>, list<string>, int}>
+     * @psalm-pure
+     */
+    public static function providePluginsThatChangeTheLevelOfInit(): iterable
+    {
+        yield 'an issue it makes info' => [
+            'new PluginInitConfig(issueLevels: [Issue\ClassMustBeFinal::class => "info"])',
+            ['a.php' => '<?php class A {} class B {} class C {} class D {} class E {} class F {}'],
+            [],
+            1,
+        ];
+        yield 'files it ignores in the source directory given' => [
+            'new PluginInitConfig(ignoreFiles: ["src/cache"])',
+            [
+                'a.php' => '<?php final class A { public function f(array $a): int { return $a["b"]; } }',
+                // if they counted, these typed expressions would make the issue of the other file rare
+                'cache/b.php' => '<?php ' . str_repeat('echo strlen("a"); ', 600),
+            ],
+            ['src'],
+            2,
+        ];
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideInitPluginsThatFail')]
+    public function testInitKeepsTheConfigWhenAPluginFails(
+        string $init_config,
+        string $constructor_code,
+        array $args,
+        string $message,
+    ): void {
+        $project_dir = self::createProjectWithInitPlugins(['mockery/mockery' => $init_config], $constructor_code);
+        file_put_contents($project_dir . '/psalm.xml', 'old');
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--init', '--force', ...$args],
+            $project_dir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertStringContainsString($message, $process->getErrorOutput());
+        $this->assertSame('old', file_get_contents($project_dir . '/psalm.xml'));
+    }
+
+    /**
+     * @return iterable<string, array{string, string, list<string>, string}>
+     * @psalm-pure
+     */
+    public static function provideInitPluginsThatFail(): iterable
+    {
+        $throw = '(throw new \Exception("boom"))';
+        $failed = 'Failed to get the init config of plugin Psalm\MockeryPlugin\Plugin: ';
+
+        yield 'an exception' => [$throw, '', [], $failed . 'boom' . PHP_EOL];
+        yield 'an exception the message around it ends with, with the level given' => [
+            '(throw new \Exception("Plugin"))',
+            '',
+            ['--error-level=3'],
+            $failed . 'Plugin' . PHP_EOL,
+        ];
+        yield 'an exit in the constructor' => [
+            'new PluginInitConfig()',
+            'exit(0);',
+            ['--error-level=3'],
+            'Psalm stopped while loading the plugin Psalm\MockeryPlugin\Plugin: the code it ran called exit() or die().',
+        ];
+        yield 'an exception without a message in the constructor' => [
+            'new PluginInitConfig()',
+            'throw new \LogicException();',
+            ['--error-level=3'],
+            'Failed to load plugin Psalm\MockeryPlugin\Plugin: LogicException' . PHP_EOL,
+        ];
+        yield 'a class that cannot be loaded' => [
+            '+',
+            '',
+            ['--error-level=3'],
+            'Failed to load plugin Psalm\MockeryPlugin\Plugin: syntax error',
+        ];
+        yield 'a pattern' => [
+            'new PluginInitConfig(ignoreFiles: ["backup*"])',
+            '',
+            ['--error-level=3'],
+            $failed . '$ignoreFiles takes paths, and the config would read backup* as a pattern' . PHP_EOL,
+        ];
+        yield 'a value Psalm cannot write' => [
+            'new PluginInitConfig(projectFiles: ["a\nb"])',
+            '',
+            ['--error-level=3'],
+            $failed . '$projectFiles takes non-empty UTF-8 strings of one line, not "a\nb"' . PHP_EOL,
+        ];
+        yield 'an unknown issue' => [
+            'new PluginInitConfig(issueLevels: [Issue\RedundantCats::class => "info"])',
+            '',
+            ['--error-level=3'],
+            $failed . 'Psalm\Issue\RedundantCats is not a concrete Psalm\Issue\CodeIssue class' . PHP_EOL,
+        ];
+        yield 'a missing source directory is reported before a plugin runs' => [
+            $throw,
+            '',
+            ['missing', '3'],
+            'missing" does not appear to be a directory' . PHP_EOL,
+        ];
+    }
+
+    public function testInitDoesNotConstructAPluginThatAddsNothing(): void
+    {
+        $project_dir = self::createProjectWithInitPlugins(['mockery/mockery' => '']);
+        file_put_contents($project_dir . '/vendor/mockery.php', <<<'PHP'
+            <?php
+            namespace Psalm\MockeryPlugin;
+
+            final class Plugin implements \Psalm\Plugin\PluginInterface
+            {
+                public function __construct() { throw new \Exception('constructed'); }
+            }
+            PHP);
+
+        $this->runPsalm(['--init', '--error-level=3'], $project_dir, false, false);
+
+        $this->assertFileExists($project_dir . '/psalm.xml');
+    }
+
+    public function testInitReportsWhyTheConfigDoesNotLoadOnce(): void
+    {
+        $project_dir = self::createNestedProject('return $loader;');
+        file_put_contents($project_dir . '/composer.json', '{"require": {"php": "banana"}}');
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--init', '--error-level=3'],
+            $project_dir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertSame(1, substr_count($process->getErrorOutput(), 'Invalid version string "banana"'));
+    }
+
     /**
      * @param string $autoload_code the end of its vendor/autoload.php, after $loader is set
      * @return string a project in the src directory, which tearDown() removes
@@ -851,6 +1112,57 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             '<?php $loader = require ' . var_export(self::$tmpDir . '/vendor/autoload.php', true) . ";\n"
                 . $autoload_code,
         );
+
+        return $project_dir;
+    }
+
+    /**
+     * @param array<string, string> $plugins the package that enables a plugin => what its getInitConfig() returns
+     * @param string $constructor_code what the constructor of the plugins does
+     * @return string a project with these plugins, in the order of $plugins, which tearDown() removes
+     */
+    private static function createProjectWithInitPlugins(array $plugins, string $constructor_code = ''): string
+    {
+        $project_dir = self::createNestedProject(<<<'PHP'
+            $loader->addClassMap([
+                'Psalm\MockeryPlugin\Plugin' => __DIR__ . '/mockery.php',
+                'Psalm\LaravelPlugin\Plugin' => __DIR__ . '/laravel.php',
+            ]);
+            return $loader;
+            PHP);
+        file_put_contents(
+            $project_dir . '/composer.json',
+            json_encode(['require' => array_map(static fn(string $_): string => '*', $plugins)], JSON_THROW_ON_ERROR),
+        );
+
+        foreach ($plugins as $package => $init_config) {
+            [$file, $namespace] = $package === 'mockery/mockery'
+                ? ['mockery', 'MockeryPlugin']
+                : ['laravel', 'LaravelPlugin'];
+            file_put_contents($project_dir . '/vendor/' . $file . '.php', <<<PHP
+                <?php
+                namespace Psalm\\$namespace;
+
+                use Psalm\\Issue;
+                use Psalm\\Plugin\\PluginInitConfig;
+
+                final class Plugin implements \\Psalm\\Plugin\\PluginEntryPointInterface, \\Psalm\\Plugin\\PluginInitInterface
+                {
+                    public function __construct() { $constructor_code }
+
+                    public function __invoke(
+                        \\Psalm\\Plugin\\RegistrationInterface \$registration,
+                        ?\\SimpleXMLElement \$config = null,
+                    ): void {
+                    }
+
+                    public function getInitConfig(\\Psalm\\Plugin\\PluginInitContext \$context): PluginInitConfig
+                    {
+                        return $init_config;
+                    }
+                }
+                PHP);
+        }
 
         return $project_dir;
     }

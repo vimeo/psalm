@@ -7,16 +7,27 @@ namespace Psalm\Tests\Config;
 use JsonException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psalm\CodeLocation\Raw;
+use Psalm\Config;
 use Psalm\Config\Creator;
 use Psalm\Exception\ConfigCreationException;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Issue\InvalidArgument;
+use Psalm\Issue\InvalidArrayOffset;
+use Psalm\Issue\MixedAssignment;
+use Psalm\Issue\RedundantCast;
+use Psalm\Plugin\PluginInitConfig;
+use Psalm\Tests\Config\Plugin\TestPluginIssueWithItsOwnName;
 
 use function array_fill;
 use function array_reverse;
 use function dirname;
 use function file_put_contents;
+use function is_link;
 use function mkdir;
 use function rmdir;
+use function str_replace;
+use function symlink;
 use function sys_get_temp_dir;
 use function uniqid;
 use function unlink;
@@ -73,6 +84,96 @@ final class CreatorTest extends TestCase
 
         $this->assertStringContainsString('<directory name="R&amp;D" />', $contents);
         $this->assertStringContainsString('<directory name="ven&apos;dor" />', $contents);
+    }
+
+    public function testAPluginDoesNotReplaceTheSourceDirectoryGiven(): void
+    {
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm_creator_', true);
+        mkdir($dir . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'cache', 0777, true);
+        mkdir($dir . DIRECTORY_SEPARATOR . 'app');
+        $link = $dir . DIRECTORY_SEPARATOR . 'link';
+        // where this fails, or STORAGE is not storage, the plugin ignores a path that doesn't exist
+        @symlink($dir . DIRECTORY_SEPARATOR . 'storage', $link);
+
+        try {
+            $contents = Creator::getContents($dir, 'storage', 1, 'vendor', new PluginInitConfig(
+                projectFiles: ['app'],
+                ignoreFiles: ['storage', 'STORAGE', 'link', 'storage/cache'],
+            ));
+        } finally {
+            if (is_link($link) && !@unlink($link)) {
+                // Windows
+                rmdir($link);
+            }
+            rmdir($dir . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'cache');
+            rmdir($dir . DIRECTORY_SEPARATOR . 'storage');
+            rmdir($dir . DIRECTORY_SEPARATOR . 'app');
+            rmdir($dir);
+        }
+
+        $this->assertStringEndsWith('
+    <projectFiles>
+        <directory name="storage" />
+        <ignoreFiles allowMissingFiles="true">
+            <directory name="storage/cache" />
+        </ignoreFiles>
+    </projectFiles>
+</psalm>
+', $contents);
+    }
+
+    public function testTheLevelOfAPluginIssueWithItsOwnTypeTakesEffect(): void
+    {
+        $dir = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'fixtures'
+            . DIRECTORY_SEPARATOR . 'config_discovery'
+            . DIRECTORY_SEPARATOR . 'files_in_lib';
+        $config = Config::loadFromXML($dir, Creator::getContents($dir, null, 1, 'vendor', new PluginInitConfig(
+            issueLevels: [TestPluginIssueWithItsOwnName::class => 'info'],
+        )));
+
+        $issue = new TestPluginIssueWithItsOwnName('message', new Raw('<?php', 'a.php', 'a.php', 0, 5));
+
+        $this->assertSame('info', $config->getReportingLevelForIssue($issue));
+    }
+
+    public function testTheSourceDirectoryGivenCanBeNamedZero(): void
+    {
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm_creator_', true);
+        mkdir($dir . DIRECTORY_SEPARATOR . '0', 0777, true);
+        mkdir($dir . DIRECTORY_SEPARATOR . 'src');
+
+        try {
+            $paths = Creator::getPaths($dir, '0');
+        } finally {
+            rmdir($dir . DIRECTORY_SEPARATOR . '0');
+            rmdir($dir . DIRECTORY_SEPARATOR . 'src');
+            rmdir($dir);
+        }
+
+        $this->assertSame(['<directory name="0" />'], $paths);
+    }
+
+    public function testAPluginCanNameTheOnlySourceDirectories(): void
+    {
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm_creator_', true);
+        mkdir($dir . DIRECTORY_SEPARATOR . 'R&D', 0777, true);
+
+        try {
+            // without composer.json Psalm finds no source directory itself
+            $contents = Creator::getContents($dir, null, 1, 'vendor', new PluginInitConfig(
+                projectFiles: ['R&D', __DIR__],
+            ));
+        } finally {
+            rmdir($dir . DIRECTORY_SEPARATOR . 'R&D');
+            rmdir($dir);
+        }
+
+        $this->assertStringContainsString('<directory name="R&amp;D" />', $contents);
+        // outside the project, on Windows possibly on another drive
+        $this->assertStringContainsString(
+            '<directory name="' . str_replace('\\', '/', __DIR__) . '" />',
+            $contents,
+        );
     }
 
     public function testSkipsMissingAutoloadDirectories(): void
@@ -195,13 +296,39 @@ final class CreatorTest extends TestCase
         $this->assertSame(1, Creator::getLevel(array_reverse($issues), 2600));
     }
 
+    public function testLevelIgnoresOnlyTheIssuesWhoseLevelTheConfigSets(): void
+    {
+        $issue_levels = [
+            MixedAssignment::class => 'info',
+            InvalidArrayOffset::class => 'info',
+            InvalidArgument::class => 'error',
+            RedundantCast::class => 'error',
+        ];
+        $info = IssueData::SEVERITY_INFO;
+
+        $this->assertSame(1, Creator::getLevel([
+            self::createIssue('MixedAssignment', 1, $info),
+            // its parent type is InvalidArrayOffset
+            self::createIssue('PossiblyInvalidArrayOffset', 3, $info),
+            self::createIssue('RedundantCast', 3),
+        ], 1, $issue_levels));
+        // only its parent type is an error at every level
+        $this->assertSame(4, Creator::getLevel([self::createIssue('PossiblyInvalidArgument', 3)], 1, $issue_levels));
+        // info for another reason, which the new config doesn't say
+        $this->assertSame(4, Creator::getLevel([self::createIssue('RedundantCast', 3, $info)], 1, $issue_levels));
+    }
+
     /**
+     * @param IssueData::SEVERITY_* $severity
      * @psalm-pure
      */
-    private static function createIssue(string $type, int $error_level): IssueData
-    {
+    private static function createIssue(
+        string $type,
+        int $error_level,
+        string $severity = IssueData::SEVERITY_ERROR,
+    ): IssueData {
         return new IssueData(
-            IssueData::SEVERITY_ERROR,
+            $severity,
             1,
             1,
             $type,

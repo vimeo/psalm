@@ -4,11 +4,18 @@ declare(strict_types=1);
 
 namespace Psalm\Config;
 
+use Composer\Autoload\ClassLoader;
 use JsonException;
 use Psalm\Config;
 use Psalm\Exception\ConfigCreationException;
+use Psalm\Exception\ConfigException;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Composer;
+use Psalm\Internal\PluginInitConfigs;
+use Psalm\Issue\CodeIssue;
+use Psalm\Issue\PluginIssue;
+use Psalm\Plugin\PluginInitConfig;
+use Psalm\Plugin\PluginInitContext;
 use Symfony\Component\Filesystem\Path;
 
 use function array_filter;
@@ -24,8 +31,10 @@ use function file_get_contents;
 use function glob;
 use function htmlspecialchars;
 use function implode;
+use function is_a;
 use function is_array;
 use function is_dir;
+use function is_file;
 use function is_string;
 use function json_decode;
 use function ksort;
@@ -34,8 +43,11 @@ use function max;
 use function min;
 use function preg_match;
 use function preg_replace;
+use function realpath;
 use function sort;
 use function str_replace;
+use function strtolower;
+use function strtr;
 
 use const DIRECTORY_SEPARATOR;
 use const ENT_QUOTES;
@@ -67,6 +79,32 @@ final class Creator
 ';
 
     /**
+     * Enables the plugins of the libraries that composer.json requires, and nothing else
+     */
+    private const PLUGIN_PROBE = '<?xml version="1.0"?>
+<psalm resolveFromConfigFile="true" xmlns="https://getpsalm.org/schema/config">
+    <projectFiles><directory name="." /></projectFiles>
+</psalm>
+';
+
+    /**
+     * Asks the plugins of the project what they add to its new config
+     *
+     * @param list<ClassLoader> $autoloaders
+     * @throws ConfigException
+     */
+    public static function getPluginInitConfig(
+        string $current_dir,
+        ?string $suggested_dir,
+        array $autoloaders,
+    ): PluginInitConfig {
+        $config = Config::loadFromXML($current_dir, self::PLUGIN_PROBE);
+        $config->setComposerClassLoader($autoloaders);
+
+        return $config->getPluginInitConfig(new PluginInitContext($current_dir, $suggested_dir));
+    }
+
+    /**
      * @return non-empty-string
      */
     public static function getContents(
@@ -74,40 +112,133 @@ final class Creator
         ?string $suggested_dir,
         int $level,
         string $vendor_dir,
+        PluginInitConfig $init = new PluginInitConfig(),
     ): string {
-        $paths = self::getPaths($current_dir, $suggested_dir);
+        $plugin_paths = $suggested_dir === null ? self::getExistingNodes($current_dir, $init->projectFiles) : [];
 
-        $template = str_replace(
-            '<directory name="src" />',
-            implode("\n        ", $paths),
-            self::TEMPLATE,
-        );
+        try {
+            $paths = self::getPaths($current_dir, $suggested_dir);
+        } catch (ConfigCreationException $e) {
+            if ($plugin_paths === []) {
+                throw $e;
+            }
+            $paths = [];
+        }
 
         if (Path::isAbsolute($vendor_dir) && Path::isBasePath($current_dir, $vendor_dir)) {
             $vendor_dir = Path::makeRelative($vendor_dir, $current_dir);
         }
 
         // an absolute path left is outside the project, so none of its files is analysed
-        if (!Path::isAbsolute($vendor_dir) && is_dir($current_dir . DIRECTORY_SEPARATOR . $vendor_dir)) {
-            $template = str_replace(
-                '<directory name="vendor" />',
-                self::getNode('directory', $vendor_dir),
-                $template,
-            );
-        } else {
-            $template = str_replace(
-                '<directory name="vendor" />',
-                '',
-                $template,
-            );
-        }
+        $ignored = !Path::isAbsolute($vendor_dir) && is_dir($current_dir . DIRECTORY_SEPARATOR . $vendor_dir)
+            ? [self::getNode('directory', $vendor_dir)]
+            : [];
+
+        // the source directory of the command line wins over a plugin that ignores it: compared as FileFilter does, by
+        // the real path in any case
+        $source_path = strtolower((string) realpath($current_dir . DIRECTORY_SEPARATOR . ($suggested_dir ?? '')));
+        $plugin_ignored = self::getExistingNodes($current_dir, array_filter(
+            $init->ignoreFiles,
+            static fn(string $path): bool => $suggested_dir === null || !Path::isBasePath(
+                strtolower((string) realpath(Path::makeAbsolute($path, $current_dir))),
+                $source_path,
+            ),
+        ));
 
         /** @var non-empty-string */
-        return str_replace(
-            'errorLevel="1"',
-            'errorLevel="' . $level . '"',
-            $template,
-        );
+        return strtr(self::TEMPLATE, [
+            'errorLevel="1"' => 'errorLevel="' . $level . '"',
+            // both are true by default
+            'findUnusedCode="true"' => 'findUnusedCode="' . ($init->findUnusedCode === false ? 'false' : 'true') . '"'
+                . ($init->ensureOverrideAttribute === false ? "\n    ensureOverrideAttribute=\"false\"" : ''),
+            '<directory name="src" />' => implode("\n        ", self::mergeNodes($paths, $plugin_paths)),
+            // what a plugin ignores is often generated, so it may not exist in the next checkout
+            '<ignoreFiles>' => $plugin_ignored === [] ? '<ignoreFiles>' : '<ignoreFiles allowMissingFiles="true">',
+            '<directory name="vendor" />' => implode("\n            ", self::mergeNodes($ignored, $plugin_ignored)),
+            '</psalm>' => self::getPluginElements($init) . '</psalm>',
+        ]);
+    }
+
+    /**
+     * The contents that getContents() gave for level 1, with another level
+     *
+     * @param non-empty-string $contents
+     * @return non-empty-string
+     * @psalm-pure
+     */
+    public static function withLevel(string $contents, int $level): string
+    {
+        // no value can hold this text: its quotes would be escaped
+        /** @var non-empty-string */
+        return str_replace('errorLevel="1"', 'errorLevel="' . $level . '"', $contents);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getPluginElements(PluginInitConfig $init): string
+    {
+        $handlers = [];
+        foreach ($init->issueLevels as $issue_class => $level) {
+            $name = PluginInitConfigs::getHandlerName($issue_class);
+            $element = is_a($issue_class, PluginIssue::class, true) ? 'PluginIssue name="' . $name . '"' : $name;
+            $handlers[] = '<' . $element . ' errorLevel="' . $level . '" />';
+        }
+
+        $functions = [];
+        foreach ($init->forbiddenFunctions as $function) {
+            $functions[] = '<function name="' . self::escape($function) . '" />';
+        }
+
+        $elements = '';
+        foreach (['issueHandlers' => $handlers, 'forbiddenFunctions' => $functions] as $name => $nodes) {
+            if ($nodes !== []) {
+                $elements .= "    <$name>\n        " . implode("\n        ", self::mergeNodes([], $nodes))
+                    . "\n    </$name>\n";
+            }
+        }
+
+        return $elements;
+    }
+
+    /**
+     * @param list<string> $nodes
+     * @param list<string> $plugin_nodes
+     * @return list<string> $nodes as they are if no plugin adds to them
+     * @psalm-pure
+     */
+    private static function mergeNodes(array $nodes, array $plugin_nodes): array
+    {
+        if ($plugin_nodes !== []) {
+            $nodes = array_unique([...$nodes, ...$plugin_nodes]);
+            sort($nodes);
+        }
+
+        return $nodes;
+    }
+
+    /**
+     * @param array<string> $paths
+     * @return list<string>
+     */
+    private static function getExistingNodes(string $current_dir, array $paths): array
+    {
+        $nodes = [];
+        foreach ($paths as $path) {
+            $absolute_path = Path::makeAbsolute($path, $current_dir);
+            // on Windows no relative path leads to another drive
+            $name = Path::isAbsolute($path) && !Path::isBasePath($current_dir, $absolute_path)
+                ? $absolute_path
+                : Path::makeRelative($absolute_path, $current_dir);
+
+            if (is_dir($absolute_path)) {
+                $nodes[] = self::getNode('directory', $name === '' ? '.' : $name);
+            } elseif (is_file($absolute_path)) {
+                $nodes[] = self::getNode('file', $name);
+            }
+        }
+
+        return $nodes;
     }
 
     /**
@@ -116,25 +247,34 @@ final class Creator
      */
     private static function getNode(string $type, string $path): string
     {
-        return '<' . $type . ' name="' . htmlspecialchars($path, ENT_XML1 | ENT_QUOTES | ENT_SUBSTITUTE) . '" />';
+        return '<' . $type . ' name="' . self::escape($path) . '" />';
     }
 
-    public static function createBareConfig(
-        string $current_dir,
-        ?string $suggested_dir,
-        string $vendor_dir,
-    ): Config {
-        $config_contents = self::getContents($current_dir, $suggested_dir, 1, $vendor_dir);
+    /**
+     * @psalm-pure
+     */
+    private static function escape(string $value): string
+    {
+        return htmlspecialchars($value, ENT_XML1 | ENT_QUOTES | ENT_SUBSTITUTE);
+    }
 
-        return Config::loadFromXML($current_dir, $config_contents);
+    public static function createBareConfig(string $current_dir, string $vendor_dir): Config
+    {
+        return Config::loadFromXML($current_dir, self::getContents($current_dir, null, 1, $vendor_dir));
     }
 
     /**
      * @param array<IssueData>  $issues
+     * @param array<class-string<CodeIssue>, Config::REPORT_*> $issue_levels those the config sets
      * @psalm-mutation-free
      */
-    public static function getLevel(array $issues, int $counted_types): int
+    public static function getLevel(array $issues, int $counted_types, array $issue_levels = []): int
     {
+        $config_levels = [];
+        foreach ($issue_levels as $issue_class => $level) {
+            $config_levels[$issue_class::getIssueType()] = $level;
+        }
+
         if ($counted_types === 0) {
             $counted_types = 1;
         }
@@ -146,6 +286,14 @@ final class Creator
             $issue_level = $issue->error_level;
 
             if ($issue_level < 1) {
+                continue;
+            }
+
+            // the config gives it this severity at every level; from the parent type an issue only takes over info
+            if (($config_levels[$issue_type] ?? null) === $issue->severity
+                || ($issue->severity === IssueData::SEVERITY_INFO
+                    && ($config_levels[Config::getParentIssueType($issue_type) ?? ''] ?? null) === Config::REPORT_INFO)
+            ) {
                 continue;
             }
 
@@ -189,7 +337,7 @@ final class Creator
     {
         $replacements = [];
 
-        if ($suggested_dir) {
+        if ($suggested_dir !== null) {
             if (is_dir($current_dir . DIRECTORY_SEPARATOR . $suggested_dir)) {
                 $replacements[] = self::getNode('directory', $suggested_dir);
             } else {

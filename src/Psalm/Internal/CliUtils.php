@@ -993,11 +993,7 @@ final class CliUtils
                         throw $e;
                     }
 
-                    $config = Creator::createBareConfig(
-                        $current_dir,
-                        null,
-                        self::getVendorDir($current_dir),
-                    );
+                    $config = Creator::createBareConfig($current_dir, self::getVendorDir($current_dir));
                 }
             }
         } catch (ConfigException | ConfigCreationException | UnexpectedValueException $e) {
