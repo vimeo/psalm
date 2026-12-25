@@ -2080,6 +2080,36 @@ final class CallableTest extends TestCase
                         }
                     }',
             ],
+            'closureReturningAValueWhoseNullOrFalseIsIgnoredFitsACallableReturningAString' => [
+                'code' => '<?php
+                    /**
+                     * @return string|null
+                     * @psalm-ignore-nullable-return
+                     */
+                    function clean(string $s) {
+                        return $s === "" ? null : $s;
+                    }
+
+                    /**
+                     * @return string|false
+                     * @psalm-ignore-falsable-return
+                     */
+                    function cleanOrFalse(string $s) {
+                        return $s === "" ? false : $s;
+                    }
+
+                    /** @param callable(string): string $callback */
+                    function apply(callable $callback): void {
+                        echo $callback("a");
+                    }
+
+                    apply(fn(string $s) => clean($s));
+                    apply(fn(string $s) => cleanOrFalse($s));
+                    apply(function (string $s) {
+                        return clean($s);
+                    });
+                    apply("clean");',
+            ],
             'iterableFoundCallableIsACallable' => [
                 'code' => '<?php
                     function setCallback(callable $c): void {}
@@ -10396,6 +10426,24 @@ final class CallableTest extends TestCase
                         takesIntToString($o);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'closureAddingANullToAValueWhoseNullIsIgnoredIsInvalidForACallableReturningAString' => [
+                'code' => '<?php
+                    /**
+                     * @return string|null
+                     * @psalm-ignore-nullable-return
+                     */
+                    function clean(string $s) {
+                        return $s === "" ? null : $s;
+                    }
+
+                    /** @param callable(string): string $callback */
+                    function apply(callable $callback): void {
+                        echo $callback("a");
+                    }
+
+                    apply(fn(string $s) => $s === "x" ? null : clean($s));',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:27',
             ],
             'isCallableOfAnObjectShapeFoundCallable' => [
                 'code' => '<?php
