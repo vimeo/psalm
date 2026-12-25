@@ -873,8 +873,12 @@ final class AtomicPropertyFetchAnalyzer
                     through_magic_getter: true,
                 );
 
-                // the `@property` documents what __get() returns, which also carries what flows out of the call
-                if (!$in_assignment && $statements_analyzer->taint_flow_graph) {
+                // the `@property` documents what __get() returns, which also carries what flows out of the call;
+                // through a class mixin PHP calls the getter of the class, whose nodes analyze() already has
+                if (!$in_assignment
+                    && $statements_analyzer->taint_flow_graph
+                    && strtolower($get_method_id->fq_class_name) === strtolower($fq_class_name)
+                ) {
                     $getter_nodes = self::getNodesOfDocumentedGetterCall(
                         $statements_analyzer,
                         $stmt,
