@@ -53,6 +53,7 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_all;
+use function array_any;
 use function array_filter;
 use function array_find;
 use function array_intersect_key;
@@ -416,6 +417,39 @@ final class CallableTypeComparator
             || $key_type->hasTemplate();
     }
 
+    /**
+     * Whether a shape that doesn't surely have the two items of a callable array, and only them, may have them
+     * (`array{0: Foo, ...}`)
+     *
+     * @psalm-pure
+     */
+    public static function mayBeCallableArray(TKeyedArray $shape): bool
+    {
+        if ($shape->fallback_params === null
+            && count($shape->properties) === 2
+            && !array_any($shape->properties, static fn(Union $property): bool => $property->possibly_undefined)
+        ) {
+            return false;
+        }
+        foreach ($shape->properties as $key => $property) {
+            if ($key !== 0 && $key !== 1 && !$property->possibly_undefined) {
+                return false;
+            }
+        }
+
+        $other_items = $shape->fallback_params !== null
+            && self::canKeysBeCallableArrayKeys(new TArray($shape->fallback_params))
+            ? $shape->fallback_params[1]
+            : null;
+        $class = $shape->properties[0] ?? $other_items;
+        $method = $shape->properties[1] ?? $other_items;
+
+        return $class !== null
+            && $method !== null
+            && !array_all($class->getAtomicTypes(), self::isNeitherAnObjectNorAString(...))
+            && ($method->hasMixed() || $method->hasScalar() || $method->hasString());
+    }
+
     public static function isNotExplicitlyCallableTypeCallable(
         Codebase $codebase,
         Atomic $input_type_part,
@@ -472,6 +506,10 @@ final class CallableTypeComparator
             $method_id = self::getCallableMethodIdFromTKeyedArray($input_type_part, $codebase);
 
             if ($method_id === 'not-callable') {
+                if ($atomic_comparison_result && self::mayBeCallableArray($input_type_part)) {
+                    $atomic_comparison_result->type_coerced = true;
+                }
+
                 return false;
             }
 
