@@ -192,11 +192,13 @@ final class Populator
 
         $all_file_storage = $this->file_storage_provider->getNew();
 
+        // Compute the declaring tables before populateFileStorage() expands
+        // required_file_paths, so the graph uses the direct edges only.
+        $this->completeDeclaringTables($all_file_storage);
+
         foreach ($all_file_storage as $file_storage) {
             $this->populateFileStorage($file_storage);
         }
-
-        $this->completeDeclaringTables($all_file_storage);
 
         Perf\Collector::step('populate.dependents');
 
@@ -2453,44 +2455,6 @@ final class Populator
             $all_required_file_paths = $all_required_file_paths + $included_file_storage->required_file_paths;
         }
 
-        foreach ($all_required_file_paths as $included_file_path => $_) {
-            try {
-                $included_file_storage = $this->file_storage_provider->get($included_file_path);
-            } catch (InvalidArgumentException) {
-                continue;
-            }
-
-            $storage->declaring_function_ids += $included_file_storage->declaring_function_ids;
-            $storage->declaring_constants += $included_file_storage->declaring_constants;
-        }
-
-        foreach ($storage->referenced_classlikes as $fq_class_name) {
-            try {
-                $classlike_storage = $this->classlike_storage_provider->get($fq_class_name);
-            } catch (InvalidArgumentException) {
-                continue;
-            }
-
-            $included_file_storage = $this->getFileStorageOf($classlike_storage);
-
-            if ($included_file_storage === null) {
-                continue;
-            }
-
-            foreach ($classlike_storage->used_traits as $used_trait) {
-                try {
-                    $trait_storage = $this->classlike_storage_provider->get($used_trait);
-                } catch (InvalidArgumentException) {
-                    continue;
-                }
-
-                $storage->declaring_function_ids
-                    += $this->getFileStorageOf($trait_storage)->declaring_function_ids ?? [];
-            }
-
-            $storage->declaring_function_ids += $included_file_storage->declaring_function_ids;
-        }
-
         $storage->required_file_paths = $all_required_file_paths;
 
         foreach ($all_required_file_paths as $required_file_path) {
@@ -2521,71 +2485,151 @@ final class Populator
     }
 
     /**
-     * Adds to each file the functions and the constants of the files it reaches, and the functions of the files of
-     * the class-likes it references, until nothing is added.
+     * Gives each file the functions of every file it reaches, once.
      *
-     * populateFileStorage() copies those lists as they are when the file is populated: a file that another file
-     * requires, while the two require each other, has not received all of its own yet. The lists of the files
-     * populated in this call are completed here, whatever the order they were populated in.
+     * The graph uses the direct edges (unexpanded includes, and the files of the
+     * referenced class-likes and their traits). Strongly connected components are
+     * resolved in reverse topological order, so every table is complete before it
+     * is copied into another component, whatever the population order was.
      *
      * @param array<string, FileStorage> $file_storages
      */
     private function completeDeclaringTables(array $file_storages): void
     {
-        $required_file_paths = [];
-        $classlike_file_paths = [];
+        $edges = [];
+        $reverse_edges = [];
+        $own_functions = [];
 
+        $pending = [];
         foreach ($file_storages as $storage) {
-            $file_path_lc = strtolower($storage->file_path);
-            $required_file_paths[$file_path_lc] = $storage->required_file_paths;
-            $classlike_file_paths[$file_path_lc] = $this->getReferencedClassLikeFilePaths($storage);
+            $pending[strtolower($storage->file_path)] = true;
         }
 
-        $changed = true;
+        while ($pending !== []) {
+            $batch = $pending;
+            $pending = [];
 
-        while ($changed) {
-            $changed = false;
-
-            foreach ($file_storages as $storage) {
-                $file_path_lc = strtolower($storage->file_path);
-
-                foreach ($required_file_paths[$file_path_lc] as $included_file_path => $_) {
-                    $included_file_storage = $this->getFileStorageByPath($included_file_path);
-
-                    if ($included_file_storage === null) {
-                        continue;
-                    }
-
-                    if (self::addMissingIds(
-                        $storage->declaring_function_ids,
-                        $included_file_storage->declaring_function_ids,
-                    )) {
-                        $changed = true;
-                    }
-
-                    if (self::addMissingIds(
-                        $storage->declaring_constants,
-                        $included_file_storage->declaring_constants,
-                    )) {
-                        $changed = true;
-                    }
+            foreach (array_keys($batch) as $node) {
+                if (isset($edges[$node])) {
+                    continue;
                 }
 
-                foreach ($classlike_file_paths[$file_path_lc] as $classlike_file_path => $_) {
-                    $included_file_storage = $this->getFileStorageByPath($classlike_file_path);
+                $storage = $this->getFileStorageByPath($node);
 
-                    if ($included_file_storage === null) {
-                        continue;
-                    }
+                if ($storage === null) {
+                    $edges[$node] = [];
+                    $own_functions[$node] = [];
+                    continue;
+                }
 
-                    if (self::addMissingIds(
-                        $storage->declaring_function_ids,
-                        $included_file_storage->declaring_function_ids,
-                    )) {
-                        $changed = true;
+                $own_functions[$node] = $storage->declaring_function_ids;
+
+                $successors = [];
+                foreach ($storage->required_file_paths as $included_file_path => $_) {
+                    $successors[strtolower($included_file_path)] = true;
+                }
+
+                foreach ($this->getReferencedClassLikeFilePaths($storage) as $classlike_file_path => $_) {
+                    $successors[$classlike_file_path] = true;
+                }
+
+                $edges[$node] = $successors;
+
+                foreach (array_keys($successors) as $successor) {
+                    $reverse_edges[$successor][$node] = true;
+                    if (!isset($edges[$successor])) {
+                        $pending[$successor] = true;
                     }
                 }
             }
+        }
+
+        // Pass 1: finishing order of a DFS on the direct-edge graph
+        $visited = [];
+        $finish_order = [];
+        foreach (array_keys($edges) as $start) {
+            if (isset($visited[$start])) {
+                continue;
+            }
+
+            $stack = [[$start, false]];
+            while ($stack !== []) {
+                [$node, $expanded] = array_pop($stack);
+                if ($expanded) {
+                    $finish_order[] = $node;
+                    continue;
+                }
+
+                if (isset($visited[$node])) {
+                    continue;
+                }
+
+                $visited[$node] = true;
+                $stack[] = [$node, true];
+
+                foreach (array_keys($edges[$node]) as $successor) {
+                    if (!isset($visited[$successor])) {
+                        $stack[] = [$successor, false];
+                    }
+                }
+            }
+        }
+
+        // Pass 2: components in topological order of the condensation graph
+        $component_of = [];
+        $components = [];
+        foreach (array_reverse($finish_order) as $start) {
+            if (isset($component_of[$start])) {
+                continue;
+            }
+
+            $component = count($components);
+            $members = [];
+            $stack = [$start];
+            $component_of[$start] = $component;
+
+            while ($stack !== []) {
+                $node = array_pop($stack);
+                $members[] = $node;
+
+                foreach (array_keys($reverse_edges[$node] ?? []) as $predecessor) {
+                    if (!isset($component_of[$predecessor])) {
+                        $component_of[$predecessor] = $component;
+                        $stack[] = $predecessor;
+                    }
+                }
+            }
+
+            $components[$component] = $members;
+        }
+
+        // Pass 3: each component gets its own declarations plus the finished
+        // tables of the components it reaches
+        $completed_functions = [];
+        foreach (array_reverse($components, true) as $component => $members) {
+            $functions = [];
+
+            foreach ($members as $node) {
+                $functions += $own_functions[$node];
+            }
+
+            foreach ($members as $node) {
+                foreach (array_keys($edges[$node]) as $successor) {
+                    $successor_component = $component_of[$successor];
+                    if ($successor_component === $component) {
+                        continue;
+                    }
+
+                    $functions += $completed_functions[$successor_component];
+                }
+            }
+
+            $completed_functions[$component] = $functions;
+        }
+
+        foreach ($file_storages as $storage) {
+            $component = $component_of[strtolower($storage->file_path)];
+            $storage->declaring_function_ids = $completed_functions[$component];
         }
     }
 
@@ -2627,25 +2671,6 @@ final class Populator
         }
 
         return $file_paths;
-    }
-
-    /**
-     * @param array<string, string> $ids
-     * @param array<string, string> $add
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    private static function addMissingIds(array &$ids, array $add): bool
-    {
-        $added = false;
-
-        foreach ($add as $id => $declaring_file_path) {
-            if (!isset($ids[$id])) {
-                $ids[$id] = $declaring_file_path;
-                $added = true;
-            }
-        }
-
-        return $added;
     }
 
     private function getFileStorageByPath(string $file_path): ?FileStorage

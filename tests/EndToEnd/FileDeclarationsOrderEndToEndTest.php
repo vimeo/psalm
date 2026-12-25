@@ -18,9 +18,8 @@ use function mkdir;
 use const PHP_BINARY;
 
 /**
- * What functions a file can call, and what constants it can read, do not depend on the order Psalm populates
- * the files in: it does not when the files require each other, or when the function is reached through a
- * class the file references (see #18381).
+ * What functions a file can call does not depend on the order Psalm populates the files in: neither when the
+ * files require each other, nor when the function is reached through a class the file references (see #18381).
  */
 final class FileDeclarationsOrderEndToEndTest extends TestCase
 {
