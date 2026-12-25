@@ -36,12 +36,14 @@ use Psalm\Report\ReportOptions;
 use RuntimeException;
 use UnexpectedValueException;
 
+use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_pad;
 use function array_slice;
 use function array_values;
 use function assert;
@@ -106,6 +108,7 @@ use const T_CONST;
 use const T_CURLY_OPEN;
 use const T_DOLLAR_OPEN_CURLY_BRACES;
 use const T_FUNCTION;
+use const T_INLINE_HTML;
 use const T_NAMESPACE;
 use const T_NAME_QUALIFIED;
 use const T_STRING;
@@ -248,28 +251,42 @@ final class CliUtils
     }
 
     /**
-     * The files of the project's autoloader that declare the functions or constants of a file of Psalm's autoloader
-     * otherwise, often because the project has another major version of a package Psalm requires. PHP can't declare
-     * them twice, and Psalm needs its own.
+     * The files of the project's autoloader not to require, because Psalm's autoloader has another version of them:
+     * the project has another major version of a package Psalm requires, for example. PHP can't declare a function
+     * twice, and Psalm needs its own.
      *
      * Composer only requires one of two files of the same package and name, whatever they contain, and requires both
-     * if the name differs.
+     * if the name differs. A project is only concerned if that makes PHP declare a function twice.
      *
      * @return array<string, string> by identifier
      */
     private static function getConflictingFiles(string $project_autoloader, string $psalm_autoloader): array
     {
+        $project_files = self::getComposerAutoloadFiles($project_autoloader);
         $psalm_files = self::getComposerAutoloadFiles($psalm_autoloader);
+
+        $project_declarations = array_map(self::getUnconditionalDeclarations(...), $project_files);
         $psalm_declarations = array_map(self::getUnconditionalDeclarations(...), $psalm_files);
+
+        $declared_twice = array_intersect_key(
+            array_merge(...array_values($project_declarations)),
+            array_merge(...array_values(array_diff_key($psalm_declarations, $project_files))),
+        );
+        if (!in_array('function', $declared_twice, true)) {
+            return [];
+        }
+
         $all_psalm_declarations = array_merge(...array_values($psalm_declarations));
 
         return array_filter(
-            self::getComposerAutoloadFiles($project_autoloader),
-            static fn(string $file, string $file_identifier): bool => isset($psalm_files[$file_identifier])
-                ? $psalm_declarations[$file_identifier]
-                    && file_exists($file)
-                    && file_get_contents($file) !== file_get_contents($psalm_files[$file_identifier])
-                : (bool) array_intersect_key(self::getUnconditionalDeclarations($file), $all_psalm_declarations),
+            $project_files,
+            static fn(string $file, string $file_identifier): bool => file_exists($file)
+                && (!isset($psalm_files[$file_identifier])
+                    || file_get_contents($file) !== file_get_contents($psalm_files[$file_identifier]))
+                && array_intersect_key(
+                    $project_declarations[$file_identifier] + ($psalm_declarations[$file_identifier] ?? []),
+                    $all_psalm_declarations,
+                ) !== [],
             ARRAY_FILTER_USE_BOTH,
         );
     }
@@ -284,7 +301,6 @@ final class CliUtils
 
     /**
      * @return array<string, string> the files a Composer autoloader requires, by identifier
-     * @psalm-suppress UnresolvableInclude
      */
     private static function getComposerAutoloadFiles(string $autoloader): array
     {
@@ -298,7 +314,7 @@ final class CliUtils
     /**
      * Runs before the autoloader is required, so PHP-Parser isn't available
      *
-     * @return array<string, true> the functions and constants a file declares outside any condition
+     * @return array<string, 'function'|'constant'> what a file declares outside any condition, by name
      */
     private static function getUnconditionalDeclarations(string $file): array
     {
@@ -310,12 +326,16 @@ final class CliUtils
             PhpToken::tokenize((string) file_get_contents($file)),
             static fn(PhpToken $token): bool => !$token->isIgnorable(),
         ));
+        $token_count = count($tokens);
+        // the file may be truncated
+        $tokens = array_pad($tokens, $token_count + 3, new PhpToken(T_INLINE_HTML, ''));
 
         $declarations = [];
         $namespace = '';
         $depth = 0;
         $namespace_depth = 0;
-        foreach ($tokens as $i => $token) {
+        for ($i = 0; $i < $token_count; ++$i) {
+            $token = $tokens[$i];
             if ($token->is(['{', T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES])) {
                 ++$depth;
             } elseif ($token->is('}')) {
@@ -329,10 +349,12 @@ final class CliUtils
                 $name = $tokens[$i + 1]->text === '&' ? $i + 2 : $i + 1;
                 // not a closure or a `use function`
                 if ($tokens[$name]->is(T_STRING) && $tokens[$name + 1]->is('(')) {
-                    $declarations[strtolower($namespace . $tokens[$name]->text) . '()'] = true;
+                    $declarations[strtolower($namespace . $tokens[$name]->text) . '()'] = 'function';
                 }
-            } elseif ($token->is(T_CONST) && $depth === $namespace_depth && $tokens[$i + 2]->is('=')) {
-                $declarations[strtolower($namespace) . $tokens[$i + 1]->text] = true;
+            } elseif ($token->is([T_CONST, ',']) && $depth === $namespace_depth
+                && $tokens[$i + 1]->is(T_STRING) && $tokens[$i + 2]->is('=')
+            ) {
+                $declarations[strtolower($namespace) . $tokens[$i + 1]->text] = 'constant';
             }
         }
 
