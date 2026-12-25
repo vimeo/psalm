@@ -1440,7 +1440,7 @@ final class SwitchCaseAnalyzer
             );
         }
 
-        // if we're leaving this block, add vars to outer for loop scope
+        // a case that leaves for a loop around the switch gives its variables to that loop at its jump
         if ($case_exit_type === 'continue' || $case_exit_type === 'leave') {
             if ($case_exit_type === 'continue' && !$context->loop_scope) {
                 if (IssueBuffer::accepts(
@@ -1452,12 +1452,6 @@ final class SwitchCaseAnalyzer
                 )) {
                     return false;
                 }
-            }
-
-            // the loop may be left, or go on, with the variables the case defined
-            if ($context->loop_scope) {
-                $context->loop_scope->vars_possibly_in_scope
-                    += array_diff_key($case_context->vars_possibly_in_scope, $context->vars_possibly_in_scope);
             }
         } else {
             $switch_scope->addWayOut(

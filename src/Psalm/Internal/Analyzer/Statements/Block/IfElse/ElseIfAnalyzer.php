@@ -351,11 +351,8 @@ final class ElseIfAnalyzer
             $if_scope->reasonable_clauses = [];
         }
 
-        if (!$has_ending_statements) {
-            $if_scope->recordVarsPossiblyInScope($elseif_context, $outer_context, $has_leaving_statements);
-        }
-
         if (!$has_leaving_statements) {
+            $if_scope->recordVarsPossiblyInScope($elseif_context, $outer_context);
             $outer_context->mergeVariableChecks($elseif_context);
         }
 

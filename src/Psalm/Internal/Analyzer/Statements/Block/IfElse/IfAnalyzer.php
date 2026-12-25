@@ -349,11 +349,8 @@ final class IfAnalyzer
             }
         }
 
-        if (!$has_ending_statements) {
-            $if_scope->recordVarsPossiblyInScope($if_context, $outer_context, $has_leaving_statements);
-        }
-
         if (!$has_leaving_statements) {
+            $if_scope->recordVarsPossiblyInScope($if_context, $outer_context);
             $outer_context->mergeVariableChecks($if_context);
         }
 
