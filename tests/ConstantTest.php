@@ -4110,6 +4110,18 @@ final class ConstantTest extends TestCase
                         }
                     }',
             ],
+            'constantOfAnUnknownClassMayHaveTheDeclaredType' => [
+                'code' => '<?php
+                    class A {
+                        /** @var int */
+                        public const INT = Missing::INT;
+
+                        /** @var array<string, int> */
+                        public const ITEM = ["a" => Missing::INT, "b" => 1];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass'],
+            ],
             'tooLongArrayInvalidConstantAssignmentValueFalsePositiveWithList' => [
                 'code' => '<?php
                     class TestInvalidConstantAssignmentValueFalsePositiveWithList {
@@ -8626,6 +8638,17 @@ final class ConstantTest extends TestCase
                     }
                 ',
                 'error_message' => "InvalidConstantAssignmentValue",
+            ],
+            'invalidConstantAssignmentTypeBesideAnItemOfAnUnknownClass' => [
+                'code' => '<?php
+                    class A {
+                        /**
+                         * @var array<string, int>
+                         * @psalm-suppress UndefinedClass
+                         */
+                        public const B = ["a" => "b", "c" => Missing::C];
+                    }',
+                'error_message' => 'InvalidConstantAssignmentValue',
             ],
             'invalidConstantAssignmentTypeResolvedLate' => [
                 'code' => '<?php

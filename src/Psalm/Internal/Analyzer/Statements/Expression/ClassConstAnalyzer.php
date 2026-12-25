@@ -24,6 +24,7 @@ use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Provider\StatementsProvider;
+use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\AmbiguousConstantInheritance;
@@ -1195,6 +1196,7 @@ final class ClassConstAnalyzer
                 && ($assigned_type = $statements_analyzer->node_data->getType($const->value))
             ) {
                 $const_storage_type = $const_storage->type;
+                $comparison_result = new TypeComparisonResult();
 
                 if ($const_storage_type !== null
                     && $const_storage->stmt_location !== null
@@ -1215,7 +1217,10 @@ final class ClassConstAnalyzer
                             $const->name->name,
                             $class_storage->final,
                         ),
+                        union_comparison_result: $comparison_result,
                     )
+                    // the constant of an unknown class may have the declared type
+                    && !$comparison_result->type_coerced_from_mixed
                 ) {
                     IssueBuffer::maybeAdd(
                         new InvalidConstantAssignmentValue(
