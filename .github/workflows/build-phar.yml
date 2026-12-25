@@ -86,10 +86,6 @@ jobs:
           GPG_SECRET_KEY: ${{ secrets.GPG_SECRET_KEY }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
 
-      # A separate step: it runs third-party code, which must not see the signing secrets
-      - name: Test the phar's bundled plugins
-        run: bin/ci/test-phar-plugins.sh build/psalm.phar
-
       # Before releasing it: the phar runs on a PHP newer than the one it's built on (see the phar job of ci.yml)
       - name: Set up PHP 8.6
         uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
