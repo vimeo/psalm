@@ -770,7 +770,7 @@ final class ArrayAssignmentAnalyzer
 
         // the key a later write is under existed in the array before the first one only if it did then
         if ($array_before_item_writes !== null && $item_var_id !== null) {
-            $offset_already_existed = $context->arrays_before_item_writes[$item_var_id][4];
+            $offset_already_existed = $context->arrays_before_item_writes[$item_var_id][4] ?? $offset_already_existed;
         }
 
         // an append writes to an item of its own
@@ -3637,7 +3637,7 @@ final class ArrayAssignmentAnalyzer
         $array_type = $array_before_item_writes ?? $child_stmt_type;
 
         if ($array_before_item_writes !== null && $item_var_id !== null) {
-            $offset_existed = $context->arrays_before_item_writes[$item_var_id][4];
+            $offset_existed = $context->arrays_before_item_writes[$item_var_id][4] ?? $offset_existed;
         }
 
         // the deepest array holds the written value, as the root of a write that is not nested does, and an append

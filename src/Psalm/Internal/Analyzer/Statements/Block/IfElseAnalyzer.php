@@ -867,7 +867,11 @@ final class IfElseAnalyzer
                     $array_type->getId(),
                     $array_var_id,
                     $context->parent_remove_vars,
-                    $key_existed,
+                    // an item a branch may not have only exists again by a check, as in a later pass of a loop
+                    isset($context->vars_in_scope[$item_var_id])
+                        && !$context->vars_in_scope[$item_var_id]->possibly_undefined
+                        ? $key_existed
+                        : null,
                 ];
             }
         }

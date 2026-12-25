@@ -9773,6 +9773,25 @@ final class ArrayAssignmentTest extends TestCase
                     '$known===' => 'array{total: array{a?: 1, b?: 2, n: int}}',
                 ],
             ],
+            'writeUnderACheckedComputedKeyOfAListInALoopKeepsTheList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<string> $params
+                     * @param array<string, int> $names
+                     * @param array<string, string> $bounds
+                     * @return non-empty-list<string>
+                     */
+                    function bind(array $params, array $names, array $bounds): array {
+                        foreach (array_keys($names) as $i => $name) {
+                            $bound = $bounds[$name] ?? null;
+                            if ($bound !== null && isset($params[$i])) {
+                                $params[$i] = $bound;
+                            }
+                        }
+                        /** @psalm-check-type-exact $params = non-empty-list<string> */;
+                        return $params;
+                    }',
+            ],
             'writeAfterATryToTheItemWrittenInItKeepsTheWrittenKeyDefined' => [
                 'code' => <<<'PHP'
                     <?php
