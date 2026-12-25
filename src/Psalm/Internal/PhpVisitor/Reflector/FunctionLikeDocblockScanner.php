@@ -81,6 +81,7 @@ use function array_diff;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
+use function array_find;
 use function array_map;
 use function array_merge;
 use function array_values;
@@ -180,6 +181,21 @@ final class FunctionLikeDocblockScanner
             } catch (TypeParseTreeException $e) {
                 $storage->docblock_issues[] = new InvalidDocblock(
                     $e->getMessage() . ' in docblock for ' . $cased_function_id,
+                    $throw_location,
+                );
+
+                continue;
+            }
+
+            // as an array key, the `404` of `@throws 404 Not Found` would become an int
+            $number = array_find(
+                array_merge(...$throw_names),
+                static fn(string $name): bool => preg_match('/^-?\d/', $name) === 1,
+            );
+
+            if ($number !== null) {
+                $storage->docblock_issues[] = new InvalidDocblock(
+                    '@throws expects a class, ' . $number . ' given, in docblock for ' . $cased_function_id,
                     $throw_location,
                 );
 
