@@ -59,6 +59,7 @@ use function array_keys;
 use function array_merge;
 use function array_pop;
 use function array_replace_recursive;
+use function array_reverse;
 use function array_search;
 use function count;
 use function explode;
@@ -2485,7 +2486,7 @@ final class Populator
     }
 
     /**
-     * Gives each file the functions of every file it reaches, once.
+     * Gives each file the functions and constants of every file it reaches, once.
      *
      * The graph uses the direct edges (unexpanded includes, and the files of the
      * referenced class-likes and their traits). Strongly connected components are
@@ -2499,6 +2500,7 @@ final class Populator
         $edges = [];
         $reverse_edges = [];
         $own_functions = [];
+        $own_constants = [];
 
         $pending = [];
         foreach ($file_storages as $storage) {
@@ -2519,14 +2521,16 @@ final class Populator
                 if ($storage === null) {
                     $edges[$node] = [];
                     $own_functions[$node] = [];
+                    $own_constants[$node] = [];
                     continue;
                 }
 
                 $own_functions[$node] = $storage->declaring_function_ids;
+                $own_constants[$node] = $storage->declaring_constants;
 
                 $successors = [];
                 foreach ($storage->required_file_paths as $included_file_path => $_) {
-                    $successors[strtolower($included_file_path)] = true;
+                    $successors[$included_file_path] = true;
                 }
 
                 foreach ($this->getReferencedClassLikeFilePaths($storage) as $classlike_file_path => $_) {
@@ -2606,11 +2610,14 @@ final class Populator
         // Pass 3: each component gets its own declarations plus the finished
         // tables of the components it reaches
         $completed_functions = [];
+        $completed_constants = [];
         foreach (array_reverse($components, true) as $component => $members) {
             $functions = [];
+            $constants = [];
 
             foreach ($members as $node) {
                 $functions += $own_functions[$node];
+                $constants += $own_constants[$node];
             }
 
             foreach ($members as $node) {
@@ -2621,15 +2628,18 @@ final class Populator
                     }
 
                     $functions += $completed_functions[$successor_component];
+                    $constants += $completed_constants[$successor_component];
                 }
             }
 
             $completed_functions[$component] = $functions;
+            $completed_constants[$component] = $constants;
         }
 
         foreach ($file_storages as $storage) {
             $component = $component_of[strtolower($storage->file_path)];
-            $storage->declaring_function_ids = $completed_functions[$component];
+            $storage->declaring_function_ids += $completed_functions[$component];
+            $storage->declaring_constants += $completed_constants[$component];
         }
     }
 
