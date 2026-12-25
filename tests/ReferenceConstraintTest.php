@@ -605,6 +605,43 @@ final class ReferenceConstraintTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'paramOutOfANullableByRefParamWhoseTemplateAnotherArgumentBinds' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param T $value
+                     * @param-out T $slot
+                     */
+                    function before(mixed &$slot, mixed $value): void {
+                        $slot = $value;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @param T|null $slot
+                     * @param-out T $slot
+                     */
+                    function after(mixed $value, mixed &$slot): void {
+                        $slot = $value;
+                    }
+
+                    $null = null;
+                    before($null, 1);
+                    before($undefined, 1);
+                    $null2 = null;
+                    after(1, $null2);
+                    after(1, $undefined2);',
+                'assertions' => [
+                    '$null===' => '1',
+                    '$undefined===' => '1',
+                    '$null2===' => '1',
+                    '$undefined2===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'paramOutOfAByRefPropertyBeforeTheArgumentThatBindsItsTemplate' => [
                 'code' => '<?php
                     /**

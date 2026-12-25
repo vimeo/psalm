@@ -60,6 +60,7 @@ use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
+use function array_diff_key;
 use function array_fill;
 use function array_filter;
 use function array_flip;
@@ -509,6 +510,60 @@ final class TemplateStandinTypeReplacer
                 => self::isContainedByAny($codebase, $input_atomic_type, $template_free_atomic_types)
                     && !self::isContainedByAny($codebase, $input_atomic_type, $templated_atomic_types),
         ) ?? $other_input_type;
+    }
+
+    /**
+     * Marks the bounds a by-reference argument gave the bare templates of the union, if the template-free atoms take
+     * all of the input
+     */
+    public static function markBoundsFromReplaceableValue(
+        Codebase $codebase,
+        TemplateResult $template_result,
+        Union $union_type,
+        Union $input_type,
+        int $input_arg_offset,
+    ): void {
+        $templates = [];
+        $template_free_atomic_types = [];
+
+        foreach ($union_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam) {
+                $templates[] = $atomic_type;
+            } elseif (!self::holdsATemplate([$atomic_type])
+                // `object` and any literal string are contained by a callable, even if they are not one
+                && (!$atomic_type instanceof TCallable || $input_type->hasCallableType())
+            ) {
+                $template_free_atomic_types[] = $atomic_type;
+            }
+        }
+
+        $comparison_result = new TypeComparisonResult();
+
+        if ($templates === []
+            || $template_free_atomic_types === []
+            || !UnionTypeComparator::isContainedBy(
+                $codebase,
+                $input_type,
+                new Union($template_free_atomic_types),
+                union_comparison_result: $comparison_result,
+                // an int given for a float is still an int
+                allow_float_int_equality: false,
+            )
+            || $comparison_result->to_string_cast
+        ) {
+            return;
+        }
+
+        foreach ($templates as $template) {
+            foreach ($template_result->lower_bounds[$template->param_name][$template->defining_class] ?? [] as $bound) {
+                // the bound of a named argument of a method call may have this offset too
+                if ($bound->arg_offset === $input_arg_offset
+                    && array_diff_key($bound->type->getAtomicTypes(), $input_type->getAtomicTypes()) === []
+                ) {
+                    $bound->from_replaceable_value = true;
+                }
+            }
+        }
     }
 
     /**
@@ -3668,7 +3723,8 @@ final class TemplateStandinTypeReplacer
     /**
      * The bounds the most specific type is made of: those of every argument, without the ones a deeper alternative
      * replaces (`1` rather than `list{1}` for `T|iterable<T>`), unless that one is never and `$keep_never` is false. Of
-     * the bounds that come from no argument, only the deepest are taken
+     * the bounds that come from no argument, only the deepest are taken. A replaceable value is only taken if the
+     * other bounds are never
      *
      * @param non-empty-list<TemplateBound> $lower_bounds
      * @return non-empty-list<TemplateBound>
@@ -3679,6 +3735,17 @@ final class TemplateStandinTypeReplacer
         // a purity template must allow everything each position it was inferred from requires, however deep
         if (self::areAllPurityBounds($lower_bounds)) {
             return $lower_bounds;
+        }
+
+        $other_bounds = array_filter(
+            $lower_bounds,
+            static fn(TemplateBound $bound): bool => !$bound->from_replaceable_value,
+        );
+
+        if ($other_bounds !== []
+            && array_any($other_bounds, static fn(TemplateBound $bound): bool => !$bound->type->isNever())
+        ) {
+            $lower_bounds = $other_bounds;
         }
 
         usort(
