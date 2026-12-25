@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm;
 
+use InvalidArgumentException;
 use Override;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\Class_;
@@ -48,7 +49,11 @@ final readonly class FileBasedPluginAdapter implements PluginEntryPointInterface
     {
         $fq_class_name = self::getDeclaredClass($this->codebase, $this->path);
 
-        assert($fq_class_name !== null, 'FileBasedPlugin contains a class');
+        if ($fq_class_name === null) {
+            throw new InvalidArgumentException(
+                'Plugins must have at least one class in the file - ' . $this->path . ' has 0',
+            );
+        }
 
         ErrorHandler::runProjectCode(
             'loading the plugin file ' . $this->path,
