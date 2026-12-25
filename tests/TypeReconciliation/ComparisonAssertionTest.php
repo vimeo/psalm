@@ -791,6 +791,52 @@ final class ComparisonAssertionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'nullsafePropertyInstanceofOrTypeCheckNarrowsTheProperty' => [
+                'code' => '<?php
+                    class A {}
+
+                    final class B extends A {
+                        public int $j = 1;
+                    }
+
+                    final class Holder {
+                        public ?A $value = null;
+                        public int|string|null $s = null;
+                        public ?Holder $next = null;
+                    }
+
+                    function f(?Holder $h): void {
+                        if ($h?->value instanceof B) {
+                            /** @psalm-check-type-exact $h->value = B */;
+                            echo $h->value->j;
+                        }
+
+                        if (is_string($h?->s)) {
+                            /** @psalm-check-type-exact $h->s = string */;
+                        }
+
+                        if ($h?->next?->value instanceof B) {
+                            echo $h->next->value->j;
+                        }
+
+                        if (is_null($h?->value)) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $h->value = A */;
+                    }
+
+                    function g(?Holder $h): int {
+                        if (!$h?->value instanceof B) {
+                            return 0;
+                        }
+
+                        return $h->value->j;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assigningTheNullsafeResultToTheReceiverNarrowsTheNewValue' => [
                 'code' => '<?php
                     final class A {
@@ -1845,6 +1891,50 @@ final class ComparisonAssertionTest extends TestCase
                 'error_message' => 'PossiblyNullReference',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'nullsafePropertyNotInstanceofLeavesThePropertyPossiblyNull' => [
+                'code' => '<?php
+                    class A {}
+
+                    final class B extends A {
+                        public int $j = 1;
+                    }
+
+                    final class Holder {
+                        public ?A $value = null;
+                    }
+
+                    function f(?Holder $h): void {
+                        if ($h?->value instanceof B) {
+                            return;
+                        }
+
+                        echo $h->value;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:30',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafePropertyInstanceofAClassWhoseExpressionWritesTheReceiverDoesNotNarrowTheProperty' => [
+                'code' => '<?php
+                    class A {}
+
+                    final class B extends A {
+                        public int $j = 1;
+                    }
+
+                    final class Holder {
+                        public ?A $value = null;
+                    }
+
+                    function f(?Holder $h): void {
+                        if ($h?->value instanceof (($h = new Holder()) ? B::class : A::class)) {
+                            echo $h->value->j;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:34',
+                'error_levels' => ['RedundantCondition'],
+                'php_version' => '8.0',
             ],
             'assignedNullsafeCallReplacingTheRootOfTheReceiverDoesNotNarrowTheNewValue' => [
                 'code' => '<?php
