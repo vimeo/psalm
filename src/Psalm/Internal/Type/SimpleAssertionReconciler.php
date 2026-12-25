@@ -802,7 +802,7 @@ final class SimpleAssertionReconciler extends Reconciler
             if (count($key_sets) > Config::getInstance()->max_disjoint_shapes) {
                 Perf\Collector::cap('shapes.disjoint');
 
-                return [$required_properties ? $shape : $shape->setNonEmpty()];
+                return [$required_properties !== [] ? $shape : $shape->setNonEmpty()];
             }
         }
 
@@ -966,7 +966,7 @@ final class SimpleAssertionReconciler extends Reconciler
                         $redundant = false;
                         $existing_var_type->removeType('array');
                         $shapes = self::getSealedShapesWithCount($array_atomic_type, $assertion->count);
-                        if ($shapes) {
+                        if ($shapes !== []) {
                             $existing_var_type->addType(TypeCombiner::combine($shapes, $codebase)->getSingleAtomic());
                         }
                     }
@@ -1003,7 +1003,7 @@ final class SimpleAssertionReconciler extends Reconciler
                             $existing_var_type->addType(
                                 $shape instanceof TKeyedArray ? $shape->makeSealed() : $shape,
                             );
-                        } elseif (!$required_properties) {
+                        } elseif ($required_properties === []) {
                             $existing_var_type->removeType('array');
                             $existing_var_type->addType($array_atomic_type->setNonEmpty());
                         }
@@ -1130,7 +1130,7 @@ final class SimpleAssertionReconciler extends Reconciler
         if ($type instanceof TTemplateParamClass && $type->template_bound !== null) {
             $template_bound = self::reconcileTemplateBound($assertion, $codebase, $type->template_bound);
 
-            return $template_bound ? $type->replaceTemplateBound(new Union($template_bound)) : $type;
+            return $template_bound !== [] ? $type->replaceTemplateBound(new Union($template_bound)) : $type;
         }
 
         $method_name = $assertion->method;
@@ -1260,7 +1260,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         return self::finishReconciliation(
-            $object_types ? new Union($object_types) : null,
+            $object_types !== [] ? new Union($object_types) : null,
             $redundant,
             true,
             $existing_var_type,
@@ -1378,7 +1378,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         return self::finishReconciliation(
-            $types ? new Union($types) : null,
+            $types !== [] ? new Union($types) : null,
             $redundant,
             // strings that are never numeric can't be loosely equal to an int
             !$is_equality || ($is_juggled && $kind instanceof TInt && !$types && $existing_var_type->isString()),
@@ -1506,7 +1506,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         return self::finishReconciliation(
-            $literal_types ? new Union($literal_types) : null,
+            $literal_types !== [] ? new Union($literal_types) : null,
             $redundant,
             !$is_equality,
             $existing_var_type,
@@ -1601,7 +1601,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         return self::finishReconciliation(
-            $object_types ? new Union($object_types) : null,
+            $object_types !== [] ? new Union($object_types) : null,
             $redundant,
             !$is_equality,
             $existing_var_type,
@@ -1682,7 +1682,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         return self::finishReconciliation(
-            $iterable_types ? TypeCombiner::combine($iterable_types) : null,
+            $iterable_types !== [] ? TypeCombiner::combine($iterable_types) : null,
             $redundant,
             !$is_equality,
             $existing_var_type,
@@ -1792,7 +1792,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         return self::finishReconciliation(
-            $iterable_types ? TypeCombiner::combine($iterable_types) : null,
+            $iterable_types !== [] ? TypeCombiner::combine($iterable_types) : null,
             $redundant,
             !$is_equality,
             $existing_var_type,
@@ -1985,7 +1985,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         return self::finishReconciliation(
-            $traversable_types ? new Union($traversable_types) : null,
+            $traversable_types !== [] ? new Union($traversable_types) : null,
             $redundant,
             !$is_equality,
             $existing_var_type,
@@ -2080,7 +2080,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         return self::finishReconciliation(
-            $array_types ? TypeCombiner::combine($array_types) : null,
+            $array_types !== [] ? TypeCombiner::combine($array_types) : null,
             $redundant,
             !$is_equality,
             $existing_var_type,
@@ -2296,7 +2296,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         return self::finishReconciliation(
-            $array_types ? TypeCombiner::combine($array_types) : null,
+            $array_types !== [] ? TypeCombiner::combine($array_types) : null,
             $redundant,
             !$is_equality,
             $existing_var_type,
@@ -2468,7 +2468,7 @@ final class SimpleAssertionReconciler extends Reconciler
             }
         }
 
-        if ($array_types) {
+        if ($array_types !== []) {
             return new Union($array_types);
         }
 
@@ -2550,7 +2550,7 @@ final class SimpleAssertionReconciler extends Reconciler
             }
         }
 
-        if ($array_types) {
+        if ($array_types !== []) {
             return TypeCombiner::combine($array_types);
         }
 
@@ -2671,7 +2671,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         return self::finishReconciliation(
-            $callable_types ? TypeCombiner::combine($callable_types) : null,
+            $callable_types !== [] ? TypeCombiner::combine($callable_types) : null,
             $redundant,
             !$is_equality,
             $existing_var_type,
@@ -3195,11 +3195,11 @@ final class SimpleAssertionReconciler extends Reconciler
             }
         }
 
-        if (!$kept_types) {
+        if ($kept_types === []) {
             return false;
         }
 
-        if (!$other_types) {
+        if ($other_types === []) {
             return $existing_var_type;
         }
 

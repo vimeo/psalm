@@ -1329,7 +1329,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if (!$mixins) {
+        if ($mixins === []) {
             return;
         }
 

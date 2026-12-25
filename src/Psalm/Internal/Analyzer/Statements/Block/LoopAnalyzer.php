@@ -156,7 +156,7 @@ final class LoopAnalyzer
         // variable (see FormulaGenerator::forgetItemsOfMixedVarsOf())
         $forgets_mixed_items = count($pre_conditions) === 1;
 
-        if ($pre_conditions) {
+        if ($pre_conditions !== []) {
             foreach ($pre_conditions as $i => $pre_condition) {
                 if ($i < $first_deciding_condition) {
                     $pre_condition_clauses[$i] = [];
@@ -856,7 +856,7 @@ final class LoopAnalyzer
                             $continue_context->vars_in_scope[$var_id] = $widened_type;
                         }
 
-                        if ($widened_strings) {
+                        if ($widened_strings !== []) {
                             ++$max_passes;
                             $force_pass = true;
                         }
@@ -974,7 +974,7 @@ final class LoopAnalyzer
                 );
             }
 
-            if ($recorded_issues) {
+            if ($recorded_issues !== []) {
                 $first_pass_mixed_issues = $statements_analyzer->analysis_stopped
                     ? self::getMixedIssues($first_pass_issues)
                     : [];
@@ -1621,7 +1621,7 @@ final class LoopAnalyzer
         array $stmts,
         LoopScope $loop_scope,
     ): void {
-        $loop_start = $loop_scope->body_start ?? ($stmts ? reset($stmts)->getStartFilePos() : 0);
+        $loop_start = $loop_scope->body_start ?? ($stmts !== [] ? reset($stmts)->getStartFilePos() : 0);
 
         foreach ($continue_context->branch_assigned_var_offsets as $var_id => [$assignment_after_branches]) {
             if ($assignment_after_branches >= $loop_start) {
@@ -1959,7 +1959,7 @@ final class LoopAnalyzer
         $skipped_write_var_ids = array_diff_key($overridden_var_ids, $always_written_var_ids);
         $vars_in_scope_with_skipped_writes = [];
 
-        if ($skipped_write_var_ids) {
+        if ($skipped_write_var_ids !== []) {
             $skipped_write_changed_var_ids = [];
 
             [$vars_in_scope_with_skipped_writes, $_] = Reconciler::reconcileKeyedTypes(
@@ -2243,7 +2243,7 @@ final class LoopAnalyzer
                 $is_left_after_an_iteration ? [$at_breaks, $at_end, $at_continues] : [$at_breaks],
             ));
 
-            if ($types) {
+            if ($types !== []) {
                 $context->vars_in_scope[$var_id] = Type::combineUnionTypeArray($types, null)
                     ->setPossiblyUndefined(true);
                 $context->possibly_assigned_var_ids[$var_id] = true;
@@ -3107,7 +3107,7 @@ final class LoopAnalyzer
             $active_while_types,
         );
 
-        if ($reconcilable_while_types) {
+        if ($reconcilable_while_types !== []) {
             $changed_var_ids = [];
 
             [$loop_context->vars_in_scope, $loop_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
@@ -3197,7 +3197,7 @@ final class LoopAnalyzer
      */
     private static function getAssignedVarIds(array $exprs, ?string $this_class_name): array
     {
-        if (!$exprs) {
+        if ($exprs === []) {
             return [];
         }
 

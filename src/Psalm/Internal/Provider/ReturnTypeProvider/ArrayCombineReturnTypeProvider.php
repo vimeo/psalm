@@ -147,7 +147,7 @@ final class ArrayCombineReturnTypeProvider implements FunctionReturnTypeProvider
             $values,
         );
 
-        if (!$result) {
+        if ($result === []) {
             return Type::getEmptyArray();
         }
 

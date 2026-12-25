@@ -1845,7 +1845,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     && !self::isReservedClassName($atomic->value, $codebase),
             );
 
-            if ($signature_classes) {
+            if ($signature_classes !== []) {
                 /** @psalm-suppress UnusedMethodCall This call has the side effect of creating issues */
                 (new Union($signature_classes))->check(
                     $statements_source,
@@ -2236,7 +2236,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     'PropertyNotSetInConstructor',
                 );
 
-                if ($existing_issues) {
+                if ($existing_issues !== []) {
                     IssueBuffer::addIssues([$this->getFilePath() => $existing_issues]);
                     continue;
                 }
@@ -2271,7 +2271,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
         }
 
-        if (!$uninitialized_properties) {
+        if ($uninitialized_properties === []) {
             return;
         }
 
@@ -3200,7 +3200,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         array $hooks,
         Context $class_context,
     ): void {
-        if (!$hooks) {
+        if ($hooks === []) {
             return;
         }
 

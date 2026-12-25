@@ -805,7 +805,7 @@ final readonly class FunctionLikeDocblockParser
         }
 
         $this->info->return_type = $type;
-        $this->info->return_type_description = $line_parts ? implode(' ', $line_parts) : null;
+        $this->info->return_type_description = $line_parts !== [] ? implode(' ', $line_parts) : null;
         $this->info->return_type_line_number = DocblockParser::getTagLineNumber($this->comment, $offset);
         $this->info->return_type_start = $offset;
         $this->info->return_type_end = $offset + strlen($written_type);

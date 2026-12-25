@@ -651,7 +651,7 @@ final class SwitchCaseAnalyzer
      */
     private static function addMissingClauses(array $clauses, array $added_clauses): array
     {
-        if (!$added_clauses) {
+        if ($added_clauses === []) {
             return $clauses;
         }
 
@@ -778,7 +778,7 @@ final class SwitchCaseAnalyzer
             }
         }
 
-        if ($truths) {
+        if ($truths !== []) {
             $changed_var_ids = [];
 
             $narrowed = Reconciler::reconcileKeyedTypes(
@@ -887,7 +887,7 @@ final class SwitchCaseAnalyzer
             $case_context->vars_possibly_in_scope[$var_id] = true;
         }
 
-        if ($changed_var_ids) {
+        if ($changed_var_ids !== []) {
             $case_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
                 $case_context->clauses,
                 $changed_var_ids,
@@ -2001,7 +2001,7 @@ final class SwitchCaseAnalyzer
                 }
             }
 
-            if ($restore_vars) {
+            if ($restore_vars !== []) {
                 $current->setAttribute('switchFallthroughRestoreVars', $restore_vars);
             }
 
@@ -2112,7 +2112,7 @@ final class SwitchCaseAnalyzer
 
         $changed_var_ids = array_intersect_key($changed_var_ids, $switch_scope->cond_vars_in_scope);
 
-        if (!$changed_var_ids) {
+        if ($changed_var_ids === []) {
             return;
         }
 

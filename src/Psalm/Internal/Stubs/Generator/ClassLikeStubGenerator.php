@@ -92,7 +92,7 @@ final class ClassLikeStubGenerator
         }
 
         $attrs = [
-            'comments' => $template_lines
+            'comments' => $template_lines !== []
                 ? [new PhpParser\Comment\Doc("/**\n" . implode("\n", $template_lines) . "\n */")]
                 : []
         ];
