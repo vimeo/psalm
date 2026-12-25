@@ -17,6 +17,7 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
@@ -39,6 +40,8 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
@@ -1682,6 +1685,22 @@ final class UnionTypeComparator
                     $matching_input_keys[$input_type_part->getKey()] = true;
                     unset($input_type_parts[$i]);
                 }
+            }
+        }
+
+        // numeric and array-key stand for int|float|numeric-string and int|string, of which a part may fit
+        foreach ($input_type_parts as $input_type_part) {
+            if ($input_type_part::class === TNumeric::class || $input_type_part::class === TArrayKey::class) {
+                self::canBeContainedBy(
+                    $codebase,
+                    new Union($input_type_part instanceof TNumeric
+                        ? [new TInt(), new TFloat(), new TNumericString()]
+                        : [new TInt(), new TString()]),
+                    $container_type,
+                    $ignore_null,
+                    $ignore_false,
+                    $matching_input_keys,
+                );
             }
         }
 
