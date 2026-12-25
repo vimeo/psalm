@@ -3657,6 +3657,24 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
     }
 
+    public function testTemplatedPropertyOfStubbedParentKeepsItsArgumentAfterAParentConstructorCall(): void
+    {
+        $this->analyzeUserOfStubbedLibrary(
+            '<?php
+                namespace App;
+
+                /** @extends \Vendor\Box<int> */
+                final class IntBox extends \Vendor\Box {
+                    public function __construct() {
+                        parent::__construct(1);
+                        echo $this->content + 1;
+                    }
+                }
+
+                new IntBox();',
+        );
+    }
+
     public function testPropertyShadowingAPrivateOneOfStubbedParentIsNotInitialized(): void
     {
         $this->expectException(CodeException::class);
@@ -3795,6 +3813,15 @@ final class StubTest extends DeferredAnalyzerTestCase
 
                     public function __construct() {
                         $this->label = "x";
+                    }
+                }
+
+                class Box {
+                    /** @var mixed */
+                    protected $content;
+
+                    public function __construct(mixed $content) {
+                        $this->content = $content;
                     }
                 }
 
