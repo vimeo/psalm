@@ -621,6 +621,11 @@ final class TypeComparatorTest extends TestCase
             'array{0: ArrayObject<int, string>, 2: ArrayObject<int, string>}',
             'non-empty-list<ArrayObject<array-key, string>>',
         ];
+        yield 'listOfAnotherTypeThanAnItemBeforeTheLastOne' => ['list{string, int, string}', 'non-empty-list<string>'];
+        yield 'listOfLessPreciseArgumentsIntoShapeWithAnItemOfAnotherType' => [
+            'array{0: ArrayObject<int, string>, 1: int, 2: ArrayObject<int, string>, ...<int, ArrayObject<int, string>>}',
+            'non-empty-list<ArrayObject<array-key, string>>',
+        ];
         yield 'listWithLessPreciseArgumentBeforeAnItemThatDoesNotFit' => [
             'list{ArrayObject<int, string>, int, int}',
             'list{ArrayObject<array-key, string>, string, int}',
