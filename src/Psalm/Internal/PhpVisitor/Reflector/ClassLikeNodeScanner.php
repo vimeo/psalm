@@ -31,7 +31,6 @@ use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
-use Psalm\Internal\Codebase\Populator;
 use Psalm\Internal\Codebase\PropertyMap;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -279,8 +278,6 @@ final class ClassLikeNodeScanner
                     $storage->populated = false;
                     $storage->class_implements = []; // we do this because reflection reports
                     $storage->parent_interfaces = [];
-                    // before the plugins visit the class: the ids they set are kept
-                    Populator::removeInheritedMethodIds($storage);
 
                     $this->repopulateDescendants($storage);
                 }
@@ -649,17 +646,6 @@ final class ClassLikeNodeScanner
             }
 
             foreach ($pseudo_methods as [$method, $is_psalm_tag]) {
-                // a dependency scanned during stub registration doesn't replace the `@method`s of a stub
-                if (!$is_stub_file
-                    && self::hasStubbedPseudoMethod($storage, $method)
-                    && !$this->config->isInProjectDirs($this->file_path)
-                ) {
-                    // the cache key of the file doesn't cover the stub
-                    $this->file_storage->has_visitor_issues = true;
-
-                    continue;
-                }
-
                 $functionlike_node_scanner = new FunctionLikeNodeScanner(
                     $this->codebase,
                     $this->file_scanner,
@@ -2549,6 +2535,24 @@ final class ClassLikeNodeScanner
     }
 
     /**
+     * The class-like scanned now may declare a method its descendants inherited from an ancestor of it
+     */
+    private static function removeInheritedMethodIds(ClassLikeStorage $storage): void
+    {
+        foreach ($storage->inherited_method_sources as $method_name => $_) {
+            if (!isset($storage->methods[$method_name])) {
+                unset(
+                    $storage->declaring_method_ids[$method_name],
+                    $storage->appearing_method_ids[$method_name],
+                    $storage->inheritable_method_ids[$method_name],
+                );
+            }
+        }
+
+        $storage->inherited_method_sources = [];
+    }
+
+    /**
      * Makes the descendants of the class-like populated again, from the storage of the class-like as scanned now
      */
     private function repopulateDescendants(ClassLikeStorage $storage): void
@@ -2567,6 +2571,7 @@ final class ClassLikeNodeScanner
                     continue;
                 }
                 $descendant_storage->populated = false;
+                self::removeInheritedMethodIds($descendant_storage);
                 $this->codebase->classlike_storage_provider->makeNew($descendant_name_lc);
                 $next_level += $descendant_storage->dependent_classlikes;
             }
@@ -2991,33 +2996,6 @@ final class ClassLikeNodeScanner
         }
 
         return $referenced_names;
-    }
-
-    /**
-     * Whether a stub of the class itself, not of an ancestor, has a `@method` of the name and kind of $method
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function hasStubbedPseudoMethod(
-        ClassLikeStorage $storage,
-        PhpParser\Node\Stmt\ClassMethod $method,
-    ): bool {
-        $method_name_lc = $method->name->toLowerString();
-
-        [$pseudo_method, $declaring_id] = $method->isStatic()
-            ? [
-                $storage->pseudo_static_methods[$method_name_lc] ?? null,
-                $storage->declaring_pseudo_static_method_ids[$method_name_lc] ?? null,
-            ]
-            : [
-                $storage->pseudo_methods[$method_name_lc] ?? null,
-                $storage->declaring_pseudo_method_ids[$method_name_lc] ?? null,
-            ];
-
-        return $pseudo_method !== null
-            && $pseudo_method->stubbed
-            && $declaring_id !== null
-            && strtolower($declaring_id->fq_class_name) === strtolower($storage->name);
     }
 
     /**
