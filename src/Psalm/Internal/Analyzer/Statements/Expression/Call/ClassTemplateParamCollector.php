@@ -27,6 +27,7 @@ use Psalm\Type\Union;
 
 use function array_keys;
 use function reset;
+use function strtolower;
 
 /**
  * @internal
@@ -202,8 +203,18 @@ final class ClassTemplateParamCollector
 
         if ($method_name !== null && ($static_class_storage->template_extended_params ?? []) !== []) {
             $non_trait_class_storage = $class_storage->is_trait ? $static_class_storage : $class_storage;
+            $ancestor_method_ids = $non_trait_class_storage->overridden_method_ids[$method_name] ?? [];
 
-            foreach ($non_trait_class_storage->overridden_method_ids[$method_name] ?? [] as $overridden_method_id) {
+            // a constructor overrides none: the one a class inherits is found where it is declared
+            $declaring_method_id = $non_trait_class_storage->declaring_method_ids[$method_name] ?? null;
+
+            if ($declaring_method_id !== null
+                && strtolower($declaring_method_id->fq_class_name) !== strtolower($non_trait_class_storage->name)
+            ) {
+                $ancestor_method_ids[] = $declaring_method_id;
+            }
+
+            foreach ($ancestor_method_ids as $overridden_method_id) {
                 $overridden_class_storage = $codebase->classlike_storage_provider->get(
                     $overridden_method_id->fq_class_name,
                 );
