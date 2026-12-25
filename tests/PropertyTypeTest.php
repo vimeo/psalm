@@ -143,6 +143,26 @@ final class PropertyTypeTest extends TestCase
         );
     }
 
+    public function testMaxShapedArraySizeLimitsTheSuggestedPropertyType(): void
+    {
+        $this->testConfig->max_shaped_array_size = 150;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Tags {
+                    private $tags = [' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => $i", range(0, 119))) . '];
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('does not have a declared type - consider array{t0: int, t100: int, t101: int');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testStaticPropertyFetchOnAPossiblyNullTemplateIsReportedOnce(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
