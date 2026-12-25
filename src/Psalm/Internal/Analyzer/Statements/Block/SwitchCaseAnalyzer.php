@@ -103,7 +103,8 @@ final class SwitchCaseAnalyzer
 
         $has_leaving_statements = ScopeAnalyzer::leavesScope($case_actions);
 
-        $case_context = clone $original_context;
+        $entry_context = $switch_scope->entry_context;
+        $case_context = clone $entry_context;
 
         if ($statements_analyzer->codebase->alter_code && $case_context->branch_point === null) {
             $case_context->branch_point = (int) $stmt->getAttribute('startFilePos');
@@ -157,25 +158,25 @@ final class SwitchCaseAnalyzer
                 ? self::getSwitchVarNegationsSimplifying(
                     $switch_scope,
                     $switch_var_id,
-                    [...$original_context->clauses, ...$entry_negations],
+                    [...$entry_context->clauses, ...$entry_negations],
                 )
                 : array_values($switch_scope->switch_var_negations)),
         ];
 
         $entry_formula = $entry_negations
-            ? Algebra::simplifyCNF([...$original_context->clauses, ...$entry_negations])
-            : $original_context->clauses;
+            ? Algebra::simplifyCNF([...$entry_context->clauses, ...$entry_negations])
+            : $entry_context->clauses;
 
         self::applyEntryContext(
             $statements_analyzer,
             $switch_scope,
             $case_context,
-            $original_context,
             $case->cond !== null,
             $entry_negations ? $entry_formula : [],
         );
 
         $case_equality_expr = null;
+        $vars_before_cond = $case_context->vars_in_scope;
 
         // a call is compared through a temporary variable holding its value
         $switch_condition = $switch_var_id !== null && str_starts_with($switch_var_id, '$__tmp_switch__')
@@ -201,6 +202,7 @@ final class SwitchCaseAnalyzer
                 $context,
                 $original_context,
                 $case_context,
+                $vars_before_cond,
             );
 
             TimingComparisonAnalyzer::analyzeComparison(
@@ -759,10 +761,10 @@ final class SwitchCaseAnalyzer
     private static function narrowBySwitchVarNegations(
         StatementsAnalyzer $statements_analyzer,
         SwitchScope $switch_scope,
-        Context $original_context,
     ): array {
+        $entry_context = $switch_scope->entry_context;
         $narrowed = $switch_scope->narrowed_by_switch_var_negations
-            ?? [$original_context->vars_in_scope, $original_context->references_in_scope];
+            ?? [$entry_context->vars_in_scope, $entry_context->references_in_scope];
 
         $truths = [];
 
@@ -790,7 +792,7 @@ final class SwitchCaseAnalyzer
                 [],
                 $statements_analyzer,
                 [],
-                $original_context->inside_loop,
+                $entry_context->inside_loop,
             );
         }
 
@@ -1856,7 +1858,6 @@ final class SwitchCaseAnalyzer
         StatementsAnalyzer $statements_analyzer,
         SwitchScope $switch_scope,
         Context $case_context,
-        Context $original_context,
         bool $has_condition,
         array $entry_formula,
     ): void {
@@ -1865,7 +1866,6 @@ final class SwitchCaseAnalyzer
             [$case_context->vars_in_scope, $case_context->references_in_scope] = self::narrowBySwitchVarNegations(
                 $statements_analyzer,
                 $switch_scope,
-                $original_context,
             );
         }
 
@@ -2015,6 +2015,9 @@ final class SwitchCaseAnalyzer
         }
     }
 
+    /**
+     * @param array<string, Type\Union> $vars_before_cond
+     */
     private static function addVarsChangedByCondition(
         StatementsAnalyzer $statements_analyzer,
         SwitchScope $switch_scope,
@@ -2022,13 +2025,16 @@ final class SwitchCaseAnalyzer
         Context $context,
         Context $original_context,
         Context $case_context,
+        array $vars_before_cond,
     ): void {
+        $entry_context = $switch_scope->entry_context;
         $changed_var_ids = [];
 
         foreach ($case_context->parent_remove_vars as $var_id => $stamp) {
-            if (($original_context->parent_remove_vars[$var_id] ?? null) !== $stamp) {
+            if (($entry_context->parent_remove_vars[$var_id] ?? null) !== $stamp) {
                 $changed_var_ids[$var_id] = true;
                 // the next cases and what follows the switch come after the condition too
+                $entry_context->forgetTypesMadeStale($var_id, $stamp);
                 $original_context->forgetTypesMadeStale($var_id, $stamp);
                 $context->forgetTypesMadeStale($var_id, $stamp);
             }
@@ -2072,6 +2078,47 @@ final class SwitchCaseAnalyzer
         $switch_scope->vars_changed_by_conditions += $changed_var_ids;
 
         self::updateVarsAssignedByEarlierConditions($switch_scope, $case_context, $changed_var_ids);
+        self::forgetItemsOfVarsChangedByCondition($switch_scope, $case_context, $vars_before_cond);
+    }
+
+    /**
+     * After `case ($x = foo()) && ...`, `$x->name` is a property of another object for the next cases and the code
+     * after the switch, even if the condition read it again
+     *
+     * @param array<string, Type\Union> $vars_before_cond
+     */
+    private static function forgetItemsOfVarsChangedByCondition(
+        SwitchScope $switch_scope,
+        Context $case_context,
+        array $vars_before_cond,
+    ): void {
+        $entry_context = $switch_scope->entry_context;
+
+        foreach ($vars_before_cond as $var_id => $type) {
+            $type_after_cond = $case_context->vars_in_scope[$var_id] ?? null;
+
+            if ($type_after_cond === $type
+                || !IfElseAnalyzer::isForgottenSince(
+                    $case_context->parent_remove_vars,
+                    $entry_context->parent_remove_vars,
+                    $var_id,
+                    false,
+                )
+            ) {
+                continue;
+            }
+
+            $entry_context->removePossibleReference($var_id);
+            $switch_scope->narrowed_by_switch_var_negations = null;
+            $switch_scope->narrowed_switch_var_negation_count = 0;
+
+            // unless the condition assigned the item itself, after its variable
+            if (($switch_scope->cond_vars_in_scope[$var_id] ?? null) !== $type_after_cond) {
+                unset($switch_scope->cond_vars_in_scope[$var_id]);
+            }
+        }
+
+        $entry_context->removeClausesOfVarsChangedIn($case_context);
     }
 
     /**
