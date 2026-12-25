@@ -2667,6 +2667,26 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'propertySetToAStaticPropertyWithoutDefaultIsInitialized' => [
+                'code' => '<?php
+                    final class Locale {
+                        public static string $default;
+                        private string $name;
+
+                        public function __construct() {
+                            self::load();
+                            $this->name = self::$default;
+                            echo $this->name;
+                        }
+
+                        private static function load(): void {
+                            self::$default = "en";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'offsetWriteInitializesAnUninitializedArrayProperty' => [
                 'code' => '<?php
                     final class Bag
@@ -13210,6 +13230,22 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41',
                 'error_levels' => [],
+            ],
+            'propertySetToAnUninitializedPropertyIsInitializedButTheReadIsReported' => [
+                'code' => '<?php
+                    final class A {
+                        private string $a;
+                        private string $b;
+
+                        public function __construct() {
+                            $this->a = $this->b;
+                            echo $this->a;
+                            $this->b = "x";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:40 - Cannot use uninitialized property $this->b',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'promotedPropertyOfTheParentReadInAnArgumentOfItsConstructor' => [
                 'code' => '<?php
