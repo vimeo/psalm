@@ -41,13 +41,11 @@ final class TValueOf extends Atomic
         if ($atomic_type instanceof TEnumCase) {
             assert(isset($cases[$atomic_type->case_name]), 'Should\'ve been verified in TValueOf#getValueType');
             // the value of a case in a cycle or of an undefined constant is not known
-            $value = $cases[$atomic_type->case_name]->getValue($codebase->classlikes);
-
-            return new Union([$value ?? new TMixed()]);
+            return new Union([$cases[$atomic_type->case_name]->getValueType($codebase->classlikes)]);
         }
 
         return new Union(array_map(
-            static fn(EnumCaseStorage $case): Atomic => $case->getValue($codebase->classlikes) ?? new TMixed(),
+            static fn(EnumCaseStorage $case): Atomic => $case->getValueType($codebase->classlikes),
             array_values($cases),
         ));
     }
@@ -75,29 +73,6 @@ final class TValueOf extends Atomic
     }
 
     /**
-     * @param array<lowercase-string, string> $aliased_classes
-     * @psalm-pure
-     */
-    #[Override]
-    public function toPhpString(
-        ?string $namespace,
-        array $aliased_classes,
-        ?string $this_class,
-        int $analysis_php_version_id,
-    ): ?string {
-        return null;
-    }
-
-    /**
-     * @psalm-pure
-     */
-    #[Override]
-    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
-    {
-        return false;
-    }
-
-    /**
      * @psalm-pure
      */
     #[Override]
@@ -115,9 +90,11 @@ final class TValueOf extends Atomic
             if (!$type instanceof TArray
                 && !$type instanceof TClassConstant
                 && !$type instanceof TKeyedArray
+                && !$type instanceof TShapeWithConstantKeys
                 && !$type instanceof TPropertiesOf
                 && !$type instanceof TNamedObject
                 && !$type instanceof TTypeAlias
+                && !$type instanceof TIndexedAccess
             ) {
                 return false;
             }

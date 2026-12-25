@@ -48,6 +48,14 @@ final class MutableUnion implements TypeNode
     public bool $from_docblock = false;
 
     /**
+     * Whether a condition that says nothing of the kind of the value narrowed a type that originated in a docblock, or
+     * an operation gave a kind of value that depends on such a type
+     *
+     * On never, whether only a docblock says that the conditions leave no value
+     */
+    public bool $kind_from_docblock = false;
+
+    /**
      * Whether the type originated from integer calculation
      */
     public bool $from_calculation = false;
@@ -268,12 +276,8 @@ final class MutableUnion implements TypeNode
     {
         $type_key = $type->getKey();
 
-        if ($type instanceof TLiteralString) {
-            $this->literal_string_types[$type_key] = $type;
-        } elseif ($type instanceof TLiteralInt) {
-            $this->literal_int_types[$type_key] = $type;
-        } elseif ($type instanceof TLiteralFloat) {
-            $this->literal_float_types[$type_key] = $type;
+        if ($type instanceof TLiteralString || $type instanceof TLiteralInt || $type instanceof TLiteralFloat) {
+            // a literal contains no other type
         } elseif ($type instanceof TString && ($refinements = StringRefinement::get($type)) !== null) {
             // drop the literals and class-strings the added type contains
             foreach ($this->literal_string_types as $key => $literal_string_type) {
@@ -289,21 +293,17 @@ final class MutableUnion implements TypeNode
                     }
                 }
             }
-        } elseif ($type instanceof TClassString) {
-            if ($type->as_type || $type instanceof TTemplateParamClass) {
-                $this->typed_class_strings[$type_key] = $type;
-            } elseif ($type::class === TClassString::class && $type_key === 'class-string') {
-                foreach ($this->literal_string_types as $key => $literal_string_type) {
-                    if ($literal_string_type instanceof TLiteralClassString) {
-                        unset($this->literal_string_types[$key], $this->types[$key]);
-                    }
+        } elseif ($type::class === TClassString::class && !$type->as_type && $type_key === 'class-string') {
+            foreach ($this->literal_string_types as $key => $literal_string_type) {
+                if ($literal_string_type instanceof TLiteralClassString) {
+                    unset($this->literal_string_types[$key], $this->types[$key]);
                 }
-                foreach ($this->typed_class_strings as $key => $typed_class_string) {
-                    if (!$typed_class_string instanceof TTemplateParamClass
-                        && str_starts_with($key, 'class-string<')
-                    ) {
-                        unset($this->typed_class_strings[$key], $this->types[$key]);
-                    }
+            }
+            foreach ($this->typed_class_strings as $key => $typed_class_string) {
+                if (!$typed_class_string instanceof TTemplateParamClass
+                    && str_starts_with($key, 'class-string<')
+                ) {
+                    unset($this->typed_class_strings[$key], $this->types[$key]);
                 }
             }
         } elseif ($type instanceof TInt && $this->literal_int_types) {
@@ -314,21 +314,25 @@ final class MutableUnion implements TypeNode
                     unset($this->literal_int_types[$key], $this->types[$key]);
                 }
             }
-        } elseif ($type instanceof TFloat && $this->literal_float_types) {
+        } elseif ($type instanceof TFloat) {
             foreach ($this->literal_float_types as $key => $_) {
                 unset($this->literal_float_types[$key], $this->types[$key]);
             }
-        } elseif ($type instanceof TNever) {
-            $this->explicit_never = true;
         }
 
         $this->types[$type_key] = $type;
+        $this->registerSideMaps($type_key, $type);
         $this->bustCache();
 
         return $this;
     }
 
     /**
+     * Removes the type of the given key. If there is none, `string`, `int` and `float` remove the literals of that
+     * type, and `string` the class-strings too. `lowercase-string`, `literal-string` and `non-empty-string` have the
+     * key `string` too, and `literal-int` the key `int`: check that the key exists before removing one.
+     *
+     * @return bool whether there was a type of that very key
      * @psalm-external-mutation-free
      */
     public function removeType(string $type_string): bool
@@ -347,42 +351,23 @@ final class MutableUnion implements TypeNode
             return true;
         }
 
-        if ($type_string === 'string') {
-            if ($this->literal_string_types) {
-                foreach ($this->literal_string_types as $literal_key => $_) {
-                    unset($this->types[$literal_key]);
-                }
-                $this->literal_string_types = [];
-            }
+        $narrower_types = match ($type_string) {
+            'string' => [
+                ...$this->literal_string_types,
+                ...$this->typed_class_strings,
+                'class-string' => true,
+                'interface-string' => true,
+                'enum-string' => true,
+                'trait-string' => true,
+            ],
+            'int' => $this->literal_int_types,
+            'float' => $this->literal_float_types,
+            default => [],
+        };
 
-            if ($this->typed_class_strings) {
-                foreach ($this->typed_class_strings as $typed_class_key => $_) {
-                    unset($this->types[$typed_class_key]);
-                }
-                $this->typed_class_strings = [];
-            }
-
-            unset(
-                $this->types['class-string'],
-                $this->types['interface-string'],
-                $this->types['enum-string'],
-                $this->types['trait-string'],
-            );
-        } elseif ($type_string === 'int' && $this->literal_int_types) {
-            foreach ($this->literal_int_types as $literal_key => $_) {
-                unset($this->types[$literal_key]);
-            }
-            $this->literal_int_types = [];
-        } elseif ($type_string === 'float' && $this->literal_float_types) {
-            foreach ($this->literal_float_types as $literal_key => $_) {
-                unset($this->types[$literal_key]);
-            }
-            $this->literal_float_types = [];
-        } else {
-            return false;
+        foreach ($narrower_types as $key => $_) {
+            $this->removeType($key);
         }
-
-        $this->bustCache();
 
         return false;
     }
@@ -390,6 +375,7 @@ final class MutableUnion implements TypeNode
     public function setFromDocblock(bool $fromDocblock = true): self
     {
         $this->from_docblock = $fromDocblock;
+        $this->kind_from_docblock = false;
 
         (new FromDocblockSetter($fromDocblock))->traverseArray($this->types);
 
@@ -413,70 +399,41 @@ final class MutableUnion implements TypeNode
         if ($this->hasMixed() && !$this->isEmptyMixed()) {
             return $this;
         }
-        $old_type = $old_type->getBuilder();
-        if ($new_type) {
-            $new_type = $new_type->getBuilder();
-        }
 
-        if ($new_type && $new_type->ignore_nullable_issues) {
-            $this->ignore_nullable_issues = true;
-        }
+        foreach ($old_type->getAtomicTypes() as $old_type_part) {
+            if ($this->removeType($old_type_part->getKey())) {
+                continue;
+            }
 
-        if ($new_type && $new_type->ignore_falsable_issues) {
-            $this->ignore_falsable_issues = true;
-        }
-
-        foreach ($old_type->types as $old_type_part) {
-            $had = isset($this->types[$old_type_part->getKey()]);
-            $this->removeType($old_type_part->getKey());
-            if (!$had) {
-                if ($old_type_part instanceof TFalse
-                    && isset($this->types['bool'])
-                    && !isset($this->types['true'])
-                ) {
-                    $this->removeType('bool');
-                    $this->types['true'] = new TTrue;
-                } elseif ($old_type_part instanceof TTrue
-                    && isset($this->types['bool'])
-                    && !isset($this->types['false'])
-                ) {
-                    $this->removeType('bool');
-                    $this->types['false'] = new TFalse;
-                } elseif (isset($this->types['iterable'])) {
-                    if ($old_type_part instanceof TNamedObject
-                        && $old_type_part->value === 'Traversable'
-                        && !isset($this->types['array'])
-                    ) {
-                        $this->removeType('iterable');
-                        $this->types['array'] = Type::getArrayAtomic();
-                    }
-
-                    if ($old_type_part instanceof TArray
-                        && !isset($this->types['Traversable'])
-                    ) {
-                        $this->removeType('iterable');
-                        $this->types['Traversable'] = new TNamedObject('Traversable');
-                    }
-                } elseif (isset($this->types['array-key'])) {
-                    if ($old_type_part instanceof TString
-                        && !isset($this->types['int'])
-                    ) {
-                        $this->removeType('array-key');
-                        $this->types['int'] = new TInt();
-                    }
-
-                    if ($old_type_part instanceof TInt
-                        && !isset($this->types['string'])
-                    ) {
-                        $this->removeType('array-key');
-                        $this->types['string'] = new TString();
-                    }
-                }
+            // a part narrower than the half (`'a'` of `array-key`) leaves the whole type
+            if ($old_type_part instanceof TFalse) {
+                $this->keepOtherHalf('bool', 'true', new TTrue());
+            } elseif ($old_type_part instanceof TTrue) {
+                $this->keepOtherHalf('bool', 'false', new TFalse());
+            } elseif ($old_type_part instanceof TNamedObject
+                && $old_type_part->value === 'Traversable'
+                && !$old_type_part->extra_types
+            ) {
+                $this->keepOtherHalf('iterable', 'array', Type::getArrayAtomic());
+            } elseif ($old_type_part::class === TArray::class) {
+                $this->keepOtherHalf('iterable', 'Traversable', new TNamedObject('Traversable'));
+            } elseif ($old_type_part::class === TString::class) {
+                $this->keepOtherHalf('array-key', 'int', new TInt());
+            } elseif ($old_type_part::class === TInt::class) {
+                $this->keepOtherHalf('array-key', 'string', new TString());
             }
         }
 
         if ($new_type) {
-            foreach ($new_type->types as $key => $new_type_part) {
+            // like in Type::combineUnionTypes(), a null or false that only one of the types ignores is still reported
+            $this->ignore_nullable_issues = $this->ignore_nullable_issues
+                ? $new_type->ignore_nullable_issues || !$new_type->isNullable()
+                : $new_type->ignore_nullable_issues && !$this->isNullable();
+            $this->ignore_falsable_issues = $this->ignore_falsable_issues
+                ? $new_type->ignore_falsable_issues || !$new_type->isFalsable()
+                : $new_type->ignore_falsable_issues && !$this->isFalsable();
+
+            foreach ($new_type->getAtomicTypes() as $key => $new_type_part) {
                 if (!isset($this->types[$key])
                     || ($new_type_part instanceof Scalar
                         && $new_type_part::class === $this->types[$key]::class)
@@ -495,6 +452,19 @@ final class MutableUnion implements TypeNode
         $this->bustCache();
 
         return $this;
+    }
+
+    /**
+     * Replaces a type made of two halves, one of which is removed, by the other half
+     *
+     * @psalm-external-mutation-free
+     */
+    private function keepOtherHalf(string $whole_key, string $other_half_key, Atomic $other_half): void
+    {
+        if (isset($this->types[$whole_key]) && !isset($this->types[$other_half_key])) {
+            $this->removeType($whole_key);
+            $this->types[$other_half_key] = $other_half;
+        }
     }
 
     /**

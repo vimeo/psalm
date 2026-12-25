@@ -7,6 +7,7 @@ namespace Psalm\Internal\TypeVisitor;
 use Override;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
+use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TypeParser;
@@ -25,7 +26,9 @@ use Psalm\Type\TypeNode;
 use Psalm\Type\Union;
 
 use function array_any;
+use function array_filter;
 use function array_key_first;
+use function array_values;
 
 /**
  * Gives the overriding method the templates of an overridden method that the types it inherits name, as if it repeated
@@ -69,8 +72,8 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
     }
 
     /**
-     * The assertions of the overriding method, with those of the overridden method naming its templates that it
-     * doesn't make on the same parameter
+     * The assertions of the overriding method, with those of the overridden method on a parameter one of them names
+     * its templates on, that it doesn't make on the same parameter
      *
      * @param array<int, Possibilities> $assertions
      * @param 'assertions'|'if_true_assertions'|'if_false_assertions' $kind
@@ -84,11 +87,10 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
             'if_false_assertions' => $this->overridden_storage->if_false_assertions,
         };
 
-        foreach ($overridden_assertions as $offset => $possibilities) {
-            if (isset($assertions[$offset])) {
-                continue;
-            }
+        $replaced_assertions = [];
+        $templated_var_ids = [];
 
+        foreach ($overridden_assertions as $possibilities) {
             $rule = [];
             $names_template = false;
 
@@ -109,12 +111,20 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
                 }
             }
 
+            $replaced_assertions[] = new Possibilities($possibilities->var_id, $rule);
+
             if ($names_template) {
-                $assertions[$offset] = new Possibilities($possibilities->var_id, $rule);
+                $templated_var_ids[$possibilities->var_id] = true;
             }
         }
 
-        return $assertions;
+        // the others on the same parameter too, as the override asserting on it leaves out all it inherits there
+        $templated_assertions = array_values(array_filter(
+            $replaced_assertions,
+            static fn(Possibilities $possibilities): bool => isset($templated_var_ids[$possibilities->var_id]),
+        ));
+
+        return AssertionsFromInheritanceResolver::addInherited($assertions, $templated_assertions);
     }
 
     /**
@@ -220,6 +230,11 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
                 $type->as_type,
                 $defining_class,
                 $type->from_docblock,
+                $type->is_interface,
+                $type->is_enum,
+                $type->template_bound,
+                $type->narrowed_bounds,
+                $type->union_bound,
             );
 
             if (isset($this->own_signature->template_types[$name])) {
@@ -229,6 +244,8 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
                         $bound,
                         $defining_class,
                         $type->from_docblock,
+                        $type->is_interface,
+                        $type->is_enum,
                     );
                 } catch (TypeParseTreeException) {
                     // the override declares it with a bound that no class has

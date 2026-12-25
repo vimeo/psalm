@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ParamsProvider;
 
 use Override;
-use PhpParser\Node\Arg;
-use PhpParser\Node\Expr\FuncCall;
-use PhpParser\Node\Expr\MethodCall;
+use PhpParser\Node\Expr;
+use PhpParser\Node\Expr\CallLike;
+use Psalm\CodeLocation;
+use Psalm\Config;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArrayFunctionArgumentsAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -18,13 +22,13 @@ use Psalm\Plugin\EventHandler\Event\FunctionParamsProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionParamsProviderInterface;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
-use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Union;
 
 use function array_all;
+use function array_any;
 use function array_keys;
 use function in_array;
 use function is_string;
@@ -47,6 +51,21 @@ final class ArrayMultisortParamsProvider implements FunctionParamsProviderInterf
      */
     private const SORT_LOCALE_STRING = 5;
 
+    private const SORT_ORDERS = [
+        SORT_ASC,
+        SORT_DESC,
+    ];
+
+    private const SORT_FLAGS = [
+        SORT_REGULAR,
+        SORT_NUMERIC,
+        SORT_STRING,
+        self::SORT_LOCALE_STRING,
+        SORT_NATURAL,
+        SORT_STRING|SORT_FLAG_CASE,
+        SORT_NATURAL|SORT_FLAG_CASE,
+    ];
+
     /**
      * @return array<lowercase-string>
      * @psalm-pure
@@ -66,32 +85,221 @@ final class ArrayMultisortParamsProvider implements FunctionParamsProviderInterf
     public static function getFunctionParams(FunctionParamsProviderEvent $event): ?array
     {
         $call_args = $event->getCallArgs();
-        if (!isset($call_args[0])) {
-            return null;
-        }
-
         $statements_source = $event->getStatementsSource();
-        if (!($statements_source instanceof StatementsAnalyzer)) {
-            // this is practically impossible
-            // but the type in the caller is parent type StatementsSource
-            // even though all callers provide StatementsAnalyzer
+        $context = $event->getContext();
+
+        if ($call_args === [] || !$statements_source instanceof StatementsAnalyzer || $context === null) {
             return null;
         }
 
-        return self::getArgumentParams($event, $statements_source, $call_args)
-            ?? self::getFallbackParams($event, $statements_source, $call_args[0]);
+        $code_location = $event->getCodeLocation();
+        $params = [];
+        $has_unknown_arg = false;
+        $has_by_ref_array = false;
+        $first_redundant_key = null;
+        // the kinds of sort arguments given since the last array
+        $has_sort_order = false;
+        $has_sort_flags = false;
+
+        foreach ($call_args as $key => $call_arg) {
+            if ($call_arg->unpack) {
+                if ($key === 0) {
+                    $params[] = self::getArrayParam($key);
+                }
+
+                $params[] = new FunctionLikeParameter(
+                    'rest',
+                    false,
+                    self::getArrayOrIntType(),
+                    is_variadic: true,
+                );
+
+                return $params;
+            }
+
+            $expr = $call_arg->value;
+            $arg_type = SimpleTypeInferer::inferWithConstFallback($statements_source, $expr, $context);
+            $variable_type = null;
+
+            if ($arg_type === null) {
+                // the type in scope for a call is the one memoized for it
+                $is_call = $expr instanceof CallLike;
+                $variable_type = $is_call ? null : self::getVariableType($statements_source, $expr, $context);
+                $arg_type = $variable_type
+                    ?? OverloadSelector::getArgTypes($statements_source, [$call_arg], $context)[0]
+                    ?? null;
+
+                if ($variable_type === null && !$is_call) {
+                    $has_unknown_arg = true;
+                }
+            }
+
+            if ($arg_type !== null && $arg_type->isArray()) {
+                $has_sort_order = false;
+                $has_sort_flags = false;
+
+                if ($variable_type !== null) {
+                    $has_by_ref_array = true;
+                    $first_redundant_key = null;
+                } else {
+                    $first_redundant_key ??= $key;
+                }
+
+                $params[] = self::getArrayParam($key, $variable_type);
+
+                continue;
+            }
+
+            if ($key === 0 || $arg_type === null || !$arg_type->isInt()) {
+                $has_unknown_arg = true;
+                $has_sort_order = false;
+                $has_sort_flags = false;
+                $params[] = $key === 0
+                    ? self::getArrayParam($key)
+                    : new FunctionLikeParameter('array' . ($key + 1), false, self::getArrayOrIntType());
+
+                continue;
+            }
+
+            $params[] = new FunctionLikeParameter('array' . ($key + 1), false, Type::getInt());
+
+            [$is_sort_order, $is_sort_flags] = self::getSortArgumentKinds(
+                $statements_source,
+                $code_location,
+                $key,
+                $arg_type,
+            );
+
+            if ($is_sort_order && $has_sort_order) {
+                self::report(
+                    $statements_source,
+                    $code_location,
+                    'Argument ' . ($key + 1)
+                    . ' of array_multisort contains sort order flags'
+                    . ' and can only be used after an array parameter',
+                );
+            } elseif ($is_sort_flags && $has_sort_flags) {
+                self::report(
+                    $statements_source,
+                    $code_location,
+                    'Argument ' . ($key + 1)
+                    . ' of array_multisort are sort flags'
+                    . ' and cannot be used after a parameter with sort flags',
+                );
+            }
+
+            $has_sort_order = $has_sort_order || $is_sort_order;
+            $has_sort_flags = $has_sort_flags || $is_sort_flags;
+        }
+
+        if ($has_unknown_arg) {
+            return $params;
+        }
+
+        if (!$has_by_ref_array) {
+            self::report(
+                $statements_source,
+                $code_location,
+                'At least 1 array argument of array_multisort must be a variable,'
+                . ' since the sorting happens by reference and otherwise this function call does nothing',
+            );
+        } elseif ($first_redundant_key !== null) {
+            self::report(
+                $statements_source,
+                $code_location,
+                'All arguments of array_multisort after argument ' . $first_redundant_key
+                . ', which are after the last by reference passed array argument and its flags,'
+                . ' are redundant and can be removed, since the sorting happens by reference',
+            );
+        }
+
+        return $params;
+    }
+
+    /**
+     * Whether an integer argument may be a sort order, and whether it may be sort flags: neither if its value isn't
+     * known
+     *
+     * @return array{bool, bool}
+     */
+    private static function getSortArgumentKinds(
+        StatementsAnalyzer $statements_source,
+        ?CodeLocation $code_location,
+        int $key,
+        Union $arg_type,
+    ): array {
+        $is_sort_order = false;
+        $is_sort_flags = false;
+
+        foreach ($arg_type->allIntLiterals() ? $arg_type->getLiteralInts() : [] as $atomic) {
+            if (in_array($atomic->value, self::SORT_ORDERS, true)) {
+                $is_sort_order = true;
+            } elseif (in_array($atomic->value, self::SORT_FLAGS, true)) {
+                $is_sort_flags = true;
+            } else {
+                self::report(
+                    $statements_source,
+                    $code_location,
+                    'Argument ' . ($key + 1)
+                    . ' of array_multisort sort order/flag contains an invalid value of ' . $atomic->value,
+                );
+            }
+        }
+
+        return [$is_sort_order, $is_sort_flags];
+    }
+
+    /**
+     * The type in scope of the variable an argument is, or null if it is not a variable or its type is not known
+     */
+    private static function getVariableType(
+        StatementsAnalyzer $statements_analyzer,
+        Expr $expr,
+        Context $context,
+    ): ?Union {
+        $var_id = ExpressionIdentifier::getExtendedVarId($expr, null, $statements_analyzer);
+
+        return $var_id !== null ? $context->vars_in_scope[$var_id] ?? null : null;
+    }
+
+    /**
+     * @param ?Union $variable_type the type of the variable sorted by reference, if the argument is one
+     */
+    private static function getArrayParam(int $key, ?Union $variable_type = null): FunctionLikeParameter
+    {
+        $param = new FunctionLikeParameter(
+            'array' . ($key + 1),
+            $variable_type !== null,
+            $variable_type ?? Type::getArray(),
+            $key === 0 ? Type::getArray() : null,
+        );
+
+        if ($variable_type !== null) {
+            $param->out_type = self::getSortedType(
+                $variable_type,
+                Config::getInstance()->max_shaped_array_size,
+            );
+        }
+
+        return $param;
+    }
+
+    /** @psalm-pure */
+    private static function getArrayOrIntType(): Union
+    {
+        return new Union([Type::getArrayAtomic(), new TInt()]);
     }
 
     /**
      * The type of an array once it is sorted: the values under integer keys are under others
      */
-    private static function getSortedType(Union $type): Union
+    private static function getSortedType(Union $type, int $max_shaped_array_size): Union
     {
         $sorted_types = [];
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TKeyedArray) {
-                $sorted_types[] = $atomic_type;
+                $sorted_types[] = ArrayFunctionArgumentsAnalyzer::renumberIntKeys($atomic_type, $max_shaped_array_size);
 
                 continue;
             }
@@ -105,318 +313,55 @@ final class ArrayMultisortParamsProvider implements FunctionParamsProviderInterf
                 continue;
             }
 
-            if (array_all(array_keys($atomic_type->properties), static fn(int|string $key): bool => is_string($key))) {
-                $sorted_types[] = $atomic_type;
-
-                continue;
-            }
-
-            $type_params = [
-                Type::combineUnionTypes($atomic_type->getGenericKeyType(), Type::getInt()),
-                $atomic_type->getGenericValueType(),
-            ];
-            $sorted_types[] = $atomic_type->isNonEmpty() ? new TNonEmptyArray($type_params) : new TArray($type_params);
+            $has_only_string_keys = array_all(
+                array_keys($atomic_type->properties),
+                static fn(int|string $key): bool => is_string($key),
+            );
+            $sorted_types[] = $has_only_string_keys
+                ? self::renumberFallbackKeys($atomic_type)
+                : ArrayFunctionArgumentsAnalyzer::renumberIntKeys(
+                    $atomic_type->getGenericArrayType(),
+                    $max_shaped_array_size,
+                );
         }
 
         return TypeCombiner::combine($sorted_types)->setParentNodes($type->parent_nodes);
     }
 
     /**
-     * @param list<Arg> $call_args
-     * @return ?list<FunctionLikeParameter> null when an argument cannot be told apart
+     * A shape whose known keys are strings, once sorted: the integer keys are among the others
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function getArgumentParams(
-        FunctionParamsProviderEvent $event,
-        StatementsAnalyzer $statements_source,
-        array $call_args,
-    ): ?array {
-        $code_location = $event->getCodeLocation();
-        $params = [];
-        $previous_param = false;
-        $last_array_index = 0;
-        $last_by_ref_index = -1;
-        $first_non_ref_index_after_by_ref = -1;
-        foreach ($call_args as $key => $call_arg) {
-            if ($call_arg->unpack) {
-                return null;
-            }
-
-            $param_type = SimpleTypeInferer::inferWithConstFallback(
-                $statements_source,
-                $call_arg->value,
-                $event->getContext(),
-            );
-
-            // @todo currently assumes any function calls are for array types not for sort order/flags
-            // actually need to check the return type
-            // which isn't possible atm due to https://github.com/vimeo/psalm/issues/8905
-            if (!$param_type && ($call_arg->value instanceof FuncCall || $call_arg->value instanceof MethodCall)) {
-                if ($first_non_ref_index_after_by_ref < $last_by_ref_index) {
-                    $first_non_ref_index_after_by_ref = $key;
-                }
-
-                $last_array_index = $key;
-                $previous_param = 'array';
-                $params[] = new FunctionLikeParameter(
-                    'array' . ($last_array_index + 1),
-                    // function calls will not be used by reference
-                    false,
-                    Type::getArray(),
-                    $key === 0 ? Type::getArray() : null,
-                );
-
-                continue;
-            }
-
-            $extended_var_id = null;
-            if (!$param_type) {
-                $extended_var_id = ExpressionIdentifier::getExtendedVarId(
-                    $call_arg->value,
-                    null,
-                    $statements_source,
-                );
-
-                if ($extended_var_id === null) {
-                    return null;
-                }
-
-                $param_type = $event->getContext()->vars_in_scope[$extended_var_id] ?? null;
-            }
-
-            if (!$param_type) {
-                return null;
-            }
-
-            if ($key === 0 && !$param_type->isArray()) {
-                return null;
-            }
-
-            if ($param_type->isArray() && $extended_var_id) {
-                $last_by_ref_index = $key;
-                $last_array_index = $key;
-                $previous_param = 'array';
-                $param = new FunctionLikeParameter(
-                    'array' . ($last_array_index + 1),
-                    true,
-                    $param_type,
-                    $key === 0 ? Type::getArray() : null,
-                );
-                $param->out_type = self::getSortedType($param_type);
-                $params[] = $param;
-
-                continue;
-            }
-
-            if ($param_type->allIntLiterals()) {
-                $sort_order = [
-                    SORT_ASC,
-                    SORT_DESC,
-                ];
-
-                $sort_flags = [
-                    SORT_REGULAR,
-                    SORT_NUMERIC,
-                    SORT_STRING,
-                    self::SORT_LOCALE_STRING,
-                    SORT_NATURAL,
-                    SORT_STRING|SORT_FLAG_CASE,
-                    SORT_NATURAL|SORT_FLAG_CASE,
-                ];
-
-                $sort_param = false;
-                foreach ($param_type->getLiteralInts() as $atomic) {
-                    if (in_array($atomic->value, $sort_order, true)) {
-                        if ($sort_param === 'sort_order_flags') {
-                            continue;
-                        }
-
-                        if ($sort_param === 'sort_order') {
-                            continue;
-                        }
-
-                        if ($sort_param === 'sort_flags') {
-                            $sort_param = 'sort_order_flags';
-                            continue;
-                        }
-
-                        $sort_param = 'sort_order';
-
-                        continue;
-                    }
-
-                    if (in_array($atomic->value, $sort_flags, true)) {
-                        if ($sort_param === 'sort_order_flags') {
-                            continue;
-                        }
-
-                        if ($sort_param === 'sort_flags') {
-                            continue;
-                        }
-
-                        if ($sort_param === 'sort_order') {
-                            $sort_param = 'sort_order_flags';
-                            continue;
-                        }
-
-                        $sort_param = 'sort_flags';
-
-                        continue;
-                    }
-
-                    if ($code_location) {
-                        IssueBuffer::maybeAdd(
-                            new InvalidArgument(
-                                'Argument ' . ( $key + 1 )
-                                . ' of array_multisort sort order/flag contains an invalid value of ' . $atomic->value,
-                                $code_location,
-                                'array_multisort',
-                            ),
-                            $statements_source->getSuppressedIssues(),
-                        );
-                    }
-                }
-
-                if ($sort_param === false) {
-                    return null;
-                }
-
-                if (($sort_param === 'sort_order' || $sort_param === 'sort_order_flags')
-                    && $previous_param !== 'array') {
-                    if ($code_location) {
-                        IssueBuffer::maybeAdd(
-                            new InvalidArgument(
-                                'Argument ' . ( $key + 1 )
-                                . ' of array_multisort contains sort order flags'
-                                . ' and can only be used after an array parameter',
-                                $code_location,
-                                'array_multisort',
-                            ),
-                            $statements_source->getSuppressedIssues(),
-                        );
-                    }
-
-                    return null;
-                }
-
-                if ($sort_param === 'sort_flags' && $previous_param !== 'array' && $previous_param !== 'sort_order') {
-                    if ($code_location) {
-                        IssueBuffer::maybeAdd(
-                            new InvalidArgument(
-                                'Argument ' . ( $key + 1 )
-                                . ' of array_multisort are sort flags'
-                                . ' and cannot be used after a parameter with sort flags',
-                                $code_location,
-                                'array_multisort',
-                            ),
-                            $statements_source->getSuppressedIssues(),
-                        );
-                    }
-
-                    return null;
-                }
-
-                if ($sort_param === 'sort_order_flags') {
-                    $previous_param = 'sort_order';
-                } else {
-                    $previous_param = $sort_param;
-                }
-
-                $params[] = new FunctionLikeParameter(
-                    'array' . ($last_array_index + 1) . '_' . $previous_param,
-                    false,
-                    Type::getInt(),
-                );
-
-                continue;
-            }
-
-            if (!$param_type->isArray()) {
-                // too complex for now
-                return null;
-            }
-
-            if ($first_non_ref_index_after_by_ref < $last_by_ref_index) {
-                $first_non_ref_index_after_by_ref = $key;
-            }
-
-            $last_array_index = $key;
-            $previous_param = 'array';
-            $params[] = new FunctionLikeParameter(
-                'array' . ($last_array_index + 1),
-                false,
-                Type::getArray(),
-            );
+    private static function renumberFallbackKeys(TKeyedArray $shape): Atomic
+    {
+        if ($shape->fallback_params === null
+            || !array_any(
+                $shape->fallback_params[0]->getAtomicTypes(),
+                static fn(Atomic $key): bool => $key instanceof TInt,
+            )
+        ) {
+            return $shape;
         }
 
-        if ($code_location) {
-            if ($last_by_ref_index === - 1) {
-                IssueBuffer::maybeAdd(
-                    new InvalidArgument(
-                        'At least 1 array argument of array_multisort must be a variable,'
-                        . ' since the sorting happens by reference and otherwise this function call does nothing',
-                        $code_location,
-                        'array_multisort',
-                    ),
-                    $statements_source->getSuppressedIssues(),
-                );
-            } elseif ($first_non_ref_index_after_by_ref > $last_by_ref_index) {
-                IssueBuffer::maybeAdd(
-                    new InvalidArgument(
-                        'All arguments of array_multisort after argument ' . $first_non_ref_index_after_by_ref
-                        . ', which are after the last by reference passed array argument and its flags,'
-                        . ' are redundant and can be removed, since the sorting happens by reference',
-                        $code_location,
-                        'array_multisort',
-                    ),
-                    $statements_source->getSuppressedIssues(),
-                );
-            }
-        }
+        [$key_type, $value_type] = $shape->fallback_params;
 
-        return $params;
+        return $shape->withItems(
+            $shape->properties,
+            [Type::combineUnionTypes($key_type, Type::getListKey()), $value_type],
+        );
     }
 
-    /**
-     * PHP's own signature, for the calls whose arguments cannot be told apart. Sorting keeps the type of the arrays,
-     * so the first argument is only taken by reference when it is a variable known to hold an array: its type is then
-     * the type written back.
-     *
-     * @return list<FunctionLikeParameter>
-     */
-    private static function getFallbackParams(
-        FunctionParamsProviderEvent $event,
+    private static function report(
         StatementsAnalyzer $statements_source,
-        Arg $first_arg,
-    ): array {
-        $first_var_id = $first_arg->unpack ? null : ExpressionIdentifier::getExtendedVarId(
-            $first_arg->value,
-            null,
-            $statements_source,
-        );
-        $first_var_type = $first_var_id !== null ? $event->getContext()->vars_in_scope[$first_var_id] ?? null : null;
-        $first_array_type = $first_var_type !== null && $first_var_type->isArray() ? $first_var_type : null;
-
-        return [
-            new FunctionLikeParameter(
-                'array',
-                $first_array_type !== null,
-                $first_array_type ?? Type::getArray(),
-                Type::getArray(),
-                null,
-                null,
-                false,
-            ),
-            new FunctionLikeParameter(
-                'rest',
-                false,
-                new Union([Type::getArrayAtomic(), new TInt()]),
-                null,
-                null,
-                null,
-                true,
-                false,
-                true,
-            ),
-        ];
+        ?CodeLocation $code_location,
+        string $message,
+    ): void {
+        if ($code_location) {
+            IssueBuffer::maybeAdd(
+                new InvalidArgument($message, $code_location, 'array_multisort'),
+                $statements_source->getSuppressedIssues(),
+            );
+        }
     }
 }

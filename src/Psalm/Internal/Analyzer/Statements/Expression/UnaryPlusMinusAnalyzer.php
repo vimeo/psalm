@@ -12,7 +12,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
-use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TBool;
@@ -54,7 +53,7 @@ final class UnaryPlusMinusAnalyzer
         if (!($stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr))) {
             $statements_analyzer->node_data->setType($stmt, new Union([new TInt, new TFloat]));
         } elseif ($stmt_expr_type->isMixed()) {
-            $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+            $statements_analyzer->node_data->setType($stmt, new Union([TMixed::number()]));
         } else {
             $acceptable_types = [];
             // -PHP_INT_MIN is a float, so negating an int that may be PHP_INT_MIN may overflow
@@ -69,7 +68,10 @@ final class UnaryPlusMinusAnalyzer
                 $stmt,
                 new Union(
                     $acceptable_types,
-                    ['from_calculation' => $stmt_expr_type->from_calculation || $may_overflow],
+                    [
+                        'from_calculation' => $stmt_expr_type->from_calculation || $may_overflow,
+                        'kind_from_docblock' => ArithmeticOpAnalyzer::isKindFromDocblock($stmt->expr, $stmt_expr_type),
+                    ],
                 ),
             );
         }
@@ -113,7 +115,7 @@ final class UnaryPlusMinusAnalyzer
             $result_types[] = new TNamedObject($type_part->value);
         } elseif ($type_part instanceof TMixed) {
             // as for a mixed operand: it may be an object that overloads the operator
-            $result_types[] = new TMixed();
+            $result_types[] = TMixed::number();
         } elseif ($type_part instanceof Scalar && !$type_part instanceof TBool) {
             // a numeric string, or a scalar that may be a float
             $result_types[] = new TInt;
@@ -202,7 +204,7 @@ final class UnaryPlusMinusAnalyzer
             );
 
             if ($stmt_value_type && $stmt_value_type->parent_nodes) {
-                $input_taints = $statements_analyzer->getCodebase()->getInputTaints();
+                $input_taints = $statements_analyzer->codebase->getInputTaints();
                 // the result is a number (or a number object, which is no different as a string) whatever the operand
                 // is, as any other operand throws: it carries what a number can carry
                 // (see BinaryOpAnalyzer::addDataFlow())

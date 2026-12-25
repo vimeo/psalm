@@ -9,6 +9,8 @@ use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class ClassStringMapTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
@@ -112,6 +114,71 @@ final class ClassStringMapTest extends TestCase
                     function foo(array $arr) : void {
                         takesVariadic(...$arr);
                     }',
+            ],
+            'callbacksOfArrayFunctionsAreCalledWithTheBoundOfAClassStringMap' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @param class-string-map<T as Foo, T> $m */
+                    function f(array $m): void {
+                        array_find($m, fn(Foo $x): bool => true);
+                        array_find_key($m, fn(Foo $x): bool => true);
+                        array_any($m, fn(Foo $x): bool => true);
+                        array_all($m, fn(Foo $x): bool => true);
+                        array_filter($m, fn(Foo $x): bool => true);
+                        array_map(fn(Foo $x): int => 1, $m);
+                        array_map(fn(Foo $x, Foo $y): int => 1, $m, $m);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'classStringMapBindsArrayAndIterableTemplatesToTheBoundOfItsTemplate' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @param array<K, V> $a
+                     * @return V|null
+                     */
+                    function firstValue(array $a): mixed {
+                        foreach ($a as $v) {
+                            return $v;
+                        }
+
+                        return null;
+                    }
+
+                    /**
+                     * @template K
+                     * @template V
+                     * @param iterable<K, V> $a
+                     * @return K|null
+                     */
+                    function firstKey(iterable $a): mixed {
+                        foreach ($a as $k => $_) {
+                            return $k;
+                        }
+
+                        return null;
+                    }
+
+                    /** @param iterable<string, Foo> $a */
+                    function takesIterable(iterable $a): void {}
+
+                    /** @param class-string-map<T as Foo, T> $m */
+                    function f(array $m): void {
+                        $value = firstValue($m);
+                        /** @psalm-check-type-exact $value = Foo|null */;
+                        $key = firstKey($m);
+                        /** @psalm-check-type-exact $key = class-string<Foo>|null */;
+                        takesIterable($m);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'assignClassStringMapInConstruct' => [
                 'code' => '<?php
@@ -545,6 +612,20 @@ final class ClassStringMapTest extends TestCase
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
             ],
+            'callbackOfAnArrayFunctionNotTakingTheBoundOfAClassStringMap' => [
+                'code' => '<?php
+                    class Foo {}
+                    class Bar {}
+
+                    /** @param class-string-map<T as Foo, T> $m */
+                    function f(array $m): void {
+                        array_find($m, fn(Bar $x): bool => true);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:40'
+                    . ' - Parameter 1 of closure passed to function array_find expects Bar, but Foo provided',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'passClassStringMapWithAnotherTemplateNameAndAnotherBound' => [
                 'code' => '<?php
                     interface Service {}
@@ -673,6 +754,29 @@ final class ClassStringMapTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'templateBoundOutsideAClassStringMap' => [
+                'code' => '<?php
+                    namespace NS;
+
+                    final class A {}
+
+                    /** @return list<T of A> */
+                    function f(): array {
+                        return [new A()];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:21 - A template bound '
+                    . 'is only allowed in the first parameter of class-string-map, not in list: declare the template '
+                    . 'with @template T of A',
+            ],
+            'templateBoundInTheValueOfAClassStringMap' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param class-string-map<string, T of Foo> $map */
+                    function f(array $map): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Only the first '
+                    . 'parameter of class-string-map can declare a template: class-string-map<T of Foo',
             ],
             'assignInvalidClass' => [
                 'code' => '<?php

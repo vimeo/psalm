@@ -42,13 +42,17 @@ enum NullsafeChainState
     case ShortCircuitAndNull;
 
     /**
-     * Every null in the node's type is a `?->` short-circuit, but a link's own result is `mixed` or a template that
-     * may hold null: later links don't report the null, and a comparison with null doesn't narrow the receiver.
+     * Every null in the node's type is a `?->` short-circuit, but a link's own result is `mixed`, a template that
+     * may hold null or a type whose null is ignored (`@psalm-ignore-nullable-return`): later links don't report
+     * the null, and a comparison with null doesn't narrow the receiver.
      */
     case ShortCircuitAndPossiblyNull;
 
     private const ATTRIBUTE = 'psalm-nullsafe-chain';
 
+    /**
+     * @psalm-pure
+     */
     public static function of(Expr $node): self
     {
         /** @var ?self $state */
@@ -82,7 +86,9 @@ enum NullsafeChainState
      */
     public function afterLink(?Union $own_type, bool $own_nullable = false): self
     {
-        if ($own_nullable || ($own_type && self::holdsNull($own_type))) {
+        if ($own_nullable
+            || ($own_type && !$own_type->ignore_nullable_issues && self::holdsNull($own_type))
+        ) {
             return self::ShortCircuitAndNull;
         }
 
@@ -115,7 +121,8 @@ enum NullsafeChainState
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if (($atomic_type instanceof TMixed && !$atomic_type instanceof TNonEmptyMixed)
-                || ($atomic_type instanceof TTemplateParam && self::canBeNull($atomic_type->as))
+                || ($atomic_type instanceof TTemplateParam
+                    && self::canEveryBoundBeNull($atomic_type))
                 || ($atomic_type instanceof TTemplateValueOf
                     && ($value_type = self::getArrayValueType($atomic_type->as))
                     && self::canBeNull($value_type))
@@ -141,11 +148,55 @@ enum NullsafeChainState
         }
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
-            if (($atomic_type instanceof TTemplateParam && self::holdsNull($atomic_type->as))
+            if (($atomic_type instanceof TTemplateParam
+                    && self::doesEveryBoundHoldNull($atomic_type))
                 || ($atomic_type instanceof TTemplateValueOf
                     && ($value_type = self::getArrayValueType($atomic_type->as))
                     && self::holdsNull($value_type))
             ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the template and every template it is intersected with can be null
+     *
+     * @psalm-pure
+     */
+    private static function canEveryBoundBeNull(TTemplateParam $template): bool
+    {
+        $bounds = $template->getIntersectedBounds();
+
+        if ($bounds === null) {
+            return false;
+        }
+
+        foreach ($bounds as $bound) {
+            if (!self::canBeNull($bound)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether the template and every template it is intersected with can be null, and the bound of one of them holds
+     * null
+     *
+     * @psalm-pure
+     */
+    private static function doesEveryBoundHoldNull(TTemplateParam $template): bool
+    {
+        if (!self::canEveryBoundBeNull($template)) {
+            return false;
+        }
+
+        foreach ($template->getIntersectedBounds() ?? [] as $bound) {
+            if (self::holdsNull($bound)) {
                 return true;
             }
         }
@@ -177,6 +228,6 @@ enum NullsafeChainState
             }
         }
 
-        return $value_types ? new Union($value_types) : null;
+        return $value_types !== [] ? new Union($value_types) : null;
     }
 }

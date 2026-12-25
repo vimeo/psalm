@@ -37,6 +37,19 @@ final class MethodStorage extends FunctionLikeStorage
      */
     public bool $has_empty_body = false;
 
+    /**
+     * Whether every call of the body itself (not of a closure in it) uses `new static`, set for a static method only
+     */
+    public bool $instantiates_static = false;
+
+    /**
+     * The properties of `$this` the body uses, if it uses nothing else of the object nor calls a static method: null if
+     * it may, or if the method isn't named as one of dictionaries/InternalTaintObjectFlowMap.php
+     *
+     * @var ?list<string>
+     */
+    public ?array $only_this_properties_used = null;
+
     public bool $overridden_downstream = false;
 
     public bool $overridden_somewhere = false;
@@ -98,8 +111,10 @@ final class MethodStorage extends FunctionLikeStorage
     public bool $writes_only_this_properties = false;
 
     /**
-     * The static properties the body assigns directly: `self::$name`, `static::$name` and `parent::$name` as written,
-     * `lowercased class::$name` for a named class
+     * The static properties the body assigns, directly or through the methods it calls: `self::$name`,
+     * `static::$name` and `parent::$name` as written, `lowercased class::$name` for a named class (the names of
+     * the called methods are translated to the class they were called on), and whether the property itself is
+     * assigned, not only items of it
      *
      * @var ?array<string, bool>
      */

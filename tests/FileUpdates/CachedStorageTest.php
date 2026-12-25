@@ -6,12 +6,15 @@ namespace Psalm\Tests\FileUpdates;
 
 use FilesystemIterator;
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
+use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
 use Psalm\Internal\Provider\FileStorageCacheProvider;
+use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\IssueBuffer;
@@ -22,11 +25,13 @@ use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
 
+use function array_column;
 use function array_keys;
 use function getcwd;
 use function is_dir;
 use function rmdir;
-use function strpos;
+use function str_contains;
+use function str_replace;
 use function substr;
 use function sys_get_temp_dir;
 use function uniqid;
@@ -65,7 +70,7 @@ final class CachedStorageTest extends TestCase
     public function testValidInclude(): void
     {
         $test_name = $this->getTestName();
-        if (strpos($test_name, 'SKIPPED-') !== false) {
+        if (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
@@ -214,6 +219,148 @@ final class CachedStorageTest extends TestCase
         self::assertSame(['bar'], $declared);
     }
 
+    public function testDeletedFileOpenInTheEditorIsNotScannedAgainAfterItIsClosed(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $base = (string) getcwd() . DIRECTORY_SEPARATOR . 'Base.php';
+        $child = (string) getcwd() . DIRECTORY_SEPARATOR . 'Child.php';
+
+        $this->file_provider->registerFile($base, '<?php class Base {}');
+        $this->file_provider->registerFile($child, '<?php class Child extends Base {}');
+        $codebase->addFilesToAnalyze([$base => $base, $child => $child]);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->file_provider->openFile($child);
+        $this->file_provider->deleteFile($child);
+        $codebase->invalidateInformationForFile($child);
+        $codebase->reloadFiles($this->project_analyzer, [$base, $child]);
+
+        $this->file_provider->registerFile($base, '<?php class Base { public function bar(): void {} }');
+        $codebase->reloadFiles($this->project_analyzer, [$base]);
+
+        self::assertFalse($codebase->classlike_storage_provider->has('child'));
+        self::assertTrue($codebase->classlike_storage_provider->has('base'));
+    }
+
+    public function testForcedReloadKeepsTheFilesInheritingFromAnother(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        // a server loads the reference cache only once
+        $codebase->file_reference_provider->loadReferenceCache();
+        $base = (string) getcwd() . DIRECTORY_SEPARATOR . 'Base.php';
+        $child = (string) getcwd() . DIRECTORY_SEPARATOR . 'Child.php';
+        $user = (string) getcwd() . DIRECTORY_SEPARATOR . 'User.php';
+
+        $this->file_provider->registerFile($base, '<?php class Base { public function foo(): void {} }');
+        $this->file_provider->registerFile($child, '<?php class Child extends Base {}');
+        $this->file_provider->registerFile($user, '<?php class User {}');
+
+        $codebase->addFilesToAnalyze([$base => $base, $child => $child, $user => $user]);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $codebase->reloadFiles($this->project_analyzer, [$user], true);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->file_provider->registerFile($base, '<?php class Base { public function bar(): void {} }');
+        $codebase->reloadFiles($this->project_analyzer, [$base]);
+
+        self::assertSame(
+            ['bar'],
+            array_keys($codebase->classlike_storage_provider->get('child')->declaring_method_ids),
+        );
+    }
+
+    #[DataProvider('providerAnonymousClasses')]
+    public function testAnonymousClassGetsTheRenamedMemberOfTheOnlyReloadedFile(
+        string $base_code,
+        string $middle_code,
+        string $user_code,
+        string $issue_type,
+    ): void {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $base = (string) getcwd() . DIRECTORY_SEPARATOR . 'Base.php';
+        $middle = (string) getcwd() . DIRECTORY_SEPARATOR . 'Middle.php';
+        $user = (string) getcwd() . DIRECTORY_SEPARATOR . 'user.php';
+
+        $this->file_provider->registerFile($base, $base_code);
+        $this->file_provider->registerFile($middle, $middle_code);
+        $this->file_provider->registerFile($user, $user_code);
+
+        $codebase->addFilesToAnalyze([$base => $base, $middle => $middle, $user => $user]);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->file_provider->registerFile($base, str_replace('foo', 'bar', $base_code));
+        $codebase->reloadFiles($this->project_analyzer, [$base]);
+        $codebase->addFilesToAnalyze([$user => $user]);
+        $codebase->config->throw_exception = false;
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $members = [];
+        foreach ($codebase->file_storage_provider->get($user)->classlikes_in_file as $class_name) {
+            $storage = $codebase->classlike_storage_provider->get($class_name);
+            $members[] = array_keys([...$storage->declaring_method_ids, ...$storage->constants]);
+        }
+
+        self::assertSame([['bar']], $members);
+        self::assertSame([$issue_type], array_column(IssueBuffer::getIssuesDataForFile($user), 'type'));
+    }
+
+    /**
+     * @return iterable<string, array{base_code: string, middle_code: string, user_code: string, issue_type: string}>
+     * @psalm-pure
+     */
+    public static function providerAnonymousClasses(): iterable
+    {
+        yield 'parentClass' => [
+            'base_code' => '<?php class Base { public function foo(): void {} }',
+            'middle_code' => '<?php',
+            'user_code' => '<?php (new class extends Base {})->foo();',
+            'issue_type' => 'UndefinedMethod',
+        ];
+        yield 'parentOfParentClass' => [
+            'base_code' => '<?php class Base { public function foo(): void {} }',
+            'middle_code' => '<?php class Middle extends Base {}',
+            'user_code' => '<?php (new class extends Middle {})->foo();',
+            'issue_type' => 'UndefinedMethod',
+        ];
+        // a class doesn't get the methods of an interface, only its constants
+        yield 'interface' => [
+            'base_code' => '<?php interface Base { public const foo = 1; }',
+            'middle_code' => '<?php',
+            'user_code' => '<?php new class implements Base { /** @var int */ public $own = self::foo; };',
+            'issue_type' => 'UndefinedConstant',
+        ];
+        yield 'trait' => [
+            'base_code' => '<?php trait Base { public function foo(): void {} }',
+            'middle_code' => '<?php',
+            'user_code' => '<?php (new class { use Base; })->foo();',
+            'issue_type' => 'UndefinedMethod',
+        ];
+    }
+
+    public function testFileOfAnonymousClassInheritsFromTheFileOfItsMixin(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $target = (string) getcwd() . DIRECTORY_SEPARATOR . 'Target.php';
+        $user = (string) getcwd() . DIRECTORY_SEPARATOR . 'user.php';
+
+        $this->file_provider->registerFile($target, '<?php class Target { public function foo(): void {} }');
+        $this->file_provider->registerFile($user, '<?php new /** @mixin Target */ class {};');
+
+        $codebase->addFilesToAnalyze([$target => $target, $user => $user]);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        $codebase->file_reference_provider->updateReferenceCache($codebase, [$target => $target]);
+
+        self::assertSame([$user], $codebase->file_reference_provider->getFilesInheritingFromFile($target));
+    }
+
     public function testStubbedClassIsReportedAfterItsInterfaceMethodIsRenamed(): void
     {
         $cache_directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-13779-', true);
@@ -249,6 +396,49 @@ final class CachedStorageTest extends TestCase
         }
 
         self::assertSame(['UnimplementedInterfaceMethod'], $issue_types);
+    }
+
+    public function testInterfaceRemovedFromAClassWithAPartialStubIsGoneWithAWarmCache(): void
+    {
+        $cache_directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-partial-stub-', true);
+        $class = (string) getcwd() . DIRECTORY_SEPARATOR . 'Money.php';
+        $stub = (string) getcwd() . DIRECTORY_SEPARATOR . 'Money.phpstub';
+        $this->file_provider->registerFile($stub, '<?php /** @method int amount() */ class Money {}');
+
+        $with_interface = '<?php
+            final class Money implements Countable { public function count(): int { return 1; } }';
+        $without_interface = '<?php
+            class Money { public function count(): int { return 1; } }';
+        $headers = [];
+
+        try {
+            foreach ([$with_interface, $with_interface, $without_interface, $without_interface] as $contents) {
+                $this->file_provider->registerFile($class, $contents);
+                FileStorageProvider::deleteAll();
+                ClassLikeStorageProvider::deleteAll();
+
+                $codebase = $this->newPersistentProjectAnalyzer($cache_directory)->getCodebase();
+                $codebase->scanner->addFileToShallowScan($class);
+                $codebase->scanFiles();
+
+                $codebase->register_stub_files = true;
+                $codebase->scanner->addStubFileToDeepScan($stub);
+                $codebase->scanFiles();
+                $codebase->register_stub_files = false;
+
+                $storage = $codebase->classlike_storage_provider->get('Money');
+                $headers[] = [$storage->class_implements, $storage->final];
+            }
+        } finally {
+            self::removeDirectory($cache_directory);
+        }
+
+        self::assertSame([
+            [['countable' => 'Countable'], true],
+            [['countable' => 'Countable'], true],
+            [[], false],
+            [[], false],
+        ], $headers);
     }
 
     public function testInvalidatedClassIsReportedAfterItsInterfaceMethodIsRenamed(): void

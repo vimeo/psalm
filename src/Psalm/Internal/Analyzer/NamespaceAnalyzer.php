@@ -8,12 +8,9 @@ use InvalidArgumentException;
 use Override;
 use PhpParser;
 use PhpParser\Node\Stmt\Namespace_;
-use Psalm\CodeLocation;
-use Psalm\Context;
-use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\PhpVisitor\ClassReferencesMigrator;
 use Psalm\Type;
 use Psalm\Type\Union;
-use UnexpectedValueException;
 
 use function assert;
 use function count;
@@ -39,6 +36,14 @@ final class NamespaceAnalyzer extends SourceAnalyzer
     private static array $public_namespace_constants = [];
 
     /**
+     * What the analysis of every file found, also of the files before the current one: the type of each constant by
+     * namespace, and the file declaring it
+     *
+     * @var array<string, array<string, array{Union, string}>>
+     */
+    private static array $constants_of_all_files = [];
+
+    /**
      * @psalm-mutation-free
      */
     public function __construct(
@@ -51,29 +56,22 @@ final class NamespaceAnalyzer extends SourceAnalyzer
         $this->file_path = $source->getFilePath();
         $this->file_name = $source->getFileName();
         $this->namespace_name = $this->namespace->name ? $this->namespace->name->toString() : '';
+        $this->refreshAliases();
     }
 
     public function collectAnalyzableInformation(bool $analyze_statements): void
     {
         $leftover_stmts = [];
 
-        if (!isset(self::$public_namespace_constants[strtolower($this->namespace_name)])) {
-            self::$public_namespace_constants[strtolower($this->namespace_name)] = [];
-        }
+        self::$public_namespace_constants[strtolower($this->namespace_name)] ??= [];
 
         foreach ($this->namespace->stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Trait_) {
                 $leftover_stmts[] = $stmt;
             } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassLike) {
-                $this->collectAnalyzableClassLike($stmt);
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\Use_) {
-                $this->visitUse($stmt);
-
-                if ($stmt->getDocComment()) {
-                    $leftover_stmts[] = new PhpParser\Node\Stmt\Nop($stmt->getAttributes());
-                }
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\GroupUse) {
-                $this->visitGroupUse($stmt);
+                $this->source->addClassLikeAnalyzer($stmt, $this);
+            } elseif ($stmt instanceof PhpParser\Node\Stmt\Use_ || $stmt instanceof PhpParser\Node\Stmt\GroupUse) {
+                $this->visitUse($stmt, $this->namespace->stmts);
 
                 if ($stmt->getDocComment()) {
                     $leftover_stmts[] = new PhpParser\Node\Stmt\Nop($stmt->getAttributes());
@@ -93,90 +91,19 @@ final class NamespaceAnalyzer extends SourceAnalyzer
                 // so that FileAnalyzer::getMethodMutations() finds the methods of a class declared in an `if`, e.g. a
                 // parent constructor, as for an `if` outside a namespace (see FileAnalyzer::populateCheckers())
                 foreach (FileAnalyzer::getClassLikesDeclaredInBlocks($stmt) as $conditional_stmt) {
-                    if (($conditional_stmt instanceof PhpParser\Node\Stmt\Class_
-                            || $conditional_stmt instanceof PhpParser\Node\Stmt\Enum_)
-                        && $conditional_stmt->name
-                        && $this->isScannedDeclaration($conditional_stmt)
-                    ) {
-                        $fq_class_name = Type::getFQCLNFromString(
-                            $conditional_stmt->name->name,
-                            $this->getAliases(),
-                        );
-                        $this->source->addConditionalClassAnalyzer(
-                            $fq_class_name,
-                            new ClassAnalyzer($conditional_stmt, $this, $fq_class_name),
-                        );
-                    }
+                    $this->source->addClassLikeAnalyzer($conditional_stmt, $this, true);
                 }
 
                 $leftover_stmts[] = $stmt;
             }
         }
 
+        if ($analyze_statements && $this->getCodebase()->class_transforms) {
+            ClassReferencesMigrator::migrate($this->getCodebase(), $this, $this->namespace->stmts);
+        }
+
         if ($leftover_stmts && $analyze_statements) {
-            $codebase = $this->getCodebase();
-            $statements_analyzer = new StatementsAnalyzer($this, new NodeDataProvider(), true);
-            $file_context = $this->source->context;
-
-            if ($file_context !== null) {
-                $context = $file_context;
-            } else {
-                $context = new Context();
-                $context->is_global = true;
-                $context->defineGlobals();
-                $context->collect_exceptions = $codebase->config->check_for_throws_in_global_scope;
-            }
-            $statements_analyzer->analyze($leftover_stmts, $context);
-
-            if ($statements_analyzer->owns_type_variable_tracker) {
-                $statements_analyzer->type_variable_tracker->reconcile(
-                    $codebase,
-                    new CodeLocation($this, $leftover_stmts[0]),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
-        }
-    }
-
-    /**
-     * The scanner skips the declarations in a branch of an `if` it knows is not taken, so the class-like may have no
-     * storage, or the storage of a declaration in another branch
-     */
-    private function isScannedDeclaration(PhpParser\Node\Stmt\ClassLike $stmt): bool
-    {
-        if (!$stmt->name) {
-            return false;
-        }
-
-        $fq_class_name_lc = strtolower(Type::getFQCLNFromString($stmt->name->name, $this->getAliases()));
-        $classlike_storage_provider = $this->getCodebase()->classlike_storage_provider;
-
-        return $classlike_storage_provider->has($fq_class_name_lc)
-            && ClassLikeAnalyzer::isStorageDeclaration(
-                $classlike_storage_provider->get($fq_class_name_lc),
-                $stmt,
-                $this->getFilePath(),
-            );
-    }
-
-    public function collectAnalyzableClassLike(PhpParser\Node\Stmt\ClassLike $stmt): void
-    {
-        if (!$stmt->name) {
-            throw new UnexpectedValueException('Did not expect anonymous class here');
-        }
-
-        $fq_class_name = Type::getFQCLNFromString($stmt->name->name, $this->getAliases());
-
-        if ($stmt instanceof PhpParser\Node\Stmt\Class_ || $stmt instanceof PhpParser\Node\Stmt\Enum_) {
-            $this->source->addNamespacedClassAnalyzer(
-                $fq_class_name,
-                new ClassAnalyzer($stmt, $this, $fq_class_name),
-            );
-        } elseif ($stmt instanceof PhpParser\Node\Stmt\Interface_) {
-            $this->source->addNamespacedInterfaceAnalyzer(
-                $fq_class_name,
-                new InterfaceAnalyzer($stmt, $this, $fq_class_name),
-            );
+            $this->source->analyzeTopLevelStatements($this, $leftover_stmts);
         }
     }
 
@@ -187,11 +114,12 @@ final class NamespaceAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|read-globals|write-globals
      */
     public function setConstType(string $const_name, Union $const_type): void
     {
         self::$public_namespace_constants[strtolower($this->namespace_name)][$const_name] = $const_type;
+        self::$constants_of_all_files[strtolower($this->namespace_name)][$const_name] = [$const_type, $this->file_path];
     }
 
     /**
@@ -217,6 +145,41 @@ final class NamespaceAnalyzer extends SourceAnalyzer
     public static function clearCache(): void
     {
         self::$public_namespace_constants = [];
+        self::$constants_of_all_files = [];
+    }
+
+    /**
+     * Starts the analysis of a file and those it includes, which know the constants of the others from the scan
+     *
+     * @psalm-capabilities write-globals
+     */
+    public static function startFile(): void
+    {
+        self::$public_namespace_constants = [];
+    }
+
+    /**
+     * Forgets what the analysis found in a file that changed or is gone
+     *
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function forgetFile(string $file_path): void
+    {
+        foreach (self::$constants_of_all_files as $namespace_name => $constants) {
+            foreach ($constants as $const_name => [, $declaring_file_path]) {
+                if ($declaring_file_path === $file_path) {
+                    unset(self::$constants_of_all_files[$namespace_name][$const_name]);
+                }
+            }
+        }
+    }
+
+    /**
+     * @psalm-capabilities read-globals
+     */
+    public static function getConstantOfAnyFile(string $namespace_name, string $const_name): ?Union
+    {
+        return self::$constants_of_all_files[strtolower($namespace_name)][$const_name][0] ?? null;
     }
 
     #[Override]

@@ -11,12 +11,14 @@ use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\StaticCall;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\NodeCleanerVisitor;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\DocblockTypeContradiction;
 use Psalm\Issue\NoValue;
+use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\ParadoxicalCondition;
 use Psalm\Issue\RedundantCast;
 use Psalm\Issue\RedundantCastGivenDocblockType;
@@ -50,8 +52,9 @@ use function strtolower;
  * receiver type asserts what it asserts on the variables as they were before the call, not after the assertions of
  * the others, and after the call the variables hold what they hold after the assertions of any of them.
  *
- * A closure given to the call is analysed for each receiver type too, with the parameter types that one gives it: a
- * condition, a cast or a call in it is only redundant if it is for each receiver type.
+ * A closure given to the call, or held by an array literal given to it, is analysed for each receiver type too, with
+ * the parameter types that one gives it: a condition, a cast or a call in it is only redundant if it is for each
+ * receiver type.
  *
  * The callables a call may run (`$closure_or_invokable(...)`) are its receiver types. One whose params are unknown
  * gives the closure the parameter types it declares.
@@ -92,9 +95,6 @@ final class UnionReceiverAssertions
 
     private bool $has_last_callee = false;
 
-    /** Whether the params of the callee the arguments are analysed for are unknown */
-    private bool $has_unknown_params = false;
-
     private bool $is_trial = false;
 
     /**
@@ -112,12 +112,31 @@ final class UnionReceiverAssertions
         private readonly ?self $previous,
     ) {
         foreach ($call->isFirstClassCallable() ? [] : $call->getArgs() as $arg) {
-            if ($arg->value instanceof PhpParser\Node\Expr\Closure
-                || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction
-            ) {
-                $this->closures[] = $arg->value;
+            $this->closures = [...$this->closures, ...self::getClosures($arg->value)];
+        }
+    }
+
+    /**
+     * The closure an expression is, or those an array literal holds at any depth
+     *
+     * @return list<PhpParser\Node\Expr\Closure|PhpParser\Node\Expr\ArrowFunction>
+     * @psalm-mutation-free
+     */
+    private static function getClosures(PhpParser\Node\Expr $expr): array
+    {
+        if ($expr instanceof PhpParser\Node\Expr\Closure || $expr instanceof PhpParser\Node\Expr\ArrowFunction) {
+            return [$expr];
+        }
+
+        $closures = [];
+
+        if ($expr instanceof PhpParser\Node\Expr\Array_) {
+            foreach ($expr->items as $item) {
+                $closures = [...$closures, ...self::getClosures($item->value)];
             }
         }
+
+        return $closures;
     }
 
     public static function startCall(
@@ -172,7 +191,7 @@ final class UnionReceiverAssertions
     }
 
     /**
-     * The call on one of several receiver types whose arguments are $args, if a closure is one of them
+     * The call on one of several receiver types whose arguments are $args, if they hold a closure
      *
      * @param list<PhpParser\Node\Arg> $args
      * @psalm-capabilities read-props
@@ -195,16 +214,6 @@ final class UnionReceiverAssertions
     {
         $this->receiver_context = null;
         $this->receiver_asserted_var_ids = [];
-        $this->startReceiverBound();
-    }
-
-    /**
-     * Starts the call on one of the types of the union that bounds a template receiver
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    public function startReceiverBound(): void
-    {
         $this->is_new_receiver = true;
     }
 
@@ -212,11 +221,10 @@ final class UnionReceiverAssertions
      * Starts the analysis of the arguments for one of the callables a call may run, from the variables the call starts
      * with: the arguments are evaluated once
      */
-    public function startCallee(Context $context, bool $has_unknown_params = false): void
+    public function startCallee(Context $context): void
     {
         $this->startReceiver();
         $this->callees_vars?->startTarget($context);
-        $this->has_unknown_params = $has_unknown_params;
     }
 
     public function endCallee(Context $context): void
@@ -227,9 +235,9 @@ final class UnionReceiverAssertions
     /**
      * Starts the callee that the rest of the analysis of the call is for
      */
-    public function startLastCallee(Context $context, bool $has_unknown_params): void
+    public function startLastCallee(Context $context): void
     {
-        $this->startCallee($context, $has_unknown_params);
+        $this->startCallee($context);
         $this->has_last_callee = true;
     }
 
@@ -262,8 +270,7 @@ final class UnionReceiverAssertions
             $traverser->traverse($this->closures);
         }
 
-        if ($this->has_unknown_params) {
-            $this->has_unknown_params = false;
+        if ($this->is_new_receiver) {
             $this->forgetInferredParamTypes($statements_analyzer);
         }
 
@@ -271,8 +278,8 @@ final class UnionReceiverAssertions
     }
 
     /**
-     * A callee whose params are unknown gives a closure no parameter types: it leaves it the types it declares, not
-     * those another callee gave it
+     * A receiver or callee gives a closure the parameter types of its own params, or none: it leaves it the types it
+     * declares, not those another receiver or an earlier analysis of the call (a loop pass) gave it
      */
     private function forgetInferredParamTypes(StatementsAnalyzer $statements_analyzer): void
     {
@@ -280,7 +287,7 @@ final class UnionReceiverAssertions
 
         foreach ($this->closures as $closure) {
             try {
-                $closure_storage = $statements_analyzer->getCodebase()->getClosureStorage(
+                $closure_storage = $statements_analyzer->codebase->getClosureStorage(
                     $file_path,
                     strtolower($file_path)
                         . ':' . $closure->getLine()
@@ -291,12 +298,7 @@ final class UnionReceiverAssertions
                 continue;
             }
 
-            foreach ($closure_storage->params as $param_storage) {
-                if ($param_storage->type_inferred) {
-                    $param_storage->type = $param_storage->signature_type;
-                    $param_storage->type_inferred = false;
-                }
-            }
+            ClosureAnalyzer::resetInferredParamTypes($closure_storage);
         }
     }
 
@@ -348,6 +350,7 @@ final class UnionReceiverAssertions
             RedundantFunctionCall::class,
             RedundantFunctionCallGivenDocblockType::class => 'redundant-function-call',
             NoValue::class,
+            NoValueGivenDocblockType::class,
             ParadoxicalCondition::class,
             RedundantFlag::class,
             RedundantIdentityWithTrue::class,
@@ -505,7 +508,7 @@ final class UnionReceiverAssertions
         }
 
         // a call is only redundant if what each receiver type asserts is
-        if (!$asserted_var_ids) {
+        if ($asserted_var_ids === []) {
             foreach ($this->redundant_condition_issues as $redundant_condition_issue) {
                 IssueBuffer::bubbleUp($redundant_condition_issue);
             }

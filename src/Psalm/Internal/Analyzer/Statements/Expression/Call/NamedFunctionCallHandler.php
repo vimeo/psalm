@@ -12,13 +12,14 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\TimingComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -38,6 +39,8 @@ use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArrayItem;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosedResource;
@@ -48,9 +51,11 @@ use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TString;
@@ -59,20 +64,21 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_map;
 use function array_pop;
+use function array_values;
 use function count;
 use function explode;
 use function extension_loaded;
 use function in_array;
-use function is_numeric;
 use function is_string;
 use function ltrim;
 use function preg_match;
 use function preg_split;
 use function str_starts_with;
 use function strlen;
-use function strpos;
+use function strpbrk;
 use function strtolower;
 use function substr_count;
 
@@ -146,7 +152,8 @@ final class NamedFunctionCallHandler
         'mb_ord' => [1],
         'mb_chr' => [1],
         'mb_str_pad' => [4],
-        'mb_regex_encoding' => [0],    ];
+        'mb_regex_encoding' => [0],
+    ];
 
     /** the functions reading CSV, by the position of their escape parameter */
     private const CSV_ESCAPE_POSITIONS = ['fgetcsv' => 4, 'fputcsv' => 4, 'str_getcsv' => 3];
@@ -222,14 +229,13 @@ final class NamedFunctionCallHandler
         string $function_id,
         Context $context,
     ): void {
+        self::checkForbiddenFunction($statements_analyzer, $stmt, $function_id);
+        self::checkDeprecatedArguments($statements_analyzer, $stmt, $function_id);
+
         if ($function_id === 'get_class'
             || $function_id === 'gettype'
             || $function_id === 'get_debug_type'
         ) {
-            if (!$stmt->isFirstClassCallable()) {
-                self::checkDeprecatedArguments($statements_analyzer, $stmt, $function_id);
-            }
-
             self::handleDependentTypeFunction(
                 $statements_analyzer,
                 $stmt,
@@ -241,34 +247,23 @@ final class NamedFunctionCallHandler
             return;
         }
 
-        if ($stmt->isFirstClassCallable()) {
-            return;
-        }
-
-        self::checkDeprecatedArguments($statements_analyzer, $stmt, $function_id);
         TimingComparisonAnalyzer::analyzeFunctionCall($statements_analyzer, $stmt, $function_id, $stmt->getArgs());
 
         $args = ArgumentsAnalyzer::getCallMapArgs($function_id, $stmt->getArgs());
         $first_arg = $args[0] ?? null;
 
-        if ($function_id === 'method_exists') {
-            $second_arg = $args[1] ?? null;
-
-            if ($first_arg
-                && $first_arg->value instanceof PhpParser\Node\Expr\Variable
-                && $second_arg
-                && $second_arg->value instanceof PhpParser\Node\Scalar\String_
-            ) {
-                // do nothing
-            } else {
-                $context->check_methods = false;
-            }
+        if ($function_id === 'function_exists' || $function_id === 'method_exists' || $function_id === 'is_callable') {
+            $context->phantom_functions += GuardedClasses::getCheckedFunctions(
+                $statements_analyzer,
+                $function_id,
+                $args,
+            );
 
             return;
         }
 
         if ($function_id === 'class_alias') {
-            $alias_name = self::getClassNameOfArgument($args[1] ?? null);
+            $alias_name = isset($args[1]) ? AssertionFinder::getLiteralClassName($args[1]->value) : null;
             $alias_name_parts = explode('\\', (string) $alias_name);
             $alias_message = PhpDeprecations::getClassLikeNameMessage('an alias', array_pop($alias_name_parts), false);
 
@@ -295,42 +290,7 @@ final class NamedFunctionCallHandler
         }
 
         if (in_array($function_id, ['is_file', 'file_exists'], true) && $first_arg) {
-            $var_id = ExpressionIdentifier::getExtendedVarId($first_arg->value, null)
-                ?? IncludeAnalyzer::getConstantPhantomFileId($first_arg->value);
-
-            if ($var_id) {
-                $context->phantom_files[$var_id] = true;
-
-                if ($context->inside_negation) {
-                    $context->negated_phantom_files[$var_id] = true;
-                } else {
-                    unset($context->negated_phantom_files[$var_id]);
-                }
-
-                return;
-            }
-
-            // literal string or (magic) const in file path
-            $codebase = $statements_analyzer->getCodebase();
-            $config = $codebase->config;
-            $path_to_file = IncludeAnalyzer::getPathTo(
-                $first_arg->value,
-                $statements_analyzer->node_data,
-                $statements_analyzer,
-                $statements_analyzer->getFileName(),
-                $config,
-            );
-
-            if ($path_to_file) {
-                $normalized_path = IncludeAnalyzer::normalizeFilePath($path_to_file);
-                $context->phantom_files[$normalized_path] = true;
-
-                if ($context->inside_negation) {
-                    $context->negated_phantom_files[$normalized_path] = true;
-                } else {
-                    unset($context->negated_phantom_files[$normalized_path]);
-                }
-            }
+            self::handleFileCheck($statements_analyzer, $codebase, $first_arg, $context);
 
             return;
         }
@@ -338,78 +298,17 @@ final class NamedFunctionCallHandler
         if ($function_id === 'extension_loaded') {
             if ($first_arg
                 && $first_arg->value instanceof PhpParser\Node\Scalar\String_
+                && !@extension_loaded($first_arg->value->value)
             ) {
-                if (@extension_loaded($first_arg->value->value)) {
-                    // do nothing
-                } else {
-                    $context->check_classes = false;
-                }
+                $context->check_classes = false;
             }
 
-            return;
-        }
-
-        if ($function_id === 'function_exists') {
-            if ($first_arg && $first_arg->value instanceof PhpParser\Node\Scalar\String_) {
-                $context->phantom_functions[strtolower(ltrim($first_arg->value->value, '\\'))] = true;
-            } else {
-                $context->check_functions = false;
-            }
-
-            return;
-        }
-
-        if ($function_id === 'is_callable') {
-            $context->check_methods = false;
-            $context->check_functions = false;
             return;
         }
 
         if ($function_id === 'defined') {
-            if ($first_arg) {
-                $fq_const_name = ConstFetchAnalyzer::getConstName(
-                    $first_arg->value,
-                    $statements_analyzer->node_data,
-                    $codebase,
-                    $statements_analyzer->getAliases(),
-                );
+            self::handleDefined($statements_analyzer, $codebase, $first_arg, $context);
 
-                if ($fq_const_name !== null) {
-                    $const_type = ConstFetchAnalyzer::getConstType(
-                        $statements_analyzer,
-                        $fq_const_name,
-                        true,
-                        $context,
-                    );
-
-                    if (!$const_type) {
-                        ConstFetchAnalyzer::setConstType(
-                            $statements_analyzer,
-                            $fq_const_name,
-                            Type::getMixed(),
-                            $context,
-                        );
-
-                        // `if (!defined('X')) { exit; }` defines X for the code after it, but says nothing
-                        // about the other constants
-                        if (!$context->inside_negation) {
-                            $context->check_consts = false;
-                        }
-                    } elseif (isset($codebase->file_storage_provider->get($statements_analyzer->getFilePath())
-                            ->declared_constants[strtolower($fq_const_name = ltrim($fq_const_name, '\\'))])
-                        && !$context->hasVariable($fq_const_name)
-                    ) {
-                        // a constant the file declares further down is known with its type once it is checked,
-                        // in this context only: setConstType() would count it as declared for the whole file
-                        $context->vars_in_scope[$fq_const_name] = $const_type;
-                        $context->constants[$fq_const_name] = $const_type;
-                    }
-                } else {
-                    $context->check_consts = false;
-                }
-            } else {
-                $context->check_consts = false;
-            }
             return;
         }
 
@@ -424,38 +323,7 @@ final class NamedFunctionCallHandler
         }
 
         if ($function_id === 'compact') {
-            $all_args_string_literals = true;
-            $new_items = [];
-
-            foreach ($stmt->getArgs() as $arg) {
-                $arg_type = $statements_analyzer->node_data->getType($arg->value);
-
-                if (!$arg_type || !$arg_type->isSingleStringLiteral()) {
-                    $all_args_string_literals = false;
-                    break;
-                }
-
-                $var_name = $arg_type->getSingleStringLiteral()->value;
-
-                $new_items[] = new VirtualArrayItem(
-                    new VirtualVariable($var_name, $arg->value->getAttributes()),
-                    new VirtualString($var_name, $arg->value->getAttributes()),
-                    false,
-                    $arg->getAttributes(),
-                );
-            }
-
-            if ($all_args_string_literals) {
-                $arr = new VirtualArray($new_items, $stmt->getAttributes());
-
-                ExpressionAnalyzer::analyze($statements_analyzer, $arr, $context);
-
-                $arr_type = $statements_analyzer->node_data->getType($arr);
-
-                if ($arr_type) {
-                    $statements_analyzer->node_data->setType($stmt, $arr_type);
-                }
-            }
+            self::handleCompact($statements_analyzer, $stmt, $context);
 
             return;
         }
@@ -488,100 +356,32 @@ final class NamedFunctionCallHandler
             }
         }
 
-        if ($function_id === 'var_dump'
-            || $function_id === 'shell_exec'
-        ) {
-            IssueBuffer::maybeAdd(
-                new ForbiddenCode(
-                    'Unsafe ' . $function_id,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
-
-        // the calls a switch case is compared with aren't in the code
-        if (isset($codebase->config->forbidden_functions[$function_id])
-            && !$stmt->getAttribute('switchCaseCondition')
-        ) {
-            IssueBuffer::maybeAdd(
-                new ForbiddenCode(
-                    $codebase->config->forbidden_function_messages[$function_id]
-                        ?? 'You have forbidden the use of ' . $function_id,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-
-            return;
-        }
-
         if ($function_id === 'define') {
-            if ($first_arg) {
-                $fq_const_name = ConstFetchAnalyzer::getConstName(
-                    $first_arg->value,
-                    $statements_analyzer->node_data,
-                    $codebase,
-                    $statements_analyzer->getAliases(),
-                );
-
-                if ($fq_const_name !== null) {
-                    ConstFetchAnalyzer::checkDeprecatedName(
-                        $statements_analyzer,
-                        $fq_const_name,
-                        new CodeLocation($statements_analyzer, $stmt),
-                    );
-                }
-
-                if ($fq_const_name !== null && isset($args[1])) {
-                    $second_arg = $args[1];
-                    $was_in_call = $context->inside_call;
-                    $context->inside_call = true;
-                    ExpressionAnalyzer::analyze($statements_analyzer, $second_arg->value, $context);
-                    $context->inside_call = $was_in_call;
-
-                    ConstFetchAnalyzer::setConstType(
-                        $statements_analyzer,
-                        $fq_const_name,
-                        $statements_analyzer->node_data->getType($second_arg->value) ?? Type::getMixed(),
-                        $context,
-                    );
-                }
-            } else {
-                $context->check_consts = false;
-            }
+            self::handleDefine($statements_analyzer, $stmt, $args, $context);
 
             return;
         }
 
         if ($function_id === 'constant') {
-            if ($first_arg) {
-                $fq_const_name = ConstFetchAnalyzer::getConstName(
-                    $first_arg->value,
-                    $statements_analyzer->node_data,
-                    $codebase,
-                    $statements_analyzer->getAliases(),
-                );
-
-                if ($fq_const_name !== null) {
-                    $const_type = ConstFetchAnalyzer::getConstType(
-                        $statements_analyzer,
-                        $fq_const_name,
-                        true,
-                        $context,
-                    );
-
-                    if ($const_type) {
-                        $statements_analyzer->node_data->setType($real_stmt, $const_type);
-                    }
-                }
-            } else {
+            if (!$first_arg) {
                 $context->check_consts = false;
+
+                return;
             }
+
+            $fq_const_name = self::getNamedConstant($statements_analyzer, $first_arg);
+            $const_type = $fq_const_name === null
+                ? null
+                : ConstFetchAnalyzer::getConstType($statements_analyzer, $fq_const_name, $context);
+
+            if ($const_type) {
+                $statements_analyzer->node_data->setType($real_stmt, $const_type);
+            }
+
+            return;
         }
 
         if ($first_arg
-            && $function_id
             && str_starts_with($function_id, 'is_')
             && $function_id !== 'is_a'
             && !$context->inside_negation
@@ -594,7 +394,6 @@ final class NamedFunctionCallHandler
                 $context->self,
                 $statements_analyzer,
                 $codebase,
-                $context->inside_negation,
             );
 
             $changed_vars = [];
@@ -615,14 +414,15 @@ final class NamedFunctionCallHandler
                     $statements_analyzer,
                     [],
                     $context->inside_loop,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 );
             }
 
             return;
         }
 
-        if ($first_arg && ($function_id === 'array_values' || $function_id === 'ksort')) {
+        // the flags of ksort() can order the keys another way than a list does
+        if ($first_arg && ($function_id === 'array_values' || ($function_id === 'ksort' && !isset($args[1])))) {
             $first_arg_type = $statements_analyzer->node_data->getType($first_arg->value);
 
             if ($first_arg_type
@@ -631,26 +431,24 @@ final class NamedFunctionCallHandler
                     $first_arg_type,
                     Type::getList(),
                 )
+                // array_values() makes the next append use the key after the last item, whatever unset() removed
+                && ($function_id !== 'array_values'
+                    || array_all(
+                        $first_arg_type->getAtomicTypes(),
+                        static fn(Atomic $type): bool => (!$type instanceof TArray && !$type instanceof TKeyedArray)
+                            || $type->next_key === null,
+                    ))
             ) {
-                if ($first_arg_type->from_docblock) {
-                    IssueBuffer::maybeAdd(
-                        new RedundantFunctionCallGivenDocblockType(
-                            "The call to $function_id is unnecessary given the list docblock type $first_arg_type",
-                            new CodeLocation($statements_analyzer, $function_name),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                } else {
-                    IssueBuffer::maybeAdd(
-                        new RedundantFunctionCall(
-                            "The call to $function_id is unnecessary, $first_arg_type is already a list",
-                            new CodeLocation($statements_analyzer, $function_name),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
+                self::reportRedundantCall(
+                    $statements_analyzer,
+                    $function_name,
+                    $first_arg_type,
+                    "The call to $function_id is unnecessary, $first_arg_type is already a list",
+                    "The call to $function_id is unnecessary given the list docblock type $first_arg_type",
+                );
             }
         }
+
         if ($first_arg && $function_id === 'strtolower') {
             $first_arg_type = $statements_analyzer->node_data->getType($first_arg->value);
             $comparison_result = new TypeComparisonResult();
@@ -666,23 +464,13 @@ final class NamedFunctionCallHandler
                 )
                 && !$comparison_result->to_string_cast
             ) {
-                if ($first_arg_type->from_docblock) {
-                    IssueBuffer::maybeAdd(
-                        new RedundantFunctionCallGivenDocblockType(
-                            'The call to strtolower is unnecessary given the docblock type',
-                            new CodeLocation($statements_analyzer, $function_name),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                } else {
-                    IssueBuffer::maybeAdd(
-                        new RedundantFunctionCall(
-                            'The call to strtolower is unnecessary',
-                            new CodeLocation($statements_analyzer, $function_name),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
+                self::reportRedundantCall(
+                    $statements_analyzer,
+                    $function_name,
+                    $first_arg_type,
+                    'The call to strtolower is unnecessary',
+                    'The call to strtolower is unnecessary given the docblock type',
+                );
             }
         }
 
@@ -701,21 +489,15 @@ final class NamedFunctionCallHandler
                     'the array argument of ' . $function_id . '()',
                 );
 
-                if ($first_arg_type->isSingleAtomic()) {
-                    IssueBuffer::maybeAdd(
-                        new RawObjectIteration(
-                            'Possibly undesired iteration over object properties',
-                            new CodeLocation($statements_analyzer, $function_name),
-                        ),
-                    );
-                } else {
-                    IssueBuffer::maybeAdd(
-                        new PossibleRawObjectIteration(
-                            'Possibly undesired iteration over object properties',
-                            new CodeLocation($statements_analyzer, $function_name),
-                        ),
-                    );
-                }
+                $message = 'Possibly undesired iteration over object properties';
+                $location = new CodeLocation($statements_analyzer, $function_name);
+
+                IssueBuffer::maybeAdd(
+                    $first_arg_type->isSingleAtomic()
+                        ? new RawObjectIteration($message, $location)
+                        : new PossibleRawObjectIteration($message, $location),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
             }
         }
 
@@ -727,33 +509,253 @@ final class NamedFunctionCallHandler
             $first_arg_type = $statements_analyzer->node_data->getType($first_arg->value);
 
             if ($first_arg_type && $first_arg_type->isString()) {
-                $third_arg = $args[2] ?? null;
-                if ($third_arg) {
-                    $third_arg_type = $statements_analyzer->node_data->getType($third_arg->value);
-                } else {
-                    $third_arg_type = Type::getFalse();
-                }
+                $third_arg_type = isset($args[2])
+                    ? $statements_analyzer->node_data->getType($args[2]->value)
+                    : Type::getFalse();
 
-                if ($third_arg_type
-                    && $third_arg_type->isSingleAtomic()
-                    && $third_arg_type->isFalse()
-                ) {
-                    if ($first_arg_type->from_docblock) {
-                        IssueBuffer::maybeAdd(new RedundantFunctionCallGivenDocblockType(
-                            'Call to is_a always return false when first argument is string '
-                            . 'unless third argument is true',
-                            new CodeLocation($statements_analyzer, $function_name),
-                        ));
-                    } else {
-                        IssueBuffer::maybeAdd(new RedundantFunctionCall(
-                            'Call to is_a always return false when first argument is string '
-                            . 'unless third argument is true',
-                            new CodeLocation($statements_analyzer, $function_name),
-                        ));
-                    }
+                if ($third_arg_type?->isFalse()) {
+                    $message = 'Call to is_a always return false when first argument is string '
+                        . 'unless third argument is true';
+
+                    self::reportRedundantCall(
+                        $statements_analyzer,
+                        $function_name,
+                        $first_arg_type,
+                        $message,
+                        $message,
+                    );
                 }
             }
         }
+    }
+
+    /**
+     * The file is_file() or file_exists() checks can be included after it
+     */
+    private static function handleFileCheck(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PhpParser\Node\Arg $first_arg,
+        Context $context,
+    ): void {
+        $path_to_file = IncludeAnalyzer::getIncludedFilePath(
+            $first_arg->value,
+            $statements_analyzer->node_data,
+            $statements_analyzer->getFilePath(),
+            $codebase->config,
+        );
+
+        foreach (IncludeAnalyzer::getPhantomFileIds($first_arg->value, $path_to_file) as $phantom_file_id) {
+            $context->phantom_files[$phantom_file_id] = true;
+
+            if ($context->inside_negation) {
+                $context->negated_phantom_files[$phantom_file_id] = true;
+            } else {
+                unset($context->negated_phantom_files[$phantom_file_id]);
+            }
+        }
+    }
+
+    /**
+     * The constant defined() checks can be read after it
+     */
+    private static function handleDefined(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        ?PhpParser\Node\Arg $first_arg,
+        Context $context,
+    ): void {
+        $fq_const_name = self::getNamedConstant($statements_analyzer, $first_arg);
+
+        if ($fq_const_name === null) {
+            $context->check_consts = false;
+
+            return;
+        }
+
+        $const_type = ConstFetchAnalyzer::getConstType($statements_analyzer, $fq_const_name, $context);
+
+        if (!$const_type) {
+            ConstFetchAnalyzer::setConstType(
+                $statements_analyzer,
+                $fq_const_name,
+                Type::getMixed(),
+                $context,
+            );
+
+            // `if (!defined('X')) { exit; }` defines X for the code after it, but says nothing
+            // about the other constants
+            if (!$context->inside_negation) {
+                $context->check_consts = false;
+            }
+        } elseif (isset($codebase->file_storage_provider->get($statements_analyzer->getFilePath())
+                ->declared_constants[CodeUseGraph::constantMemberId($fq_const_name)])
+            && !$context->hasVariable($fq_const_name)
+        ) {
+            // a constant the file declares further down is known with its type once it is checked,
+            // in this context only: setConstType() would count it as declared for the whole file
+            $context->vars_in_scope[$fq_const_name] = $const_type;
+            $context->constants[$fq_const_name] = $const_type;
+        }
+    }
+
+    /**
+     * Types a compact() of known names as the array it stands for, and marks the variables another one may read as used
+     */
+    private static function handleCompact(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        Context $context,
+    ): void {
+        $new_items = [];
+
+        foreach ($stmt->getArgs() as $arg) {
+            $arg_type = $statements_analyzer->node_data->getType($arg->value);
+
+            if (!$arg_type || !$arg_type->isSingleStringLiteral()) {
+                $statements_analyzer->markVariablesInScopeUsed(
+                    $context,
+                    self::getCompactedVarIds($statements_analyzer, $stmt),
+                );
+
+                return;
+            }
+
+            $var_name = $arg_type->getSingleStringLiteral()->value;
+
+            $new_items[] = new VirtualArrayItem(
+                new VirtualVariable($var_name, $arg->value->getAttributes()),
+                new VirtualString($var_name, $arg->value->getAttributes()),
+                false,
+                $arg->getAttributes(),
+            );
+        }
+
+        $arr = new VirtualArray($new_items, $stmt->getAttributes());
+
+        ExpressionAnalyzer::analyze($statements_analyzer, $arr, $context);
+
+        $arr_type = $statements_analyzer->node_data->getType($arr);
+
+        if ($arr_type) {
+            $statements_analyzer->node_data->setType($stmt, $arr_type);
+        }
+    }
+
+    /**
+     * @param array<int, PhpParser\Node\Arg> $args the arguments by the position of their parameter
+     */
+    private static function handleDefine(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        array $args,
+        Context $context,
+    ): void {
+        if (!isset($args[0])) {
+            $context->check_consts = false;
+
+            return;
+        }
+
+        $fq_const_name = ConstFetchAnalyzer::getConstName(
+            $args[0]->value,
+            $statements_analyzer->node_data,
+            $statements_analyzer->codebase,
+            $statements_analyzer->getAliases(),
+        );
+
+        if ($fq_const_name === null) {
+            return;
+        }
+
+        ConstFetchAnalyzer::checkDeprecatedName(
+            $statements_analyzer,
+            $fq_const_name,
+            new CodeLocation($statements_analyzer, $stmt),
+        );
+
+        if (isset($args[1])) {
+            ConstFetchAnalyzer::setConstType(
+                $statements_analyzer,
+                $fq_const_name,
+                $statements_analyzer->node_data->getType($args[1]->value) ?? Type::getMixed(),
+                $context,
+            );
+        }
+    }
+
+    /**
+     * Reports a call, or a first-class callable, of a function that Psalm or `<forbiddenFunctions>` forbids
+     *
+     * @param lowercase-string $function_id
+     */
+    public static function checkForbiddenFunction(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        string $function_id,
+    ): void {
+        if ($function_id === 'var_dump' || $function_id === 'shell_exec') {
+            IssueBuffer::maybeAdd(
+                new ForbiddenCode('Unsafe ' . $function_id, new CodeLocation($statements_analyzer, $stmt)),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        $config = $statements_analyzer->codebase->config;
+
+        // the calls a switch case is compared with aren't in the code
+        if (isset($config->forbidden_functions[$function_id]) && !$stmt->getAttribute('switchCaseCondition')) {
+            IssueBuffer::maybeAdd(
+                new ForbiddenCode(
+                    $config->forbidden_function_messages[$function_id]
+                        ?? 'You have forbidden the use of ' . $function_id,
+                    new CodeLocation($statements_analyzer, $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
+
+    /**
+     * The constant a call of defined() or constant() names, null when it isn't known: unlike define(), they accept a
+     * leading backslash
+     */
+    private static function getNamedConstant(
+        StatementsAnalyzer $statements_analyzer,
+        ?PhpParser\Node\Arg $name_arg,
+    ): ?string {
+        if ($name_arg === null) {
+            return null;
+        }
+
+        $const_name = ConstFetchAnalyzer::getConstName(
+            $name_arg->value,
+            $statements_analyzer->node_data,
+            $statements_analyzer->codebase,
+            $statements_analyzer->getAliases(),
+        );
+
+        return $const_name === null ? null : ltrim($const_name, '\\');
+    }
+
+    /**
+     * Reports a call that has no effect given the type of its first argument
+     */
+    private static function reportRedundantCall(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Name $function_name,
+        Union $first_arg_type,
+        string $message,
+        string $docblock_message,
+    ): void {
+        $location = new CodeLocation($statements_analyzer, $function_name);
+
+        IssueBuffer::maybeAdd(
+            $first_arg_type->from_docblock || $first_arg_type->kind_from_docblock
+                ? new RedundantFunctionCallGivenDocblockType($docblock_message, $location)
+                : new RedundantFunctionCall($message, $location),
+            $statements_analyzer->getSuppressedIssues(),
+        );
     }
 
     /**
@@ -822,90 +824,75 @@ final class NamedFunctionCallHandler
         $args = ArgumentsAnalyzer::getCallMapArgs('extract', $stmt->getArgs());
         $flag_value = self::getExtractFlag($statements_analyzer, $args);
 
-        $is_unsealed = true;
         $validated_var_ids = [];
         if ($flag_value !== false
             && isset($args[0])
             && !$args[0]->unpack
             && ($array_type_union = $statements_analyzer->node_data->getType($args[0]->value))
             && $array_type_union->isSingleAtomic()
+            && ($array_type = $array_type_union->getSingleAtomic()) instanceof TKeyedArray
         ) {
-            foreach ($array_type_union->getAtomicTypes() as $array_type) {
-                if ($array_type instanceof TKeyedArray) {
-                    foreach ($array_type->properties as $key => $type) {
-                        // variables must start with letters or underscore
-                        if ($key === '' || is_numeric($key) || preg_match('/^[A-Za-z_]/', $key) !== 1) {
-                            continue;
-                        }
-
-                        $var_id = '$' . $key;
-                        $validated_var_ids[] = $var_id;
-
-                        // the variable gets what the array holds under its key
-                        $key_type = Type::getString($key);
-                        ArrayFetchAnalyzer::taintArrayFetch(
-                            $statements_analyzer,
-                            $args[0]->value,
-                            $var_id,
-                            $type,
-                            $key_type,
-                            null,
-                            $array_type_union,
-                        );
-
-                        if (isset($context->vars_in_scope[$var_id]) && $flag_value === EXTR_SKIP) {
-                            $existing_type = $context->vars_in_scope[$var_id];
-
-                            if (!$existing_type->possibly_undefined) {
-                                continue;
-                            }
-
-                            // it is skipped where it is set, extracted where it is not
-                            $type = Type::combineUnionTypes(
-                                $existing_type->setPossiblyUndefined(false, false),
-                                $type,
-                                $codebase,
-                            );
-                        } elseif (!isset($context->vars_in_scope[$var_id]) && $type->possibly_undefined === true) {
-                            $context->possibly_assigned_var_ids[$var_id] = true;
-                        } elseif (isset($context->vars_in_scope[$var_id]) && $type->possibly_undefined === true) {
-                            $type = Type::combineUnionTypes(
-                                $context->vars_in_scope[$var_id],
-                                $type,
-                                $codebase,
-                                false,
-                                true,
-                                TypeCombiner::LITERAL_LIMIT,
-                                false,
-                            );
-                        }
-
-                        if (isset($context->vars_in_scope[$var_id])) {
-                            $context->removeDescendents(
-                                $var_id,
-                                $context->vars_in_scope[$var_id],
-                                $type,
-                                $statements_analyzer,
-                            );
-                        }
-
-                        $context->vars_in_scope[$var_id] = $type;
-                        $context->assigned_var_ids[$var_id] = (int) $stmt->getAttribute('startFilePos');
-                    }
-
-                    if (!isset($array_type->fallback_params)) {
-                        $is_unsealed = false;
-                    }
+            foreach ($array_type->properties as $key => $type) {
+                // extract() leaves out the keys that can't name a variable
+                if (preg_match('/^[A-Za-z_\x80-\xff][\w\x80-\xff]*$/D', (string) $key) !== 1) {
+                    continue;
                 }
+
+                $var_id = '$' . $key;
+                $validated_var_ids[] = $var_id;
+
+                // the variable gets what the array holds under its key
+                $key_type = Type::getString((string) $key);
+                ArrayFetchAnalyzer::taintArrayFetch(
+                    $statements_analyzer,
+                    $args[0]->value,
+                    $var_id,
+                    $type,
+                    $key_type,
+                    null,
+                    $array_type_union,
+                );
+
+                $existing_type = $context->vars_in_scope[$var_id] ?? null;
+
+                if ($existing_type === null) {
+                    if ($type->possibly_undefined) {
+                        $context->possibly_assigned_var_ids[$var_id] = true;
+                    }
+                } elseif ($flag_value === EXTR_SKIP) {
+                    if (!$existing_type->possibly_undefined) {
+                        continue;
+                    }
+
+                    // it is skipped where it is set, extracted where it is not
+                    $type = Type::combineUnionTypes(
+                        $existing_type->setPossiblyUndefined(false, false),
+                        $type,
+                        $codebase,
+                    );
+                } elseif ($type->possibly_undefined) {
+                    $type = Type::combineUnionTypes(
+                        $existing_type,
+                        $type,
+                        $codebase,
+                        false,
+                        true,
+                        TypeCombiner::LITERAL_LIMIT,
+                        false,
+                    );
+                }
+
+                if ($existing_type !== null) {
+                    $context->removeDescendents($var_id, $existing_type, $type, $statements_analyzer);
+                }
+
+                $context->vars_in_scope[$var_id] = $type;
+                $context->assigned_var_ids[$var_id] = (int) $stmt->getAttribute('startFilePos');
             }
-        }
 
-        if ($flag_value === EXTR_OVERWRITE && $is_unsealed === false) {
-            return;
-        }
-
-        if ($flag_value === EXTR_SKIP && $is_unsealed === false) {
-            return;
+            if ($array_type->fallback_params === null) {
+                return;
+            }
         }
 
         $context->check_variables = false;
@@ -915,16 +902,12 @@ final class NamedFunctionCallHandler
         }
 
         foreach ($context->vars_in_scope as $var_id => $_) {
+            // only variables: no constant, call, item, property or static property
             if ($var_id === '$this'
-                || strpos($var_id, '[')
-                || strpos($var_id, '>')
-                || ExpressionIdentifier::isFunctionCallId($var_id)
-                || str_starts_with($var_id, '#')
+                || !str_starts_with($var_id, '$')
+                || strpbrk($var_id, '[>:(') !== false
+                || in_array($var_id, $validated_var_ids, true)
             ) {
-                continue;
-            }
-
-            if (in_array($var_id, $validated_var_ids, true)) {
                 continue;
             }
 
@@ -937,6 +920,40 @@ final class NamedFunctionCallHandler
             $context->assigned_var_ids[$var_id] = (int) $stmt->getAttribute('startFilePos');
             $context->possibly_assigned_var_ids[$var_id] = true;
         }
+    }
+
+    /**
+     * The variables a call of `compact()` may read, by id (`$x`), null when it may read any
+     *
+     * @return array<string, true>|null
+     * @psalm-capabilities read-props
+     */
+    private static function getCompactedVarIds(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+    ): ?array {
+        $names = [];
+
+        foreach ($stmt->getArgs() as $arg) {
+            $names[] = $statements_analyzer->node_data->getType($arg->value);
+        }
+
+        $var_ids = [];
+
+        // each is a name, or an array of names, that may be nested
+        while ($names) {
+            foreach (array_pop($names)?->getAtomicTypes() ?? [null] as $atomic_type) {
+                if ($atomic_type instanceof TLiteralString) {
+                    $var_ids['$' . $atomic_type->value] = true;
+                } elseif ($atomic_type instanceof TKeyedArray && $atomic_type->fallback_params === null) {
+                    $names = [...$names, ...array_values($atomic_type->properties)];
+                } else {
+                    return null;
+                }
+            }
+        }
+
+        return $var_ids;
     }
 
     private static function handleDependentTypeFunction(
@@ -983,6 +1000,7 @@ final class NamedFunctionCallHandler
                             $atomic_type = new TDependentGetDebugType($var_id);
                         }
 
+                        Context::addVarWithTypeRead($var_id);
                         $statements_analyzer->node_data->setType($real_stmt, new Union([$atomic_type]));
 
                         return;
@@ -998,52 +1016,37 @@ final class NamedFunctionCallHandler
                 $class_string_types = [];
 
                 foreach ($var_type->getAtomicTypes() as $class_type) {
-                    if ($class_type instanceof TNamedObject) {
-                        $class_string_types[] = new TClassString($class_type->value, $class_type);
-                    } elseif ($class_type instanceof TTemplateParam
-                        && $class_type->as->isSingleAtomic()
-                    ) {
-                        $as_atomic_type = $class_type->as->getSingleAtomic();
+                    $bound = $class_type instanceof TTemplateParam && $class_type->as->isSingleAtomic()
+                        ? $class_type->as->getSingleAtomic()
+                        : $class_type;
 
-                        if ($as_atomic_type instanceof TObject) {
-                            $class_string_types[] = new TTemplateParamClass(
-                                $class_type->param_name,
-                                'object',
-                                null,
-                                $class_type->defining_class,
-                            );
-                        } elseif ($as_atomic_type instanceof TNamedObject) {
-                            $class_string_types[] = new TTemplateParamClass(
-                                $class_type->param_name,
-                                $as_atomic_type->value,
-                                $as_atomic_type,
-                                $class_type->defining_class,
-                            );
-                        }
+                    if ($class_type instanceof TTemplateParam
+                        && ($bound instanceof TObject || $bound instanceof TNamedObject)
+                    ) {
+                        $class_string_types[] = new TTemplateParamClass(
+                            $class_type->param_name,
+                            $bound instanceof TNamedObject ? $bound->value : 'object',
+                            $bound instanceof TNamedObject ? $bound : null,
+                            $class_type->defining_class,
+                        );
+                    } elseif ($bound instanceof TNamedObject) {
+                        $class_string_types[] = new TClassString($bound->value, $bound);
                     } elseif ($function_id === 'get_class') {
                         $class_string_types[] = new TClassString();
                     } else {
-                        if ($class_type instanceof TInt) {
-                            $class_string_types[] = Type::getAtomicStringFromLiteral('int');
-                        } elseif ($class_type instanceof TString) {
-                            $class_string_types[] = Type::getAtomicStringFromLiteral('string');
-                        } elseif ($class_type instanceof TFloat) {
-                            $class_string_types[] = Type::getAtomicStringFromLiteral('float');
-                        } elseif ($class_type instanceof TBool) {
-                            $class_string_types[] = Type::getAtomicStringFromLiteral('bool');
-                        } elseif ($class_type instanceof TClosedResource) {
-                            $class_string_types[] = Type::getAtomicStringFromLiteral('resource (closed)');
-                        } elseif ($class_type instanceof TNull) {
-                            $class_string_types[] = Type::getAtomicStringFromLiteral('null');
-                        } else {
-                            $class_string_types[] = new TString();
-                        }
+                        $class_string_types[] = match (true) {
+                            $bound instanceof TInt => Type::getAtomicStringFromLiteral('int'),
+                            $bound instanceof TString => Type::getAtomicStringFromLiteral('string'),
+                            $bound instanceof TFloat => Type::getAtomicStringFromLiteral('float'),
+                            $bound instanceof TBool => Type::getAtomicStringFromLiteral('bool'),
+                            $bound instanceof TClosedResource => Type::getAtomicStringFromLiteral('resource (closed)'),
+                            $bound instanceof TNull => Type::getAtomicStringFromLiteral('null'),
+                            default => new TNonFalsyString(),
+                        };
                     }
                 }
 
-                if ($class_string_types) {
-                    $statements_analyzer->node_data->setType($real_stmt, new Union($class_string_types));
-                }
+                $statements_analyzer->node_data->setType($real_stmt, new Union($class_string_types));
             }
         } elseif ($function_id === 'get_class'
             && ($get_class_name = $statements_analyzer->getFQCLN())
@@ -1073,7 +1076,7 @@ final class NamedFunctionCallHandler
         string $function_id,
         Context $context,
     ): void {
-        $class_name = self::getClassNameOfArgument($args[0] ?? null);
+        $class_name = isset($args[0]) ? AssertionFinder::getLiteralClassName($args[0]->value) : null;
 
         if ($class_name === null) {
             return;
@@ -1104,30 +1107,6 @@ final class NamedFunctionCallHandler
         if (!$exists) {
             $context->addPhantomClass(strtolower($class_name));
         }
-    }
-
-    /**
-     * The class an argument names: a string literal, or `Foo::class`
-     */
-    private static function getClassNameOfArgument(?PhpParser\Node\Arg $arg): ?string
-    {
-        if ($arg === null) {
-            return null;
-        }
-
-        if ($arg->value instanceof PhpParser\Node\Scalar\String_) {
-            return ltrim($arg->value->value, '\\');
-        }
-
-        if ($arg->value instanceof PhpParser\Node\Expr\ClassConstFetch
-            && $arg->value->class instanceof PhpParser\Node\Name
-            && $arg->value->name instanceof PhpParser\Node\Identifier
-            && $arg->value->name->toLowerString() === 'class'
-        ) {
-            return (string) $arg->value->class->getAttribute('resolvedName');
-        }
-
-        return null;
     }
 
     /**
@@ -1346,7 +1325,7 @@ final class NamedFunctionCallHandler
                 return null;
 
             case 'http_build_query':
-                if (self::canBeObject($types[0] ?? null)) {
+                if (($types[0] ?? null)?->hasObjectType() === true) {
                     self::reportDeprecatedObjectArgument(
                         $statements_analyzer,
                         $stmt,
@@ -1359,7 +1338,7 @@ final class NamedFunctionCallHandler
 
             case 'deflate_init':
             case 'inflate_init':
-                if (self::canBeObject($types[1] ?? null)) {
+                if (($types[1] ?? null)?->hasObjectType() === true) {
                     self::reportDeprecatedObjectArgument(
                         $statements_analyzer,
                         $stmt,
@@ -1372,7 +1351,7 @@ final class NamedFunctionCallHandler
 
             case 'mb_convert_variables':
                 for ($position = 2, $count = count($types); $position < $count; $position++) {
-                    if (self::canBeObject($types[$position])) {
+                    if ($types[$position]?->hasObjectType() === true) {
                         self::reportDeprecatedObjectArgument(
                             $statements_analyzer,
                             $stmt,
@@ -1388,7 +1367,7 @@ final class NamedFunctionCallHandler
 
             case 'stream_filter_append':
             case 'stream_filter_prepend':
-                if (self::canBeObject($types[3] ?? null)
+                if (($types[3] ?? null)?->hasObjectType() === true
                     && self::isAnyOf($types[1] ?? null, self::ARRAY_PARAMETER_FILTERS)
                 ) {
                     self::reportDeprecatedObjectArgument(
@@ -1517,20 +1496,6 @@ final class NamedFunctionCallHandler
     /**
      * @psalm-pure
      */
-    private static function canBeObject(?Union $type): bool
-    {
-        foreach ($type?->getAtomicTypes() ?? [] as $atomic) {
-            if ($atomic instanceof TNamedObject || $atomic instanceof TObject) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * @psalm-pure
-     */
     private static function isNegativeInt(?Union $type): bool
     {
         return $type !== null && $type->isSingleIntLiteral() && $type->getSingleIntLiteral()->value < 0;
@@ -1609,7 +1574,7 @@ final class NamedFunctionCallHandler
             return false;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         return $codebase->classlikes->classExists($object->value)
             && !$codebase->classlikes->interfaceExists($object->value)

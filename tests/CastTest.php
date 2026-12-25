@@ -5,13 +5,19 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_filter;
 use function array_map;
+use function array_values;
 use function implode;
 use function range;
 use function sort;
+use function str_starts_with;
 
 use const DIRECTORY_SEPARATOR;
 use const SORT_STRING;
@@ -153,8 +159,8 @@ final class CastTest extends TestCase
                 $a = "99999999999999999999" + 1;
                 $b = "9223372036854775807" - 1;',
             'assertions' => [
-                '$a===' => 'float',
-                '$b===' => 'int',
+                '$a===' => 'float(1.0E+20)',
+                '$b===' => '9223372036854775806',
             ],
         ];
 
@@ -624,6 +630,147 @@ final class CastTest extends TestCase
                 '$a===' => 'array{a: int, b: string, ...<array-key, mixed>}',
             ],
         ];
+        yield 'arrayCastOfAnObjectHasAKeyForEachOfItsProperties' => [
+            'code' => <<<'PHP'
+                <?php
+                final class IssueData {
+                    public static int $count = 0;
+                    public int $a = 1;
+                    protected ?string $b = "two";
+                    private float $c = 3.0;
+                }
+
+                /**
+                 * @return array{a: int, "\0*\0b": string|null, "\0IssueData\0c": float}
+                 */
+                function f(): array {
+                    $a = (array) (new IssueData);
+                    /** @psalm-check-type-exact $a = array{a: int, "\0*\0b": string|null, "\0IssueData\0c": float} */
+
+                    return $a;
+                }
+                PHP,
+        ];
+        yield 'arrayCastOfAnObjectHasThePrivatePropertiesOfItsParentsAndTraits' => [
+            'code' => <<<'PHP'
+                <?php
+                trait T {
+                    private string $t = "";
+                    public int $u = 0;
+                }
+
+                class P {
+                    private int $x = 1;
+                    protected string $y = "";
+                }
+
+                final class C extends P {
+                    use T;
+
+                    private float $x = 1.0;
+
+                    public function __construct(public readonly bool $p) {}
+                }
+
+                function f(C $c, P $p): void {
+                    $a = (array) $c;
+                    /** @psalm-check-type-exact $a = array{"\0*\0y": string, "\0C\0t": string, "\0C\0x": float, "\0P\0x": int, p: bool, u: int} */
+                    $b = (array) $p;
+                    /** @psalm-check-type-exact $b = array{"\0*\0y": string, "\0P\0x": int, ...<array-key, mixed>} */
+                }
+                PHP,
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
+        yield 'arrayCastOfAnObjectOfAGenericClassEnumOrBuiltInClass' => [
+            'code' => <<<'PHP'
+                <?php
+                /** @template T */
+                abstract class Base {
+                    /** @param T $item */
+                    public function __construct(private $item) {}
+                }
+
+                /** @extends Base<int> */
+                final class IntBox extends Base {}
+
+                enum E: string {
+                    case A = "a";
+                }
+
+                /** @param ArrayObject<int, string> $o */
+                function f(IntBox $b, ArrayObject $o): void {
+                    $box = (array) $b;
+                    /** @psalm-check-type-exact $box = array{"\0Base\0item": int} */
+                    $case = (array) E::A;
+                    /** @psalm-check-type-exact $case = array{name: 'A', value: 'a'} */
+                    $array_object = (array) $o;
+                    /** @psalm-check-type-exact $array_object = array<array-key, mixed> */
+                }
+                PHP,
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
+        yield 'arrayCastOfAnExceptionHasThePropertiesOfTheBuiltInClassItExtends' => [
+            'code' => <<<'PHP'
+                <?php
+                final class AppException extends RuntimeException {
+                    private int $status = 500;
+                }
+
+                function f(AppException $e): void {
+                    $a = (array) $e;
+                    /** @psalm-check-type-exact $a = array{"\0*\0code": int, "\0*\0file": string, "\0*\0line": int, "\0*\0message": string, "\0AppException\0status": int, "\0Exception\0previous": Throwable|null, "\0Exception\0string": string, "\0Exception\0trace": array<array-key, mixed>, ...<array-key, mixed>} */
+                }
+                PHP,
+        ];
+        yield 'arrayCastOfAnObjectOfAClassAllowingDynamicPropertiesMayHaveOtherKeys' => [
+            'code' => <<<'PHP'
+                <?php
+                #[AllowDynamicProperties]
+                class Base {}
+
+                final class Taxonomy extends Base {
+                    public string $name = "";
+                }
+
+                function f(Taxonomy $t): void {
+                    $a = (array) $t;
+                    /** @psalm-check-type-exact $a = array{name: string, ...<array-key, mixed>} */
+                }
+                PHP,
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.2',
+        ];
+        yield 'arrayCastOfAnObjectHasNoKeyForItsVirtualProperties' => [
+            'code' => <<<'PHP'
+                <?php
+                final class Person {
+                    public string $first = "a";
+                    public string $backed = "b" { get => $this->backed . "?"; }
+                    public string $full { get => $this->first . "!"; }
+                }
+
+                interface HasName {
+                    public string $name { get; }
+                }
+
+                function f(Person $p, HasName $h): void {
+                    $a = (array) $p;
+                    /** @psalm-check-type-exact $a = array{backed: string, first: string} */
+                    $b = (array) $h;
+                    /** @psalm-check-type-exact $b = array<array-key, mixed> */
+                    $vars = get_object_vars($p);
+                    /** @psalm-check-type-exact $vars = array{backed: string, first: string, full: string} */
+                }
+                PHP,
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.4',
+        ];
         yield 'castIntRangeToString' => [
             'code' => '<?php
                 /** @var int<-5, 3> */
@@ -790,6 +937,189 @@ final class CastTest extends TestCase
             'ignored_issues' => [],
             'php_version' => '8.0',
         ];
+        yield 'castOfAnObjectWhoseToStringReturnsATemplateOrAConstant' => [
+            'code' => '<?php
+                /** @template T of string */
+                final class Box {
+                    /** @param T $value */
+                    public function __construct(private string $value) {}
+
+                    /** @return T */
+                    public function __toString(): string {
+                        return $this->value;
+                    }
+                }
+
+                class Level {
+                    const LOW = "low";
+                    const HIGH = "high";
+
+                    /** @return self::LOW|self::HIGH */
+                    public function __toString(): string {
+                        return rand(0, 1) ? self::LOW : self::HIGH;
+                    }
+                }
+
+                class SubLevel extends Level {
+                    /** @return parent::LOW */
+                    public function __toString(): string {
+                        return parent::LOW;
+                    }
+                }
+
+                /** @template T of array<string, mixed> */
+                final class Keys {
+                    /** @param key-of<T> $key */
+                    public function __construct(private string $key) {}
+
+                    /** @return key-of<T> */
+                    public function __toString(): string {
+                        return $this->key;
+                    }
+                }
+
+                /** @param "a"|"low"|"high" $value */
+                function take(string $value): void {
+                    echo $value;
+                }
+
+                /**
+                 * @param Box<"a"> $box
+                 * @param Keys<array{k: int}> $keys
+                 */
+                function f(Box $box, Level $level, SubLevel $sub, Keys $keys): void {
+                    $keys_cast = (string) $keys;
+                    /** @psalm-check-type-exact $keys_cast = \'k\' */
+                    $box_cast = (string) $box;
+                    $box_strval = strval($box);
+                    $level_cast = (string) $level;
+                    $level_strval = strval($level);
+                    $sub_cast = (string) $sub;
+                    /** @psalm-check-type-exact $box_cast = \'a\' */
+                    /** @psalm-check-type-exact $box_strval = \'a\' */
+                    /** @psalm-check-type-exact $level_cast = \'low\'|\'high\' */
+                    /** @psalm-check-type-exact $level_strval = \'low\'|\'high\' */
+                    /** @psalm-check-type-exact $sub_cast = \'low\' */
+                    take("$box");
+                    take("$level");
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+        yield 'intersectionWithATemplateBoundedByAStringableClassCastsToString' => [
+            'code' => '<?php
+                interface Named {
+                    /** @return non-empty-string */
+                    public function __toString(): string;
+                }
+
+                /**
+                 * @template T of Named
+                 * @param Countable&T $named
+                 */
+                function f($named): void {
+                    $cast = (string) $named;
+                    $strval = strval($named);
+                    /** @psalm-check-type-exact $cast = non-empty-string */
+                    /** @psalm-check-type-exact $strval = non-empty-string */
+                    echo "$named";
+                }
+            ',
+        ];
+        yield 'castsReadTheBoundOfATemplate' => [
+            'code' => '<?php
+                /**
+                 * @template TShape of array{a: int}
+                 * @template TEither of string|list<string>
+                 * @template TNull of null
+                 * @template TMixed
+                 * @param TShape $shape
+                 * @param TEither $either
+                 * @param TNull $null
+                 * @param TMixed $mixed
+                 * @param key-of<TShape> $key
+                 */
+                function f($shape, $either, $null, $mixed, $key): void {
+                    $shape_item = ((array) $shape)["a"];
+                    $shape_object = (object) $shape;
+                    $either_array = (array) $either;
+                    $null_array = (array) $null;
+                    $mixed_array = (array) $mixed;
+                    $mixed_object = (object) $mixed;
+                    $key_strval = strval($key);
+                    /** @psalm-check-type-exact $shape_item = int */
+                    /** @psalm-check-type-exact $shape_object = object{a: int}&stdClass */
+                    /** @psalm-check-type-exact $either_array = list<string> */
+                    /** @psalm-check-type-exact $null_array = array<never, never> */
+                    /** @psalm-check-type-exact $mixed_array = array<array-key, mixed> */
+                    /** @psalm-check-type-exact $mixed_object = object */
+                    /** @psalm-check-type-exact $key_strval = \'a\' */
+                }
+            ',
+        ];
+        yield 'arrayCastKeepsATemplateThatIsAlwaysAnArrayOrAScalar' => [
+            'code' => '<?php
+                /**
+                 * @template T of array<string, int>
+                 * @param T $value
+                 * @return T
+                 */
+                function same($value) {
+                    return (array) $value;
+                }
+
+                /**
+                 * @template T of int|string
+                 * @param T $value
+                 * @return list<T>
+                 */
+                function wrap($value) {
+                    return (array) $value;
+                }
+
+                /**
+                 * @template T of int
+                 * @template U of T
+                 * @param U $value
+                 * @return list<U>
+                 */
+                function wrapNested($value) {
+                    return (array) $value;
+                }
+            ',
+        ];
+        yield 'classStringMapCastToAnObjectIsAnStdClass' => [
+            'code' => '<?php
+                /** @param class-string-map<T as Exception, T> $map */
+                function f(array $map): stdClass {
+                    return (object) $map;
+                }
+            ',
+        ];
+        yield 'templateIntersectedWithACastableClassCastsToANumber' => [
+            'code' => '<?php
+                /**
+                 * @template T of object
+                 * @param T&SimpleXMLElement $element
+                 */
+                function f($element): int {
+                    return (int) $element + intval($element);
+                }
+            ',
+        ];
+        yield 'objectCastOfATemplateThatMayNotBeAnObjectIsNotRedundant' => [
+            'code' => '<?php
+                /**
+                 * @template T of object|int
+                 * @param T $value
+                 */
+                function f($value): object {
+                    return (object) $value;
+                }
+            ',
+        ];
         yield 'interpolationWithClassStringUnionStaysNonEmpty' => [
             'code' => '<?php
                 /**
@@ -866,6 +1196,209 @@ final class CastTest extends TestCase
         ];
     }
 
+    public function testACastOfAValueThatCantExistIsNever(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param positive-int $i */
+                function f(int $i): void {
+                    if ($i <= 0) {
+                        echo (int) $i;
+                        echo (float) $i;
+                        echo (bool) $i;
+                        echo (string) $i;
+                        echo "a $i";
+                        echo count((array) $i);
+                        echo count(get_object_vars((object) $i));
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        );
+
+        self::assertSame(
+            [
+                'DocblockTypeContradiction 4:25',
+                'NoValueGivenDocblockType 5:30',
+                'NoValueGivenDocblockType 6:30',
+                'NoValueGivenDocblockType 7:30',
+                'NoValueGivenDocblockType 8:30',
+                'NoValueGivenDocblockType 9:30',
+                'NoValueGivenDocblockType 10:36',
+                'NoValueGivenDocblockType 11:52',
+            ],
+            $issues,
+        );
+    }
+
+    public function testSettypeOfAValueThatCantExistLeavesNever(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param positive-int $i */
+                function toInt(int $i): void {
+                    if ($i <= 0) {
+                        settype($i, "int");
+                        /** @psalm-check-type-exact $i = never */;
+                    }
+                }
+                /** @param positive-int $i */
+                function toFloat(int $i): void {
+                    if ($i <= 0) {
+                        settype($i, "float");
+                        /** @psalm-check-type-exact $i = never */;
+                    }
+                }
+                /** @param positive-int $i */
+                function toString(int $i): void {
+                    if ($i <= 0) {
+                        settype($i, "string");
+                        /** @psalm-check-type-exact $i = never */;
+                    }
+                }
+                /** @param positive-int $i */
+                function toBool(int $i): void {
+                    if ($i <= 0) {
+                        settype($i, "bool");
+                        /** @psalm-check-type-exact $i = never */;
+                    }
+                }
+                /** @param positive-int $i */
+                function toArray(int $i): void {
+                    if ($i <= 0) {
+                        settype($i, "array");
+                        /** @psalm-check-type-exact $i = never */;
+                    }
+                }
+                /** @param positive-int $i */
+                function toObject(int $i): void {
+                    if ($i <= 0) {
+                        settype($i, "object");
+                        /** @psalm-check-type-exact $i = never */;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_values(array_filter(array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ), static fn(string $issue): bool => !str_starts_with($issue, 'DocblockTypeContradiction ')));
+
+        self::assertSame([], $issues);
+    }
+
+    public function testACastOfAKeyOfAnEmptyShapeTemplateIsNeverLikeItsConversionByAFunction(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @template T of array{}
+                 * @param T $arr
+                 * @param key-of<T> $k
+                 */
+                function f($arr, $k): void {
+                    /** @psalm-check-type-exact $a = never */
+                    $a = (bool) $k;
+                    /** @psalm-check-type-exact $b = never */
+                    $b = boolval($k);
+                    /** @psalm-check-type-exact $c = never */
+                    $c = (int) $k;
+                    /** @psalm-check-type-exact $d = never */
+                    $d = (string) $k;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        // assigning a value that can't exist is a NoValue, as for the cast of a plain `never`
+        $issues = array_values(array_filter(array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ), static fn(string $issue): bool => !str_starts_with($issue, 'NoValue ')));
+
+        self::assertSame([], $issues);
+    }
+
+    public function testAConversionOfAValueThatCantExistByAFunctionIsNoInvalidCast(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param positive-int $i */
+                function a(int $i): void {
+                    if ($i <= 0) {
+                        echo intval($i);
+                    }
+                }
+                /** @param positive-int $i */
+                function b(int $i): void {
+                    if ($i <= 0) {
+                        echo floatval($i);
+                    }
+                }
+                /** @param positive-int $i */
+                function c(int $i): void {
+                    if ($i <= 0) {
+                        echo boolval($i);
+                    }
+                }
+                /** @param positive-int $i */
+                function d(int $i): void {
+                    if ($i <= 0) {
+                        echo strlen($i);
+                        echo implode(",", [$i]);
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        );
+
+        self::assertSame(
+            [
+                'DocblockTypeContradiction 4:25',
+                'NoValueGivenDocblockType 5:30',
+                'DocblockTypeContradiction 10:25',
+                'NoValueGivenDocblockType 11:30',
+                'DocblockTypeContradiction 16:25',
+                'NoValueGivenDocblockType 17:30',
+                'DocblockTypeContradiction 22:25',
+                'NoValueGivenDocblockType 23:37',
+            ],
+            $issues,
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -922,6 +1455,38 @@ final class CastTest extends TestCase
             'error_message' => 'Redundant cast (bool) applied to false',
         ];
 
+        yield 'redundantObjectCastOnATemplateOfObjects' => [
+            'code' => '<?php
+                /**
+                 * @template T of Exception|stdClass
+                 * @param T $value
+                 */
+                function f($value): object {
+                    return (object) $value;
+                }',
+            'error_message' => 'Redundant cast (object) applied to T:fn-f as Exception|stdClass',
+        ];
+
+        yield 'redundantObjectCastOnATemplateIntersectedWithAClass' => [
+            'code' => '<?php
+                /**
+                 * @template T
+                 * @param T&Countable $value
+                 */
+                function f($value): object {
+                    return (object) $value;
+                }',
+            'error_message' => 'RedundantCastGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:28',
+        ];
+
+        yield 'classStringMapCastToIntIsRisky' => [
+            'code' => '<?php
+                /** @param class-string-map<T as Exception, T> $map */
+                function f(array $map): int {
+                    return (int) $map;
+                }',
+            'error_message' => 'RiskyCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:34',
+        ];
         yield 'unsetCastIsRemovedInPhpEight' => [
             'code' => '<?php
                 $foo = 1;
@@ -948,6 +1513,18 @@ final class CastTest extends TestCase
                 }',
             'error_message' => 'PossiblyInvalidCast - src' . DIRECTORY_SEPARATOR
                 . 'somefile.php:4:29 - array<array-key, string> cannot be cast to string',
+        ];
+        yield 'interpolationOfAValueThatCantExistIsNoValue' => [
+            'code' => '<?php
+                /** @param positive-int $i */
+                function f(int $i): void {
+                    if ($i <= 0) {
+                        throw new \\Error("Invalid argument $i");
+                    }
+                }',
+            'error_message' => 'NoValueGivenDocblockType - src' . DIRECTORY_SEPARATOR
+                . 'somefile.php:5:42 - The docblock types leave no possible value for this argument',
+            'error_levels' => ['DocblockTypeContradiction'],
         ];
         yield 'objectOrFalseCastToIntIsPossiblyInvalid' => [
             'code' => '<?php

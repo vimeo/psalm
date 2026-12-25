@@ -4,20 +4,23 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements;
 
-use Closure;
 use Override;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\CommentAnalyzer;
+use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\TypeVisitor\ContainsObjectShapeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Issue\ImpureStaticVariable;
+use Psalm\Issue\InvalidScope;
 use Psalm\Issue\ReferenceConstraintViolation;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
@@ -25,7 +28,6 @@ use Psalm\Type;
 use Psalm\Type\Union;
 
 use function is_string;
-use function strtolower;
 
 /**
  * @internal
@@ -37,7 +39,7 @@ final class StaticAnalyzer
         PhpParser\Node\Stmt\Static_ $stmt,
         Context $context,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $statements_analyzer->signalMutation(
             Capabilities::READ_GLOBALS | Capabilities::WRITE_GLOBALS,
@@ -47,6 +49,8 @@ final class StaticAnalyzer
             $stmt,
         );
 
+        $var_types = AssignmentAnalyzer::getDeclaredVarTypes($statements_analyzer, $stmt, $context);
+
         foreach ($stmt->vars as $var) {
             if (!is_string($var->var->name)) {
                 continue;
@@ -54,50 +58,47 @@ final class StaticAnalyzer
 
             $var_id = '$' . $var->var->name;
 
-            $doc_comment = $stmt->getDocComment();
-
-            $comment_type = null;
-
-            if ($doc_comment) {
-                $var_comments = CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $var->var);
-                $comment_type = CommentAnalyzer::populateVarTypesFromDocblock(
-                    $var_comments,
-                    $var->var,
-                    $context,
-                    $statements_analyzer,
-                );
-            }
+            $comment_type = $var_types[$var_id] ?? null;
+            $default_type = null;
 
             if ($var->default) {
                 if (ExpressionAnalyzer::analyze($statements_analyzer, $var->default, $context) === false) {
                     return;
                 }
 
+                $default_type = $statements_analyzer->node_data->getType($var->default);
+
                 if ($comment_type
-                    && ($var_default_type = $statements_analyzer->node_data->getType($var->default))
-                    && !UnionTypeComparator::isContainedBy(
-                        $codebase,
-                        $var_default_type,
-                        $comment_type,
-                    )
+                    && $default_type
+                    && !UnionTypeComparator::isContainedBy($codebase, $default_type, $comment_type)
                 ) {
                     IssueBuffer::maybeAdd(
                         new ReferenceConstraintViolation(
                             $var_id . ' of type ' . $comment_type->getId() . ' cannot be assigned type '
-                                . $var_default_type->getId(),
+                                . $default_type->getId(),
                             new CodeLocation($statements_analyzer, $var),
                         ),
+                        $statements_analyzer->getSuppressedIssues(),
                     );
                 }
             }
 
-            FunctionLikeAnalyzer::unbindByRefParam($codebase, $context, $var_id);
-            $context->forgetReferencesPossiblyBound($var_id);
-
-            // the variable is bound to the static variable instead: what it was bound to by reference keeps its value
-            if (isset($context->references_in_scope[$var_id]) || ($context->referenced_counts[$var_id] ?? 0) > 0) {
-                $context->removePossibleReference($var_id);
+            if ($var_id === '$this' && IssueBuffer::acceptsOrRecords(
+                new InvalidScope(
+                    'Cannot use ' . $var_id . ' as static variable',
+                    new CodeLocation($statements_analyzer, $var->var),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            )) {
+                continue;
             }
+
+            $type = $comment_type
+                ?? ($default_type && self::keepsItsInitialType($statements_analyzer, $var->var, $default_type)
+                    ? $default_type
+                    : Type::getMixed());
+
+            AssignmentAnalyzer::releaseVariable($statements_analyzer, $context, $var_id, $type);
 
             if ($comment_type) {
                 $context->byref_constraints[$var_id] = new ReferenceConstraint(
@@ -106,145 +107,101 @@ final class StaticAnalyzer
                 );
             }
 
-            if ($context->check_variables) {
-                $context->vars_in_scope[$var_id] = self::bindToStaticVariable(
-                    $statements_analyzer,
-                    $context,
-                    $var,
-                    $var_id,
-                    $comment_type
-                        ?: self::getTypeOfUnwrittenStaticVariable($statements_analyzer, $var)
-                        ?: Type::getMixed(),
-                );
-                $context->vars_possibly_in_scope[$var_id] = true;
-                $context->assigned_var_ids[$var_id] = (int) $stmt->getAttribute('startFilePos');
-                $statements_analyzer->byref_uses[$var_id] = true;
+            $context->vars_in_scope[$var_id] = self::bindToStaticVariable(
+                $statements_analyzer,
+                $context,
+                $var_id,
+                $type,
+                $default_type,
+            );
+            $context->vars_possibly_in_scope[$var_id] = true;
+            $context->assigned_var_ids[$var_id] = (int) $stmt->getAttribute('startFilePos');
+            $statements_analyzer->byref_uses[$var_id] = true;
 
-                $location = new CodeLocation($statements_analyzer, $var);
+            $location = new CodeLocation($statements_analyzer, $var);
 
-                $statements_analyzer->registerVariable(
-                    $var_id,
-                    $location,
-                    $context->branch_point,
-                );
-            }
+            $statements_analyzer->registerVariable(
+                $var_id,
+                $location,
+                $context->branch_point,
+            );
         }
     }
 
     /**
      * A static variable holds what an earlier call left in it, so it is only of the type of its initializer when
-     * the function-like never writes it: no assignment, increment, unset, reference, by-reference use or iteration,
-     * and no call it is an argument of, which may take it by reference. A function-like returning by reference may
-     * hand it to a caller that writes it.
+     * the function-like never writes it (see FormulaGenerator::getWrittenExprs()). A call it is an argument of may
+     * take it by reference, and a function-like returning by reference may hand it to a caller that writes it.
      *
      * The initializer runs once, and its value is shared by every instance and (from PHP 8.1) every subclass
-     * inheriting the method, so a type naming a template or `static` holds for the first call only.
+     * inheriting the method, so a type naming a template or `static` holds for the first call only. What holds an
+     * object, a copy of the variable included, may write its properties, so an object shape does too.
      */
-    private static function getTypeOfUnwrittenStaticVariable(
+    private static function keepsItsInitialType(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\StaticVar $var,
-    ): ?Union {
+        PhpParser\Node\Expr\Variable $var,
+        Union $default_type,
+    ): bool {
         $source = $statements_analyzer->getSource();
-        $default_type = $var->default ? $statements_analyzer->node_data->getType($var->default) : null;
 
-        if (!$default_type
-            || !$source instanceof FunctionLikeAnalyzer
-            || !is_string($var->var->name)
-            || $source->getFunctionLikeNode()->returnsByRef()
-        ) {
-            return null;
+        if (!$source instanceof FunctionLikeAnalyzer || $source->getFunctionLikeNode()->returnsByRef()) {
+            return false;
         }
 
         $template_collector = new TemplateTypeCollector(true);
         $template_collector->traverse($default_type);
-        $static_visitor = new ContainsStaticVisitor();
-        $static_visitor->traverse($default_type);
-
-        if ($template_collector->getTemplateTypes() !== [] || $static_visitor->matches()) {
-            return null;
+        if ($template_collector->getTemplateTypes() !== []
+            || (new ContainsStaticVisitor())->isIn($default_type)
+            || (new ContainsObjectShapeVisitor())->isIn($default_type)
+        ) {
+            return false;
         }
 
-        $name = $var->var->name;
-        $names_variable = static fn(?PhpParser\Node $node): bool => $node !== null
-            && self::isFoundInScope(
-                [$node],
-                static fn(PhpParser\Node $inner): bool => $inner instanceof PhpParser\Node\Expr\Variable
-                    && $inner->name === $name,
-            );
+        $stmts = $source->getFunctionLikeNode()->getStmts() ?? [];
 
-        $written = self::isFoundInScope(
-            $source->getFunctionLikeNode()->getStmts() ?? [],
-            static fn(PhpParser\Node $node): bool => match (true) {
-                $node instanceof PhpParser\Node\Expr\Assign,
-                $node instanceof PhpParser\Node\Expr\AssignOp => $names_variable($node->var),
-                $node instanceof PhpParser\Node\Expr\AssignRef => $names_variable($node->var)
-                    || $names_variable($node->expr),
-                $node instanceof PhpParser\Node\Expr\PreInc,
-                $node instanceof PhpParser\Node\Expr\PreDec,
-                $node instanceof PhpParser\Node\Expr\PostInc,
-                $node instanceof PhpParser\Node\Expr\PostDec => $names_variable($node->var),
-                $node instanceof PhpParser\Node\Arg => $names_variable($node->value),
-                $node instanceof PhpParser\Node\ArrayItem => $node->byRef && $names_variable($node->value),
-                $node instanceof PhpParser\Node\ClosureUse => $node->byRef && $node->var->name === $name,
-                $node instanceof PhpParser\Node\Stmt\Foreach_ => $names_variable($node->valueVar)
-                    || $names_variable($node->keyVar)
-                    || ($node->byRef && $names_variable($node->expr)),
-                $node instanceof PhpParser\Node\Stmt\Catch_ => $node->var?->name === $name,
-                $node instanceof PhpParser\Node\Stmt\Unset_,
-                $node instanceof PhpParser\Node\Stmt\Global_ => $names_variable($node),
-                $node instanceof PhpParser\Node\StaticVar => $node !== $var && $node->var->name === $name,
-                // a variable variable, an included file, eval() or extract() may write any variable
-                $node instanceof PhpParser\Node\Expr\Variable => !is_string($node->name),
-                $node instanceof PhpParser\Node\Expr\Include_,
-                $node instanceof PhpParser\Node\Expr\Eval_ => true,
-                $node instanceof PhpParser\Node\Expr\FuncCall => $node->name instanceof PhpParser\Node\Name
-                    && strtolower($node->name->getLast()) === 'extract',
-                default => false,
-            },
-        );
+        foreach (FormulaGenerator::getWrittenExprs($stmts, true) as $written) {
+            while ($written instanceof PhpParser\Node\Expr\ArrayDimFetch
+                || $written instanceof PhpParser\Node\Expr\PropertyFetch
+            ) {
+                $written = $written->var;
+            }
 
-        return $written ? null : $default_type;
+            // its own declaration is no write
+            if ($written instanceof PhpParser\Node\Expr\Variable
+                && $written !== $var
+                && $written->name === $var->name
+            ) {
+                return false;
+            }
+        }
+
+        return !self::mayWriteAnyVariable($stmts);
     }
 
     /**
-     * Whether a node of the current scope matches: the body of a closure, an arrow function, a function or a class
-     * has variables of its own, so only what a closure uses is looked at.
+     * Whether a node of the current scope may write any variable: the body of a closure, an arrow function, a
+     * function or a class has variables of its own
      *
-     * @param array<PhpParser\Node> $nodes
-     * @param Closure(PhpParser\Node): bool $filter
+     * @param array<PhpParser\Node> $stmts
      */
-    private static function isFoundInScope(array $nodes, Closure $filter): bool
+    private static function mayWriteAnyVariable(array $stmts): bool
     {
-        $visitor = new class ($filter) extends PhpParser\NodeVisitorAbstract {
+        $visitor = new class extends PhpParser\NodeVisitorAbstract {
             public bool $found = false;
 
-            /** @param Closure(PhpParser\Node): bool $filter */
-            public function __construct(
-                private readonly Closure $filter,
-            ) {
-            }
-
+            /**
+             * @psalm-capabilities read-props|write-this-props|write-refs
+             */
             #[Override]
             public function enterNode(PhpParser\Node $node): ?int
             {
-                if ($node instanceof PhpParser\Node\Expr\ArrowFunction
-                    || $node instanceof PhpParser\Node\Stmt\Function_
-                    || $node instanceof PhpParser\Node\Stmt\ClassLike
-                ) {
-                    return PhpParser\NodeVisitor::DONT_TRAVERSE_CHILDREN;
+                if (ExpressionIdentifier::mayWriteAnyVariable($node)) {
+                    $this->found = true;
+
+                    return PhpParser\NodeVisitor::STOP_TRAVERSAL;
                 }
 
-                $candidates = $node instanceof PhpParser\Node\Expr\Closure ? $node->uses : [$node];
-
-                foreach ($candidates as $candidate) {
-                    if (($this->filter)($candidate)) {
-                        $this->found = true;
-
-                        return PhpParser\NodeVisitor::STOP_TRAVERSAL;
-                    }
-                }
-
-                return $node instanceof PhpParser\Node\Expr\Closure
+                return $node instanceof PhpParser\Node\FunctionLike || $node instanceof PhpParser\Node\Stmt\ClassLike
                     ? PhpParser\NodeVisitor::DONT_TRAVERSE_CHILDREN
                     : null;
             }
@@ -252,7 +209,7 @@ final class StaticAnalyzer
 
         $traverser = new PhpParser\NodeTraverser();
         $traverser->addVisitor($visitor);
-        $traverser->traverse($nodes);
+        $traverser->traverse($stmts);
 
         return $visitor->found;
     }
@@ -266,9 +223,9 @@ final class StaticAnalyzer
     private static function bindToStaticVariable(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
-        PhpParser\Node\StaticVar $var,
         string $var_id,
         Union $type,
+        ?Union $default_type,
     ): Union {
         $source = $statements_analyzer->getSource();
         $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
@@ -281,8 +238,6 @@ final class StaticAnalyzer
 
         $taint_flow_graph->addNode($static_node);
         $taint_flow_graph->addSharedState($static_node);
-
-        $default_type = $var->default ? $statements_analyzer->node_data->getType($var->default) : null;
 
         foreach ($default_type->parent_nodes ?? [] as $parent_node) {
             $taint_flow_graph->addPath($parent_node, $static_node, '=');
@@ -311,7 +266,14 @@ final class StaticAnalyzer
                 continue;
             }
 
-            foreach ($context->vars_in_scope[$var_id]->parent_nodes as $parent_node) {
+            $parent_nodes = $context->vars_in_scope[$var_id]->parent_nodes;
+
+            // most variables hold what they did after the previous statement
+            if ($taint_flow_graph->hasPlainPaths($parent_nodes, $out_node)) {
+                continue;
+            }
+
+            foreach ($parent_nodes as $parent_node) {
                 $taint_flow_graph->addPath($parent_node, $out_node, '=');
             }
         }
