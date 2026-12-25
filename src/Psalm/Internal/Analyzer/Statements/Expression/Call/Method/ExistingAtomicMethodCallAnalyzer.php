@@ -491,6 +491,11 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     $context->vars_in_scope[$lhs_var_id] = $self_out_type->setParentNodes(
                         $context->vars_in_scope[$lhs_var_id]->parent_nodes ?? [],
                     );
+
+                    // a condition that changes the type of a variable writes it, it doesn't narrow it
+                    if ($context->inside_conditional && !isset($context->assigned_var_ids[$lhs_var_id])) {
+                        $context->assigned_var_ids[$lhs_var_id] = 0;
+                    }
                 }
 
                 // the object returned is the one the method changed

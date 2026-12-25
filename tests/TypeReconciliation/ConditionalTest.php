@@ -4360,6 +4360,44 @@ final class ConditionalTest extends TestCase
                         /** @psalm-check-type-exact $d = Data&A */;
                     }',
             ],
+            'selfOutOfACallInAConditionKeepsWhatIsKnownOfAProperty' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        public ?string $label = null;
+
+                        /**
+                         * @template U
+                         * @param U $v
+                         * @psalm-self-out Box<U>
+                         */
+                        public function fill($v): bool {
+                            return true;
+                        }
+                    }
+
+                    /** @param Box<int> $b */
+                    function onTheRightOfAnAnd(Box $b, bool $c): string {
+                        if ($b->label === null) {
+                            return "";
+                        }
+                        if ($c && $b->fill("s")) {
+                            return $b->label;
+                        }
+                        return "";
+                    }
+
+                    /** @param Box<int> $b */
+                    function alone(Box $b): string {
+                        if ($b->label === null) {
+                            return "";
+                        }
+                        if ($b->fill("s")) {
+                            return $b->label;
+                        }
+                        return "";
+                    }',
+            ],
             'redundantNotInArrayDoesNotDiscardTheBranchWhereItHolds' => [
                 'code' => '<?php
                     /** @return list<string> */
