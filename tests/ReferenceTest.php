@@ -1157,15 +1157,56 @@ final class ReferenceTest extends TestCase
             ],
             'arrayItemBoundToItselfInABranchMayBeCreatedAsNull' => [
                 'code' => '<?php
-                    /**
-                     * @param array{x?: int} $a
-                     * @return array{x?: int|null}
-                     */
-                    function f(array $a): array {
-                        if (rand(0, 1) === 1) {
+                    /** @return array{x?: int} */
+                    function f(): array {
+                        return [];
+                    }
+
+                    $a = f();
+                    if (rand(0, 1) === 1) {
+                        $a["x"] = &$a["x"];
+                    }
+                ',
+                'assertions' => [
+                    '$a===' => 'array{x?: int|null}',
+                ],
+            ],
+            'missingArrayItemBoundToItselfIsKnownToExist' => [
+                'code' => '<?php
+                    /** @param array{x?: int} $a */
+                    function f(array $a): void {
+                        if (!array_key_exists("x", $a)) {
                             $a["x"] = &$a["x"];
+                            if (array_key_exists("x", $a)) {
+                                echo "yes";
+                            }
                         }
-                        return $a;
+                    }
+                ',
+            ],
+            'missingArrayItemAVariableIsBoundToIsKnownToExist' => [
+                'code' => '<?php
+                    /** @param array{x?: int} $a */
+                    function f(array $a): void {
+                        if (!array_key_exists("x", $a)) {
+                            $b = &$a["x"];
+                            if (array_key_exists("x", $a)) {
+                                echo "yes";
+                            }
+                        }
+                    }
+                ',
+            ],
+            'missingArrayItemOfUnknownKeyAVariableIsBoundToIsKnownToExist' => [
+                'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function f(array $a, string $k): void {
+                        if (!array_key_exists($k, $a)) {
+                            $b = &$a[$k];
+                            if (array_key_exists($k, $a)) {
+                                echo "yes";
+                            }
+                        }
                     }
                 ',
             ],
