@@ -1663,6 +1663,28 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
             ],
+            'mixedDocblockReturnWithoutReturnStatements' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function logLine(string $line) {
+                        echo $line;
+                    }
+
+                    abstract class Command {
+                        /** @return mixed */
+                        abstract public function handle();
+                    }
+
+                    final class Greet extends Command {
+                        #[Override]
+                        public function handle() {
+                            echo "hello";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'nativeArrayReturnTypeTakesTheInheritedIterableDocblock' => [
                 'code' => '<?php
                     abstract class Base {
@@ -6765,6 +6787,35 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => "No return statements were found for method T2::m but return type"
                     . " 'numeric-string' was expected",
+            ],
+            'nativeMixedReturnWithoutReturnStatements' => [
+                'code' => '<?php
+                    function logLine(string $line): mixed {
+                        echo $line;
+                    }',
+                'error_message' => 'InvalidReturnType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nonEmptyMixedDocblockReturnWithoutReturnStatements' => [
+                'code' => '<?php
+                    /** @return non-empty-mixed */
+                    function logLine(string $line) {
+                        echo $line;
+                    }',
+                'error_message' => "No return statements were found for method logLine but return type 'non-empty-mixed' was expected",
+            ],
+            'templateDocblockReturnWithoutReturnStatements' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @return T
+                     */
+                    function f($t) {
+                        echo "x";
+                    }',
+                'error_message' => "No return statements were found for method f but return type 'T:fn-f as mixed' was expected",
             ],
             'invalidNullableReturnTypeShowsExactDocblockType' => [
                 'code' => '<?php
