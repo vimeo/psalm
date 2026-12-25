@@ -1297,7 +1297,12 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
         $location = $storage->location;
 
-        foreach ($storage->type_aliases as $alias_name => $_) {
+        foreach ($storage->type_aliases as $alias_name => $type_alias) {
+            // reported on the import
+            if ($type_alias->import !== null) {
+                continue;
+            }
+
             $error = TypeExpander::getRecursiveAliasError($source->getCodebase(), $storage->name, $alias_name);
 
             if ($error !== null && $location !== null) {

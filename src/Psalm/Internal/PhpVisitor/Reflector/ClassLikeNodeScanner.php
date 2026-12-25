@@ -84,6 +84,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -2730,6 +2731,12 @@ final class ClassLikeNodeScanner
                 $import_type_entry['end_offset'],
                 Type::getFQCLNFromString($as_alias_name, $this->aliases),
             );
+
+            // an import from the class itself has nothing to pass on
+            if (!in_array(strtolower($declaring_fq_classlike_name), ['self', strtolower($fq_classlike_name)], true)) {
+                $import = new TTypeAlias($declaring_fq_classlike_name, $type_alias_name);
+                $storage->type_aliases[$as_alias_name] = new ClassTypeAlias([$import], import: $import);
+            }
         }
 
         return $results;

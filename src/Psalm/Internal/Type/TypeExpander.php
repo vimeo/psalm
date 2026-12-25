@@ -745,9 +745,38 @@ final class TypeExpander
         TTypeAlias $atomic,
         ?string $self_class,
     ): ?ClassTypeAlias {
+        $atomic = self::getDeclaredAlias($codebase, $atomic, $self_class);
         $class_storage = self::getStorageOfAlias($codebase, $atomic, $self_class);
 
         return $class_storage?->type_aliases[$atomic->alias_name] ?? null;
+    }
+
+    /**
+     * The alias in the class that declares it, with the same type arguments, for one named in a class that imports it
+     *
+     * @psalm-mutation-free
+     */
+    public static function getDeclaredAlias(
+        Codebase $codebase,
+        TTypeAlias $alias,
+        ?string $self_class = null,
+    ): TTypeAlias {
+        $visited = [];
+
+        // classes that import the alias from each other are reported on the import
+        while (!isset($visited[$alias->getId()])) {
+            $visited[$alias->getId()] = true;
+            $storage = self::getStorageOfAlias($codebase, $alias, $self_class);
+            $import = $storage?->type_aliases[$alias->alias_name]->import ?? null;
+
+            if ($import === null) {
+                break;
+            }
+
+            $alias = new TTypeAlias($import->declaring_fq_classlike_name, $import->alias_name, $alias->type_params);
+        }
+
+        return $alias;
     }
 
     /**
@@ -2421,9 +2450,12 @@ final class TypeExpander
      */
     private function expandTypeAlias(TTypeAlias $return_type): array
     {
-        $class_storage = $this->evaluate_class_constants
-            ? self::getStorageOfAlias($this->codebase, $return_type, $this->self_class)
-            : null;
+        if (!$this->evaluate_class_constants) {
+            return [$return_type];
+        }
+
+        $return_type = self::getDeclaredAlias($this->codebase, $return_type, $this->self_class);
+        $class_storage = self::getStorageOfAlias($this->codebase, $return_type, $this->self_class);
 
         if ($class_storage === null) {
             return [$return_type];
