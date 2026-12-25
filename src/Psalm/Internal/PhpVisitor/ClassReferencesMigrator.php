@@ -8,9 +8,7 @@ use Override;
 use PhpParser\Comment\Doc;
 use PhpParser\Node;
 use PhpParser\Node\Attribute;
-use PhpParser\Node\Expr\ArrowFunction;
 use PhpParser\Node\Expr\ClassConstFetch;
-use PhpParser\Node\Expr\Closure;
 use PhpParser\Node\Expr\Instanceof_;
 use PhpParser\Node\Expr\New_;
 use PhpParser\Node\Expr\StaticCall;
@@ -21,6 +19,7 @@ use PhpParser\Node\Name;
 use PhpParser\Node\NullableType;
 use PhpParser\Node\Param;
 use PhpParser\Node\Stmt;
+use PhpParser\Node\Stmt\PropertyHook;
 use PhpParser\Node\UnionType;
 use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
@@ -91,21 +90,22 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
     /** @var list<array<string, true>> the names of the templates and of the type aliases, in each scope around the node */
     private array $type_names;
 
-    /** @var list<bool> whether each class-like around the node is a trait that no class-like uses */
-    private array $unused_trait_flags = [];
+    /** @var list<?string> the trait name of each class-like around the node, null when it is not a trait */
+    private array $trait_names = [];
 
-    /** @var int the number of unused traits around the node */
-    private int $unused_trait_depth = 0;
-
-    /** @var array<lowercase-string, true>|null the traits a class-like uses, directly or through another trait */
-    private ?array $used_traits = null;
+    /** @var list<bool> whether the enclosing trait method is not analysed, empty outside a trait method */
+    private array $unanalysed_method_flags = [];
 
     /**
+     * @param array<lowercase-string, true> $used_traits the traits a class-like uses, directly or through another trait
+     * @param array<lowercase-string, true> $analysed_trait_methods the trait methods the analysis migrates
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private function __construct(
         private readonly Codebase $codebase,
         private readonly StatementsSource $source,
+        private readonly array $used_traits,
+        private readonly array $analysed_trait_methods,
     ) {
         $file_storage = $codebase->file_storage_provider->get($source->getFilePath());
         $this->type_names = [array_fill_keys(array_keys($file_storage->type_aliases), true)];
@@ -116,8 +116,15 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
      */
     public static function migrate(Codebase $codebase, StatementsSource $source, array $stmts): void
     {
+        $trait_usage = ClassLikes::getTraitUsageForMigration($codebase);
+
         $traverser = new NodeTraverser();
-        $traverser->addVisitor(new self($codebase, $source));
+        $traverser->addVisitor(new self(
+            $codebase,
+            $source,
+            $trait_usage['used_traits'],
+            $trait_usage['analysed_trait_methods'],
+        ));
         $traverser->traverse($stmts);
     }
 
@@ -135,13 +142,17 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
                 ? ($outer_class_name === false ? null : $outer_class_name)
                 : Type::getFQCLNFromString($node->name->name, new Aliases($this->source->getNamespace()));
             $this->class_names[] = $class_name;
-            $unused_trait = $node instanceof Stmt\Trait_
-                && $class_name !== null
-                && $this->isUnusedTrait($class_name);
-            $this->unused_trait_flags[] = $unused_trait;
-            if ($unused_trait) {
-                $this->unused_trait_depth++;
-            }
+            $this->trait_names[] = $node instanceof Stmt\Trait_ ? $class_name : null;
+        }
+
+        if ($node instanceof Stmt\ClassMethod) {
+            $trait_name = end($this->trait_names);
+            $this->unanalysed_method_flags[] = $trait_name !== false
+                && $trait_name !== null
+                && $node->name !== null
+                && !isset($this->analysed_trait_methods[
+                    strtolower($trait_name . '::' . $node->name->name)
+                ]);
         }
 
         if ($node instanceof Stmt\ClassLike || $node instanceof FunctionLike) {
@@ -150,16 +161,18 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
                 + ($outer_type_names === false ? [] : $outer_type_names);
         }
 
+        $migrates_analysed = $this->migratesAnalysedReferences($node);
+
         foreach ($node->getComments() as $comment) {
             if ($comment instanceof Doc) {
-                $this->migrateDocblock($comment, false, $this->unused_trait_depth > 0);
+                $this->migrateDocblock($comment, false, $migrates_analysed);
             }
         }
 
         if ($node instanceof Stmt\ClassLike) {
             $this->migrateMembers($node);
-            if ($node instanceof Stmt\Trait_ && $this->unused_trait_depth > 0) {
-                $this->migrateUnusedTraitReferences($node);
+            if ($node instanceof Stmt\Trait_) {
+                $this->migrateUnanalysedTraitReferences($node);
             }
         }
 
@@ -196,58 +209,64 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
     }
 
     /**
-     * Whether no class-like in the codebase uses the trait, so the analysis never analyses its methods and
-     * properties and does not migrate the names in them.
+     * Whether the analysis migrates the names in the current trait member, so the syntactic pass must do it.
+     * Analysis decides per method: a trait method is analysed only when a non-trait class-like has it as a
+     * declared method, and trait properties/constants are only migrated when a class-like uses the trait.
      */
-    private function isUnusedTrait(string $fq_trait_name): bool
+    private function migratesAnalysedReferences(Node $node): bool
     {
-        $storage_provider = $this->codebase->classlike_storage_provider;
-        if (!$storage_provider->has($fq_trait_name)) {
+        $unanalysed_method = end($this->unanalysed_method_flags);
+        if ($unanalysed_method !== false) {
+            return $unanalysed_method;
+        }
+
+        $trait_name = end($this->trait_names);
+        if ($trait_name === false || $trait_name === null) {
             return false;
         }
-        if ($this->used_traits === null) {
-            /** @var list<string> $queue */
-            $queue = [];
-            foreach ($storage_provider->getAll() as $storage) {
-                if ($storage->is_trait) {
-                    continue;
-                }
-                foreach ($storage->used_traits as $used_trait) {
-                    $queue[] = strtolower($used_trait);
-                }
-            }
-            $used_traits = [];
-            while ($queue) {
-                $trait = array_pop($queue);
-                if (isset($used_traits[$trait])) {
-                    continue;
-                }
-                $used_traits[$trait] = true;
-                if ($storage_provider->has($trait)) {
-                    foreach ($storage_provider->get($trait)->used_traits as $nested_trait) {
-                        $queue[] = strtolower($nested_trait);
-                    }
-                }
-            }
-            /** @var array<lowercase-string, true> $used_traits */
-            $this->used_traits = $used_traits;
+
+        if ($node instanceof Stmt\ClassLike) {
+            return !isset($this->used_traits[strtolower($trait_name)]);
         }
-        return !isset($this->used_traits[strtolower($fq_trait_name)]);
+
+        return false;
     }
 
     /**
-     * Migrates the names the analysis migrates in the methods and properties of a trait that no class-like uses
+     * Migrates the names the analysis would migrate in the unanalysed members of a trait
      */
-    private function migrateUnusedTraitReferences(Stmt\Trait_ $trait): void
+    private function migrateUnanalysedTraitReferences(Stmt\Trait_ $trait): void
     {
+        $trait_name = end($this->trait_names);
+        if ($trait_name === false || $trait_name === null) {
+            return;
+        }
+
+        $trait_is_used = isset($this->used_traits[strtolower($trait_name)]);
+        $unanalysed_stmts = [];
+
+        foreach ($trait->stmts as $stmt) {
+            if ($stmt instanceof Stmt\ClassMethod) {
+                if ($stmt->name !== null
+                    && !isset($this->analysed_trait_methods[
+                        strtolower($trait_name . '::' . $stmt->name->name)
+                    ])
+                ) {
+                    $unanalysed_stmts[] = $stmt;
+                }
+            } elseif ((!$trait_is_used)
+                && ($stmt instanceof Stmt\Property || $stmt instanceof Stmt\ClassConst)
+            ) {
+                $unanalysed_stmts[] = $stmt;
+            }
+        }
+
         $nodes = (new NodeFinder())->find(
-            $trait->stmts,
+            $unanalysed_stmts,
             static fn(Node $node): bool => $node instanceof Param
-                || $node instanceof Stmt\ClassMethod
+                || $node instanceof FunctionLike
                 || $node instanceof Stmt\Property
                 || $node instanceof Stmt\ClassConst
-                || $node instanceof Closure
-                || $node instanceof ArrowFunction
                 || $node instanceof New_
                 || $node instanceof Instanceof_
                 || $node instanceof StaticCall
@@ -261,11 +280,10 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
         foreach ($nodes as $node) {
             if ($node instanceof Param) {
                 $this->migrateTypeNode($node->type);
-            } elseif ($node instanceof Stmt\ClassMethod
-                || $node instanceof Closure
-                || $node instanceof ArrowFunction
-            ) {
-                $this->migrateTypeNode($node->returnType);
+            } elseif ($node instanceof FunctionLike) {
+                if (!$node instanceof PropertyHook) {
+                    $this->migrateTypeNode($node->getReturnType());
+                }
             } elseif ($node instanceof Stmt\Property || $node instanceof Stmt\ClassConst) {
                 $this->migrateTypeNode($node->type);
             } elseif ($node instanceof Stmt\Catch_) {
@@ -320,11 +338,13 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
     #[Override]
     public function leaveNode(Node $node): null
     {
+        if ($node instanceof Stmt\ClassMethod) {
+            array_pop($this->unanalysed_method_flags);
+        }
+
         if ($node instanceof Stmt\ClassLike) {
             array_pop($this->class_names);
-            if (array_pop($this->unused_trait_flags)) {
-                $this->unused_trait_depth--;
-            }
+            array_pop($this->trait_names);
         }
 
         if ($node instanceof Stmt\ClassLike || $node instanceof FunctionLike) {
@@ -458,6 +478,13 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
      */
     private static function getTypeRanges(string $tag, string $declaration): array
     {
+        if (in_array($tag, ['template', 'template-covariant', 'template-contravariant'], true)) {
+            // `@template T of A`: migrate only the bound, not the template name
+            return preg_match('/^[ \t]*[a-zA-Z_\x80-\xff][\w\x80-\xff]*\s+of\s+/', $declaration, $matches) === 1
+                ? [strlen($matches[0]) => self::getTypeLength(substr($declaration, strlen($matches[0])))]
+                : [];
+        }
+
         if ($tag === 'method') {
             return self::getMethodRanges($declaration);
         }

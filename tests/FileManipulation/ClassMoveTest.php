@@ -2730,6 +2730,75 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Foo\A' => 'Foo\C',
                 ],
             ],
+            'renameTheClassInAnUnanalysedTraitMethod' => [
+                'input' => '<?php
+                    namespace Ns {
+                        class A {
+                            public const C = 1;
+                            public static function make(): A { return new A(); }
+                        }
+                        trait Used {
+                            public function g(?A $a): A { return $a ?? new A(); }
+                        }
+                        class Consumer {
+                            use Used;
+                            public function g(?A $a): A { return $a ?? new A(); }
+                        }
+                        trait Unused {
+                            public ?A $x = null;
+
+                            /**
+                             * @template T of A
+                             * @param T $a
+                             * @return T
+                             */
+                            public function f(A $a): A {
+                                function helper(A $a): A { return $a; }
+                                if ($a instanceof A) {
+                                    $b = new A();
+                                }
+                                $c = A::make();
+                                $d = A::C;
+                                return $a;
+                            }
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns {
+                        class B {
+                            public const C = 1;
+                            public static function make(): B { return new B(); }
+                        }
+                        trait Used {
+                            public function g(?B $a): B { return $a ?? new B(); }
+                        }
+                        class Consumer {
+                            use Used;
+                            public function g(?B $a): B { return $a ?? new B(); }
+                        }
+                        trait Unused {
+                            public ?B $x = null;
+
+                            /**
+                             * @template T of B
+                             * @param T $a
+                             * @return T
+                             */
+                            public function f(B $a): B {
+                                function helper(B $a): B { return $a; }
+                                if ($a instanceof B) {
+                                    $b = new B();
+                                }
+                                $c = B::make();
+                                $d = B::C;
+                                return $a;
+                            }
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
             'moveImportedClassWithTheClassesUnderIt' => [
                 'input' => '<?php
                     namespace Foo {
