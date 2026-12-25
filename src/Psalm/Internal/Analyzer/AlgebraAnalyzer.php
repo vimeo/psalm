@@ -18,6 +18,7 @@ use Psalm\Issue\ParadoxicalCondition;
 use Psalm\Issue\RedundantCondition;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\Any;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\InArray;
 use Psalm\Storage\Assertion\IsIsset;
@@ -247,7 +248,8 @@ final class AlgebraAnalyzer
     }
 
     /**
-     * These assertions don't say which pattern or array they were made from: two equal ones are not the same condition
+     * These assertions don't say which pattern or array they were made from: two equal ones are not the same condition.
+     * Nor does a `defined()` check, which says nothing of the value, tell which file it guards
      *
      * @psalm-pure
      */
@@ -258,6 +260,7 @@ final class AlgebraAnalyzer
                 if ($possibility instanceof InArray
                     || $possibility instanceof NotInArray
                     || $possibility instanceof MatchesPattern
+                    || $possibility instanceof Any
                 ) {
                     return true;
                 }
