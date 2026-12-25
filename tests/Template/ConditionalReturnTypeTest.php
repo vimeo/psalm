@@ -1346,6 +1346,35 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'conditionNamingATemplateNoParamNamesBindsItFromTheArgument' => [
+                'code' => '<?php
+                    final class Mailer {
+                        public function send(): void {}
+                    }
+
+                    interface Container {
+                        /**
+                         * @template T
+                         * @param string $id
+                         * @return ($id is class-string<T> ? T : mixed)
+                         */
+                        public function get($id);
+                    }
+
+                    function f(Container $container, string $id, bool $b): void {
+                        $mailer = $container->get(Mailer::class);
+                        /** @psalm-check-type-exact $mailer = Mailer */;
+                        $mailer->send();
+
+                        $either = $container->get($b ? Mailer::class : stdClass::class);
+                        /** @psalm-check-type-exact $either = Mailer|stdClass */;
+
+                        $any = $container->get($id);
+                        /** @psalm-check-type-exact $any = mixed */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'negatedConditionalReturnType' => [
                 'code' => '<?php
                     /**
