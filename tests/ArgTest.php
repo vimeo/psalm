@@ -2689,6 +2689,50 @@ final class ArgTest extends TestCase
                     }',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:38 - Argument 1 of getId expects array{id: int, ...<array-key, mixed>}, but parent type non-empty-array<string, int> provided',
             ],
+            'arrayWithKeysOfATypeTheShapeNeverHasIsACoercion' => [
+                'code' => '<?php
+                    /** @param array{id: int, name: string} $row */
+                    function printRow(array $row): void {}
+
+                    /** @param array<int|string, int|string> $row */
+                    function a(array $row): void {
+                        printRow($row);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34 - Argument 1 of printRow expects array{id: int, name: string}, but parent type array<int|string, int|string> provided',
+            ],
+            'unsealedShapeWithKeysOfATypeTheShapeNeverHasIsACoercion' => [
+                'code' => '<?php
+                    /** @param array{id: int, name: string} $row */
+                    function printRow(array $row): void {}
+
+                    /** @param array{name: string, ...<int|string, int|string>} $row */
+                    function c(array $row): void {
+                        printRow($row);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34',
+            ],
+            'arrayWithOnlyKeysOfATypeTheShapeNeverHasIsInvalid' => [
+                'code' => '<?php
+                    /** @param array{id: int, name: string} $row */
+                    function printRow(array $row): void {}
+
+                    /** @param array<int, int|string> $row */
+                    function d(array $row): void {
+                        printRow($row);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34',
+            ],
+            'arrayWithKeysOfATypeTheShapeNeverHasAndValuesOfAnotherTypeIsInvalid' => [
+                'code' => '<?php
+                    /** @param array{id: int, name: string} $row */
+                    function printRow(array $row): void {}
+
+                    /** @param array<int|string, float> $row */
+                    function e(array $row): void {
+                        printRow($row);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34',
+            ],
             'nonEmptyArrayReturnedAsAnUnsealedShapeWithARequiredKey' => [
                 'code' => '<?php
                     /**
