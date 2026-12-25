@@ -400,6 +400,8 @@ final class AssertionReconciler extends Reconciler
             $assertion = new IsType($assertion->string_type);
         }
 
+        $assertion = self::resolveClassAlias($statements_analyzer->codebase, $assertion);
+
         if ($existing_var_type?->from_array_key && !$existing_var_type->hasInt()) {
             return self::reconcileArrayKey(
                 $assertion,
@@ -478,6 +480,40 @@ final class AssertionReconciler extends Reconciler
             $failed_reconciliation,
             $negated,
         );
+    }
+
+    /**
+     * The assertion on the class a class_alias() names: the alias has no storage
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function resolveClassAlias(Codebase $codebase, Assertion $assertion): Assertion
+    {
+        if ($assertion instanceof IsClassEqual) {
+            return $codebase->classlikes->isClassAlias($assertion->type)
+                ? new IsClassEqual($codebase->classlikes->getUnAliasedName($assertion->type))
+                : $assertion;
+        }
+
+        $type = $assertion->getAtomicType();
+
+        if (!$type instanceof TNamedObject
+            || $assertion->isNegation()
+            || !$codebase->classlikes->isClassAlias($type->value)
+        ) {
+            return $assertion;
+        }
+
+        $type = $type->setValue($codebase->classlikes->getUnAliasedName($type->value));
+
+        return $assertion instanceof IsAClass
+            ? new IsAClass(
+                $type,
+                $assertion->allow_string,
+                $assertion->strict_subclass,
+                $assertion->allow_string_certain,
+            )
+            : $assertion->setAtomicType($type);
     }
 
     /**
@@ -628,7 +664,6 @@ final class AssertionReconciler extends Reconciler
 
         if ($existing_var_type === null) {
             return self::getMissingType(
-                $codebase,
                 $assertion,
                 $inside_loop,
             );
@@ -836,7 +871,7 @@ final class AssertionReconciler extends Reconciler
             }
 
             if ($new_type_part instanceof TNamedObject) {
-                $new_type_part = self::unAlias($codebase, $new_type_part)->setFromMixed(true);
+                $new_type_part = $new_type_part->setFromMixed(true);
             }
 
             return new Union([$new_type_part]);
@@ -1347,10 +1382,9 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function getMissingType(
-        Codebase $codebase,
         Assertion $assertion,
         bool $inside_loop,
     ): Union {
@@ -1371,25 +1405,11 @@ final class AssertionReconciler extends Reconciler
             $assertion_type = $assertion->getAtomicType();
 
             if ($assertion_type) {
-                return new Union([
-                    $assertion_type instanceof TNamedObject
-                        ? self::unAlias($codebase, $assertion_type)
-                        : $assertion_type,
-                ]);
+                return new Union([$assertion_type]);
             }
         }
 
         return Type::getMixed();
-    }
-
-    /**
-     * The asserted type of a value whose own type says nothing isn't expanded, which would resolve a class_alias()
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function unAlias(Codebase $codebase, TNamedObject $type): TNamedObject
-    {
-        return $type->setValue($codebase->classlikes->getUnAliasedName($type->value));
     }
 
     /**
@@ -5111,7 +5131,7 @@ final class AssertionReconciler extends Reconciler
                 return $assertion_type;
             }
 
-            $assertion_type = self::unAlias($codebase, $assertion_type)->setFromMixed(true);
+            $assertion_type = $assertion_type->setFromMixed(true);
             $types = [$assertion_type];
 
             if ($allow_string_comparison) {
