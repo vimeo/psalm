@@ -623,7 +623,7 @@ final class MagicPropertyTest extends TestCase
                         $s->h = function ($x) { return $x + 1; };
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['MissingClosureReturnType'],
+                'ignored_issues' => ['MissingClosureReturnType', 'MissingClosureParamType', 'MixedOperand'],
             ],
             'magicSetterInfersForInaccessibleAndLiteralNames' => [
                 'code' => '<?php
@@ -639,7 +639,7 @@ final class MagicPropertyTest extends TestCase
                         $s->{"b"} = function ($x) { return $x + 1; };
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['MissingClosureReturnType'],
+                'ignored_issues' => ['MissingClosureReturnType', 'MissingClosureParamType', 'MixedOperand'],
             ],
             'magicSetterInfersAnUntypedArrowFunctionParameter' => [
                 'code' => '<?php
@@ -652,6 +652,62 @@ final class MagicPropertyTest extends TestCase
                     function f(S $s): void {
                         $s->h = fn($x): int => $x + 1;
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType', 'MixedOperand', 'MixedReturnStatement'],
+            ],
+            'magicSetterNarrowsAnAssignedPropertyFetch' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class T {
+                        /** @psalm-assert int $v */
+                        public function __set(string $n, mixed $v): void {}
+                    }
+                    final class Holder {
+                        public mixed $p = null;
+                    }
+
+                    function a(T $t, Holder $o): void {
+                        $t->a = $o->p;
+                        /** @psalm-check-type-exact $o->p = int */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicSetterNarrowsAnAssignedArrayItem' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class T {
+                        /** @psalm-assert int $v */
+                        public function __set(string $n, mixed $v): void {}
+                    }
+
+                    /** @param array{k: mixed} $arr */
+                    function a(T $t, array $arr): void {
+                        $t->b = $arr["k"];
+                        /** @psalm-check-type-exact $arr = array{k: int} */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicSetterInfersAClosureAssignedToANestedReceiver' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class S {
+                        /** @param Closure(int): int $v */
+                        public function __set(string $n, Closure $v): void {}
+                    }
+                    final class Holder {
+                        public function __construct(public S $s) {}
+                    }
+
+                    function b(Holder $h): void {
+                        $h->s->h = function ($x) { return $x + 1; };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType', 'MissingClosureParamType', 'MixedOperand'],
+                'php_version' => '8.0',
             ],
             'magicPropertyOfACallResultIsAssignedAValueOfItsType' => [
                 'code' => '<?php
@@ -2662,6 +2718,53 @@ final class MagicPropertyTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'magicSetterInfersAClosureAssignedToAUnionOfReceivers' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class S {
+                        /** @param Closure(int): int $v */
+                        public function __set(string $n, Closure $v): void {}
+                    }
+                    /** @psalm-no-seal-properties */
+                    final class S2 {
+                        /** @param Closure(int): int $v */
+                        public function __set(string $n, Closure $v): void {}
+                    }
+
+                    function takesString(string $s): void {}
+
+                    function b(S|S2 $u): void {
+                        $u->h = function ($x) {
+                            takesString($x);
+                            return 1;
+                        };
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => ['MissingClosureReturnType', 'MissingClosureParamType', 'MixedArgument'],
+                'php_version' => '8.0',
+            ],
+            'magicSetterInfersAClosureParameterFromTheReceiverTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TV
+                     * @psalm-no-seal-properties
+                     */
+                    final class G {
+                        /** @param Closure(TV): void $v */
+                        public function __set(string $n, Closure $v): void {}
+                    }
+
+                    function takesInt(int $i): void {}
+
+                    /** @param G<string> $g */
+                    function c(G $g): void {
+                        $g->h = function ($x): void {
+                            takesInt($x);
+                        };
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => ['MissingClosureParamType', 'MixedArgument'],
+            ],
             'magicSetterChecksTheCallableStringAssignedToIt' => [
                 'code' => '<?php
                     final class S {

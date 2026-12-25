@@ -15,7 +15,6 @@ use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
@@ -2475,67 +2474,46 @@ final class InstancePropertyAssignmentAnalyzer
                 || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase));
     }
 
-    /** Infer the parameters before the closure body is analysed, without evaluating the receiver. */
-    public static function inferSetterClosureParams(
-        StatementsAnalyzer $statements_analyzer,
-        Context $context,
-        PropertyFetch $stmt,
-        Expr\Closure|Expr\ArrowFunction $value,
-    ): void {
-        if ((!$stmt->name instanceof PhpParser\Node\Identifier && !$stmt->name instanceof PhpParser\Node\Scalar\String_)
-            || !$stmt->var instanceof Expr\Variable
-            || !is_string($stmt->var->name)
-            || $value->getDocComment() !== null
-        ) {
-            return;
-        }
-
-        $type = $context->vars_in_scope['$' . $stmt->var->name] ?? null;
-        if (!$type?->isSingleAtomic() || !($receiver = $type->getSingleAtomic()) instanceof TNamedObject) {
-            return;
-        }
-
-        $codebase = $statements_analyzer->getCodebase();
-        $setter = new MethodIdentifier($receiver->value, '__set');
-        $name = $stmt->name instanceof PhpParser\Node\Identifier ? $stmt->name->name : $stmt->name->value;
-        $property_id = $receiver->value . '::$' . $name;
-        if (!$codebase->methodExists($setter)
-            || ($codebase->properties->getDeclaringClassForProperty($property_id, false) !== null
-                && !PropertyAccessAnalyzer::isInaccessibleFromOutside(
-                    $statements_analyzer,
-                    $stmt,
-                    $context,
-                    $property_id,
-                    $receiver->value,
-                    '$' . $stmt->var->name,
-                    true,
-                ))
-        ) {
-            return;
-        }
-
-        $param = $codebase->methods->getMethodParams($setter)[1] ?? null;
-        if ($param === null) {
-            return;
-        }
-
-        $args = [new VirtualArg(new VirtualString($name)), new VirtualArg($value)];
-        ArgumentsAnalyzer::handleClosureArg(
-            $statements_analyzer,
-            $args,
-            (string) $setter,
-            $context,
-            new TemplateResult([], []),
-            1,
-            $args[1],
-            $param,
-        );
-    }
-
     /** @psalm-capabilities read-props */
     private static function canReanalyzeAssignmentValue(Expr $expr): bool
     {
-        return ($expr instanceof Expr\Variable && is_string($expr->name)) || self::isSideEffectFreeLiteral($expr);
+        if ($expr instanceof Expr\Closure) {
+            foreach ($expr->uses as $use) {
+                if ($use->byRef) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return $expr instanceof Expr\ArrowFunction
+            || self::isSideEffectFreePath($expr)
+            || self::isSideEffectFreeLiteral($expr);
+    }
+
+    /**
+     * A variable, or a chain of properties with identifier names and array items with literal keys on it
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isSideEffectFreePath(Expr $expr): bool
+    {
+        if ($expr instanceof Expr\Variable) {
+            return is_string($expr->name);
+        }
+
+        if ($expr instanceof Expr\PropertyFetch) {
+            return $expr->name instanceof PhpParser\Node\Identifier && self::isSideEffectFreePath($expr->var);
+        }
+
+        if ($expr instanceof Expr\ArrayDimFetch) {
+            return ($expr->dim instanceof PhpParser\Node\Scalar\String_
+                    || $expr->dim instanceof PhpParser\Node\Scalar\Int_)
+                && self::isSideEffectFreePath($expr->var);
+        }
+
+        return false;
     }
 
     /**

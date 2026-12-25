@@ -1607,7 +1607,7 @@ final class ArgumentsAnalyzer
     /**
      * @param   array<int, PhpParser\Node\Arg>  $args
      */
-    public static function handleClosureArg(
+    private static function handleClosureArg(
         StatementsAnalyzer $statements_analyzer,
         array $args,
         ?string $method_id,
