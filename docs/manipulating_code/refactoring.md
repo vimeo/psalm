@@ -34,7 +34,19 @@ vendor/bin/psalm-refactor --move "Ns1\Foo" --into "Ns2"
 
 This tells Psalm to move class `Ns1\Foo` into the namespace `Ns2`, so any reference to `Ns1\Foo` becomes `Ns2\Foo`). Files are moved as necessary.
 
-Psalm refuses to move a class while its `namespace` statement also covers a trait, a function, a constant or a class that you don't move to the same namespace, as they would move too. Declare them elsewhere first.
+A class moves by changing the `namespace` of its file, so everything declared next to it would move too. Psalm refuses the move if that is a class, an interface, a trait, an enum, a function or a constant that you don't move to the same namespace. This also applies to a file without a `namespace` statement. Declare it in another file first.
+
+```php
+<?php
+namespace Ns1;
+
+class Near {}
+class Foo {}
+```
+
+```
+Cannot rename Ns1\Foo into Ns2\Foo: Ns1\Near is declared next to it and would move too
+```
 
 ## Moving and renaming classes
 

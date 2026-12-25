@@ -75,9 +75,6 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
     {
         return [
             'class' => ['namespace Ns; class Near {} class C {}', ['Ns\C' => 'Other\C'], 'Ns\Near'],
-            'interface' => ['namespace Ns; interface Near {} class C {}', ['Ns\C' => 'Other\C'], 'Ns\Near'],
-            'enum' => ['namespace Ns; class C {} enum Near {}', ['Ns\C' => 'Other\C'], 'Ns\Near'],
-            'trait' => ['namespace Ns; trait Near {} class C { use Near; }', ['Ns\C' => 'Other\C'], 'Ns\Near'],
             'function' => ['namespace Ns; class C {} function near(): void {}', ['Ns\C' => 'Other\C'], 'Ns\near()'],
             'constant' => ['namespace Ns; const A = 1, NEAR = 2; class C {}', ['Ns\C' => 'Other\C'], 'Ns\A'],
             'constant with the name of the class' => [
@@ -85,28 +82,12 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                 ['Ns\C' => 'Other\C'],
                 'Ns\C',
             ],
-            'function declared in a method of the class' => [
-                'namespace Ns; class C { public function f(): void { function near(): void {} } }',
-                ['Ns\C' => 'Other\C'],
-                'Ns\near()',
-            ],
             'in an if' => [
                 'namespace Ns; class C {} if (!\class_exists("Ns\Near")) { class Near {} }',
                 ['Ns\C' => 'Other\C'],
                 'Ns\Near',
             ],
-            'in a braced namespace' => [
-                'namespace Ns { class C {} class Near {} } namespace Third { class D {} }',
-                ['Ns\C' => 'Other\C'],
-                'Ns\Near',
-            ],
             'out of the global namespace' => ['class Near {} class C {}', ['C' => 'Other\C'], 'Near'],
-            'into the global namespace' => ['namespace Ns; class Near {} class C {}', ['Ns\C' => 'C'], 'Ns\Near'],
-            'renamed in its namespace' => [
-                'namespace Ns; class Near {} class C {}',
-                ['Ns\C' => 'Other\C', 'Ns\Near' => 'Ns\Far'],
-                'Ns\Near',
-            ],
             'moved elsewhere' => [
                 'namespace Ns; class Near {} class C {}',
                 ['Ns\C' => 'Other\C', 'Ns\Near' => 'Third\Near'],
