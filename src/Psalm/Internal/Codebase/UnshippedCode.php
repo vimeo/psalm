@@ -35,8 +35,6 @@ use function strtolower;
 use function substr;
 use function trim;
 
-use const PREG_UNMATCHED_AS_NULL;
-
 /**
  * The code of a project that its users don't get: what only composer.json's autoload-dev loads, and the paths that
  * .gitattributes leaves out of the package with export-ignore.
@@ -361,33 +359,28 @@ final readonly class UnshippedCode
 
         // a "]" at the start of the class doesn't end it
         do {
-            // [:name:], a range or a character
-            if (preg_match(
-                '~\G(?:\[:([^]]*):\]|\\\\?(.)(?:-(?!\])\\\\?(.))?)~s',
-                $pattern,
-                $matches,
-                PREG_UNMATCHED_AS_NULL,
-                $offset,
-            ) !== 1) {
-                return null;
-            }
-
-            [$item, $name, $first, $last] = $matches;
-            $offset += strlen($item);
-
-            if ($name !== null) {
-                if (!in_array($name, self::CHARACTER_CLASS_NAMES, true)) {
+            if (preg_match('~\G\[:([^]]*):\]~', $pattern, $matches, 0, $offset) === 1) {
+                if (!in_array($matches[1], self::CHARACTER_CLASS_NAMES, true)) {
                     return null;
                 }
 
-                $regex .= $item;
-            } else {
-                $regex .= preg_quote((string) $first, '#');
-                // git only matches the first character of a reversed range
-                if ($last !== null && strcmp((string) $first, $last) <= 0) {
-                    $regex .= '-' . preg_quote($last, '#');
-                }
+                $regex .= $matches[0];
+                $offset += strlen($matches[0]);
+                continue;
             }
+
+            // a character or a range
+            if (preg_match('~\G\\\\?(.)(?:-(?!\])\\\\?(.))?~s', $pattern, $matches, 0, $offset) !== 1) {
+                return null;
+            }
+
+            $regex .= preg_quote($matches[1], '#');
+            // git only matches the first character of a reversed range
+            if (isset($matches[2]) && strcmp($matches[1], $matches[2]) <= 0) {
+                $regex .= '-' . preg_quote($matches[2], '#');
+            }
+
+            $offset += strlen($matches[0]);
         } while (($pattern[$offset] ?? '') !== ']');
 
         return [$regex . ']', $offset];
