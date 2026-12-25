@@ -22,6 +22,7 @@ use function explode;
 use function file_exists;
 use function file_get_contents;
 use function glob;
+use function htmlspecialchars;
 use function implode;
 use function is_array;
 use function is_dir;
@@ -37,6 +38,9 @@ use function sort;
 use function str_replace;
 
 use const DIRECTORY_SEPARATOR;
+use const ENT_QUOTES;
+use const ENT_SUBSTITUTE;
+use const ENT_XML1;
 use const GLOB_NOSORT;
 use const JSON_THROW_ON_ERROR;
 
@@ -87,7 +91,7 @@ final class Creator
         if (!Path::isAbsolute($vendor_dir) && is_dir($current_dir . DIRECTORY_SEPARATOR . $vendor_dir)) {
             $template = str_replace(
                 '<directory name="vendor" />',
-                '<directory name="' . $vendor_dir . '" />',
+                self::getNode('directory', $vendor_dir),
                 $template,
             );
         } else {
@@ -104,6 +108,15 @@ final class Creator
             'errorLevel="' . $level . '"',
             $template,
         );
+    }
+
+    /**
+     * @param 'directory'|'file' $type
+     * @psalm-pure
+     */
+    private static function getNode(string $type, string $path): string
+    {
+        return '<' . $type . ' name="' . htmlspecialchars($path, ENT_XML1 | ENT_QUOTES | ENT_SUBSTITUTE) . '" />';
     }
 
     public static function createBareConfig(
@@ -178,7 +191,7 @@ final class Creator
 
         if ($suggested_dir) {
             if (is_dir($current_dir . DIRECTORY_SEPARATOR . $suggested_dir)) {
-                $replacements[] = '<directory name="' . $suggested_dir . '" />';
+                $replacements[] = self::getNode('directory', $suggested_dir);
             } else {
                 $bad_dir_path = $current_dir . DIRECTORY_SEPARATOR . $suggested_dir;
 
@@ -272,7 +285,7 @@ final class Creator
                 }
 
                 if ($path !== 'tests') {
-                    $nodes[] = '<directory name="' . $path . '" />';
+                    $nodes[] = self::getNode('directory', $path);
                 }
             }
         }
@@ -309,9 +322,9 @@ final class Creator
             }
 
             if (count($parts) === 1) {
-                $nodes[] = '<file name="' . $php_file . '" />';
+                $nodes[] = self::getNode('file', $php_file);
             } else {
-                $nodes[] = '<directory name="' . $parts[0] . '" />';
+                $nodes[] = self::getNode('directory', $parts[0]);
             }
         }
 
