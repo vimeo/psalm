@@ -1087,7 +1087,7 @@ final class AtomicTypeComparator
     /**
      * Whether a class, an enum or an interface extends or implements $parent
      */
-    private static function isChildOf(Codebase $codebase, string $child, string $parent): bool
+    public static function isChildOf(Codebase $codebase, string $child, string $parent): bool
     {
         // a class can exist without being scanned
         if (!$codebase->classOrInterfaceOrEnumExists($parent)
@@ -1575,6 +1575,19 @@ final class AtomicTypeComparator
         if ($template instanceof TTemplateParamClass && $other instanceof TTemplateParamClass) {
             $template = $template->getTemplateParam();
             $other = $other->getTemplateParam();
+        } elseif ($template instanceof TTemplateParamClass
+            && ($other instanceof TClassString || $other instanceof TLiteralClassString)
+        ) {
+            $bound_class_strings = ClassLikeStringComparator::expandUnionBound($template);
+
+            if ($bound_class_strings !== []) {
+                return UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $codebase,
+                    new Union($bound_class_strings),
+                    new Union([$other]),
+                    $allow_interface_equality,
+                );
+            }
         }
 
         if (!$template instanceof TTemplateParam) {
@@ -1879,7 +1892,7 @@ final class AtomicTypeComparator
      * A list has every key below the highest it has, so it can only be identical to a shape that allows all the
      * keys below the highest int key the shape requires (`array{0: int, 2: int}` is not a list).
      */
-    private static function listCanHaveTheRequiredKeysOf(
+    public static function listCanHaveTheRequiredKeysOf(
         Codebase $codebase,
         TKeyedArray $list,
         TKeyedArray $other,

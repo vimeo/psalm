@@ -34,6 +34,7 @@ use function array_column;
 use function array_map;
 use function array_values;
 use function assert;
+use function basename;
 use function dirname;
 use function explode;
 use function file_put_contents;
@@ -564,6 +565,186 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
 
         $this->analyzeFile($file_path, new Context());
+    }
+
+    private function analyzeStubPseudoMethodCode(string $code): Context
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm errorLevel="1">
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/stub_pseudo_method.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        // the real classes are scanned before the stub, like the ones of a library
+        $codebase = $this->project_analyzer->getCodebase();
+
+        foreach (['Facade', 'DB', 'Cache'] as $file) {
+            $codebase->scanner->addFileToShallowScan(
+                dirname(__DIR__) . '/tests/fixtures/stub_pseudo_method/' . $file . '.php',
+            );
+        }
+
+        $codebase->scanFiles();
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+
+        $this->addFile($file_path, $code);
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        return $context;
+    }
+
+    public function testMethodOfAStubWinsOverPseudoMethodOfTheRealClass(): void
+    {
+        $context = $this->analyzeStubPseudoMethodCode(
+            '<?php
+                use StubPseudoMethod\Cache;
+                use StubPseudoMethod\ChildDB;
+                use StubPseudoMethod\DB;
+                use StubPseudoMethod\Facade;
+                use StubPseudoMethod\StubWithOwnPseudoMethod;
+
+                /**
+                 * @method static non-empty-string both()
+                 * @method non-empty-string bothOnInstance()
+                 */
+                class Plain extends Facade
+                {
+                    public static function both(): string
+                    {
+                        return "a";
+                    }
+
+                    public function bothOnInstance(): string
+                    {
+                        return "a";
+                    }
+                }
+
+                // a stub declares the method
+                $static = DB::transaction(fn(): int => 5);
+                $instance = (new DB())->run(fn(): string => "a");
+                $same_file = Cache::remember(fn(): float => 1.5);
+                $static_replaces_instance = (new DB())->instanceByStatic();
+                $child_static = ChildDB::transaction(fn(): int => 5);
+                $child_instance = (new ChildDB())->run(fn(): string => "a");
+
+                // a stub does not declare it, or the method is not public
+                $untouched_static = DB::untouched();
+                $untouched_instance = (new DB())->untouchedOnInstance();
+                $child_untouched = ChildDB::untouched();
+                $not_public_static = DB::notPublic();
+                $private = (new DB())->secret();
+
+                // the `@method` and the method are in the same declaration
+                $own_in_stub = StubWithOwnPseudoMethod::own();
+                $plain_static = Plain::both();
+                $plain_instance = (new Plain())->bothOnInstance();',
+        );
+
+        $this->assertContextVars(
+            [
+                '$static===' => '5',
+                '$instance===' => '\'a\'',
+                '$same_file===' => 'float(1.5)',
+                '$static_replaces_instance===' => 'int',
+                '$child_static===' => '5',
+                '$child_instance===' => '\'a\'',
+                '$untouched_static===' => 'string',
+                '$untouched_instance===' => 'string',
+                '$child_untouched===' => 'string',
+                '$not_public_static===' => 'string',
+                '$private===' => 'string',
+                '$own_in_stub===' => 'string',
+                '$plain_static===' => 'non-empty-string',
+                '$plain_instance===' => 'non-empty-string',
+            ],
+            $context,
+        );
+    }
+
+    public function testMethodAStubAddsToAParentWinsOverTheOneOfItsAncestor(): void
+    {
+        $context = $this->analyzeStubPseudoMethodCode(
+            '<?php
+                use StubPseudoMethod\ChildDB;
+                use StubPseudoMethod\DB;
+                use StubPseudoMethod\GreetingDB;
+
+                $parent = DB::inherited();
+                $child = ChildDB::inherited();
+                $child_instance = (new ChildDB())->inheritedOnInstance();
+
+                // the methods the child declares or takes from a trait stay
+                $own = GreetingDB::inherited();
+                $trait = (new GreetingDB())->greet();
+                $trait_alias = (new GreetingDB())->hello();
+
+                // a method and `@method` of the real class the stub leaves out
+                $not_in_stub = DB::notInStub();
+                $child_not_in_stub = ChildDB::notInStub();
+
+                // the docblock of the stub needs the __invoke() ChildDB inherits while the stub is scanned
+                $callback = DB::options()["callback"]();',
+        );
+
+        $this->assertContextVars(
+            [
+                '$parent===' => 'non-empty-string',
+                '$child===' => 'non-empty-string',
+                '$child_instance===' => 'non-empty-string',
+                '$own===' => 'numeric-string',
+                '$trait===' => 'int',
+                '$trait_alias===' => 'int',
+                '$not_in_stub===' => 'non-empty-string',
+                '$child_not_in_stub===' => 'non-empty-string',
+                '$callback===' => 'int',
+            ],
+            $context,
+        );
+    }
+
+    public function testInstanceMethodOfAStubWinsOverStaticPseudoMethodOfTheRealClass(): void
+    {
+        $context = $this->analyzeStubPseudoMethodCode(
+            '<?php
+                use StubPseudoMethod\DB;
+
+                $instance = (new DB())->staticByInstance();',
+        );
+
+        $this->assertContextVars(['$instance===' => 'int'], $context);
+    }
+
+    /**
+     * The `@method static` that made the static call valid is gone, so the call reports the stub's instance method.
+     */
+    public function testStaticCallOfInstanceMethodOfAStubReportsTheStubMethod(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage(
+            'InvalidStaticInvocation - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:27 - '
+            . 'Method StubPseudoMethod\DB::staticByInstance is not static, but is called statically',
+        );
+
+        $this->analyzeStubPseudoMethodCode(
+            '<?php
+                use StubPseudoMethod\DB;
+
+                $static = DB::staticByInstance();',
+        );
     }
 
     public function testStubFileClass(): void
@@ -2608,6 +2789,613 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
 
         $this->analyzeFile($file_path, new Context());
+    }
+
+    /**
+     * @param list<string> $stubs
+     * @param list<string> $expected_issues line and type of each issue
+     */
+    #[DataProvider('providerPartialStubOfALibraryClassLike')]
+    public function testPartialStubOfALibraryClassLike(
+        string $library,
+        array $stubs,
+        string $code,
+        array $expected_issues,
+    ): void {
+        $file_path = $this->analyzeWithStubsOfALibrary($library, $stubs, $code);
+
+        $this->assertSame($expected_issues, array_map(
+            static fn(IssueData $issue): string => $issue->line_from . ' ' . $issue->type,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{library: string, stubs: list<string>, code: string, expected_issues: list<string>}>
+     * @psalm-pure
+     */
+    public static function providerPartialStubOfALibraryClassLike(): iterable
+    {
+        $collection = '<?php
+            namespace Lib;
+
+            interface Enumerable extends \Countable {}
+
+            /** @implements \ArrayAccess<int, string> */
+            class Collection implements \ArrayAccess, Enumerable {
+                public function offsetExists(mixed $offset): bool { return true; }
+                public function offsetGet(mixed $offset): string { return "a"; }
+                public function offsetSet(mixed $offset, mixed $value): void {}
+                public function offsetUnset(mixed $offset): void {}
+                public function count(): int { return 1; }
+                public function __call(string $name, array $arguments): mixed { return $name; }
+            }';
+
+        return [
+            'keepsTheInterfacesOfAClass' => [
+                'library' => $collection,
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    /** @method int total() */
+                    class Collection {}'],
+                'code' => '<?php
+                    use Lib\Collection;
+
+                    function first(Collection $collection): string {
+                        echo $collection->total();
+                        return $collection[0];
+                    }
+
+                    function size(Collection $collection): int { return count($collection); }
+
+                    function sizeOfAll(\Lib\Enumerable $enumerable): int { return count($enumerable); }
+
+                    function sizeOfCollection(Collection $collection): int { return sizeOfAll($collection); }',
+                'expected_issues' => [],
+            ],
+            'addsTheInterfacesOfEachStub' => [
+                'library' => $collection,
+                'stubs' => [
+                    '<?php
+                        namespace Lib;
+
+                        interface First {}
+
+                        class Collection implements First {}',
+                    '<?php
+                        namespace Lib;
+
+                        interface Second {}
+
+                        class Collection implements Second {}',
+                ],
+                'code' => '<?php
+                    function first(\Lib\First $_first): void {}
+
+                    function second(\Lib\Second $_second): void {}
+
+                    function size(\Lib\Collection $collection): int {
+                        first($collection);
+                        second($collection);
+                        return count($collection);
+                    }',
+                'expected_issues' => [],
+            ],
+            'restatesTheInterfacesOfAClass' => [
+                'library' => $collection,
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    /** @implements \ArrayAccess<int, non-empty-string> */
+                    class Collection implements \ArrayAccess, Enumerable {
+                        /** @return non-empty-string */
+                        public function offsetGet(mixed $offset): string {}
+                    }'],
+                'code' => '<?php
+                    /** @return non-empty-string */
+                    function first(\Lib\Collection $collection): string {
+                        echo count($collection);
+                        return $collection[0];
+                    }',
+                'expected_issues' => [],
+            ],
+            'refinesTheArgumentsOfAnInterfaceItOmits' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    class Names implements \IteratorAggregate {
+                        public function getIterator(): \Iterator { yield "a"; }
+                    }',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    /** @implements \IteratorAggregate<int, non-empty-string> */
+                    class Names {}'],
+                'code' => '<?php
+                    /** @return list<non-empty-string> */
+                    function names(\Lib\Names $names): array {
+                        $list = [];
+                        foreach ($names as $name) {
+                            $list[] = $name;
+                        }
+                        return $list;
+                    }',
+                'expected_issues' => [],
+            ],
+            'keepsTheInterfacesOfAnInterface' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    interface Named extends \Countable, \Stringable {}',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    /** @method int total() */
+                    interface Named {}'],
+                'code' => '<?php
+                    function size(\Lib\Named $named): int { return count($named); }
+
+                    function name(\Lib\Named $named): string { return $named . "!"; }
+
+                    function toStringable(\Lib\Named $named): \Stringable { return $named; }',
+                'expected_issues' => [],
+            ],
+            'keepsTheInterfacesOfAnEnum' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    interface HasLabel { public function label(): string; }
+
+                    enum Suit: string implements HasLabel {
+                        case Hearts = "h";
+                        public function label(): string { return $this->name; }
+                    }',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    enum Suit {
+                        /** @return non-empty-string */
+                        public function label(): string {}
+                    }'],
+                'code' => '<?php
+                    function toLabel(\Lib\Suit $suit): \Lib\HasLabel { return $suit; }
+
+                    function toBackedEnum(\Lib\Suit $suit): \BackedEnum { return $suit; }',
+                'expected_issues' => [],
+            ],
+            'keepsStringableOfAClassWithToString' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    class Uri { public function __toString(): string { return "a"; } }',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    class Uri {}'],
+                'code' => '<?php
+                    function toStringable(\Lib\Uri $uri): \Stringable { return $uri; }',
+                'expected_issues' => [],
+            ],
+            'keepsTheInterfacesOfANativeClass' => [
+                'library' => '<?php',
+                'stubs' => [
+                    '<?php
+                        class PharData {
+                            /** @return non-empty-string */
+                            public function getAlias() {}
+                        }',
+                    '<?php
+                        class PharData {
+                            /** @return non-empty-string */
+                            public function getSignature() {}
+                        }',
+                ],
+                'code' => '<?php
+                    function hasFile(PharData $archive): bool {
+                        return count($archive) > 0 && isset($archive["file"]);
+                    }',
+                'expected_issues' => [],
+            ],
+            'keepsFinal' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    final class Money {}',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    class Money { public function amount(): int {} }'],
+                'code' => '<?php
+                    class Price extends \Lib\Money {}',
+                'expected_issues' => ['2 InvalidExtendClass'],
+            ],
+            'keepsFinalOfTheDocblock' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    /** @final */
+                    class Money {}',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    class Money { public function amount(): int {} }'],
+                'code' => '<?php
+                    class Price extends \Lib\Money {}',
+                'expected_issues' => ['2 InvalidExtendClass'],
+            ],
+            'addsFinal' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    class Money {}',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    final class Money {}'],
+                'code' => '<?php
+                    class Price extends \Lib\Money {}',
+                'expected_issues' => ['2 InvalidExtendClass'],
+            ],
+            'keepsAbstract' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    abstract class Model {}',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    class Model { public function id(): int {} }'],
+                'code' => '<?php
+                    new \Lib\Model();',
+                'expected_issues' => ['2 AbstractInstantiation'],
+            ],
+            'keepsReadonly' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    readonly class Point {}',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    class Point { public function x(): int {} }'],
+                'code' => '<?php
+                    final class Point3d extends \Lib\Point {}',
+                'expected_issues' => ['2 InvalidExtendClass'],
+            ],
+            'keepsTheParentAndTheTraits' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    class Model { public function id(): int { return 1; } }
+
+                    trait HasSlug { public function slug(): string { return "a"; } }
+
+                    class Post extends Model { use HasSlug; }',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    /** @method int total() */
+                    class Post {}'],
+                'code' => '<?php
+                    function slug(\Lib\Post $post): string { return $post->slug() . $post->id(); }
+
+                    function toModel(\Lib\Post $post): \Lib\Model { return $post; }',
+                'expected_issues' => [],
+            ],
+            'keepsTheTypeAliases' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    /**
+                     * @psalm-type Options = array{retries: int}
+                     * @psalm-type Headers = array{accept: int}
+                     */
+                    class Client {}',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    /** @psalm-type Headers = array{accept: string} */
+                    class Client {}'],
+                'code' => '<?php
+                    /**
+                     * @psalm-import-type Options from \Lib\Client
+                     * @psalm-import-type Headers from \Lib\Client
+                     */
+                    final class Api {
+                        /** @param Options $options */
+                        public function retries(array $options): int { return $options["retries"]; }
+
+                        /** @param Headers $headers */
+                        public function accept(array $headers): string { return $headers["accept"]; }
+                    }',
+                'expected_issues' => [],
+            ],
+            'keepsDeprecated' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    /** @deprecated */
+                    class Client {}',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    /** @method int total() */
+                    class Client {}'],
+                'code' => '<?php
+                    new \Lib\Client();',
+                'expected_issues' => ['2 DeprecatedClass'],
+            ],
+            'keepsSealed' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    /**
+                     * @psalm-seal-methods
+                     * @psalm-seal-properties
+                     */
+                    class Record {
+                        public function __call(string $name, array $arguments): mixed { return $name; }
+                        public function __get(string $name): mixed { return $name; }
+                    }',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    /** @mixin \Countable */
+                    class Record {}'],
+                'code' => '<?php
+                    function undefinedMethod(\Lib\Record $record): void { $record->undefined(); }
+                    function undefinedProperty(\Lib\Record $record): bool { return $record->undefined === 1; }',
+                'expected_issues' => ['2 UndefinedMagicMethod', '3 UndefinedMagicPropertyFetch'],
+            ],
+            'keepsNotSealed' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    /** @psalm-no-seal-methods */
+                    class Record {
+                        public function __call(string $name, array $arguments): mixed { return $name; }
+                    }',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    /** @method int total() */
+                    class Record {}'],
+                'code' => '<?php
+                    function undefinedMethod(\Lib\Record $record): void { $record->undefined(); }',
+                'expected_issues' => [],
+            ],
+            'replacesSealed' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    /** @psalm-seal-methods */
+                    class Record {
+                        public function __call(string $name, array $arguments): mixed { return $name; }
+                    }',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    /** @psalm-no-seal-methods */
+                    class Record {}'],
+                'code' => '<?php
+                    function undefinedMethod(\Lib\Record $record): void { $record->undefined(); }',
+                'expected_issues' => [],
+            ],
+            'keepsConsistentConstructor' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    /** @psalm-consistent-constructor */
+                    class Model {}',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    /** @method int total() */
+                    class Model {}'],
+                'code' => '<?php
+                    final class Post extends \Lib\Model {
+                        public function __construct(int $id) { echo $id; }
+                    }',
+                'expected_issues' => ['3 ConstructorSignatureMismatch'],
+            ],
+            'keepsConsistentTemplates' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    /**
+                     * @template T
+                     * @psalm-consistent-templates
+                     */
+                    class Box {}',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    /** @method int total() */
+                    class Box {}'],
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     * @extends \Lib\Box<A>
+                     */
+                    final class Pair extends \Lib\Box {}',
+                'expected_issues' => ['7 TooManyTemplateParams'],
+            ],
+            'keepsNoNamedArguments' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    /** @no-named-arguments */
+                    class Client {}',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    /** @method int total() */
+                    class Client { public function get(string $url): void {} }'],
+                'code' => '<?php
+                    (new \Lib\Client())->get(url: "a");',
+                'expected_issues' => ['2 NamedArgumentNotAllowed'],
+            ],
+            'isTheOnlyDeclaration' => [
+                'library' => '<?php',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    class Collection {}'],
+                'code' => '<?php
+                    final class Names extends \Lib\Collection {}
+
+                    function size(\Lib\Collection $collection): int { return count($collection); }',
+                'expected_issues' => ['4 InvalidArgument'],
+            ],
+        ];
+    }
+
+    public function testStubDocblockKeepsTheFlagsOfTheDocblockOfTheClass(): void
+    {
+        $this->analyzeWithStubsOfALibrary(
+            '<?php
+                namespace Lib;
+
+                /**
+                 * @api
+                 * @psalm-cli-only
+                 * @psalm-immutable
+                 * @psalm-override-method-visibility
+                 * @psalm-override-property-visibility
+                 * @psalm-taint-property-bag $data
+                 * @psalm-taint-specialize
+                 */
+                class Record { public array $data = []; }',
+            ['<?php
+                namespace Lib;
+
+                /** @method int total() */
+                class Record {}'],
+            '<?php
+                function record(\Lib\Record $_record): void {}',
+        );
+
+        $storage = $this->project_analyzer->getCodebase()->classlike_storage_provider->get('Lib\Record');
+
+        $this->assertSame([
+            'api' => true,
+            'cli_only' => true,
+            'has_mutations_annotation' => true,
+            'override_method_visibility' => true,
+            'override_property_visibility' => true,
+            'taint_property_bag' => 'data',
+            'taint_specialize' => true,
+            'specialize_instance' => true,
+        ], [
+            'api' => $storage->public_api,
+            'cli_only' => $storage->cli_only,
+            'has_mutations_annotation' => $storage->has_mutations_annotation,
+            'override_method_visibility' => $storage->override_method_visibility,
+            'override_property_visibility' => $storage->override_property_visibility,
+            'taint_property_bag' => $storage->taint_property_bag,
+            'taint_specialize' => $storage->taint_specialize,
+            'specialize_instance' => $storage->specialize_instance,
+        ]);
+    }
+
+    /**
+     * Reflection describes the running PHP version, a bundled stub the analysed one
+     */
+    public function testBundledStubReplacesTheReflectedHeaderOfANativeClass(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(new TestConfig(), '8.3');
+        $codebase = $this->project_analyzer->getCodebase();
+        $stub_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'bundled.phpstub';
+        $this->file_provider->registerFile($stub_path, '<?php
+            class PharData implements Countable {}
+
+            class WeakReference {}');
+
+        $codebase->scanner->addStubFileToDeepScan($stub_path, true);
+        $codebase->register_stub_files = true;
+        $codebase->scanFiles();
+        $codebase->register_stub_files = false;
+
+        $interfaces = $codebase->classlike_storage_provider->get('PharData')->class_implements;
+        $this->assertArrayHasKey('countable', $interfaces);
+        $this->assertArrayNotHasKey('arrayaccess', $interfaces);
+        $this->assertFalse($codebase->classlike_storage_provider->get('WeakReference')->final);
+    }
+
+    /**
+     * A stub that extends a class from an already scanned real file forces its rescan during stub registration.
+     */
+    public function testRealFileRescannedDuringStubRegistrationKeepsTheHeaderOfTheStub(): void
+    {
+        $this->analyzeWithStubsOfALibrary(
+            '<?php
+                namespace Lib;
+
+                class Model {}
+
+                class Money implements \Countable { public function count(): int { return 1; } }',
+            ['<?php
+                namespace Lib;
+
+                class Post extends Model {}
+
+                interface HasCurrency {}
+
+                /** @psalm-seal-methods */
+                final class Money implements HasCurrency {}'],
+            '<?php
+                function money(\Lib\Money $_money): void {}',
+        );
+
+        $storage = $this->project_analyzer->getCodebase()->classlike_storage_provider->get('Lib\Money');
+
+        $this->assertSame('Lib.php', basename((string) $storage->location?->file_path));
+        $this->assertSame(
+            ['countable' => 'Countable', 'lib\hascurrency' => 'Lib\HasCurrency'],
+            $storage->class_implements,
+        );
+        $this->assertTrue($storage->final);
+        $this->assertTrue($storage->sealed_methods);
+    }
+
+    /**
+     * @param list<string> $stubs
+     * @return string the path of the file with $code
+     */
+    private function analyzeWithStubsOfALibrary(string $library, array $stubs, string $code): string
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm errorLevel="1">
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <issueHandlers>
+                        <ClassMustBeFinal errorLevel="suppress" />
+                    </issueHandlers>
+                </psalm>',
+            ),
+            '8.3',
+        );
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        // visitStubFiles() reads the stubs under the separators of the platform
+        $library_directory = (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR;
+        $this->addFile($library_directory . 'Lib.php', $library);
+
+        foreach ($stubs as $i => $stub) {
+            $this->addStubFile($library_directory . 'stub' . $i . '.phpstub', $stub);
+        }
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+
+        return $file_path;
     }
 
     private function analyzeWithPartialUserlandStubs(string $code): void

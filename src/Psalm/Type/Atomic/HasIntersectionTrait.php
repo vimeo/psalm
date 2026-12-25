@@ -83,7 +83,7 @@ trait HasIntersectionTrait
             return false;
         }
 
-        if (!$other_types) {
+        if ($other_types === []) {
             return true;
         }
 

@@ -300,7 +300,7 @@ final class BuiltinStringConversionAnalyzer
 
             if ($value_type) {
                 $arrays[] = [$arg, $value_type, [SORT_REGULAR]];
-            } elseif ($arrays) {
+            } elseif ($arrays !== []) {
                 $last = count($arrays) - 1;
 
                 if (!$type->allIntLiterals()) {
@@ -320,7 +320,7 @@ final class BuiltinStringConversionAnalyzer
                     }
                 }
 
-                if ($possible_flags) {
+                if ($possible_flags !== []) {
                     $arrays[$last][2] = $possible_flags;
                 }
             }

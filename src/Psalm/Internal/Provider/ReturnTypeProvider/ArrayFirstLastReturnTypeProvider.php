@@ -166,17 +166,14 @@ final class ArrayFirstLastReturnTypeProvider implements FunctionReturnTypeProvid
         $value_type = $value_type->getBuilder();
 
         if ($false) {
+            // the false of an item is still reported
+            $value_type->ignore_falsable_issues = $codebase->config->ignore_internal_falsable_issues
+                && ($value_type->ignore_falsable_issues || !$value_type->isFalsable());
             $value_type->addType(new TFalse());
-
-            if ($codebase->config->ignore_internal_falsable_issues) {
-                $value_type->ignore_falsable_issues = true;
-            }
         } else {
+            $value_type->ignore_nullable_issues = $codebase->config->ignore_internal_nullable_issues
+                && ($value_type->ignore_nullable_issues || !$value_type->isNullable());
             $value_type->addType(new TNull());
-
-            if ($codebase->config->ignore_internal_nullable_issues) {
-                $value_type->ignore_nullable_issues = true;
-            }
         }
 
         return $value_type->freeze();

@@ -29,6 +29,8 @@ All plugin API versions with a list of contained breaking changes will be listed
 Stub files provide a way to override third-party type information when you cannot add Psalm's extended docblocks to the upstream source files directly.
 By convention, stub files have `.phpstub` extension to avoid IDEs treating them as actual php code.
 
+A stub of an existing class, interface, trait or enum only has to declare what it changes or adds. What it leaves out stays as in the original: the members, the parent class, the interfaces, `final`, `abstract` and `readonly`, and the docblock tags of the class, such as `@deprecated` or `@psalm-type`. So a stub can add an interface to a class or make it `final`, but it can't remove either.
+
 A `@return` tag or `@psalm-overload` tags in a stub method's docblock replace the original method's `@return $this` and `@psalm-overload` tags.
 
 ## Generating stubs
