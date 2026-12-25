@@ -4985,6 +4985,36 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->assertFalse(class_exists(NotAFileScanner::class, false));
     }
 
+    public function testAPluginFileThatDeclaresNoClassIsRejected(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <plugin filename="tests/Config/Plugin/NoClass.php" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        try {
+            $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+            $this->fail('A plugin file that declares no class is accepted');
+        } catch (ConfigException $e) {
+            $previous = $e->getPrevious();
+            $this->assertInstanceOf(InvalidArgumentException::class, $previous);
+            $this->assertStringContainsString(
+                'Plugins must have at least one class in the file',
+                $previous->getMessage(),
+            );
+        }
+    }
+
     public function testTaintStoreOfPlugin(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
