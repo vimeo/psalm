@@ -423,7 +423,7 @@ namespace MongoDB\Driver
         public function current(): array|object|null;
 
         /**
-         * @return TKey
+         * @return TKey|null
          */
         public function key(): int|null;
 
