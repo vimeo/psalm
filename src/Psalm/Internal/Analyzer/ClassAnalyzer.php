@@ -40,9 +40,11 @@ use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\ContainsConditionalVisitor;
+use Psalm\Internal\TypeVisitor\ExceedsSizeVisitor;
 use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
 use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
 use Psalm\Internal\TypeVisitor\TypeChecker;
@@ -107,9 +109,11 @@ use Psalm\Storage\PropertyStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIterable;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
@@ -197,6 +201,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     public const FAKE_CONSTRUCTOR_CALL_ATTRIBUTE = 'fake_constructor_call';
 
     public const PROPERTY_HOOK_ATTRIBUTE = 'psalm-property-hook';
+
+    private const MAX_SUGGESTED_ARRAY_SIZE = 200;
 
     /**
      * Whether the class uses a trait that can't be loaded, directly or through another trait: it may have any member
@@ -3131,6 +3137,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         if ($suggested_type && !$suggested_type->isNull()) {
+            $suggested_type = self::collapseBigArrays($suggested_type, $codebase);
             $printed_type = $suggested_type;
             (new LiteralValueGeneralizer($codebase))->traverse($printed_type);
 
@@ -3170,6 +3177,31 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             ),
             self::getSuppressedIssuesOfMember($property_storage, $class_storage, $this->storage, $this),
         );
+    }
+
+    /**
+     * Replaces the arrays whose type is too long to suggest by `array`
+     */
+    private static function collapseBigArrays(Union $type, Codebase $codebase): Union
+    {
+        $atomic_types = [];
+        $has_big_array = false;
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if (($atomic_type instanceof TArray || $atomic_type instanceof TKeyedArray)
+                && ExceedsSizeVisitor::exceeds($atomic_type, self::MAX_SUGGESTED_ARRAY_SIZE)
+            ) {
+                $atomic_type = new TArray([Type::getArrayKey(), Type::getMixed()]);
+                $has_big_array = true;
+            }
+
+            $atomic_types[] = $atomic_type;
+        }
+
+        return $has_big_array
+            ? TypeCombiner::combine($atomic_types, $codebase)
+                ->setProperties(['from_docblock' => $type->from_docblock])
+            : $type;
     }
 
     private function analyzePromotedPropertyHooks(
