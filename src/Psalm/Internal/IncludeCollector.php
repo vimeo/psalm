@@ -76,6 +76,8 @@ final class IncludeCollector
 
     /**
      * For a file of the project's autoloader that isn't included, but has to be scanned as if it was
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function addFile(string $file): void
     {
