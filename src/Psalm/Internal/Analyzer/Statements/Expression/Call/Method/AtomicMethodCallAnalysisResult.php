@@ -16,6 +16,12 @@ final class AtomicMethodCallAnalysisResult
 {
     public ?Union $return_type = null;
 
+    /**
+     * What `__call()` returns for the calls it doesn't answer, as its class seals its methods: the call of another type
+     * of the receiver may return it
+     */
+    public ?Union $undefined_magic_method_return_type = null;
+
     public bool $returns_by_ref = false;
 
     /**

@@ -2999,6 +2999,66 @@ final class MagicMethodAnnotationTest extends TestCase
                 'ignored_issues' => ['UndefinedMagicMethod'],
                 'php_version' => '8.1',
             ],
+            'callOnAUnionWithAClassWhoseSealedMagicCallRefusesItReturnsWhatTheMagicCallReturns' => [
+                'code' => '<?php
+                    final class Dao {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): static {
+                            return $this;
+                        }
+
+                        public function fetchAll(): array {
+                            return [];
+                        }
+                    }
+
+                    final class Sql {
+                        public function where(string $value): Sql {
+                            return $this;
+                        }
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        /**
+                         * @param list<mixed> $args
+                         * @return T
+                         */
+                        public function __call(string $name, array $args): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class Untyped {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return 1;
+                        }
+                    }
+
+                    function query(Dao|Sql $query): void {
+                        $query = $query->where("b");
+                        /** @psalm-check-type-exact $query = Dao|Sql */;
+
+                        if ($query instanceof Dao) {
+                            $query->fetchAll();
+                        }
+                    }
+
+                    /** @param Box<int>|Sql $box */
+                    function box(Box|Sql $box): void {
+                        $r = $box->where("b");
+                        /** @psalm-check-type-exact $r = Sql|int */;
+                    }
+
+                    function untyped(Untyped|Sql $untyped): void {
+                        $r = $untyped->where("b");
+                        /** @psalm-check-type-exact $r = Sql */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedMagicMethod'],
+                'php_version' => '8.0',
+            ],
             'fullyQualifiedParam' => [
                 'code' => '<?php
                     namespace Foo {
@@ -5398,6 +5458,28 @@ final class MagicMethodAnnotationTest extends TestCase
                     $child->getString();
                     $child->foo();',
                 'error_message' => 'UndefinedMagicMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:29 - Magic method Child::foo does not exist',
+            ],
+            'callOnAUnionWithAClassWhoseSealedMagicCallRefusesItIsStillReported' => [
+                'code' => '<?php
+                    final class Dao {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): static {
+                            return $this;
+                        }
+                    }
+
+                    final class Sql {
+                        public function where(string $value): Sql {
+                            return $this;
+                        }
+                    }
+
+                    function query(Dao|Sql $query): Dao|Sql {
+                        return $query->where("b");
+                    }',
+                'error_message' => 'UndefinedMagicMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:40 - Magic method Dao::where does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'annotationInvalidArg' => [
                 'code' => '<?php

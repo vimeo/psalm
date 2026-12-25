@@ -280,6 +280,18 @@ final class MethodCallAnalyzer extends CallAnalyzer
             );
         }
 
+        // a call another type of the receiver answers may be one that a sealed `__call()` refuses, but runs
+        if ($result->undefined_magic_method_return_type !== null
+            && $result->existent_method_ids
+            && $result->return_type !== null
+        ) {
+            $result->return_type = Type::combineUnionTypes(
+                $result->return_type,
+                $result->undefined_magic_method_return_type,
+                $codebase,
+            );
+        }
+
         $stmt_type = self::getTypeOfCall($codebase, $stmt, $class_type, $result, $receiver_state);
 
         if ($stmt_type) {
