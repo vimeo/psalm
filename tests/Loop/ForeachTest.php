@@ -6660,6 +6660,75 @@ final class ForeachTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'variableAssignedBeforeABreakOfTheOuterLoopIsUndefinedAfterTheInnerLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, bool $c): void {
+                        foreach ($l as $_) {
+                            while (true) {
+                                if ($c) {
+                                    $r = 1;
+                                    break 2;
+                                }
+                                break;
+                            }
+                            echo $r;
+                        }
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:34 - Cannot find referenced variable $r',
+            ],
+            'variableAssignedBeforeABreakOfTheCaseIsUndefinedAfterTheInnerLoop' => [
+                'code' => '<?php
+                    function f(string $s, bool $c): void {
+                        switch ($s) {
+                            case "A":
+                                while (true) {
+                                    if ($c) {
+                                        $r = 1;
+                                        break 2;
+                                    }
+                                    break;
+                                }
+                                echo $r;
+                                break;
+                        }
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:38 - Cannot find referenced variable $r',
+            ],
+            'variableAssignedInACaseLeavingTwoLoopsIsUndefinedAfterTheInnerLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, int $s): void {
+                        foreach ($l as $_) {
+                            foreach ($l as $_k) {
+                                switch ($s) {
+                                    case 1:
+                                        $r = 1;
+                                        break 3;
+                                }
+                            }
+                            echo $r;
+                        }
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:34 - Cannot find referenced variable $r',
+            ],
+            'variableAssignedBeforeAContinueOfTheOuterLoopIsPossiblyUndefinedAfterTheInnerLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, bool $c): void {
+                        foreach ($l as $_) {
+                            while (true) {
+                                if ($c) {
+                                    $r = 1;
+                                    continue 2;
+                                }
+                                break;
+                            }
+                            echo $r;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:34',
+            ],
             'issetOfAKeyTheItemsDoNotHaveInAForeachByReferenceKeepsTheLaterReadInvalid' => [
                 'code' => '<?php
                     /** @param list<string> $labels */

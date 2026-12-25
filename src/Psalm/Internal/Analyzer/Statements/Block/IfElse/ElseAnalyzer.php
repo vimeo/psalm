@@ -212,11 +212,8 @@ final class ElseAnalyzer
             );
         }
 
-        if (!$has_ending_statements) {
-            $if_scope->recordVarsPossiblyInScope($else_context, $outer_context, $has_leaving_statements);
-        }
-
         if (!$has_leaving_statements) {
+            $if_scope->recordVarsPossiblyInScope($else_context, $outer_context);
             $if_scope->reasonable_clauses = [];
             $outer_context->mergeVariableChecks($else_context);
         }
