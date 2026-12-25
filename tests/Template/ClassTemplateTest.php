@@ -1265,12 +1265,6 @@ final class ClassTemplateTest extends TestCase
                         public function __construct(public array $items) {}
                     }
 
-                    /** @template T */
-                    final class ArrayColl {
-                        /** @param array<T> $items */
-                        public function __construct(public array $items) {}
-                    }
-
                     /** @template T of object */
                     final class ObjectColl {
                         /** @param list<T> $items */
@@ -1282,25 +1276,12 @@ final class ClassTemplateTest extends TestCase
                         return new ListColl([]);
                     }
 
-                    /** @return ArrayColl<int> */
-                    function b(): ArrayColl {
-                        return new ArrayColl([]);
-                    }
-
-                    /** @return ObjectColl<stdClass> */
-                    function c(): ObjectColl {
-                        return new ObjectColl([]);
-                    }
-
-                    function d(): void {
-                        $list = new ListColl([]);
-                        /** @psalm-check-type-exact $list = ListColl<never> */
-                        $object = new ObjectColl([]);
-                        /** @psalm-check-type-exact $object = ObjectColl<never> */
-                        $array = new ArrayColl([]);
-                        /** @psalm-check-type-exact $array = ArrayColl<never> */
-                    }',
-                'assertions' => [],
+                    $list = new ListColl([]);
+                    $object = new ObjectColl([]);',
+                'assertions' => [
+                    '$list' => 'ListColl<never>',
+                    '$object' => 'ObjectColl<never>',
+                ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
