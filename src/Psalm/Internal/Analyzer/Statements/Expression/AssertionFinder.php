@@ -5780,9 +5780,7 @@ final class AssertionFinder
         // a generic array may lack any of the keys its type lists, so a key it doesn't have may still be one of them
         $keys_may_be_missing = false;
 
-        if (isset($args[0])
-            && isset($args[1])
-            && $first_var_type
+        if ($first_var_type
             && $first_var_name !== null
             && !$args[0]->value instanceof PhpParser\Node\Expr\ClassConstFetch
             && $source instanceof StatementsAnalyzer
@@ -5881,7 +5879,7 @@ final class AssertionFinder
                 )
                 : null;
 
-            if ($array_root && isset($args[0])) {
+            if ($array_root) {
                 if ($args[0]->value instanceof PhpParser\Node\Scalar\String_
                     || $args[0]->value instanceof PhpParser\Node\Scalar\Int_
                     || $args[0]->value instanceof PhpParser\Node\Expr\ConstFetch

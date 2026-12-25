@@ -440,6 +440,11 @@ class Reconciler
                 $statements_analyzer,
             );
 
+            // an offset already in scope (narrowed by an earlier condition) is set where its arrays always have it
+            if ($did_type_exist) {
+                $offsets_are_set = self::offsetsAreAlwaysSet($key, $types_before_reconciling);
+            }
+
             // a sealed shape has no key it doesn't list (the first pass of a loop doesn't have all keys yet)
             $array_without_offset = !$did_type_exist && !$inside_loop && ($has_isset || $has_inverted_key_exists)
                 ? self::getSealedShapesWithoutOffset($key, $existing_types)
@@ -3124,6 +3129,55 @@ class Reconciler
 
         return $return_type_provider->has($type->value)
             || ($declaring_method_id !== null && $return_type_provider->has($declaring_method_id->fq_class_name));
+    }
+
+    /**
+     * Whether each array that holds the offset of a key (`$a['b']['c']`) always had that offset before the assertions
+     *
+     * @param array<string, Union> $types_before_reconciling
+     * @psalm-external-mutation-free
+     */
+    private static function offsetsAreAlwaysSet(string $key, array $types_before_reconciling): bool
+    {
+        $key_parts = self::breakUpPathIntoParts($key);
+        $base_key = array_shift($key_parts);
+
+        // PHP may leave out the offsets of the globals that it provides
+        if (!$key_parts
+            || VariableFetchAnalyzer::isSuperGlobal($base_key)
+            || $base_key === '$argv'
+            || $base_key === '$argc'
+        ) {
+            return false;
+        }
+
+        // the array is a property (`$this->a['k']`)
+        while ($key_parts && ($key_parts[0] === '->' || $key_parts[0] === '::$')) {
+            $base_key .= array_shift($key_parts) . (string) array_shift($key_parts);
+        }
+
+        if (!$key_parts) {
+            return false;
+        }
+
+        while ($key_parts) {
+            if (array_shift($key_parts) !== '[') {
+                return false;
+            }
+
+            $array_key = (string) array_shift($key_parts);
+            array_shift($key_parts);
+
+            if (!isset($types_before_reconciling[$base_key])
+                || !self::hasOffsetThatIsAlwaysSet($types_before_reconciling[$base_key], $array_key)
+            ) {
+                return false;
+            }
+
+            $base_key .= '[' . $array_key . ']';
+        }
+
+        return true;
     }
 
     /**
