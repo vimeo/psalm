@@ -192,7 +192,7 @@ final class DoAnalyzer
             $while_clauses,
         );
 
-        if (!$while_clauses) {
+        if ($while_clauses === []) {
             $while_clauses = [new Clause([], $cond_id, $cond_id, true)];
         }
 
@@ -226,7 +226,7 @@ final class DoAnalyzer
             ),
         );
 
-        if ($negated_while_types) {
+        if ($negated_while_types !== []) {
             $changed_var_ids = [];
 
             [$inner_loop_context->vars_in_scope, $inner_loop_context->references_in_scope] =

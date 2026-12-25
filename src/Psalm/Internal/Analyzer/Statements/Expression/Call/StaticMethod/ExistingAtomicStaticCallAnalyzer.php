@@ -146,7 +146,7 @@ final class ExistingAtomicStaticCallAnalyzer
         $template_result = new TemplateResult($class_template_types, $class_lower_bounds);
         $template_result->receiver_bindings = $found_generic_params ?? [];
 
-        if ($class_template_types) {
+        if ($class_template_types !== []) {
             $template_result->constructed_class = $class_storage->name;
         }
 

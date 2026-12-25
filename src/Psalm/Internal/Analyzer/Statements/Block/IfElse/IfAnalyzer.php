@@ -81,7 +81,7 @@ final class IfAnalyzer
             $omit_keys += array_intersect_key($cond_referenced_var_ids, $clause->possibilities);
         }
 
-        if (!$omit_keys) {
+        if ($omit_keys === []) {
             return $cond_referenced_var_ids;
         }
 
@@ -136,7 +136,7 @@ final class IfAnalyzer
         $changed_var_ids = [];
 
         // if the if has an || in the conditional, we cannot easily reason about it
-        if ($reconcilable_if_types) {
+        if ($reconcilable_if_types !== []) {
             $types_before = $if_context->vars_in_scope;
 
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
@@ -299,7 +299,7 @@ final class IfAnalyzer
             array_diff_key($if_conditional_scope->assigned_in_conditional_var_ids, $outer_context->vars_in_scope),
         ));
 
-        if ($vars_to_update) {
+        if ($vars_to_update !== []) {
             // update() replaces the part of the type that enters the if, which is only known when the code skipping
             // the if cannot see the same values (unlike with `if ($b || $a === null)`). Without an else, the type
             // after the if is then the one at the end of its body or at the start of the implicit else. A mixed
@@ -568,7 +568,7 @@ final class IfAnalyzer
         // this filters out coercions to expected types in ArgumentAnalyzer
         $assigned_in_conditional_var_ids = array_filter($assigned_in_conditional_var_ids);
 
-        if (!$assigned_in_conditional_var_ids) {
+        if ($assigned_in_conditional_var_ids === []) {
             return;
         }
 
@@ -817,7 +817,7 @@ final class IfAnalyzer
                 : $type;
         }
 
-        $branch_range = $branch_nodes
+        $branch_range = $branch_nodes !== []
             ? [
                 $branch_nodes[array_key_first($branch_nodes)]->getStartFilePos(),
                 $branch_nodes[array_key_last($branch_nodes)]->getEndFilePos(),

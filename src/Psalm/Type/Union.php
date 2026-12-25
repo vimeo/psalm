@@ -397,7 +397,7 @@ class Union implements TypeNode
      */
     public function addParentNodes(array $parent_nodes): self
     {
-        if (!$parent_nodes) {
+        if ($parent_nodes === []) {
             return $this;
         }
         $parent_nodes = DataFlowNode::combineParentNodes($this->parent_nodes, self::keyParentNodes($parent_nodes));
