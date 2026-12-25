@@ -2014,6 +2014,21 @@ final class TemplateLowerBoundTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'selfLowerBoundOfATraitUsedByATrait' => [
+                'code' => '<?php
+                    trait Runs {
+                        /**
+                         * @template T super self
+                         * @param callable(T): void $f
+                         */
+                        public function run(callable $f): void { $f($this); }
+                    }
+                    trait RunsToo { use Runs; }
+                    final class Runner { use RunsToo; }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'overrideDropsLowerBound' => [
                 'code' => self::ANIMALS . '
                     class Keeper {
@@ -2596,6 +2611,26 @@ final class TemplateLowerBoundTest extends TestCase
                     /** @template T super Known::MISSING */
                     function f(): void {}',
                 'error_message' => 'UndefinedConstant',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'staticOfAnotherClassIsNotTheStaticLowerBound' => [
+                'code' => '<?php
+                    class Other {
+                        /** @param Closure(static): void $f */
+                        public function tap(Closure $f): void { $f($this); }
+                    }
+                    class Sink {
+                        /**
+                         * @template T super static
+                         * @param callable(T): void $f
+                         */
+                        public function run(callable $f, Other $o): void {
+                            $f($this);
+                            $o->tap(function ($g) use ($f): void { $f($g); });
+                        }
+                    }',
+                'error_message' => 'Argument 1 expects T:fn-sink::run as mixed, but Other&static provided',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

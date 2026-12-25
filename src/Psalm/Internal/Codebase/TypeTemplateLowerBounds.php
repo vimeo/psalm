@@ -466,9 +466,9 @@ final class TypeTemplateLowerBounds
         string $defining_id,
         Atomic $compared_type,
     ): Union {
-        if ($compared_type instanceof TNamedObject && $compared_type->is_static) {
-            $class_name = $compared_type->value;
-        } elseif (str_starts_with($defining_id, 'fn-') && MethodIdentifier::isValidMethodIdReference($defining_id)) {
+        if (!str_starts_with($defining_id, 'fn-')) {
+            $class_name = $defining_id;
+        } elseif (MethodIdentifier::isValidMethodIdReference($defining_id)) {
             $class_name = MethodIdentifier::wrap(substr($defining_id, 3))->fq_class_name;
         } else {
             return $lower_bound;
@@ -479,6 +479,20 @@ final class TypeTemplateLowerBounds
         }
 
         $class_storage = $codebase->classlike_storage_provider->get($class_name);
+
+        // another class may type an object `static` too, which only a trait can't tell from the class using it
+        if ($compared_type instanceof TNamedObject
+            && $compared_type->is_static
+            && $codebase->classlike_storage_provider->has($compared_type->value)
+        ) {
+            $compared_storage = $codebase->classlike_storage_provider->get($compared_type->value);
+
+            if ($class_storage->is_trait
+                || isset($compared_storage->parent_classes[strtolower($class_storage->name)])
+            ) {
+                $class_storage = $compared_storage;
+            }
+        }
 
         return $class_storage->is_trait ? $lower_bound : TypeExpander::expandUnion(
             $codebase,
