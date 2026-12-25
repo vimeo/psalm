@@ -5936,6 +5936,30 @@ final class ForeachTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
+            'itemChangedByAnOperatorAfterAnotherBranchWroteItInAnEarlierIterationIsPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param list<string> $lines */
+                    function parse(array $lines): array {
+                        $state = 0;
+                        $key = "";
+                        $texts = [];
+
+                        foreach ($lines as $line) {
+                            if ($line === "id") {
+                                $state = 1;
+                                $key = "z";
+                            } elseif ($line === "str" && $key) {
+                                $state = 4;
+                                $texts[$key] = $line;
+                            } elseif ($state === 4 && $key) {
+                                $texts[$key] .= $line;
+                            }
+                        }
+
+                        return $texts;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:33',
+            ],
             'offsetAssertedInAnArrayTheLoopReassignsIsPossiblyUndefinedAfterIt' => [
                 'code' => '<?php
                     /** @param array<array-key, mixed> $payload */
