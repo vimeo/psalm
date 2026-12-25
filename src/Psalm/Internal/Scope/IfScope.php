@@ -228,9 +228,10 @@ final class IfScope
 
     /**
      * The asserted offsets of mixed arrays that branches kept (see IfAnalyzer::forgetWhatDependsOnReconciledVars()),
-     * with the types they kept: past the if, one is only known where every branch reaching the end still has it
+     * with the types they kept by the object id of the branch's context: past the if, one a branch reaching the end
+     * kept is only known where every branch reaching the end still has it
      *
-     * @var array<string, list<Union>>
+     * @var array<string, array<int, Union>>
      */
     public array $kept_offsets_of_mixed_arrays = [];
 

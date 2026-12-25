@@ -52,6 +52,7 @@ use function array_unique;
 use function array_values;
 use function count;
 use function in_array;
+use function spl_object_id;
 use function str_contains;
 use function strpbrk;
 use function strtolower;
@@ -465,8 +466,19 @@ final class IfElseAnalyzer
 
         self::addBranchAssignmentOffsets($context, $if_scope);
 
-        // past the if, a kept offset of a mixed array is only known where every branch reaching the end still has it
+        // past the if, an offset of a mixed array a branch reaching the end kept is only known where every branch
+        // reaching the end still has it
         foreach ($if_scope->kept_offsets_of_mixed_arrays as $var_id => $kept_types) {
+            $kept_by_an_end = false;
+
+            foreach ($if_scope->end_contexts as $end_context) {
+                $kept_by_an_end = $kept_by_an_end || isset($kept_types[spl_object_id($end_context)]);
+            }
+
+            if (!$kept_by_an_end) {
+                continue;
+            }
+
             foreach ($if_scope->end_contexts as $end_context) {
                 if (!in_array($end_context->vars_in_scope[$var_id] ?? null, $kept_types, true)) {
                     $context->removePossibleReference($var_id);

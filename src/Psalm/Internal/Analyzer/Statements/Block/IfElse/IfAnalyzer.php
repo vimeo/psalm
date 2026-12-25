@@ -173,6 +173,7 @@ final class IfAnalyzer
                     $types_before,
                     $cond_referenced_var_ids,
                     $reconcilable_if_types,
+                    $if_scope,
                 );
             }
         }
@@ -532,10 +533,15 @@ final class IfAnalyzer
                 ) {
                     Reconciler::updateDependentVarOfBranch($codebase, $branch_context, $var_id, $changed_var_id);
                 } elseif ($if_scope !== null
+                    && $var_id !== $changed_var_id
                     && isset($asserted_types[$var_id], $branch_context->vars_in_scope[$var_id])
+                    // an offset asserted not to be set is null
+                    && !$branch_context->vars_in_scope[$var_id]->isNullable()
+                    && str_contains($var_id, $changed_var_id)
                     && self::isOffsetOfAMixedArray($branch_context, $var_id)
                 ) {
-                    $if_scope->kept_offsets_of_mixed_arrays[$var_id][] = $branch_context->vars_in_scope[$var_id];
+                    $if_scope->kept_offsets_of_mixed_arrays[$var_id][spl_object_id($branch_context)]
+                        = $branch_context->vars_in_scope[$var_id];
                 }
             }
         }
