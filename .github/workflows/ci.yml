@@ -128,6 +128,9 @@ jobs:
       - name: Test the phar on PHP 8.2
         run: bin/ci/test-phar.sh build/psalm.phar
 
+      - name: Test the phar's bundled plugins
+        run: bin/ci/test-phar-plugins.sh build/psalm.phar
+
       - name: Set up PHP 8.6
         uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:

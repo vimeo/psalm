@@ -5,7 +5,7 @@ use Composer\Autoload\ClassLoader;
 // Every file in the directories matching $pattern: exclude-files only takes file paths
 $filesIn = static function (string $pattern): array {
     $files = [];
-    foreach (glob($pattern, GLOB_BRACE | GLOB_ONLYDIR) ?: [] as $dir) {
+    foreach (glob($pattern, GLOB_ONLYDIR) ?: [] as $dir) {
         foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS)) as $file) {
             $files[] = $file->getPathname();
         }
@@ -207,7 +207,8 @@ return [
         '/vendor\/symfony\/polyfill-php8\d/',
         // Scripts of the dependencies (CI, tooling) never run inside the phar. Scoped, the functions they declare
         // would be exposed as global aliases to functions the phar never loads.
-        ...$filesIn(__DIR__ . '/vendor/*/*/{bin,tools}'),
+        ...$filesIn(__DIR__ . '/vendor/*/*/bin'),
+        ...$filesIn(__DIR__ . '/vendor/*/*/tools'),
         // Stubs of the analysed libraries that bundled plugins register must keep the libraries' names.
         ...$filesIn(__DIR__ . '/vendor/psalm/plugin-*/stubs'),
     ],
