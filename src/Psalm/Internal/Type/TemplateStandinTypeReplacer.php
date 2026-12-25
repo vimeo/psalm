@@ -4156,7 +4156,7 @@ final class TemplateStandinTypeReplacer
                     || !self::holdsTemplatesOfClass($read_type_params, $input_type_part->value))
             ) {
                 foreach ($input_template_types as $template_name => $_) {
-                    if (!isset($input_type_params[$i])) {
+                    if (!isset($read_type_params[$i])) {
                         break;
                     }
 
