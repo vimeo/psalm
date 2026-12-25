@@ -315,6 +315,7 @@ final class ArrayAssignmentAnalyzer
         );
 
         $key_values = self::getDimKeyValues($statements_analyzer, $current_dim);
+        $root_type = self::withoutNullThatCannotBeWritten($statements_analyzer, $root_type, $current_dim);
 
         if ($key_values !== []) {
             $new_child_type = self::updateTypeWithKeyValues(
@@ -341,9 +342,7 @@ final class ArrayAssignmentAnalyzer
             );
         }
 
-        $new_child_type = $new_child_type->getBuilder();
-        $new_child_type->removeType('null');
-        $new_child_type = $new_child_type->freeze();
+        $new_child_type = self::withoutNull($new_child_type);
 
         if ($keeps_types || self::isUnderAKeyThatCannotBe($statements_analyzer, $context, $child_stmts)) {
             $root_type = self::restoreKeptTypes($context, $types_before_write, $new_child_type);
@@ -2835,6 +2834,31 @@ final class ArrayAssignmentAnalyzer
         }
 
         return 'arrayvalue-overwrite-\'' . $key->value . '\'';
+    }
+
+    /**
+     * The type the write leaves to a variable: PHP throws for an object key written to null
+     */
+    private static function withoutNullThatCannotBeWritten(
+        StatementsAnalyzer $statements_analyzer,
+        Union $type,
+        ?PhpParser\Node\Expr $dim,
+    ): Union {
+        $key_type = $dim !== null ? $statements_analyzer->node_data->getType($dim) : null;
+
+        return $key_type !== null
+            && ArrayFetchAnalyzer::isWrittenByOffsetSetOnly($statements_analyzer->codebase, $type, $key_type)
+                ? self::withoutNull($type)
+                : $type;
+    }
+
+    /** @psalm-pure */
+    private static function withoutNull(Union $type): Union
+    {
+        $type = $type->getBuilder();
+        $type->removeType('null');
+
+        return $type->freeze();
     }
 
     /**

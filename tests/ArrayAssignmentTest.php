@@ -3322,6 +3322,30 @@ final class ArrayAssignmentTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyNullArrayAssignment'],
             ],
+            'objectKeyWrittenIntoANullableObjectStorageKeepsOnlyTheObject' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var SplObjectStorage<object, int>|null */
+                        private static ?SplObjectStorage $all = null;
+
+                        /** @var SplObjectStorage<object, int>|null */
+                        private ?SplObjectStorage $own = null;
+
+                        public static function add(stdClass $o): int {
+                            self::$all[$o] = 1;
+
+                            return self::$all->count();
+                        }
+
+                        public function addOwn(stdClass $o): int {
+                            $this->own[$o] = 1;
+
+                            return isset($this->own[$o]) ? $this->own->count() : 0;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
             'offsetZeroAssignedToANullableListKeepsItAList' => [
                 'code' => '<?php
                     /** @return list<int>|null */
@@ -11291,9 +11315,17 @@ final class ArrayAssignmentTest extends TestCase
                     function f(?WeakMap $w, stdClass $k): void {
                         $w[$k] = 1;
                     }',
-                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'objectKeyWrittenIntoANullableArray' => [
+                'code' => '<?php
+                    /** @param array<string, int>|null $a */
+                    function f(?array $a, stdClass $k): void {
+                        $a[$k] = 1;
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
             ],
             'writeIntoANullableArrayAccessObjectProperty' => [
                 'code' => '<?php
