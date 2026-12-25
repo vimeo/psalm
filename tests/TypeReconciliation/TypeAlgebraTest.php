@@ -562,6 +562,102 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['NonInvariantDocblockPropertyType'],
             ],
+            'instanceofOnAUnionOfClassesKeepsWhatIsKnownOfAPropertyTheyInherit' => [
+                'code' => '<?php
+                    abstract class Owning {
+                        public ?string $inversedBy = null;
+                    }
+                    final class OneToOne extends Owning {}
+                    final class ManyToMany extends Owning {}
+
+                    function narrowed(OneToOne|ManyToMany $assoc): string {
+                        if ($assoc->inversedBy !== null) {
+                            if ($assoc instanceof OneToOne) {
+                                return $assoc->inversedBy;
+                            }
+                        }
+                        return "";
+                    }
+
+                    function otherwise(OneToOne|ManyToMany $assoc): string {
+                        if ($assoc->inversedBy !== null) {
+                            if ($assoc instanceof OneToOne) {
+                                return "";
+                            } else {
+                                return $assoc->inversedBy;
+                            }
+                        }
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionOnAUnionOfClassesKeepsWhatIsKnownOfAPropertyTheyInherit' => [
+                'code' => '<?php
+                    interface OneToOne {}
+
+                    abstract class Mapping {
+                        /** @psalm-assert-if-true Owning $this */
+                        final public function isOwningSide(): bool {
+                            return $this instanceof Owning;
+                        }
+
+                        /** @psalm-assert-if-true OneToOne $this */
+                        final public function isOneToOne(): bool {
+                            return $this instanceof OneToOne;
+                        }
+                    }
+                    abstract class Owning extends Mapping {
+                        public ?string $inversedBy = null;
+                    }
+                    final class OneToOneOwning extends Owning implements OneToOne {}
+                    final class ManyToManyOwning extends Owning {}
+                    final class OneToOneInverse extends Mapping implements OneToOne {}
+
+                    function f(OneToOneOwning|ManyToManyOwning|OneToOneInverse $assoc): string {
+                        if ($assoc->isOwningSide() && $assoc->inversedBy !== null) {
+                            if ($assoc->isOneToOne()) {
+                                return $assoc->inversedBy;
+                            }
+                        }
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofOnAUnionOfClassesReadsThePropertyTheNarrowedClassRedeclares' => [
+                'code' => '<?php
+                    final class C {
+                        public function yay(): string {
+                            return "yay";
+                        }
+                    }
+                    class A {
+                        /** @var object */
+                        public $value;
+                        public function __construct() {
+                            $this->value = new C();
+                        }
+                    }
+                    final class B extends A {
+                        /** @var C */
+                        public $value;
+                    }
+                    final class D extends A {}
+
+                    function redeclared(B|D $v): string {
+                        $before = $v->value;
+                        if ($v instanceof B) {
+                            return $v->value->yay();
+                        }
+                        return $before::class;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['NonInvariantDocblockPropertyType'],
+                'php_version' => '8.0',
+            ],
             'instanceofForgetsTheResultOfAMethodASubclassMayOverride' => [
                 'code' => '<?php
                     class A {

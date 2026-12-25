@@ -2122,7 +2122,7 @@ class Reconciler
 
     /**
      * Whether what is known of `$property_var_id` still holds after its object was narrowed: the object is the same,
-     * unless it was narrowed to one of several classes or to a class that redeclares the property
+     * unless it was narrowed to a class that redeclares the property
      */
     public static function narrowingKeepsProperty(
         Codebase $codebase,
@@ -2171,13 +2171,7 @@ class Reconciler
             }
         }
 
-        foreach ($before->getAtomicTypes() as $before_part) {
-            if (!UnionTypeComparator::isContainedBy($codebase, $after, new Union([$before_part]))) {
-                return false;
-            }
-        }
-
-        return true;
+        return UnionTypeComparator::isContainedBy($codebase, $after, $before);
     }
 
     /**
