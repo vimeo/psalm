@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Cli;
 
 use AssertionError;
+use InvalidArgumentException;
 use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\ErrorHandler;
@@ -271,7 +272,12 @@ final class Psalter
         // before the caches, which are keyed on the plugins
         /** @var string $plugin_path */
         foreach ($plugins as $plugin_path) {
-            $config->addPluginPath($plugin_path);
+            try {
+                $config->addPluginPath($plugin_path);
+            } catch (InvalidArgumentException $e) {
+                fwrite(STDERR, $e->getMessage() . PHP_EOL);
+                exit(1);
+            }
         }
 
         $project_analyzer = CliUtils::createAlterProjectAnalyzer(

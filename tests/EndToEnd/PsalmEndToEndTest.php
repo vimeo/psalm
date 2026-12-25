@@ -1244,6 +1244,44 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         yield 'an empty path' => [['-c', ''], ''];
     }
 
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideCommandsTakingAPlugin')]
+    public function testAPluginFileThatDoesNotExistIsReportedWithoutACrash(bool $psalter, array $args): void
+    {
+        $this->runPsalmInit(1);
+
+        $process = self::newProcess(
+            [
+                PHP_BINARY,
+                $psalter ? $this->psalter : $this->psalm,
+                ...$args,
+                '-c=' . self::$tmpDir . '/psalm.xml',
+                '--plugin=missing-plugin.php',
+            ],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $output = $process->getOutput() . $process->getErrorOutput();
+        $this->assertSame(1, $process->getExitCode(), $output);
+        $this->assertStringContainsString('Cannot find plugin file missing-plugin.php', $process->getErrorOutput());
+        $this->assertStringNotContainsString('Uncaught', $output);
+        $this->assertStringNotContainsString('crashed', $output);
+    }
+
+    /**
+     * @return iterable<string, array{bool, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideCommandsTakingAPlugin(): iterable
+    {
+        yield 'psalm' => [false, []];
+        yield 'psalter' => [true, ['--issues=all', '--dry-run']];
+    }
+
     public function testPsalm(): void
     {
         $this->runPsalmInit(1);
