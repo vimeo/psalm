@@ -620,7 +620,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 new CodeLocation($source, $stmt->var),
                 $context,
                 $statements_analyzer->getSuppressedIssues(),
-                new ClassLikeNameOptions(true, false, true, true, $lhs_type_part->from_docblock, context: $context),
+                new ClassLikeNameOptions(true, from_docblock: $lhs_type_part->from_docblock, of_a_value: true),
                 $context->check_classes,
             );
         }

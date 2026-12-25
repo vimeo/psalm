@@ -1967,7 +1967,7 @@ final class ForeachAnalyzer
                         new CodeLocation($statements_analyzer, $expr),
                         $context,
                         $statements_analyzer->getSuppressedIssues(),
-                        new ClassLikeNameOptions(true),
+                        new ClassLikeNameOptions(true, of_a_value: true),
                     ) === false) {
                         return false;
                     }
