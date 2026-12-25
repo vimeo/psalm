@@ -202,7 +202,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
     public const PROPERTY_HOOK_ATTRIBUTE = 'psalm-property-hook';
 
-    private const MAX_SUGGESTED_ARRAY_SIZE = 200;
+    private const MAX_SUGGESTED_ARRAY_SIZE = 100;
 
     /**
      * Whether the class uses a trait that can't be loaded, directly or through another trait: it may have any member
@@ -3137,7 +3137,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         if ($suggested_type && !$suggested_type->isNull()) {
-            $suggested_type = self::collapseBigArrays($suggested_type, $codebase);
+            $suggested_type = self::shortenBigArrays($suggested_type, $codebase);
             $printed_type = $suggested_type;
             (new LiteralValueGeneralizer($codebase))->traverse($printed_type);
 
@@ -3180,9 +3180,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     /**
-     * Replaces the arrays whose type is too long to suggest by `array`
+     * Replaces the arrays whose type is too long to suggest by a list or an array of their values, or by `array` if
+     * that is too long as well
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function collapseBigArrays(Union $type, Codebase $codebase): Union
+    private static function shortenBigArrays(Union $type, Codebase $codebase): Union
     {
         $atomic_types = [];
         $has_big_array = false;
@@ -3191,7 +3194,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             if (($atomic_type instanceof TArray || $atomic_type instanceof TKeyedArray)
                 && ExceedsSizeVisitor::exceeds($atomic_type, self::MAX_SUGGESTED_ARRAY_SIZE)
             ) {
-                $atomic_type = new TArray([Type::getArrayKey(), Type::getMixed()]);
+                $atomic_type = self::getArrayOfItsValues($atomic_type, $codebase)
+                    ?? new TArray([Type::getArrayKey(), Type::getMixed()]);
                 $has_big_array = true;
             }
 
@@ -3202,6 +3206,47 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             ? TypeCombiner::combine($atomic_types, $codebase)
                 ->setProperties(['from_docblock' => $type->from_docblock])
             : $type;
+    }
+
+    /**
+     * Null if its type is too long to suggest
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getArrayOfItsValues(
+        TArray|TKeyedArray $array,
+        Codebase $codebase,
+    ): TArray|TKeyedArray|null {
+        if ($array instanceof TArray) {
+            return null;
+        }
+
+        $generalizer = new LiteralValueGeneralizer($codebase);
+        $value_types = array_values($array->properties);
+
+        if ($array->fallback_params !== null) {
+            $value_types[] = $array->fallback_params[1];
+        }
+
+        foreach ($value_types as &$value_type) {
+            // the values may share a big type: combining them would go through it once per key
+            if (ExceedsSizeVisitor::exceeds($value_type, self::MAX_SUGGESTED_ARRAY_SIZE)) {
+                return null;
+            }
+
+            $generalizer->traverse($value_type);
+        }
+        unset($value_type);
+
+        $value_type = Type::combineUnionTypeArray($value_types, $codebase)->setPossiblyUndefined(false);
+        $key_type = $array->getGenericKeyType();
+        $generalizer->traverse($key_type);
+
+        $short_type = $array->is_list
+            ? Type::getListAtomic($value_type)
+            : new TArray([$key_type, $value_type]);
+
+        return ExceedsSizeVisitor::exceeds($short_type, self::MAX_SUGGESTED_ARRAY_SIZE) ? null : $short_type;
     }
 
     private function analyzePromotedPropertyHooks(

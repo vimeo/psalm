@@ -7,9 +7,10 @@ namespace Psalm\Internal\TypeVisitor;
 use Override;
 use Psalm\Type\TypeNode;
 use Psalm\Type\TypeVisitor;
+use Psalm\Type\Union;
 
 /**
- * Stops at the first node past $max_size
+ * Counts the unions of a type, and stops at the first one past $max_size
  *
  * @internal
  */
@@ -29,7 +30,7 @@ final class ExceedsSizeVisitor extends TypeVisitor
     #[Override]
     protected function enterNode(TypeNode $type): ?int
     {
-        return ++$this->size > $this->max_size ? self::STOP_TRAVERSAL : null;
+        return $type instanceof Union && ++$this->size > $this->max_size ? self::STOP_TRAVERSAL : null;
     }
 
     /**
