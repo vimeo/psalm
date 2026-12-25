@@ -781,6 +781,24 @@ final class IncludeTest extends TestCase
                             }
                         }
 
+                        function inDoAfterAContinue(): void {
+                            do {
+                                if (rand(0, 1)) {
+                                    continue;
+                                }
+                                require_once("settings.php");
+                            } while ((require_once("settings.php")) && $x > rand(0, 9));
+                        }
+
+                        function inForAfterAContinue(int $n): void {
+                            for (; $n-- > 0; require_once("settings.php"), print($x)) {
+                                if (rand(0, 1)) {
+                                    continue;
+                                }
+                                require_once("settings.php");
+                            }
+                        }
+
                         function inDo(int $n): void {
                             do {
                                 require_once("settings.php");
