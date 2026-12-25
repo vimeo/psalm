@@ -2942,7 +2942,13 @@ final class ArrayFetchAnalyzer
                 } elseif ($in_assignment) {
                     $properties[$key_value->value] = $unwritten_item_type;
 
-                    $array_access_type = Type::combineUnionTypes($array_access_type, Type::getNever());
+                    $array_access_type = Type::combineUnionTypes(
+                        $array_access_type,
+                        // the item may be there with any type, as for a single key
+                        $type->fallback_params !== null && $type->fallback_params[1]->isMixed()
+                            ? Type::getMixed()
+                            : Type::getNever(),
+                    );
                 } elseif ($type->fallback_params !== null && !$is_no_key_of_the_list) {
                     $key_type = new Union([$key_value]);
                     $rest_key_type = $type->fallback_params[0];
