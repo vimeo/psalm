@@ -938,7 +938,7 @@ final class ArrayAssignmentAnalyzer
         [$array_before_item_writes, $array_type_id] = $context->arrays_before_item_writes[$item_var_id];
 
         return $array_type_id === $array_type->getId()
-            ? $array_before_item_writes->addParentNodes($array_type->parent_nodes)
+            ? $array_before_item_writes->setParentNodes($array_type->parent_nodes)
             : null;
     }
 
