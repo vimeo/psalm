@@ -7453,6 +7453,48 @@ final class FunctionCallTest extends TestCase
                     'ignored_issues' => [],
                     'php_version' => '7.4',
             ],
+            'replaceFunctionsTakeTheScalarsAndNullsPhpConvertsToStrings' => [
+                'code' => '<?php
+                    function replaceItems(?string $a, bool $b, string $text): string {
+                        return str_replace(["a", "b"], [$a, $b], $text);
+                    }
+
+                    function countMatches(string $text): ?string {
+                        return preg_replace_callback("/a+/", static fn(array $match): int => count($match), $text);
+                    }
+
+                    function countEachMatch(string $text): ?string {
+                        return preg_replace_callback_array(
+                            ["/a+/" => static fn(array $match): ?int => count($match) ?: null],
+                            $text,
+                        );
+                    }
+
+                    /**
+                     * @param array<string, ?int> $subjects
+                     * @return array<string, string>
+                     */
+                    function replaceInEach(array $subjects): array {
+                        return str_ireplace("a", "b", $subjects);
+                    }
+
+                    function replaceByPattern(?float $a, string $text): ?string {
+                        return preg_replace(["/a/"], [$a], $text);
+                    }
+
+                    /** @return array<string> */
+                    function replaceMatching(bool $a): array {
+                        return preg_filter("/a/", "b", [$a, null, 1]);
+                    }
+
+                    /** @return array<string> */
+                    function replaceParts(): array {
+                        return substr_replace([1, null, true], ["x", 2.5], 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'compactDefinedVariable' => [
                 'code' => '<?php
                     /**
@@ -13975,6 +14017,20 @@ final class FunctionCallTest extends TestCase
                     );',
                 'error_message' => 'PossiblyNullArgument',
                 'error_levels' => ['PossiblyUndefinedIntArrayOffset'],
+            ],
+            'strReplaceWithAnArrayItem' => [
+                'code' => '<?php
+                    function replaceItems(string $text): string {
+                        return str_replace(["a"], [["b"]], $text);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'pregReplaceCallbackReturningAnArray' => [
+                'code' => '<?php
+                    function matches(string $text): ?string {
+                        return preg_replace_callback("/a+/", static fn(array $match): array => $match, $text);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'arrayIsListOfAShapeWithARequiredKeyAfterAGapInItsListKeys' => [
                 'code' => <<<'PHP'
