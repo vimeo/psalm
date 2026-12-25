@@ -157,6 +157,12 @@ final class TemplateBound
     public bool $from_template_free_argument = false;
 
     /**
+     * True for a lower bound that is what a by-reference argument held before the call, if the other types of the
+     * parameter take it (`null` for `T|null`): it only counts if the other bounds say nothing
+     */
+    public bool $from_replaceable_value = false;
+
+    /**
      * True for an upper bound imposed by a declared return type on a returned
      * value.
      */
