@@ -9289,6 +9289,31 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'ctypeChecksOfACharacterReadFromAStringNarrowIt' => [
+                'code' => '<?php
+                    /** @var string */
+                    $s = "a1";
+                    /** @var numeric-string */
+                    $numeric = "1";
+                    /** @var non-falsy-string */
+                    $nonFalsy = "b";
+
+                    $c = $s[1];
+                    $digit = ctype_digit($c) ? $c : null;
+                    $lower = ctype_lower($c) ? $c : null;
+                    $sameNumeric = $c === $numeric ? $c : null;
+                    $sameNonFalsy = $c === $nonFalsy ? $c : null;
+                    $literal = $c === "a" ? $c : null;',
+                'assertions' => [
+                    '$digit===' => 'null|numeric-string',
+                    '$lower===' => 'non-empty-lowercase-string|null',
+                    '$sameNumeric===' => 'null|numeric-string',
+                    '$sameNonFalsy===' => 'non-falsy-string|null',
+                    '$literal===' => "'a'|null",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'ctypeDigitNarrowsLiteralIntsToTheCharacterCodesAndTheDecimalDigits' => [
                 'code' => '<?php
                     /** @var -5|5|48|57|58|255|256 */
