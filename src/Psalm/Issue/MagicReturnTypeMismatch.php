@@ -10,5 +10,5 @@ namespace Psalm\Issue;
 final class MagicReturnTypeMismatch extends CodeIssue
 {
     public const ERROR_LEVEL = 6;
-    public const SHORTCODE = 408;
+    public const SHORTCODE = 412;
 }
