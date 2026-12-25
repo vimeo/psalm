@@ -351,6 +351,11 @@ final class CliUtils
 
         $current_dir = $cwd;
 
+        if (isset($options['r']) && is_array($options['r'])) {
+            fwrite(STDERR, 'Only one --root can be given' . PHP_EOL);
+            exit(1);
+        }
+
         if (isset($options['r']) && is_string($options['r'])) {
             $root_path = realpath($options['r']);
 
