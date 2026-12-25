@@ -678,6 +678,23 @@ final class PropertyAccessAnalyzer
     }
 
     /**
+     * Whether a property that a docblock of the class declares exists without `__get()` or `__set()`: where the config
+     * or `#[AllowDynamicProperties]` lets the docblock stand for it, or in an ArrayObject or an ArrayIterator, which
+     * read and write it as an item (ARRAY_AS_PROPS)
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function hasPseudoPropertiesWithoutMagicMethod(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+    ): bool {
+        return $codebase->config->use_phpdoc_property_without_magic_or_parent
+            || isset($class_storage->parent_classes['arrayobject'])
+            || isset($class_storage->parent_classes['arrayiterator'])
+            || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase);
+    }
+
+    /**
      * A property a docblock of its class declares is only read through `__get()` (written through `__set()`) unless
      * the config says otherwise: the message of an undefined one says so
      *
