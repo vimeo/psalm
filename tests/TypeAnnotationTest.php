@@ -3183,6 +3183,31 @@ final class TypeAnnotationTest extends TestCase
                     }',
                 'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37 - Template param T of type alias Num expects type int, type string given',
             ],
+            'typeAliasWithTemplatesGivenAnUndefinedClassForATemplateItDoesNotUse' => [
+                'code' => '<?php
+                    /** @psalm-type Tagged<T, U> = array{v: T} */
+                    final class Types {
+                        /** @return Tagged<int, NotAClass> */
+                        public static function f(): array {
+                            return ["v" => 1];
+                        }
+                    }',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:37 - Docblock-defined class, interface or enum named NotAClass does not exist',
+            ],
+            'importedTypeAliasWithTemplatesGivenAnUndefinedClassForATemplateItDoesNotUse' => [
+                'code' => '<?php
+                    /** @psalm-type Tagged<T, U> = array{v: T} */
+                    final class Types {}
+
+                    /** @psalm-import-type Tagged from Types */
+                    final class User {
+                        /** @return Tagged<int, NotAClass> */
+                        public static function f(): array {
+                            return ["v" => 1];
+                        }
+                    }',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37 - Docblock-defined class, interface or enum named NotAClass does not exist',
+            ],
             'typeAliasWithTemplatesOutsideAClass' => [
                 'code' => '<?php
                     /** @psalm-type Pair<T> = array{T, T} */
