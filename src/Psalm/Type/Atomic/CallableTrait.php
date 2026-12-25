@@ -441,8 +441,9 @@ trait CallableTrait
                 $template_result,
                 $codebase,
                 $statements_analyzer,
+                // a callable that returns what is not known may return anything
                 $input_type instanceof TCallable || $input_type instanceof TClosure
-                    ? $input_type->return_type
+                    ? $input_type->return_type ?? Type::getMixed()
                     : null,
                 $input_arg_offset,
                 $calling_class,

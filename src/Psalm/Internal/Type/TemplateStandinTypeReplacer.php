@@ -1029,8 +1029,21 @@ final class TemplateStandinTypeReplacer
                 self::hasKnownReturnType($codebase, $input_atomic_type)
                     ? $generic_atomic_types
                     : $non_callable_atomic_types,
-            ),
+            ) || (self::isClosure($input_atomic_type)
+                && count($non_callable_atomic_types) < count($generic_atomic_types)),
         );
+    }
+
+    /**
+     * A closure is called by a callable atom, unlike a string or an array that may be data, even when what it returns
+     * is not known
+     *
+     * @psalm-pure
+     */
+    private static function isClosure(Atomic $atomic_type): bool
+    {
+        return $atomic_type instanceof TClosure
+            || ($atomic_type instanceof TNamedObject && strtolower($atomic_type->value) === 'closure');
     }
 
     private static function hasKnownReturnType(Codebase $codebase, Atomic $atomic_type): bool

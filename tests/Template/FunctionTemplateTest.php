@@ -7399,6 +7399,39 @@ final class FunctionTemplateTest extends TestCase
                         return array_map("from_other", $a);
                     }',
             ],
+            'closureWithoutSignatureForATemplateOrACallableReturningItIsCalled' => [
+                'code' => '<?php
+                    interface Values {
+                        /**
+                         * @template T
+                         * @param T|callable(): T $value
+                         * @return T
+                         */
+                        public function value(mixed $value): mixed;
+                    }
+
+                    /** @param (Closure(): int)|int $sort */
+                    function typedOrder(Values $values, Closure|int $sort): int {
+                        return $values->value($sort);
+                    }
+
+                    function order(Values $values, Closure|int $sort): void {
+                        $result = $values->value($sort);
+                        /** @psalm-check-type-exact $result = mixed */;
+                    }
+
+                    function closure(Values $values, Closure $sort): void {
+                        $result = $values->value($sort);
+                        /** @psalm-check-type-exact $result = mixed */;
+                    }
+
+                    function returnedOrder(Values $values, Closure|int $sort): int {
+                        return $values->value($sort);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedReturnStatement'],
+                'php_version' => '8.0',
+            ],
             'templateFlipIntersection' => [
                 'code' => '<?php
                     /**
