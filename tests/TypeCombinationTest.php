@@ -48,6 +48,7 @@ use function array_keys;
 use function array_map;
 use function array_reverse;
 use function array_slice;
+use function count;
 use function implode;
 use function in_array;
 use function ini_get;
@@ -676,6 +677,47 @@ final class TypeCombinationTest extends TestCase
         );
         $this->assertTrue($entries['flags']->from_docblock);
         $this->assertSame([$node_1->id, $node_2->id], array_keys($entries['flags']->parent_nodes));
+    }
+
+    public function testEntriesOfManyKeyedArraysCombineTheirParentNodesOneArrayAtATime(): void
+    {
+        $node = static fn(int $i): DataFlowNode => DataFlowNode::getForAssignment('$v' . $i, new Raw('', 'f', 'f', $i, $i));
+        $entries = [];
+
+        for ($i = 0; $i < 60; $i++) {
+            // a narrowed node may come before the node it narrows, after it, or without it
+            $nodes = match ($i % 5) {
+                0 => [$node($i), $node($i + 1)],
+                1 => [DataFlowNode::getForNarrowingToScalar($node($i + 7))],
+                2 => [DataFlowNode::getForNarrowingToObject($node($i - 2)), $node($i - 1)],
+                3 => [],
+                4 => [$node(3), DataFlowNode::getForKeyRemoval($node($i + 1), $node(1000))],
+            };
+            $entry = $i % 3 === 0 ? Type::getInt(false, $i) : ($i % 3 === 1 ? Type::getString() : Type::getNull());
+            $entries[] = $entry->setProperties([
+                'parent_nodes' => array_column($nodes, null, 'id'),
+                'failed_reconciliation' => $i === 42,
+                'from_calculation' => $i === 50,
+            ]);
+        }
+
+        foreach ([$entries, array_slice($entries, 0, 43), array_reverse($entries)] as $combined_entries) {
+            $expected = null;
+            $arrays = [];
+
+            foreach ($combined_entries as $entry) {
+                $expected = Type::combineUnionTypes($expected, $entry);
+                $arrays[] = TKeyedArray::make(['k' => $entry]);
+            }
+
+            $array = TypeCombiner::combine($arrays)->getArray();
+            $this->assertInstanceOf(TKeyedArray::class, $array);
+            $this->assertGreaterThan(16, count($expected->parent_nodes));
+            $this->assertSame(array_keys($expected->parent_nodes), array_keys($array->properties['k']->parent_nodes));
+            $this->assertSame($expected->getId(), $array->properties['k']->getId());
+            $this->assertSame($expected->from_calculation, $array->properties['k']->from_calculation);
+            $this->assertSame($expected->failed_reconciliation, $array->properties['k']->failed_reconciliation);
+        }
     }
 
     public function testEntriesOfKeyedArraysHoldingAsManyLiteralsAsTheLimitAreNotWidened(): void
