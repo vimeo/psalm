@@ -1891,11 +1891,14 @@ final class AtomicTypeComparator
     /**
      * A list has every key below the highest it has, so it can only be identical to a shape that allows all the
      * keys below the highest int key the shape requires (`array{0: int, 2: int}` is not a list).
+     *
+     * @param bool $compare_items whether the items under these keys must also be of types that can be identical
      */
     public static function listCanHaveTheRequiredKeysOf(
         Codebase $codebase,
         TKeyedArray $list,
         TKeyedArray $other,
+        bool $compare_items = true,
     ): bool {
         if (!$list->is_list) {
             return true;
@@ -1928,7 +1931,8 @@ final class AtomicTypeComparator
                 return false;
             }
 
-            if ($list_item !== null
+            if ($compare_items
+                && $list_item !== null
                 && !UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $list_item, $other_item)
             ) {
                 return false;
