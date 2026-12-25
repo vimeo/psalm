@@ -251,7 +251,7 @@ final class DoTest extends TestCase
                         }
                     }',
             ],
-            'doWhileConditionOnAnOffsetOfAMixedVariableDoesNotHoldAfterTheLoop' => [
+            'doWhileConditionOnAnOffsetOfAMixedVariableIsFalsyAfterTheLoop' => [
                 'code' => '<?php
                     /** @return mixed */
                     function m() {
@@ -266,6 +266,27 @@ final class DoTest extends TestCase
                     $z = $m["x"];',
                 'assertions' => [
                     '$z===' => 'empty-mixed',
+                ],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'doWhileConditionOnAnOffsetOfAMixedVariableSaysNothingAfterABreak' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function m() {
+                        return $_GET["m"];
+                    }
+
+                    $m = m();
+                    do {
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                    } while ($m["x"]);
+
+                    $z = $m["x"];',
+                'assertions' => [
+                    '$z===' => 'mixed',
                 ],
                 'ignored_issues' => ['MixedArrayAccess', 'MixedAssignment'],
                 'php_version' => '8.0',
