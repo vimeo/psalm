@@ -54,6 +54,11 @@ final class CoalesceAnalyzer
     public const COALESCED_OFFSET_ATTRIBUTE = 'coalescedOffset';
 
     /**
+     * Set on the left side of a `??`, which is analyzed as the variable of an isset() but is read
+     */
+    public const COALESCED_READ_ATTRIBUTE = 'coalescedRead';
+
+    /**
      * Forgets the operands of the files analysed so far, whose statements are not kept
      */
     public static function clearOperands(): void
@@ -400,6 +405,7 @@ final class CoalesceAnalyzer
         Context $context,
     ): bool {
         self::markOffsetsOfAssertedItems($statements_analyzer, $stmt->left, $context);
+        $stmt->left->setAttribute(self::COALESCED_READ_ATTRIBUTE, true);
 
         $left_expr = self::isCheckedInPlace($statements_analyzer, $stmt->left)
             ? $stmt->left

@@ -87,18 +87,20 @@ class TNamedObject extends Atomic
     }
 
     /**
-     * The DOM collection member and method that handle an offset read.
+     * The member and method that handle an offset read, for the DOM collections and ResourceBundle: PHP reads their
+     * offsets, but they don't implement ArrayAccess.
      *
-     * @return array{type: TNamedObject, method: 'item'|'getNamedItem'|'namedItem'}|null
+     * @return array{type: TNamedObject, method: 'item'|'getNamedItem'|'namedItem'|'get'}|null
      * @internal
      * @psalm-mutation-free
      */
-    final public function getDomCollectionOffsetAccessor(bool $by_name = false): ?array
+    final public function getNativeOffsetAccessor(bool $by_name = false): ?array
     {
         $method = match (strtolower($this->value)) {
             'domnodelist', 'dom\\nodelist' => 'item',
             'domnamednodemap', 'dom\\namednodemap', 'dom\\dtdnamednodemap' => $by_name ? 'getNamedItem' : 'item',
             'dom\\htmlcollection' => $by_name ? 'namedItem' : 'item',
+            'resourcebundle' => 'get',
             default => null,
         };
 
@@ -108,7 +110,7 @@ class TNamedObject extends Atomic
 
         foreach ($this->extra_types as $extra_type) {
             if ($extra_type instanceof self
-                && ($accessor = $extra_type->getDomCollectionOffsetAccessor($by_name)) !== null
+                && ($accessor = $extra_type->getNativeOffsetAccessor($by_name)) !== null
             ) {
                 return $accessor;
             }
