@@ -186,11 +186,7 @@ final class DynamicPropertyTaints
             return;
         }
 
-        $object_id = ExpressionIdentifier::getExtendedVarId($stmt->var, $context->self, $statements_analyzer);
-
-        if ($object_id !== null) {
-            NarrowedTaints::forgetProperties($context, $object_id);
-        }
+        NarrowedTaints::forgetAll($context);
 
         $codebase = $statements_analyzer->codebase;
 

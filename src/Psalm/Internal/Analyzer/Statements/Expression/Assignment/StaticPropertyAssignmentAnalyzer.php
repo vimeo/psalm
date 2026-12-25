@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAna
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\StaticPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\NarrowedTaints;
 use Psalm\Issue\ImpureStaticProperty;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
@@ -63,6 +64,8 @@ final class StaticPropertyAssignmentAnalyzer
         $prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt) ?? '';
 
         if ($class_type === null || $prop_name === '') {
+            NarrowedTaints::forgetAll($context);
+
             return true;
         }
 
