@@ -4013,6 +4013,22 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'gdFunctionsAcceptALoadedFont' => [
+                'code' => '<?php
+                    $image = imagecreate(10, 10);
+                    $font = imageloadfont("a");
+                    if ($image && $font) {
+                        imagechar($image, $font, 0, 0, "a", 0);
+                        imagecharup($image, $font, 0, 0, "a", 0);
+                        imagestring($image, $font, 0, 0, "a", 0);
+                        imagestringup($image, $font, 0, 0, "a", 0);
+                        imagestring($image, 5, 0, 0, "a", 0);
+                        echo imagefontwidth($font) + imagefontheight($font) + imagefontwidth(5);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'enchantBrokerFreeDictTakesDictionary' => [
                 'code' => '<?php
                     function f(EnchantDictionary $dictionary): void {
