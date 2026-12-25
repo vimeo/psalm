@@ -1244,6 +1244,24 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         yield 'an empty path' => [['-c', ''], ''];
     }
 
+    public function testAReportOfAnUnknownFormatIsReportedWithoutACrash(): void
+    {
+        $this->runPsalmInit(1);
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '-c=' . self::$tmpDir . '/psalm.xml', '--report=report.unknown'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $output = $process->getOutput() . $process->getErrorOutput();
+        $this->assertSame(1, $process->getExitCode(), $output);
+        $this->assertStringContainsString('Unknown report format report.unknown', $process->getErrorOutput());
+        $this->assertStringNotContainsString('Uncaught', $output);
+        $this->assertStringNotContainsString('crashed', $output);
+    }
+
     public function testPsalm(): void
     {
         $this->runPsalmInit(1);
