@@ -364,6 +364,8 @@ final class ArrayFetchAnalyzer
                 $statements_analyzer,
                 $stmt_type,
                 $context->vars_in_scope[$keyed_array_var_id]->narrowed_taints,
+                $keyed_array_var_id,
+                $context,
             )->setProperties(['narrowed_taints' => 0]);
 
             // what is written through a reference to the item doesn't flow through the array, and what a method of an

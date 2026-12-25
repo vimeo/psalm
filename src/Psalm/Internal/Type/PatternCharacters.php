@@ -63,7 +63,8 @@ final class PatternCharacters
         TaintKind::INPUT_HEADER => "\r\n",
         TaintKind::INPUT_COOKIE => ";,= \r\n",
         TaintKind::INPUT_HTML_ATTRIBUTE => " \t\n\r\x0C>",
-        TaintKind::INPUT_URL_SCHEME => ':',
+        // a browser reads `&colon;` in an attribute as a colon
+        TaintKind::INPUT_URL_SCHEME => ':&',
     ];
 
     /**
@@ -206,7 +207,9 @@ final class PatternCharacters
 
     /**
      * The bytes a string in which $pattern matches nothing can hold, for a pattern that only consists of a class: all
-     * but those of the class, or those a negated class (`[^a-z]`, `\W`) lists. Null for any other pattern.
+     * but those of the class, or those a negated class (`[^a-z]`, `\W`) lists. Null for any other pattern, among which
+     * those PHP refuses, as `/[^a-z/]/`, whose delimiter ends it, or a null byte before PHP 8.2: they match nothing in
+     * any string.
      *
      * @psalm-pure
      */
@@ -214,7 +217,7 @@ final class PatternCharacters
     {
         $split = self::splitDelimiters($pattern, 'iumsDUS');
 
-        if ($split === null) {
+        if ($split === null || str_contains($pattern, "\0") || @preg_match($pattern, '') === false) {
             return null;
         }
 

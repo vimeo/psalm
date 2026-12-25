@@ -708,6 +708,7 @@ final class InstancePropertyFetchAnalyzer
                     $stmt,
                     $context,
                     $object_type,
+                    $var_id,
                     $prop_name,
                     $stmt_var_id,
                     $stmt_var_type,
@@ -802,6 +803,7 @@ final class InstancePropertyFetchAnalyzer
         PhpParser\Node\Expr\PropertyFetch $stmt,
         Context $context,
         TNamedObject $object_type,
+        string $var_id,
         string $prop_name,
         ?string $stmt_var_id,
         Union $stmt_var_type,
@@ -915,7 +917,13 @@ final class InstancePropertyFetchAnalyzer
         );
 
         if (!$in_assignment) {
-            $stmt_type = NarrowedTaints::narrowRead($statements_analyzer, $stmt_type, $stmt_type->narrowed_taints);
+            $stmt_type = NarrowedTaints::narrowRead(
+                $statements_analyzer,
+                $stmt_type,
+                $stmt_type->narrowed_taints,
+                $var_id,
+                $context,
+            );
         }
 
         // a property read through __get() holds what the call returns, whatever narrowed its type

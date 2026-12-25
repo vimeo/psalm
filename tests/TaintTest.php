@@ -25447,7 +25447,7 @@ final class TaintTest extends TestCase
             'taintTheVariableTheKeyOfAnArrayItemWritesByReference' => [
                 'code' => '<?php
                     $out = [];
-                    $out[(int) preg_match("/(a)/", (string) $_GET["s"], $m)] = $m[1] ?? "";
+                    $out[(int) preg_match("/(.+)/", (string) $_GET["s"], $m)] = $m[1] ?? "";
                     echo implode($out);',
                 'error_message' => 'TaintedHtml',
             ],
@@ -36340,7 +36340,7 @@ final class TaintTest extends TestCase
                     }
 
                     function save(Row $row, string $name): void {
-                        preg_match("/a/", (string) $_GET["x"], $row->$name);
+                        preg_match("/.+/", (string) $_GET["x"], $row->$name);
                     }
 
                     function show(Row $row): void {
@@ -44460,7 +44460,7 @@ final class TaintTest extends TestCase
             ],
             'taintPregMatchMatches' => [
                 'code' => '<?php // --taint-analysis
-                    preg_match("/id=(\\w+)/", (string) $_GET["value"], $matches);
+                    preg_match("/id=(.+)/", (string) $_GET["value"], $matches);
                     echo $matches[1];',
                 'error_message' => 'TaintedHtml',
             ],
