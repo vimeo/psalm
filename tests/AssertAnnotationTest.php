@@ -9550,6 +9550,117 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'methodCallOnSeveralGenericTypesAssertsIfTrueTheUnionOfWhatEachOfThemAsserts' => [
+                'code' => '<?php
+                    /** @template TValue */
+                    final class Box {
+                        /** @param list<TValue> $items */
+                        public function __construct(private array $items) {}
+
+                        /**
+                         * @return TValue|null
+                         * @psalm-mutation-free
+                         */
+                        public function first(): mixed {
+                            return $this->items[0] ?? null;
+                        }
+
+                        /**
+                         * @psalm-mutation-free
+                         * @psalm-assert-if-true TValue $this->first()
+                         */
+                        public function isNotEmpty(): bool {
+                            return $this->items !== [];
+                        }
+
+                        /**
+                         * @psalm-mutation-free
+                         * @psalm-assert-if-false TValue $this->first()
+                         */
+                        public function isEmpty(): bool {
+                            return $this->items === [];
+                        }
+                    }
+
+                    /** @param Box<DateTime>|Box<DateTimeImmutable> $b */
+                    function f(Box $b): void {
+                        if ($b->isNotEmpty()) {
+                            $_first = $b->first();
+                            /** @psalm-check-type-exact $_first = DateTime|DateTimeImmutable */;
+                        } else {
+                            $_first = $b->first();
+                            /** @psalm-check-type-exact $_first = DateTime|DateTimeImmutable|null */;
+                        }
+                        if ($b->isEmpty()) {
+                            $_first = $b->first();
+                            /** @psalm-check-type-exact $_first = DateTime|DateTimeImmutable|null */;
+                        } else {
+                            $_first = $b->first();
+                            /** @psalm-check-type-exact $_first = DateTime|DateTimeImmutable */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodCallOnSeveralTypesAssertsAUnionOnlyWhenEachOfThemAssertsAType' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert-if-true int $x */
+                        public function check(mixed $x): bool { return is_int($x); }
+                    }
+
+                    final class B {
+                        /** @psalm-assert-if-true string $x */
+                        public function check(mixed $x): bool { return is_string($x); }
+                    }
+
+                    final class C {
+                        public function check(mixed $_x): bool { return true; }
+                    }
+
+                    function f(A|B $o, A|B $other, A|B|C $some, int|string|null $x, int|string|null $y): void {
+                        if ($o->check($x) && $other->check($x)) {
+                            /** @psalm-check-type-exact $x = int|string */;
+                        } else {
+                            /** @psalm-check-type-exact $x = int|string|null */;
+                        }
+                        if ($some->check($y)) {
+                            /** @psalm-check-type-exact $y = int|string|null */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticCallOnSeveralClassesAssertsIfTrueTheUnionOfWhatEachOfThemAsserts' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert-if-true int $x */
+                        public static function check(mixed $x): bool {
+                            return is_int($x);
+                        }
+                    }
+
+                    final class B {
+                        /** @psalm-assert-if-true string $x */
+                        public static function check(mixed $x): bool {
+                            return is_string($x);
+                        }
+                    }
+
+                    /** @param class-string<A>|class-string<B> $class */
+                    function f(string $class, int|string|null $x): void {
+                        if ($class::check($x)) {
+                            /** @psalm-check-type-exact $x = int|string */;
+                        } else {
+                            /** @psalm-check-type-exact $x = int|string|null */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'methodCallOnSeveralTypesKeepsWhatTheirDifferentAssertIfFalseLeave' => [
                 'code' => '<?php
                     /** @template T */
