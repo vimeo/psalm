@@ -524,6 +524,24 @@ final class IncludeTest extends TestCase
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php',
                 ],
             ],
+            'definedGuardOfAnIncludedFileIsNoParadox' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'app.php' => '<?php
+                        defined("APP") || exit;
+                        require __DIR__ . "/page.php";
+                        require __DIR__ . "/config.php";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'page.php' => '<?php
+                        defined("APP") || exit;
+                        echo "page";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'config.php' => '<?php
+                        define("APP", 1);',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'app.php',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'page.php',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'config.php',
+                ],
+            ],
             'requireNamespacedWithUse' => [
                 'files' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
