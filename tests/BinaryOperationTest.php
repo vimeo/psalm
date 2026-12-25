@@ -1311,6 +1311,24 @@ final class BinaryOperationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidOperand', 'StringIncrement'],
             ],
+            'bitwiseOperationOnAnIntRangeOrAStringIsAnInt' => [
+                'code' => '<?php
+                    /** @var array<string, string> */
+                    $options = $GLOBALS["options"];
+                    /** @var int */
+                    $default = $GLOBALS["default"];
+
+                    $mode = $options["mode"] ?? ($default & 7);
+                    $flags = $mode ^ 1;
+                    $added = 8 | $mode;
+                    $masked = $mode & 12;',
+                'assertions' => [
+                    '$flags===' => 'int',
+                    '$added===' => 'int',
+                    '$masked===' => 'int',
+                ],
+                'ignored_issues' => ['PossiblyInvalidOperand'],
+            ],
             'arithmeticOnUnionsOfLiteralsWithMoreResultsThanTheLiteralLimit' => [
                 'code' => '<?php
                     /** @var ' . implode('|', range(0, 29)) . ' */

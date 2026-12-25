@@ -157,8 +157,9 @@ final class ArithmeticOpAnalyzer
             );
 
             $config = Config::getInstance();
-            $is_left_key = self::isArrayKey($left_type);
-            $is_right_key = self::isArrayKey($right_type);
+            // the string of an array key is left out, as it would add a float: a bitwise operation gives an int anyway
+            $is_left_key = !self::isBitwiseOperator($parent) && self::isArrayKey($left_type);
+            $is_right_key = !self::isBitwiseOperator($parent) && self::isArrayKey($right_type);
             $literal_results = [];
             $computes_literal_pairs = null;
 
