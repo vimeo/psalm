@@ -74,6 +74,18 @@ class FileScanner implements FileSource
             }
         }
 
+        if ($file_storage->has_extra_statements && self::onlyDeclaresAndIncludes($stmts)) {
+            $file_storage->has_extra_statements = false;
+
+            foreach (self::getTopLevelStatements($stmts) as $stmt) {
+                if (self::isInclude($stmt)) {
+                    $file_storage->has_extra_statements = true;
+                    $file_storage->only_declares_and_includes = true;
+                    break;
+                }
+            }
+        }
+
         if ($this->will_analyze) {
             $progress->debug('Deep scanning ' . $file_storage->file_path . "\n");
         } else {
@@ -117,6 +129,42 @@ class FileScanner implements FileSource
                 $codebase->statements_provider->packStatements($file_storage->file_path);
             }
         }
+    }
+
+    /**
+     * Whether the statements outside the functions and the classes do nothing but include other files
+     *
+     * @param list<PhpParser\Node\Stmt> $stmts
+     */
+    private static function onlyDeclaresAndIncludes(array $stmts): bool
+    {
+        foreach (self::getTopLevelStatements($stmts) as $stmt) {
+            if (!$stmt instanceof PhpParser\Node\Stmt\ClassLike
+                && !$stmt instanceof PhpParser\Node\Stmt\Function_
+                && !$stmt instanceof PhpParser\Node\Stmt\Use_
+                && !$stmt instanceof PhpParser\Node\Stmt\GroupUse
+                && !$stmt instanceof PhpParser\Node\Stmt\Declare_
+                && !$stmt instanceof PhpParser\Node\Stmt\Nop
+                && !self::isInclude($stmt)
+            ) {
+                return false;
+            }
+
+            foreach ($stmt->getComments() as $comment) {
+                // these tags give variables of the code including the file a type
+                if (preg_match('/@(?:(?:psalm|phpstan)-)?var\b|@psalm-scope-this\b/', $comment->getText()) === 1) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /** @psalm-pure */
+    private static function isInclude(PhpParser\Node\Stmt $stmt): bool
+    {
+        return $stmt instanceof PhpParser\Node\Stmt\Expression && $stmt->expr instanceof PhpParser\Node\Expr\Include_;
     }
 
     /**

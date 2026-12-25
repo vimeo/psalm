@@ -115,7 +115,15 @@ final class FileStorage
 
     public bool $deep_scan = false;
 
+    /**
+     * Whether including the file again may do something, other than declaring its functions and classes
+     */
     public bool $has_extra_statements = false;
+
+    /**
+     * Whether including other files is all the extra statements do
+     */
+    public bool $only_declares_and_includes = false;
 
     public bool $has_visitor_issues = false;
 
