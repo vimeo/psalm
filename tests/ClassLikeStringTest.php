@@ -2386,6 +2386,79 @@ final class ClassLikeStringTest extends TestCase
                     }
                 }',
             ],
+            'instanceofAClassNameOrObjectNotKnownNarrowsToAnObject' => [
+                'code' => '<?php
+                    final class T {
+                        public function test(mixed &$a, string $b): void {
+                            if ($a instanceof $b) {
+                                $this->test2($a);
+                            }
+                        }
+
+                        public function test2(object $o): bool {
+                            return (bool) get_object_vars($o);
+                        }
+                    }
+
+                    final class Foo {}
+                    final class Bar {}
+                    interface I {}
+                    class Baz {}
+
+                    function className(mixed $a, string $b): void {
+                        if ($a instanceof $b) {
+                            /** @psalm-check-type-exact $a = object */;
+                        } else {
+                            /** @psalm-check-type-exact $a = mixed */;
+                        }
+                    }
+
+                    function classNameOfAnObjectOrNot(int|Foo $a, string $b): void {
+                        if ($a instanceof $b) {
+                            /** @psalm-check-type-exact $a = Foo */;
+                        } else {
+                            /** @psalm-check-type-exact $a = Foo|int */;
+                        }
+                    }
+
+                    /** @param class-string $b */
+                    function anyClassString(mixed $a, string $b): void {
+                        if (!$a instanceof $b) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = object */;
+                    }
+
+                    /** @param class-string<Foo>|string $b */
+                    function classStringOrString(mixed $a, string $b): void {
+                        if ($a instanceof $b) {
+                            /** @psalm-check-type-exact $a = object */;
+                        }
+                    }
+
+                    function classOfAnObject(Foo|Bar|int $a, Foo $b): void {
+                        if ($a instanceof $b) {
+                            /** @psalm-check-type-exact $a = Foo */;
+                        } else {
+                            /** @psalm-check-type-exact $a = Bar|Foo|int */;
+                        }
+                    }
+
+                    function classOfAnObjectOfAnInterface(Baz $a, I $b): void {
+                        if ($a instanceof $b) {
+                            /** @psalm-check-type-exact $a = Baz&I */;
+                        }
+                    }
+
+                    function classOfAnyObject(mixed $a, object $b): void {
+                        if ($a instanceof $b) {
+                            /** @psalm-check-type-exact $a = object */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'returnTemplatedClassString' => [
                 'code' => '<?php
                     /**
