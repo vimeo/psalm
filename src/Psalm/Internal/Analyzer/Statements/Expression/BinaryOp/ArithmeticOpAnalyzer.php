@@ -118,6 +118,8 @@ final class ArithmeticOpAnalyzer
             $nodes->getType($left),
             $nodes->getType($right),
             $parent,
+            self::isItemOfAnArray($nodes, $left),
+            self::isItemOfAnArray($nodes, $right),
         );
 
         if ($left_type && $right_type) {
@@ -219,8 +221,8 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
-     * The types the operation is computed with: an operand that is never, as the item of an empty array is, takes the
-     * type of the other one, or counts as the 0 that null is when a number is added to it or taken from it
+     * The types the operation is computed with: an operand that is never takes the type of the other one, but the item
+     * of an empty array counts as the 0 that null is when a number is added to it or taken from it
      *
      * @return array{?Union, ?Union}
      */
@@ -229,6 +231,8 @@ final class ArithmeticOpAnalyzer
         ?Union $left_type,
         ?Union $right_type,
         PhpParser\Node $parent,
+        bool $left_is_item,
+        bool $right_is_item,
     ): array {
         if ($codebase) {
             $left_type = $left_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $left_type) : null;
@@ -243,18 +247,29 @@ final class ArithmeticOpAnalyzer
             || $parent instanceof PhpParser\Node\Expr\PostDec;
 
         if ($left_type && $left_type->isNever()) {
-            $zero = $adds && $right_type && self::isNumber($right_type);
+            $zero = $adds && $left_is_item && $right_type && self::isNumber($right_type);
 
             return [$zero ? Type::getInt(false, 0) : $right_type, $right_type];
         }
 
         if ($right_type && $right_type->isNever()) {
-            $zero = $adds && $left_type && self::isNumber($left_type);
+            $zero = $adds && $right_is_item && $left_type && self::isNumber($left_type);
 
             return [$left_type, $zero ? Type::getInt(false, 0) : $left_type];
         }
 
         return [$left_type, $right_type];
+    }
+
+    /**
+     * Whether the expression reads an item of an array that is known: one that is never is that of a branch that can't
+     * run, as a nested item of an empty array is
+     */
+    public static function isItemOfAnArray(NodeDataProvider $nodes, PhpParser\Node\Expr $expr): bool
+    {
+        return $expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && ($array_type = $nodes->getType($expr->var)) !== null
+            && !$array_type->isNever();
     }
 
     /**

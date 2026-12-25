@@ -106,7 +106,10 @@ final class IncDecExpressionAnalyzer
             // the item of an empty array is never, but its increment runs, and gives the null the item was
             $statements_analyzer->node_data->setType(
                 $stmt,
-                $stmt_var_type?->isNever() ? Type::getNull() : $stmt_var_type ?? Type::getMixed(),
+                $stmt_var_type?->isNever()
+                    && ArithmeticOpAnalyzer::isItemOfAnArray($statements_analyzer->node_data, $stmt->var)
+                    ? Type::getNull()
+                    : $stmt_var_type ?? Type::getMixed(),
             );
         }
 
