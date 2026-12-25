@@ -32,7 +32,7 @@ final class ExceedsSizeVisitor extends TypeVisitor
     protected function enterNode(TypeNode $type): ?int
     {
         // a generic list holds its value type twice
-        if ($type instanceof TKeyedArray && $type->isGenericList() && $type->fallback_params !== null) {
+        if ($type instanceof TKeyedArray && $type->isGenericList()) {
             return $this->traverse($type->fallback_params[1]) ? self::DONT_TRAVERSE_CHILDREN : self::STOP_TRAVERSAL;
         }
 
