@@ -467,7 +467,7 @@ function array_fill_keys(array $keys, $value): array
  * @psalm-ignore-falsable-return
  * @psalm-flow ($array) -> return
  */
-function preg_grep($pattern, array $array, $flags = 0)
+function preg_grep(string $pattern, array $array, $flags = 0)
 {
 }
 
@@ -1540,7 +1540,7 @@ function iterator_apply(Traversable $iterator, callable $callback, ?array $args 
  * @return int<0,max>|false
  * @psalm-ignore-falsable-return
  */
-function preg_match_all($pattern, $subject, &$matches = [], int $flags = 1, int $offset = 0) {}
+function preg_match_all(string $pattern, string $subject, &$matches = [], int $flags = 1, int $offset = 0) {}
 
 /**
  * @psalm-capabilities write-refs
@@ -1558,7 +1558,7 @@ function preg_match_all($pattern, $subject, &$matches = [], int $flags = 1, int 
  * @return 1|0|false
  * @psalm-ignore-falsable-return
  */
-function preg_match($pattern, $subject, &$matches = [], int $flags = 0, int $offset = 0) {}
+function preg_match(string $pattern, string $subject, &$matches = [], int $flags = 0, int $offset = 0) {}
 
 /**
  * @psalm-pure
