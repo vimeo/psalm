@@ -641,6 +641,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
             $stmt,
             $targets_if_true_assertions,
             $targets_if_false_assertions,
+            $statements_analyzer->codebase,
         );
     }
 

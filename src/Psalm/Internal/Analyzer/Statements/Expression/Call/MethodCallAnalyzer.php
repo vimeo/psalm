@@ -944,6 +944,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $stmt,
             $targets_if_true_assertions,
             $targets_if_false_assertions,
+            $codebase,
         );
 
         foreach ($correlated_misses as [$receiver, $method_name_lc, $class_ids, $interface_ids, $magic_ids]) {
