@@ -22,11 +22,11 @@ fix belongs in the code a type comes from (then edit that code and name it in yo
 1. Read `{{SKILL_DIR}}/SKILL.md`, section "Fixing issues", and follow it; its references are in
    `{{SKILL_DIR}}/references/`.
 2. Fix each issue at its source.
-3. Check with `{{PSALM}} --no-progress --output-format=compact {{FILE}}` and read the exit code straight
-   after the command. Repeat until the file's in-scope issues are gone.
+3. Check with `{{PSALM}} --no-progress --show-info=true --output-format=compact {{FILE}}` and read the exit code
+   straight after the command. Repeat until the file's in-scope issues are gone, INFO included.
 
-A change that hides an issue (`@psalm-suppress`, `psalm.xml`, a baseline) or deletes public code is the
-user's decision: leave the issue and report it as `needs-decision` with your proposal.
+A change that hides an issue (`@psalm-suppress`, `psalm.xml`, a baseline) or deletes a public class, method or
+property is the user's decision, also where SKILL.md says to delete dead code: leave the issue and report it as `needs-decision` with your proposal.
 
 ## Verdict — exactly this shape
 

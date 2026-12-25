@@ -87,11 +87,8 @@ final class TIntRange extends TInt
 
     public function contains(int $i): bool
     {
-        return
-            ($this->min_bound === null && $this->max_bound === null) ||
-            ($this->min_bound === null && $this->max_bound >= $i) ||
-            ($this->max_bound === null && $this->min_bound <= $i) ||
-            ($this->min_bound <= $i && $this->max_bound >= $i);
+        return ($this->min_bound === null || $this->min_bound <= $i)
+            && ($this->max_bound === null || $this->max_bound >= $i);
     }
 
     /**
@@ -171,6 +168,11 @@ final class TIntRange extends TInt
             return null;
         }
 
-        return new self($new_min_bound, $new_max_bound);
+        // some of the keys of a list are keys of it
+        return new self(
+            $new_min_bound,
+            $new_max_bound,
+            dependent_list_key: $int_range1->dependent_list_key ?? $int_range2->dependent_list_key,
+        );
     }
 }

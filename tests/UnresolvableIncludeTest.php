@@ -62,6 +62,67 @@ final class UnresolvableIncludeTest extends TestCase
                 ',
                 'expectedExceptionLine' => 4,
             ],
+            'file_exists_negated_in_the_operand_before' => [
+                'code' => '<?php
+                    function requireFile(string $s, bool $flag) : bool {
+                        return $flag && !file_exists($s) && (bool) require $s;
+                    }
+                ',
+                'expectedExceptionLine' => 3,
+            ],
+            'file_exists_in_a_negated_and_before' => [
+                'code' => '<?php
+                    function requireFile(string $s, bool $flag) : bool {
+                        return !(file_exists($s) && $flag) && (bool) require $s;
+                    }
+                ',
+                'expectedExceptionLine' => 3,
+            ],
+            'file_exists_of_a_variable_assigned_in_a_later_operand' => [
+                'code' => '<?php
+                    function requireFile(string $s) : bool {
+                        return file_exists($s) && ($s = $s . "x") !== "y" && (bool) require $s;
+                    }
+                ',
+                'expectedExceptionLine' => 3,
+            ],
+            'file_exists_of_a_variable_assigned_in_a_later_operand_of_a_condition' => [
+                'code' => '<?php
+                    function requireFile(string $s, bool $flag) : void {
+                        if (file_exists($s) && $flag && ($s = $s . "x") !== "y" && require $s) {
+                            echo "required";
+                        }
+                    }
+                ',
+                'expectedExceptionLine' => 3,
+            ],
+            'file_exists_of_an_offset_of_an_array_assigned_in_a_later_operand' => [
+                'code' => '<?php
+                    /** @param array{f: string} $a */
+                    function requireFile(array $a) : bool {
+                        return file_exists($a["f"]) && ($a = ["f" => "x" . rand(0, 1)]) && (bool) require $a["f"];
+                    }
+                ',
+                'expectedExceptionLine' => 4,
+            ],
+            'file_exists_of_a_property_written_by_a_later_operand' => [
+                'code' => '<?php
+                    final class Loader {
+                        private string $file = "a";
+
+                        private function next() : bool {
+                            $this->file = "b" . rand(0, 1);
+
+                            return true;
+                        }
+
+                        public function load() : bool {
+                            return file_exists($this->file) && $this->next() && (bool) require $this->file;
+                        }
+                    }
+                ',
+                'expectedExceptionLine' => 12,
+            ],
             'file_exists_in_an_or_condition' => [
                 'code' => '<?php
                     function requireFile(string $s, bool $flag) : void {
@@ -127,6 +188,45 @@ final class UnresolvableIncludeTest extends TestCase
 
                     if (defined("SOME_PATH") && SOME_PATH && file_exists(SOME_PATH)) {
                         require_once SOME_PATH;
+                    }
+                ',
+            ],
+            'file_exists_in_an_operand_before' => [
+                'code' => '<?php
+                    function requireFile(string $s) : bool {
+                        return file_exists($s) && (bool) require $s;
+                    }
+
+                    function requireFileOnFlag(string $s, bool $flag) : bool {
+                        return $flag && is_file($s) && (bool) require $s;
+                    }
+
+                    function requireSilencedCheck(string $s, bool $flag) : bool {
+                        return $flag && @file_exists($s) && (bool) require $s;
+                    }
+
+                    function isNotEmpty(string $s) : bool {
+                        return $s !== "";
+                    }
+
+                    /**
+                     * @param mixed $s
+                     * @psalm-suppress MixedArgument the check converts it
+                     */
+                    function requireConvertedArgument($s) : void {
+                        if (file_exists($s) && isNotEmpty($s) && require $s) {
+                            echo "required";
+                        }
+                    }
+
+                    function requireAssignedFile(string $dir, bool $flag) : bool {
+                        return $flag && ($s = trim($dir)) !== "" && file_exists($s) && (bool) require $s;
+                    }
+
+                    function requireFileInACondition(?string $s) : void {
+                        if ($s !== null && file_exists($s) && require $s) {
+                            echo "required";
+                        }
                     }
                 ',
             ],

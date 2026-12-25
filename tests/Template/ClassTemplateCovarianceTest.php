@@ -778,6 +778,19 @@ final class ClassTemplateCovarianceTest extends TestCase
                     }',
                 'error_message' => 'InvalidTemplateParam',
             ],
+            'preventCovariantParamUsageInAnOffsetAccess' => [
+                'code' => '<?php
+                    /**
+                     * @template-covariant T of int
+                     */
+                    class Covariant {
+                        /**
+                         * @param array{x: T}["x"] $value
+                         */
+                        public function set($value): void {}
+                    }',
+                'error_message' => 'InvalidTemplateParam',
+            ],
             'preventCovariantTemplateInTheBoundOfAMethodTemplateAfterACallableParam' => [
                 'code' => '<?php
                     /** @template-covariant T */

@@ -10,13 +10,19 @@ use PHPUnit\Framework\TestCase as BaseTestCase;
 use PhpParser\Comment\Doc;
 use Psalm\Aliases;
 use Psalm\Codebase;
+use Psalm\Exception\DocblockParseException;
+use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\RuntimeCaches;
 use Psalm\Internal\Scanner\FileScanner;
+use Psalm\Internal\Scanner\VarDocblockComment;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
+
+use function array_map;
+use function array_values;
 
 final class CommentAnalyzerTest extends BaseTestCase
 {
@@ -71,6 +77,16 @@ final class CommentAnalyzerTest extends BaseTestCase
         $this->assertSame('Some Description with a long description.', $comment_docblock[0]->description);
     }
 
+    public function testDocblockVarDescriptionMultilineInAClass(): void
+    {
+        $doc = '/**
+     * @var string Some Description
+     *             with a long description.
+     */';
+        $comment_docblock = CommentAnalyzer::getTypeFromComment($this->codebase, new Doc($doc), new FileScanner('somefile.php', 'somefile.php', false), new Aliases);
+        $this->assertSame('Some Description with a long description.', $comment_docblock[0]->description);
+    }
+
     public function testDocblockDescription(): void
     {
         $doc = '/**
@@ -108,6 +124,109 @@ final class CommentAnalyzerTest extends BaseTestCase
         $this->assertSame('null|string', $comment_docblock[0]->type?->getId());
         $this->assertSame('$foo', $comment_docblock[0]->var_id);
         $this->assertSame('Some Description', $comment_docblock[0]->description);
+    }
+
+    #[DataProvider('providerInvalidDocblockVarType')]
+    public function testInvalidDocblockVarTypeKeepsTheParseError(string $type): void
+    {
+        $doc = '/**
+ * @var ' . $type . ' $foo
+ */
+';
+        $php_parser_doc = new Doc($doc);
+
+        try {
+            CommentAnalyzer::getTypeFromComment($this->codebase, $php_parser_doc, new FileScanner('somefile.php', 'somefile.php', false), new Aliases);
+            $this->fail('Expected a DocblockParseException');
+        } catch (DocblockParseException $e) {
+            $this->assertInstanceOf(TypeParseTreeException::class, $e->getPrevious());
+        }
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string}>
+     */
+    public static function providerInvalidDocblockVarType(): iterable
+    {
+        yield 'tokenizer' => ['int|\\'];
+        yield 'parser' => ['array<string'];
+    }
+
+    /**
+     * @param list<string> $expected_types
+     */
+    #[DataProvider('providerMalformedTag')]
+    public function testMalformedTagKeepsTheOthers(string $malformed_tag, array $expected_types): void
+    {
+        $errors = [];
+        $var_comments = CommentAnalyzer::getTypeFromComment(
+            $this->codebase,
+            new Doc("/**
+ * $malformed_tag
+ * @deprecated
+ * @readonly
+ * @psalm-allow-private-mutation
+ * @psalm-suppress InvalidReturnType
+ * @var int \$a
+ */"),
+            new FileScanner('somefile.php', 'somefile.php', false),
+            new Aliases,
+            on_error: static function (DocblockParseException $e) use (&$errors): void {
+                $errors[] = $e->getMessage();
+            },
+        );
+
+        $this->assertCount(1, $errors);
+        $this->assertSame(
+            $expected_types,
+            array_map(static fn(VarDocblockComment $c): ?string => $c->type?->getId(), $var_comments),
+        );
+        $this->assertTrue($var_comments[0]->deprecated);
+        $this->assertTrue($var_comments[0]->readonly);
+        $this->assertTrue($var_comments[0]->allow_private_mutation);
+        $this->assertSame(['InvalidReturnType'], array_values($var_comments[0]->suppressed_issues));
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, list<string>}>
+     */
+    public static function providerMalformedTag(): iterable
+    {
+        yield 'unclosedBracket' => ['@var array<int]> $b', ['int']];
+        yield 'invalidType' => ['@var array<string $b', ['int']];
+        yield 'missingType' => ['@var $b', ['int']];
+        yield 'unknownTag' => ['@psalm-foo', ['int']];
+        yield 'emptyTaintEscape' => ['@psalm-taint-escape', ['int']];
+        yield 'emptyInternal' => ['@psalm-internal', ['int']];
+    }
+
+    #[DataProvider('providerVarName')]
+    public function testVarName(string $tag, string $expected_type, ?string $expected_name): void
+    {
+        $var_comments = CommentAnalyzer::getTypeFromComment(
+            $this->codebase,
+            new Doc('/** ' . $tag . ' */'),
+            new FileScanner('somefile.php', 'somefile.php', false),
+            new Aliases,
+        );
+
+        $this->assertSame($expected_type, $var_comments[0]->type?->getId());
+        $this->assertSame($expected_name, $var_comments[0]->var_id);
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, string, ?string}>
+     */
+    public static function providerVarName(): iterable
+    {
+        yield 'semicolon' => ['@var int $a;', 'int', '$a'];
+        yield 'comma' => ['@var int $a, the count', 'int', '$a'];
+        yield 'property' => ['@var int $this->a', 'int', '$this->a'];
+        yield 'none' => ['@var int', 'int', null];
+        yield 'zero' => ['@var 0 $a', '0', '$a'];
     }
 
     /**
@@ -222,6 +341,22 @@ final class CommentAnalyzerTest extends BaseTestCase
                     * }
                     EOT,
                 ],
+            ],
+            'escapedCharactersInQuotes' => [
+                'doc_line' => 'array{\'\\\\\': int, "\\"}": \'\\n\'} $x',
+                'expected' => ['array{\'\\\\\': int, "\\"}": \'\\n\'}', '$x'],
+            ],
+            'unclosedQuote' => [
+                'doc_line' => '\'a b\\\' c',
+                'expected' => ['\'a b\\\' c'],
+            ],
+            'unclosedQuoteEndingWithABackslash' => [
+                'doc_line' => 'int|"a b\\',
+                'expected' => ['int|"a b\\'],
+            ],
+            'quoteAloneAtTheEnd' => [
+                'doc_line' => 'int|"',
+                'expected' => ['int|"'],
             ],
             'wordPressHashNotation' => [
                 'doc_line' =>
@@ -343,6 +478,154 @@ final class CommentAnalyzerTest extends BaseTestCase
             'pipeAfterTheTypeJoinsTheNextWord' => [
                 'doc_line' => 'int | the count',
                 'expected' => ['int | the', 'count'],
+            ],
+            'genericWithSpaceBeforeArguments' => [
+                'doc_line' => 'Foo <int> $x',
+                'expected' => ['Foo <int>', '$x'],
+            ],
+            'genericWithSpaceBeforeNestedArguments' => [
+                'doc_line' => 'array <K, Foo <V>> the x',
+                'expected' => ['array', '<K,', 'Foo', '<V>>', 'the', 'x'],
+            ],
+            'genericWithSpaceBeforeNestedArgumentsAndParameter' => [
+                'doc_line' => 'array <K, Foo <V>> $x the x',
+                'expected' => ['array <K, Foo <V>>', '$x', 'the', 'x'],
+            ],
+            'genericWithSpaceEndingTheLine' => [
+                'doc_line' => 'array <string, B>',
+                'expected' => ['array <string, B>'],
+            ],
+            'genericFollowedByUnion' => [
+                'doc_line' => 'Foo <int> | null',
+                'expected' => ['Foo <int> | null'],
+            ],
+            'genericFollowedByVariadicParameter' => [
+                'doc_line' => 'Foo <int> ...$x',
+                'expected' => ['Foo <int>', '...$x'],
+            ],
+            'genericFollowedByReferenceParameter' => [
+                'doc_line' => 'Foo <int> &$x',
+                'expected' => ['Foo <int>', '&$x'],
+            ],
+            'emptyBracketsWithSpace' => [
+                'doc_line' => 'int [] $list',
+                'expected' => ['int []', '$list'],
+            ],
+            'emptyBracketsWithSpaceInside' => [
+                'doc_line' => 'int [ ]',
+                'expected' => ['int [ ]'],
+            ],
+            'emptyBracketsFollowedByIntersection' => [
+                'doc_line' => 'int [] & Countable',
+                'expected' => ['int [] & Countable'],
+            ],
+            'repeatedEmptyBracketsWithSpace' => [
+                'doc_line' => 'int [] [] $list the list',
+                'expected' => ['int [] []', '$list', 'the', 'list'],
+            ],
+            'repeatedEmptyBracketsWithSpaceInside' => [
+                'doc_line' => 'int [ ] [ ]',
+                'expected' => ['int [ ] [ ]'],
+            ],
+            'repeatedEmptyBracketsWithSpaceAfterThis' => [
+                'doc_line' => '$this [] []',
+                'expected' => ['$this [] []'],
+            ],
+            'repeatedEmptyBracketsFollowedByUnion' => [
+                'doc_line' => 'int [] [] |null',
+                'expected' => ['int [] [] |null'],
+            ],
+            'genericWithSpaceFollowedByEmptyBrackets' => [
+                'doc_line' => 'Foo <int> [] $x',
+                'expected' => ['Foo <int> []', '$x'],
+            ],
+            'descriptionStartingWithGenericLikeArguments' => [
+                'doc_line' => 'Foo <int> the foo',
+                'expected' => ['Foo', '<int>', 'the', 'foo'],
+            ],
+            'descriptionStartingWithEmptyBrackets' => [
+                'doc_line' => 'array [] if nothing was found',
+                'expected' => ['array', '[]', 'if', 'nothing', 'was', 'found'],
+            ],
+            'descriptionStartingWithRepeatedEmptyBrackets' => [
+                'doc_line' => 'array [] [] if nothing was found',
+                'expected' => ['array', '[]', '[]', 'if', 'nothing', 'was', 'found'],
+            ],
+            'descriptionStartingWithHtmlTag' => [
+                'doc_line' => 'string <b>bold</b>',
+                'expected' => ['string', '<b>bold</b>'],
+            ],
+            'descriptionStartingWithHtmlTagAndVariable' => [
+                'doc_line' => 'string <code>$value</code> as text',
+                'expected' => ['string', '<code>$value</code>', 'as', 'text'],
+            ],
+            'descriptionStartingWithHtmlTagEndingTheLine' => [
+                'doc_line' => "int <p>\n     * The code point.\n     * </p>",
+                'expected' => ['int', '<p>', 'The', 'code', 'point.', '</p>'],
+            ],
+            'descriptionStartingWithUpperCaseHtmlTagEndingTheLine' => [
+                'doc_line' => "int|null <P> \n     * The code point.</p>",
+                'expected' => ['int|null', '<P>', 'The', 'code', 'point.</p>'],
+            ],
+            'descriptionStartingWithNestedHtmlTagEndingTheLine' => [
+                'doc_line' => "Foo <b>\n     * <b>bold</b>\n     * </b>",
+                'expected' => ['Foo', '<b>', '<b>bold</b>', '</b>'],
+            ],
+            'genericWithSpaceEndingTheLineBeforeHtmlTagOfTheSameName' => [
+                'doc_line' => "Box <Code>\n     * Wraps a <code>Code</code> object.",
+                'expected' => ['Box <Code>', 'Wraps', 'a', '<code>Code</code>', 'object.'],
+            ],
+            'genericWithSpaceEndingTheLineBeforeDescription' => [
+                'doc_line' => "Foo <T>\n     * the <T> of </p>",
+                'expected' => ['Foo <T>', 'the', '<T>', 'of', '</p>'],
+            ],
+            'genericWithSpaceBeforeParameterAndHtmlDescription' => [
+                'doc_line' => 'Foo <b> $x <b>bold</b>',
+                'expected' => ['Foo <b>', '$x', '<b>bold</b>'],
+            ],
+            'genericWithSpaceBeforeUnionAndHtmlDescription' => [
+                'doc_line' => "Foo <b> | null\n     * <b>bold</b>",
+                'expected' => ['Foo <b> | null', '<b>bold</b>'],
+            ],
+            'descriptionStartingWithLink' => [
+                'doc_line' => 'string <https://example.org>',
+                'expected' => ['string', '<https://example.org>'],
+            ],
+            'descriptionInBracketsAfterType' => [
+                'doc_line' => 'int [optional] the count',
+                'expected' => ['int', '[optional]', 'the', 'count'],
+            ],
+            'descriptionInUpperCaseBrackets' => [
+                'doc_line' => 'int [MB] the size',
+                'expected' => ['int', '[MB]', 'the', 'size'],
+            ],
+            'descriptionInBracketsAfterEmptyBrackets' => [
+                'doc_line' => 'int [] [MB] the size',
+                'expected' => ['int', '[]', '[MB]', 'the', 'size'],
+            ],
+            'descriptionInCapitalizedBrackets' => [
+                'doc_line' => 'int [Optional]',
+                'expected' => ['int', '[Optional]'],
+            ],
+            'descriptionInBracketsAfterVariable' => [
+                'doc_line' => 'int $a [optional]',
+                'expected' => ['int', '$a', '[optional]'],
+            ],
+            'descriptionStartingWithComparison' => [
+                'doc_line' => 'int < 5 means low',
+                'expected' => ['int', '<', '5', 'means', 'low'],
+            ],
+            'descriptionInParenthesesAfterCallable' => [
+                'doc_line' => 'callable (PHP 8 only): converts the response',
+                'expected' => ['callable', '(PHP', '8', 'only):', 'converts', 'the', 'response'],
+            ],
+            'callableWithSpaceBeforeParametersStaysDescription' => [
+                'doc_line' => 'callable (int):  void $cb',
+                'expected' => ['callable', '(int):', 'void', '$cb'],
+            ],
+            'descriptionStartingWithDoubleColon' => [
+                'doc_line' => 'string  ::1 on IPv6 loopback',
+                'expected' => ['string', '::1', 'on', 'IPv6', 'loopback'],
             ],
             'pipeInDescriptionAfterSpacedUnion' => [
                 'doc_line' => 'A |null description | more',

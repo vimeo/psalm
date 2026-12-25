@@ -25,8 +25,9 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
 {
     /**
      * @param string $name the property as written at the assignment
-     * @param bool $defers_mismatch a mismatch is reported by reportDeferredMismatch(), once the other properties the
-     *                              assignment may write are checked
+     * @param bool $defers_mismatch reportComparison() leaves a mismatch to reportMismatch(), for instance until the
+     *                              other properties the assignment may write are checked
+     * @param bool $can_fit false when no part of the value fits, whatever the types say
      * @psalm-capabilities read-props
      */
     public function __construct(
@@ -38,41 +39,40 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
         private readonly string $property_id,
         private readonly bool $strict_types,
         private readonly bool $defers_mismatch = false,
+        bool $can_fit = true,
     ) {
-        parent::__construct($statements_analyzer, $value_type, $expected_type, $location);
+        parent::__construct($statements_analyzer, $value_type, $expected_type, $location, $can_fit);
     }
 
-    public function reportDeferredMismatch(bool $possibly): void
+    public function reportMismatch(bool $possibly): void
     {
         $this->add($this->createMismatch($possibly));
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function mixedCoercion(TypeComparisonResult $result): ?CodeIssue
     {
-        return new MixedPropertyTypeCoercion(
-            $this->name . ' expects \'' . $this->expected_type->getId() . '\', '
-                . ' parent type `' . $this->value_type->getId() . '` provided',
+        $before = $this->name . ' expects \'' . $this->expected_type->getId() . '\',  parent type `';
+        $explanation = $this->explain();
+        $issue = new MixedPropertyTypeCoercion(
+            $before . $this->getValueTypeId() . '` provided' . $explanation->lines,
             $this->location,
             $this->property_id,
         );
+        return self::explained($issue, $explanation, $before, '` provided');
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function coercion(): ?CodeIssue
     {
-        return new PropertyTypeCoercion(
-            $this->name . ' expects \'' . $this->expected_type->getId() . '\', '
-                . ' parent type \'' . $this->value_type->getId() . '\' provided',
+        $before = $this->name . ' expects \'' . $this->expected_type->getId() . '\',  parent type \'';
+        $explanation = $this->explain();
+        $issue = new PropertyTypeCoercion(
+            $before . $this->getValueTypeId() . '\' provided' . $explanation->lines,
             $this->location,
             $this->property_id,
         );
+        return self::explained($issue, $explanation, $before, '\' provided');
     }
 
     /**
@@ -88,13 +88,10 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
         );
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
-    protected function mismatch(TypeComparisonResult $result, bool $possibly): ?CodeIssue
+    protected function mismatch(TypeComparisonResult $result): ?CodeIssue
     {
-        return $this->defers_mismatch ? null : $this->createMismatch($possibly);
+        return $this->defers_mismatch ? null : $this->createMismatch($this->canFit());
     }
 
     /**
@@ -134,34 +131,17 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
         return $this->strict_types && !$this->expected_type->from_docblock;
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
-    #[Override]
-    protected function reportsPossiblyInvalid(): bool
-    {
-        return !$this->defers_mismatch;
-    }
-
-    /**
-     * @psalm-capabilities read-props
-     */
     private function createMismatch(bool $possibly): CodeIssue
     {
-        if ($possibly) {
-            return new PossiblyInvalidPropertyAssignmentValue(
-                $this->name . ' with declared type \'' . $this->expected_type->getId()
-                    . '\' cannot be assigned possibly different type \'' . $this->value_type->getId() . '\'',
-                $this->location,
-                $this->property_id,
-            );
-        }
+        $before = $this->name . ' with declared type \'' . $this->expected_type->getId()
+            . ($possibly ? '\' cannot be assigned possibly different type \'' : '\' cannot be assigned type \'');
+        $explanation = $this->explain();
+        $message = $before . $this->getValueTypeId() . '\'' . $explanation->lines;
 
-        return new InvalidPropertyAssignmentValue(
-            $this->name . ' with declared type \'' . $this->expected_type->getId()
-                . '\' cannot be assigned type \'' . $this->value_type->getId() . '\'',
-            $this->location,
-            $this->property_id,
-        );
+        $issue = $possibly
+            ? new PossiblyInvalidPropertyAssignmentValue($message, $this->location, $this->property_id)
+            : new InvalidPropertyAssignmentValue($message, $this->location, $this->property_id);
+
+        return self::explained($issue, $explanation, $before, '\'');
     }
 }

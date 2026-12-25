@@ -11,31 +11,34 @@ use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Exception\UnpreparedAnalysisException;
+use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
 use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\Reflection;
+use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\ClassReferencesMigrator;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Issue\InvalidTypeImport;
 use Psalm\Issue\UncaughtThrowInGlobalScope;
+use Psalm\Issue\UndefinedDocblockClass;
 use Psalm\IssueBuffer;
 use Psalm\Node\Stmt\VirtualNop;
 use Psalm\NodeTypeProvider;
 use Psalm\Plugin\EventHandler\Event\AfterFileAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeFileAnalysisEvent;
+use Psalm\Storage\FileStorage;
 use Psalm\Type;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
-use function array_combine;
-use function array_diff_key;
-use function array_keys;
 use function count;
 use function str_starts_with;
 use function strtolower;
@@ -47,6 +50,7 @@ use function strtolower;
 class FileAnalyzer extends SourceAnalyzer
 {
     use CanAlias;
+    use HasSuppressedIssues;
 
     private ?string $root_file_path = null;
 
@@ -63,34 +67,14 @@ class FileAnalyzer extends SourceAnalyzer
     private array $parent_file_paths = [];
 
     /**
-     * @var array<string>
-     */
-    private array $suppressed_issues = [];
-
-    /**
-     * @var array<string, array<string, string>>
-     */
-    private array $namespace_aliased_classes = [];
-
-    /**
-     * @var array<string, array<lowercase-string, string>>
-     */
-    private array $namespace_aliased_classes_flipped = [];
-
-    /**
-     * @var array<string, array<string, string>>
-     */
-    private array $namespace_aliased_classes_flipped_replaceable = [];
-
-    /**
      * @var array<lowercase-string, InterfaceAnalyzer>
      */
-    public array $interface_analyzers_to_analyze = [];
+    private array $interface_analyzers_to_analyze = [];
 
     /**
      * @var array<lowercase-string, ClassAnalyzer>
      */
-    public array $class_analyzers_to_analyze = [];
+    private array $class_analyzers_to_analyze = [];
 
     /**
      * The classes declared in a branch of an `if`, which the statements analyse where the `if` is, in its control
@@ -98,23 +82,42 @@ class FileAnalyzer extends SourceAnalyzer
      *
      * @var array<lowercase-string, ClassAnalyzer>
      */
-    public array $conditional_class_analyzers = [];
+    private array $conditional_class_analyzers = [];
 
     public ?Context $context = null;
+
+    private ?Context $global_context = null;
 
     /**
      * The constants a `const` or define() of the file was analysed for, in any branch
      *
-     * @var array<lowercase-string, true>
+     * @var array<string, true>
      */
     public array $analysed_constants = [];
+
+    /**
+     * The constants the top-level code of the file declares, null until they are needed
+     *
+     * @var array<string, true>|null
+     */
+    public ?array $declared_constants = null;
 
     public Codebase $codebase;
 
     /** Whether the top-level code of the file, and the closures in it, only run from the command line */
     public bool $cli_only = false;
 
+    public bool $analysis_stopped = false;
+
+    /**
+     * The variable-use graph of the code including this file, whose variables the included code reads and writes
+     */
+    public ?VariableUseGraph $includer_variable_use_graph = null;
+
     private int $first_statement_offset = -1;
+
+    /** Whether the top-level code of the file always leaves it before its end */
+    private bool $end_is_unreachable = false;
 
     private ?NodeDataProvider $node_data = null;
 
@@ -130,6 +133,7 @@ class FileAnalyzer extends SourceAnalyzer
     ) {
         $this->source = $this;
         $this->codebase = $project_analyzer->getCodebase();
+        $this->refreshAliases();
     }
 
     public function analyze(
@@ -149,28 +153,26 @@ class FileAnalyzer extends SourceAnalyzer
         }
 
         if ($file_storage->has_visitor_issues) {
+            $this->analysis_stopped = true;
+
             return;
         }
 
-        if ($file_context) {
-            $this->context = $file_context;
-        }
-
-        if (!$this->context) {
-            $this->context = new Context();
-        }
+        $this->context = $file_context ?? $this->context ?? new Context();
+        $this->global_context = $global_context;
 
         // the statements of a namespace are analysed before the declare statement that precedes it
         if (DeclareAnalyzer::declaresStrictTypes($codebase, $this->file_path)) {
             $this->context->strict_types = true;
         }
 
-        // a file included from a function-like is in its scope, not the global one
+        // an included file runs in the scope of the code including it, a function-like or the global scope
         if (!$this->parent_file_paths) {
+            NamespaceAnalyzer::startFile();
             $this->context->is_global = true;
+            $this->context->defineGlobals();
+            $this->context->collect_exceptions = $codebase->config->check_for_throws_in_global_scope;
         }
-        $this->context->defineGlobals();
-        $this->context->collect_exceptions = $codebase->config->check_for_throws_in_global_scope;
 
         try {
             $stmts = $codebase->getStatementsForFile($this->file_path);
@@ -191,48 +193,40 @@ class FileAnalyzer extends SourceAnalyzer
             }
         }
 
+        $this->node_data = new NodeDataProvider();
+
         $leftover_stmts = $this->populateCheckers($stmts);
+
+        if ($codebase->class_transforms) {
+            ClassReferencesMigrator::migrate($codebase, $this, $stmts);
+        }
 
         // statements outside a namespace (a shebang line) come before it, so its return or exit doesn't affect them
         $this->context->has_returned = false;
-
-        $this->node_data = new NodeDataProvider();
-        $statements_analyzer = new StatementsAnalyzer($this, $this->node_data, true);
 
         foreach ($file_storage->docblock_issues as $docblock_issue) {
             IssueBuffer::maybeAdd($docblock_issue);
         }
 
+        $this->reportLegacySyntax($file_storage);
+
         // if there are any leftover statements, evaluate them,
         // in turn causing the classes/interfaces be evaluated
         if ($leftover_stmts) {
-            $statements_analyzer->analyze($leftover_stmts, $this->context, $global_context);
+            $this->analyzeTopLevelStatements($this, $leftover_stmts);
+        }
 
-            if ($statements_analyzer->owns_type_variable_tracker) {
-                $statements_analyzer->type_variable_tracker->reconcile(
-                    $this->codebase,
-                    new CodeLocation($this, $leftover_stmts[0]),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
+        if ($this->parent_file_paths && !$this->analysis_stopped && $this->end_is_unreachable) {
+            $returned_types = self::getReturnedTypes($stmts, $this->node_data);
 
-            foreach ($leftover_stmts as $leftover_stmt) {
-                if ($leftover_stmt instanceof PhpParser\Node\Stmt\Return_) {
-                    if ($leftover_stmt->expr) {
-                        $this->return_type =
-                            $statements_analyzer->node_data->getType($leftover_stmt->expr) ?? Type::getMixed();
-                    } else {
-                        $this->return_type = Type::getVoid();
-                    }
-
-                    break;
-                }
+            if ($returned_types) {
+                $this->return_type = Type::combineUnionTypeArray($returned_types, $codebase);
             }
         }
 
         // check any leftover interfaces not already evaluated
         foreach ($this->interface_analyzers_to_analyze as $interface_analyzer) {
-            $interface_analyzer->analyze();
+            $interface_analyzer->analyze($this->context);
         }
 
         // check any leftover classes not already evaluated
@@ -241,83 +235,224 @@ class FileAnalyzer extends SourceAnalyzer
             $class_analyzer->analyze(null, $this->context);
         }
 
-        if ($codebase->config->check_for_throws_in_global_scope) {
-            $uncaught_throws = $statements_analyzer->getUncaughtThrows($this->context);
-            foreach ($uncaught_throws as $possibly_thrown_exception => $codelocations) {
-                foreach ($codelocations as $codelocation) {
-                    // issues are suppressed in ThrowAnalyzer, CallAnalyzer, etc.
-                    IssueBuffer::maybeAdd(
-                        new UncaughtThrowInGlobalScope(
-                            $possibly_thrown_exception . ' is thrown but not caught in global scope',
-                            $codelocation,
-                        ),
-                    );
-                }
-            }
+        // what an included file throws may be caught by the code including it, which reports it otherwise
+        if (!$this->parent_file_paths) {
+            $this->reportUncaughtThrows($this->context);
         }
 
-        // validate type imports
-        if ($file_storage->type_aliases) {
-            foreach ($file_storage->type_aliases as $alias) {
-                if ($alias instanceof LinkableTypeAlias) {
-                    $location = new DocblockTypeLocation(
-                        $this->getSource(),
-                        $alias->start_offset,
-                        $alias->end_offset,
-                        $alias->line_number,
-                    );
-                    $fq_source_classlike = $alias->declaring_fq_classlike_name;
-                    if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
-                        $this->getSource(),
-                        $fq_source_classlike,
-                        $location,
-                        $file_context,
-                        $this->suppressed_issues,
-                        new ClassLikeNameOptions(
-                            true,
-                            true,
-                            true,
-                            true,
-                            true,
-                        ),
-                    ) === false) {
-                        continue;
-                    }
-
-                    if ($alias->as_fq_classlike_name !== null
-                        && $codebase->classlikes->classOrInterfaceOrEnumExists($alias->as_fq_classlike_name)
-                    ) {
-                        IssueBuffer::maybeAdd(
-                            new InvalidTypeImport(
-                                'Type alias ' . $alias->alias_name
-                                . ' imported from ' . $fq_source_classlike
-                                . ' is named like the class ' . $alias->as_fq_classlike_name
-                                . ', use `as` to rename it',
-                                $location,
-                            ),
-                        );
-                    }
-
-                    $referenced_class_storage = $codebase->classlike_storage_provider->get(
-                        $codebase->classlikes->getUnAliasedName($fq_source_classlike),
-                    );
-                    if (!isset($referenced_class_storage->type_aliases[$alias->alias_name])) {
-                        IssueBuffer::maybeAdd(
-                            new InvalidTypeImport(
-                                'Type alias ' . $alias->alias_name
-                                . ' imported from ' . $fq_source_classlike
-                                . ' is not defined on the source class',
-                                $location,
-                            ),
-                        );
-                    }
-                }
-            }
-        }
+        $this->checkTypeImports($file_storage, $this->context);
 
         $event = new AfterFileAnalysisEvent($this, $this->context, $file_storage, $codebase, $stmts);
         $codebase->config->eventDispatcher->dispatchAfterFileAnalysis($event);
 
+        $this->clearClassLikeAnalyzers();
+    }
+
+    private function reportLegacySyntax(FileStorage $file_storage): void
+    {
+        $fix_legacy_syntax = $this->codebase->alter_code
+            && isset($this->project_analyzer->getIssuesToFix()['LegacySyntax']);
+
+        foreach ($file_storage->legacy_syntax_issues as [$legacy_syntax, $suppressed_issues]) {
+            if (!$fix_legacy_syntax) {
+                IssueBuffer::maybeAdd($legacy_syntax, $suppressed_issues, true);
+            } elseif (!IssueBuffer::isSuppressedInList($legacy_syntax, $suppressed_issues)) {
+                FileManipulationBuffer::add($this->file_path, [new FileManipulation(
+                    $legacy_syntax->code_location->raw_file_start,
+                    $legacy_syntax->code_location->raw_file_end,
+                    $legacy_syntax->replacement,
+                )]);
+            }
+        }
+    }
+
+    /**
+     * Analyses the statements outside the functions and the classes, of the file or of one of its namespaces
+     *
+     * @param non-empty-list<PhpParser\Node\Stmt> $stmts
+     */
+    public function analyzeTopLevelStatements(self|NamespaceAnalyzer $source, array $stmts): void
+    {
+        if ($this->context === null || $this->node_data === null) {
+            throw new UnexpectedValueException('The file should be under analysis');
+        }
+
+        $statements_analyzer = new StatementsAnalyzer($source, $this->node_data, true);
+
+        if ($statements_analyzer->analyze($stmts, $this->context, $this->global_context) === false) {
+            $this->analysis_stopped = true;
+        }
+
+        if ($this->context->has_returned) {
+            $this->end_is_unreachable = true;
+        }
+
+        if ($statements_analyzer->owns_type_variable_tracker) {
+            $statements_analyzer->type_variable_tracker->reconcile(
+                new CodeLocation($source, $stmts[0]),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
+
+    /**
+     * The types of the `return` statements of the file that can be reached
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @return list<Union>
+     * @psalm-capabilities read-props
+     */
+    private static function getReturnedTypes(array $stmts, NodeDataProvider $node_data): array
+    {
+        $types = [];
+
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\Return_) {
+                $type = $node_data->getType($stmt);
+
+                if ($type !== null) {
+                    $types[] = $type->isVoid() ? Type::getNull() : $type;
+                }
+            } else {
+                $nested_stmts = match (true) {
+                    $stmt instanceof PhpParser\Node\Stmt\Namespace_ => $stmt->stmts,
+                    // a `finally` that always leaves discards what the other blocks return
+                    $stmt instanceof PhpParser\Node\Stmt\TryCatch
+                        && $stmt->finally !== null
+                        && ScopeAnalyzer::leavesScope(
+                            ScopeAnalyzer::getControlActions($stmt->finally->stmts, $node_data, []),
+                        ) => $stmt->finally->stmts,
+                    default => StatementsAnalyzer::getNestedStatements($stmt),
+                };
+
+                $types = [...$types, ...self::getReturnedTypes($nested_stmts, $node_data)];
+            }
+        }
+
+        return $types;
+    }
+
+    private function reportUncaughtThrows(Context $context): void
+    {
+        $statements_analyzer = new StatementsAnalyzer($this, new NodeDataProvider(), true);
+
+        foreach ($statements_analyzer->getUncaughtThrows($context) as $possibly_thrown_exception => $codelocations) {
+            foreach ($codelocations as $codelocation) {
+                // issues are suppressed in ThrowAnalyzer, CallAnalyzer, etc.
+                IssueBuffer::maybeAdd(
+                    new UncaughtThrowInGlobalScope(
+                        $possibly_thrown_exception . ' is thrown but not caught in global scope',
+                        $codelocation,
+                    ),
+                );
+            }
+        }
+    }
+
+    private function checkTypeImports(FileStorage $file_storage, Context $context): void
+    {
+        $classlike_storage_provider = $this->codebase->classlike_storage_provider;
+
+        foreach ($file_storage->type_imports as $fq_classlike_name => $aliases) {
+            $suppressed_issues = $this->suppressed_issues;
+
+            if ($classlike_storage_provider->has($fq_classlike_name)) {
+                $suppressed_issues += $classlike_storage_provider->get($fq_classlike_name)->suppressed_issues;
+            }
+
+            foreach ($aliases as $alias) {
+                $this->checkTypeImport($alias, $context, $suppressed_issues);
+            }
+        }
+    }
+
+    /**
+     * @param array<string> $suppressed_issues
+     */
+    private function checkTypeImport(LinkableTypeAlias $alias, Context $context, array $suppressed_issues): void
+    {
+        $codebase = $this->codebase;
+        $fq_source_classlike = $alias->declaring_fq_classlike_name;
+        $location = new DocblockTypeLocation(
+            $this,
+            $alias->start_offset,
+            $alias->end_offset,
+            $alias->line_number,
+        );
+
+        $is_source_classlike_valid = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+            $this,
+            $fq_source_classlike,
+            $location,
+            $context,
+            $suppressed_issues,
+            new ClassLikeNameOptions(
+                true,
+                true,
+                true,
+                true,
+                true,
+            ),
+        );
+
+        if ($is_source_classlike_valid === false) {
+            return;
+        }
+
+        $source_classlike = $codebase->classlikes->getUnAliasedName($fq_source_classlike);
+
+        if (!$codebase->classlike_storage_provider->has($source_classlike)) {
+            // `self`, `callable`… are valid names for the check, but not classes to import from
+            if ($is_source_classlike_valid) {
+                IssueBuffer::maybeAdd(
+                    new UndefinedDocblockClass(
+                        'Docblock-defined class, interface or enum named ' . $fq_source_classlike
+                        . ' does not exist',
+                        $location,
+                        $fq_source_classlike,
+                    ),
+                    $suppressed_issues,
+                );
+            }
+
+            return;
+        }
+
+        $imported_alias = 'Type alias ' . $alias->alias_name . ' imported from ' . $fq_source_classlike;
+
+        if ($alias->as_fq_classlike_name !== null
+            && $codebase->classlikes->classOrInterfaceOrEnumExists($alias->as_fq_classlike_name)
+        ) {
+            IssueBuffer::maybeAdd(
+                new InvalidTypeImport(
+                    $imported_alias . ' is named like the class ' . $alias->as_fq_classlike_name
+                    . ', use `as` to rename it',
+                    $location,
+                ),
+                $suppressed_issues,
+            );
+        }
+
+        $source_storage = $codebase->classlike_storage_provider->get($source_classlike);
+
+        if (!isset($source_storage->type_aliases[$alias->alias_name])) {
+            IssueBuffer::maybeAdd(
+                new InvalidTypeImport($imported_alias . ' is not defined on the source class', $location),
+                $suppressed_issues,
+            );
+        } elseif (TypeExpander::isCircularTypeAlias($codebase, $source_classlike, $alias->alias_name, true)) {
+            IssueBuffer::maybeAdd(
+                new InvalidTypeImport($imported_alias . ' is circular', $location),
+                $suppressed_issues,
+            );
+        }
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    public function clearClassLikeAnalyzers(): void
+    {
         $this->class_analyzers_to_analyze = [];
         $this->interface_analyzers_to_analyze = [];
         $this->conditional_class_analyzers = [];
@@ -338,44 +473,19 @@ class FileAnalyzer extends SourceAnalyzer
             if ($stmt instanceof PhpParser\Node\Stmt\Trait_) {
                 $leftover_stmts[] = $stmt;
             } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassLike) {
-                $this->populateClassLikeAnalyzers($stmt);
+                $this->addClassLikeAnalyzer($stmt, $this);
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Namespace_) {
-                $namespace_name = $stmt->name ? $stmt->name->toString() : '';
-
-                $namespace_analyzer = new NamespaceAnalyzer($stmt, $this);
-                $namespace_analyzer->collectAnalyzableInformation($analyze_namespace_statements);
-
-                $this->namespace_aliased_classes[$namespace_name] = $namespace_analyzer->getAliases()->uses;
-                $this->namespace_aliased_classes_flipped[$namespace_name] =
-                    $namespace_analyzer->getAliasedClassesFlipped();
-                $this->namespace_aliased_classes_flipped_replaceable[$namespace_name] =
-                    $namespace_analyzer->getAliasedClassesFlippedReplaceable();
+                (new NamespaceAnalyzer($stmt, $this))->collectAnalyzableInformation($analyze_namespace_statements);
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Use_ || $stmt instanceof PhpParser\Node\Stmt\GroupUse) {
-                if ($stmt instanceof PhpParser\Node\Stmt\Use_) {
-                    $this->visitUse($stmt);
-                } else {
-                    $this->visitGroupUse($stmt);
-                }
+                $this->visitUse($stmt, $stmts);
 
                 // the docblock before a `use` documents the file (`@var` of the variables it is included into)
                 if ($stmt->getDocComment() !== null) {
                     $leftover_stmts[] = new VirtualNop($stmt->getAttributes());
                 }
             } else {
-                if ($stmt instanceof PhpParser\Node\Stmt\If_) {
-                    $branches = [$stmt, ...$stmt->elseifs];
-
-                    if ($stmt->else) {
-                        $branches[] = $stmt->else;
-                    }
-
-                    foreach ($branches as $branch) {
-                        foreach ($branch->stmts as $if_stmt) {
-                            if ($if_stmt instanceof PhpParser\Node\Stmt\ClassLike) {
-                                $this->populateClassLikeAnalyzers($if_stmt, true);
-                            }
-                        }
-                    }
+                foreach (self::getClassLikesDeclaredInBlocks($stmt) as $conditional_stmt) {
+                    $this->addClassLikeAnalyzer($conditional_stmt, $this, true);
                 }
 
                 $leftover_stmts[] = $stmt;
@@ -386,86 +496,73 @@ class FileAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @param bool $conditional whether the class-like is declared in a branch of an `if`
+     * The class-likes declared in the blocks of a statement (the branches of an `if`, a `try`, a loop, a `declare`,
+     * ...), at any depth
+     *
+     * @return list<PhpParser\Node\Stmt\ClassLike>
+     * @psalm-capabilities read-props
      */
-    private function populateClassLikeAnalyzers(PhpParser\Node\Stmt\ClassLike $stmt, bool $conditional = false): void
+    public static function getClassLikesDeclaredInBlocks(PhpParser\Node\Stmt $stmt): array
     {
+        $class_likes = [];
+
+        foreach (StatementsAnalyzer::getNestedStatements($stmt) as $nested_stmt) {
+            if ($nested_stmt instanceof PhpParser\Node\Stmt\ClassLike) {
+                $class_likes[] = $nested_stmt;
+            } else {
+                $class_likes = [...$class_likes, ...self::getClassLikesDeclaredInBlocks($nested_stmt)];
+            }
+        }
+
+        return $class_likes;
+    }
+
+    /**
+     * Keeps the analyzer of a class, an enum or an interface for the analysis of the file. The scanner skips the
+     * declarations in a branch of an `if` it knows is not taken, so the class-like may have no storage, or the storage
+     * of another declaration: it is then left out.
+     *
+     * @param self|NamespaceAnalyzer $source what declares the class-like: the file, or one of its namespaces
+     * @param bool $conditional whether the class-like is declared in a block, e.g. a branch of an `if`
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function addClassLikeAnalyzer(
+        PhpParser\Node\Stmt\ClassLike $stmt,
+        self|NamespaceAnalyzer $source,
+        bool $conditional = false,
+    ): void {
+        if (!$stmt->name) {
+            return;
+        }
+
+        $fq_class_name = $source instanceof self
+            ? $stmt->name->name
+            : Type::getFQCLNFromString($stmt->name->name, $source->getAliases());
+        $fq_class_name_lc = strtolower($fq_class_name);
+        $classlike_storage_provider = $this->codebase->classlike_storage_provider;
+
+        if (!$classlike_storage_provider->has($fq_class_name_lc)
+            || !ClassLikeAnalyzer::isStorageDeclaration(
+                $classlike_storage_provider->get($fq_class_name_lc),
+                $stmt,
+                $this->file_path,
+            )
+        ) {
+            return;
+        }
+
         if ($stmt instanceof PhpParser\Node\Stmt\Class_ || $stmt instanceof PhpParser\Node\Stmt\Enum_) {
-            if (!$stmt->name) {
-                return;
-            }
-
-            // this can happen when stubbing
-            if (!$this->codebase->classExists($stmt->name->name)
-                && !$this->codebase->classlikes->enumExists($stmt->name->name)
-            ) {
-                return;
-            }
-
-            if (!$this->isStorageDeclaration($stmt, $stmt->name->name)) {
-                return;
-            }
-
-            $class_analyzer = new ClassAnalyzer($stmt, $this, $stmt->name->name);
-
-            $fq_class_name = $class_analyzer->getFQCLN();
+            $class_analyzer = new ClassAnalyzer($stmt, $source, $fq_class_name);
 
             if ($conditional) {
-                $this->conditional_class_analyzers[strtolower($fq_class_name)] = $class_analyzer;
+                $this->conditional_class_analyzers[$fq_class_name_lc] = $class_analyzer;
             } else {
-                $this->class_analyzers_to_analyze[strtolower($fq_class_name)] = $class_analyzer;
+                $this->class_analyzers_to_analyze[$fq_class_name_lc] = $class_analyzer;
             }
-        } elseif ($stmt instanceof PhpParser\Node\Stmt\Interface_) {
-            if (!$stmt->name || $conditional) {
-                return;
-            }
-
-            // this can happen when stubbing
-            if (!$this->codebase->interfaceExists($stmt->name->name)
-                || !$this->isStorageDeclaration($stmt, $stmt->name->name)
-            ) {
-                return;
-            }
-
-            $class_analyzer = new InterfaceAnalyzer($stmt, $this, $stmt->name->name);
-
-            $fq_class_name = $class_analyzer->getFQCLN();
-
-            $this->interface_analyzers_to_analyze[strtolower($fq_class_name)] = $class_analyzer;
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\Interface_ && !$conditional) {
+            $this->interface_analyzers_to_analyze[$fq_class_name_lc]
+                = new InterfaceAnalyzer($stmt, $source, $fq_class_name);
         }
-    }
-
-    private function isStorageDeclaration(PhpParser\Node\Stmt\ClassLike $stmt, string $fq_class_name): bool
-    {
-        return ClassLikeAnalyzer::isStorageDeclaration(
-            $this->codebase->classlike_storage_provider->get($fq_class_name),
-            $stmt,
-            $this->file_path,
-        );
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    public function addNamespacedClassAnalyzer(string $fq_class_name, ClassAnalyzer $class_analyzer): void
-    {
-        $this->class_analyzers_to_analyze[strtolower($fq_class_name)] = $class_analyzer;
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    public function addNamespacedInterfaceAnalyzer(string $fq_class_name, InterfaceAnalyzer $interface_analyzer): void
-    {
-        $this->interface_analyzers_to_analyze[strtolower($fq_class_name)] = $interface_analyzer;
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    public function addConditionalClassAnalyzer(string $fq_class_name, ClassAnalyzer $class_analyzer): void
-    {
-        $this->conditional_class_analyzers[strtolower($fq_class_name)] = $class_analyzer;
     }
 
     /**
@@ -511,6 +608,7 @@ class FileAnalyzer extends SourceAnalyzer
         $call_context->initialized_methods = $this_context->initialized_methods;
         $call_context->include_location = $this_context->include_location;
         $call_context->calling_method_id = $this_context->calling_method_id;
+        $call_context->analysed_closures = $this_context->analysed_closures;
 
         foreach ($this_context->vars_possibly_in_scope as $var => $_) {
             if (str_starts_with($var, '$this->')) {
@@ -531,6 +629,8 @@ class FileAnalyzer extends SourceAnalyzer
         $call_context->vars_in_scope['$this'] = $this_context->vars_in_scope['$this'];
 
         $class_analyzer_to_examine->getMethodMutations($method_name, $call_context);
+
+        $this_context->has_returned = $this_context->has_returned || $call_context->has_returned;
 
         foreach ($call_context->vars_possibly_in_scope as $var => $_) {
             $this_context->vars_possibly_in_scope[$var] = true;
@@ -564,35 +664,7 @@ class FileAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-mutation-free
-     * @return array<lowercase-string, string>
-     */
-    #[Override]
-    public function getAliasedClassesFlipped(?string $namespace_name = null): array
-    {
-        if ($namespace_name && isset($this->namespace_aliased_classes_flipped[$namespace_name])) {
-            return $this->namespace_aliased_classes_flipped[$namespace_name];
-        }
-
-        return $this->aliased_classes_flipped;
-    }
-
-    /**
-     * @psalm-mutation-free
-     * @return array<string, string>
-     */
-    #[Override]
-    public function getAliasedClassesFlippedReplaceable(?string $namespace_name = null): array
-    {
-        if ($namespace_name && isset($this->namespace_aliased_classes_flipped_replaceable[$namespace_name])) {
-            return $this->namespace_aliased_classes_flipped_replaceable[$namespace_name];
-        }
-
-        return $this->aliased_classes_flipped_replaceable;
-    }
-
-    /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|write-globals
      */
     public static function clearCache(): void
     {
@@ -638,14 +710,6 @@ class FileAnalyzer extends SourceAnalyzer
     {
         $this->required_file_paths[$file_path] = $from_cli_only_code
             && ($this->required_file_paths[$file_path] ?? true);
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    public function addParentFilePath(string $file_path): void
-    {
-        $this->parent_file_paths[$file_path] = true;
     }
 
     /**
@@ -697,58 +761,11 @@ class FileAnalyzer extends SourceAnalyzer
         return $this->required_file_paths;
     }
 
-    /**
-     * @psalm-mutation-free
-     * @return list<string>
-     */
-    public function getParentFilePaths(): array
-    {
-        return array_keys($this->parent_file_paths);
-    }
-
     /** @psalm-mutation-free */
     #[Override]
     public function getRequireNesting(): int
     {
         return count($this->parent_file_paths);
-    }
-
-    /**
-     * @psalm-mutation-free
-     * @return array<string>
-     */
-    #[Override]
-    public function getSuppressedIssues(): array
-    {
-        return $this->suppressed_issues;
-    }
-
-    /**
-     * @param array<array-key, string> $new_issues
-     * @psalm-external-mutation-free
-     */
-    #[Override]
-    public function addSuppressedIssues(array $new_issues): void
-    {
-        if (isset($new_issues[0])) {
-            $new_issues = array_combine($new_issues, $new_issues);
-        }
-
-        $this->suppressed_issues = $new_issues + $this->suppressed_issues;
-    }
-
-    /**
-     * @param array<array-key, string> $new_issues
-     * @psalm-external-mutation-free
-     */
-    #[Override]
-    public function removeSuppressedIssues(array $new_issues): void
-    {
-        if (isset($new_issues[0])) {
-            $new_issues = array_combine($new_issues, $new_issues);
-        }
-
-        $this->suppressed_issues = array_diff_key($this->suppressed_issues, $new_issues);
     }
 
     /**

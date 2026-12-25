@@ -13,7 +13,9 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ReturnTypeVariables;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
@@ -33,9 +35,9 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\CallerStaticResolver;
+use Psalm\Internal\TypeVisitor\StaticConstantClassSetter;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -45,6 +47,7 @@ use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use RuntimeException;
 use Throwable;
@@ -55,6 +58,7 @@ use function count;
 use function strtolower;
 
 /**
+ * @psalm-import-type CallSpecializedOverride from TaintFlowGraph
  * @internal
  */
 final class MethodCallReturnTypeFetcher
@@ -96,8 +100,98 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
+     * What `static` stands for in a static method called on $receiver: the method has no instance, so it is the class
+     * of the receiver without its type arguments (`$b::make()` and `$b->make()` with `Box<DateTime> $b` are `Box`)
+     *
+     * @psalm-pure
+     */
+    public static function getStaticMethodReceiver(TNamedObject $receiver): TNamedObject
+    {
+        $extra_types = [];
+        foreach ($receiver->extra_types as $key => $member) {
+            if ($member instanceof TNamedObject) {
+                $member = self::getStaticMethodReceiver($member);
+                $key = $member->getKey();
+            }
+
+            $extra_types[$key] = $member;
+        }
+
+        if (!$receiver instanceof TGenericObject) {
+            return $receiver->setIntersectionTypes($extra_types);
+        }
+
+        return (new TNamedObject(
+            $receiver->value,
+            $receiver->is_static,
+            false,
+            $extra_types,
+            $receiver->from_docblock,
+        ))->setIsStatic($receiver->is_static, $receiver->is_static_resolved);
+    }
+
+    /**
+     * The return type of a method with its templates bound and its `static` resolved to the receiver
+     *
+     * @param TNamedObject|TTemplateParam|null $static_type
+     */
+    private static function bindReturnType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Union $return_type,
+        TemplateResult $template_result,
+        MethodIdentifier $method_id,
+        ?FunctionLikeStorage $overload,
+        ?string $self_fq_class_name,
+        ?Atomic $static_type,
+        ?string $parent_class,
+        bool $final_receiver,
+    ): Union {
+        $codebase = $statements_analyzer->codebase;
+
+        if ($template_result->lower_bounds) {
+            // the other `static` stay as they are until the templates are bound
+            if ($static_type instanceof TNamedObject && $static_type->definite_class && !$static_type->is_static) {
+                (new StaticConstantClassSetter($static_type->value))->traverse($return_type);
+            }
+
+            $return_type = TypeExpander::expandUnion(
+                $codebase,
+                $return_type,
+                $method_id->fq_class_name,
+                null,
+                $parent_class,
+                true,
+                false,
+                $final_receiver,
+                true,
+            );
+        }
+
+        return TypeExpander::expandUnion(
+            $codebase,
+            self::getCallReturnType(
+                $statements_analyzer,
+                $stmt,
+                $return_type,
+                $template_result,
+                $method_id,
+                $overload,
+            ),
+            $self_fq_class_name,
+            $static_type,
+            $parent_class,
+            true,
+            false,
+            $final_receiver,
+            true,
+        );
+    }
+
+    /**
      * @param  TNamedObject|TTemplateParam|null  $static_type
      * @param list<PhpParser\Node\Arg> $args
+     * @param ?non-empty-list<Union> $premixin_type_params the template params of the class of `$premixin_method_id`
      */
     public static function fetch(
         StatementsAnalyzer $statements_analyzer,
@@ -111,242 +205,127 @@ final class MethodCallReturnTypeFetcher
         Atomic $lhs_type_part,
         ?Atomic $static_type,
         array $args,
-        AtomicMethodCallAnalysisResult $result,
         TemplateResult $template_result,
         ?FunctionLikeStorage $overload = null,
+        ?array $premixin_type_params = null,
     ): Union {
-        $call_map_id = $declaring_method_id ?? $method_id;
-
-        $fq_class_name = $method_id->fq_class_name;
-        $method_name = $method_id->method_name;
-
         $class_storage = $codebase->methods->getClassLikeStorageForMethod($method_id);
         $method_storage = ($class_storage->methods[$method_id->method_name] ?? null);
+        $parent_class = $codebase->methods->getParentClassInSignature($method_id);
         $final_receiver = self::bindsStaticToReceiverClass($codebase, $static_type);
 
-        if ($stmt->isFirstClassCallable()) {
-            if ($method_storage) {
-                [$closure, $method_template_types] = self::getInheritedClosure(
-                    $codebase,
-                    $method_id,
-                    $method_storage,
-                    $statements_analyzer,
-                );
-
-                $closure_type = self::getFirstClassCallableType(
-                    $codebase,
-                    $stmt,
-                    $closure,
-                    $template_result,
-                    $method_template_types,
-                    $fq_class_name,
-                    $static_type,
-                    $class_storage->parent_class,
-                    $final_receiver,
-                    true,
-                );
-
-                // the closure holds the object, whose `$this` its call takes
-                // (see FunctionCallReturnTypeFetcher::taintCallableReceiver())
-                if ($method_storage->specialize_call
-                    && !$method_storage->is_static
-                    && $statements_analyzer->getTaintFlowGraphWithSuppressed()
-                ) {
-                    $closure_type = $closure_type->setParentNodes(
-                        self::getReceiverParentNodes($statements_analyzer, $stmt->var, $context),
-                    );
-                }
-
-                return $closure_type;
-            }
-
-            return Type::getClosure();
+        if ($static_type instanceof TNamedObject && $method_storage !== null && $method_storage->is_static) {
+            $static_type = self::getStaticMethodReceiver($static_type);
         }
 
-        if ($codebase->methods->return_type_provider->has($premixin_method_id->fq_class_name)) {
-            $return_type_candidate = $codebase->methods->return_type_provider->getReturnType(
+        if ($stmt->isFirstClassCallable()) {
+            return self::getClosureOfCall(
                 $statements_analyzer,
-                $premixin_method_id->fq_class_name,
-                $premixin_method_id->method_name,
                 $stmt,
                 $context,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->name),
-                $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null,
+                $method_id,
+                $method_storage,
+                $static_type,
+                $template_result,
+                $parent_class,
+                $final_receiver,
+            );
+        }
+
+        $return_type = self::getReturnTypeOfProvider(
+            $statements_analyzer,
+            $stmt,
+            $context,
+            $premixin_method_id,
+            $premixin_type_params,
+        );
+
+        if (!$return_type) {
+            // the code of an exception is an int, unless a provider of its class says otherwise: through a `@mixin`,
+            // also a provider of the mixin or of the class declaring the method
+            $get_code_is_an_int = self::isGetCodeOfIntCode($codebase, $method_id, $static_type);
+
+            if ($get_code_is_an_int && $premixin_method_id === $method_id) {
+                return Type::getInt();
+            }
+
+            $return_type = self::getReturnTypeOfMixinOrDeclaringClass(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $method_id,
+                $declaring_method_id,
+                $premixin_method_id,
+                $lhs_type_part,
             );
 
-            if ($return_type_candidate) {
-                return self::taintReturnType(
-                    $statements_analyzer,
-                    $stmt,
-                    $context,
-                    $method_id,
-                    $declaring_method_id,
-                    $cased_method_id,
-                    $args,
-                    $template_result,
-                    $return_type_candidate,
-                );
+            if (!$return_type && $get_code_is_an_int) {
+                return Type::getInt();
             }
         }
 
-        if ($premixin_method_id->method_name === 'getcode'
-            && $premixin_method_id->fq_class_name !== Exception::class
-            && $premixin_method_id->fq_class_name !== RuntimeException::class
-            && $premixin_method_id->fq_class_name !== PDOException::class
-            && (
-                $codebase->classImplements($premixin_method_id->fq_class_name, Throwable::class)
-                || $codebase->interfaceExtends($premixin_method_id->fq_class_name, Throwable::class)
-            )
-        ) {
-            return Type::getInt();
-        }
+        if (!$return_type) {
+            $call_map_id = (string) ($declaring_method_id ?? $method_id);
+            $method_name = $method_id->method_name;
 
-        if ($declaring_method_id && $declaring_method_id !== $method_id) {
-            $declaring_fq_class_name = $declaring_method_id->fq_class_name;
-            $declaring_method_name = $declaring_method_id->method_name;
-
-            if ($codebase->methods->return_type_provider->has($declaring_fq_class_name)) {
-                $return_type_candidate = $codebase->methods->return_type_provider->getReturnType(
+            // Enum factories and cases() need value-dependent resolution, not the interface's generic static type.
+            if (InternalCallMapHandler::inCallMap($call_map_id)
+                && !(($method_name === 'cases' || $method_name === 'from' || $method_name === 'tryfrom')
+                    && $codebase->classlike_storage_provider->get($method_id->fq_class_name)->is_enum)
+            ) {
+                $return_type = self::getReturnTypeOfBuiltin(
                     $statements_analyzer,
-                    $declaring_fq_class_name,
-                    $declaring_method_name,
                     $stmt,
-                    $context,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->name),
-                    $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null,
-                    $fq_class_name,
-                    $method_name,
+                    $method_id,
+                    $call_map_id,
+                    $template_result->lower_bounds || $class_storage->stubbed ? $method_storage?->return_type : null,
+                    $static_type,
+                    $template_result,
+                    $parent_class,
+                    $final_receiver,
+                );
+            } else {
+                $self_fq_class_name = $method_id->fq_class_name;
+
+                $return_type = $codebase->methods->getMethodReturnType(
+                    $codebase,
+                    $method_id,
+                    $self_fq_class_name,
+                    $statements_analyzer,
+                    $args,
+                    $template_result,
                 );
 
-                if ($return_type_candidate) {
-                    return self::taintReturnType(
+                $return_type = $overload->return_type ?? $return_type;
+
+                if ($return_type) {
+                    $return_type = self::bindReturnType(
+                        $statements_analyzer,
+                        $stmt,
+                        $return_type,
+                        $template_result,
+                        $method_id,
+                        $overload,
+                        $self_fq_class_name,
+                        $static_type,
+                        $parent_class,
+                        $final_receiver,
+                    );
+
+                    self::checkExternallyDefinedReturnType(
                         $statements_analyzer,
                         $stmt,
                         $context,
                         $method_id,
-                        $declaring_method_id,
-                        $cased_method_id,
-                        $args,
-                        $template_result,
-                        $return_type_candidate,
+                        $return_type,
                     );
+                } else {
+                    $return_type = $method_name === '__tostring' ? Type::getString() : Type::getMixed();
                 }
             }
+
+            $return_type = TypeVariableTracker::resolveTypeVariables($return_type, $codebase);
         }
-
-        // Enum factories and cases() need value-dependent resolution, not the interface's generic static type.
-        if (InternalCallMapHandler::inCallMap((string) $call_map_id)
-            && !(($method_name === 'cases' || $method_name === 'from' || $method_name === 'tryfrom')
-                && $codebase->classlike_storage_provider->get($fq_class_name)->is_enum)
-        ) {
-            if (($template_result->lower_bounds || $class_storage->stubbed)
-                && ($method_storage = ($class_storage->methods[$method_id->method_name] ?? null))
-                && $method_storage->return_type
-            ) {
-                $return_type_candidate = $method_storage->return_type;
-
-                $return_type_candidate = self::replaceTemplateTypes(
-                    $return_type_candidate,
-                    $template_result,
-                    $method_id,
-                    count($stmt->getArgs()),
-                    $codebase,
-                );
-            } else {
-                $callmap_callables = InternalCallMapHandler::getCallablesFromCallMap((string) $call_map_id);
-
-                if (!$callmap_callables || $callmap_callables[0]->return_type === null) {
-                    throw new UnexpectedValueException('Shouldn’t get here');
-                }
-
-                $return_type_candidate = $callmap_callables[0]->return_type;
-            }
-
-            if ($return_type_candidate->isFalsable()) {
-                $return_type_candidate = $return_type_candidate->setProperties([
-                    'ignore_falsable_issues' => true,
-                ]);
-            }
-
-            $return_type_candidate = TypeExpander::expandUnion(
-                $codebase,
-                $return_type_candidate,
-                $fq_class_name,
-                $static_type,
-                $class_storage->parent_class,
-                true,
-                false,
-                false,
-                true,
-            );
-        } else {
-            $self_fq_class_name = $fq_class_name;
-
-            $return_type_candidate = $codebase->methods->getMethodReturnType(
-                $codebase,
-                $method_id,
-                $self_fq_class_name,
-                $statements_analyzer,
-                $args,
-                $template_result,
-            );
-
-            $return_type_candidate = $overload->return_type ?? $return_type_candidate;
-
-            if ($return_type_candidate) {
-                if ($template_result->lower_bounds) {
-                    $return_type_candidate = TypeExpander::expandUnion(
-                        $codebase,
-                        $return_type_candidate,
-                        $fq_class_name,
-                        null,
-                        $class_storage->parent_class,
-                        true,
-                        false,
-                        $final_receiver,
-                        true,
-                    );
-                }
-
-                $return_type_candidate = self::replaceTemplateTypes(
-                    $return_type_candidate,
-                    $template_result,
-                    $method_id,
-                    count($stmt->getArgs()),
-                    $codebase,
-                );
-
-                $return_type_candidate = TypeExpander::expandUnion(
-                    $codebase,
-                    $return_type_candidate,
-                    $self_fq_class_name,
-                    $static_type,
-                    $class_storage->parent_class,
-                    true,
-                    false,
-                    $final_receiver,
-                    true,
-                );
-
-                self::checkExternallyDefinedReturnType(
-                    $statements_analyzer,
-                    $stmt,
-                    $context,
-                    $method_id,
-                    $return_type_candidate,
-                );
-            } else {
-                $result->returns_by_ref =
-                    $result->returns_by_ref
-                    || $codebase->methods->getMethodReturnsByRef($method_id);
-            }
-        }
-
-        if (!$return_type_candidate) {
-            $return_type_candidate = $method_name === '__tostring' ? Type::getString() : Type::getMixed();
-        }
-
-        $return_type_candidate = TypeVariableTracker::resolveTypeVariables($return_type_candidate, $codebase);
 
         return self::taintReturnType(
             $statements_analyzer,
@@ -357,7 +336,244 @@ final class MethodCallReturnTypeFetcher
             $cased_method_id,
             $args,
             $template_result,
-            $return_type_candidate,
+            $return_type,
+        );
+    }
+
+    /**
+     * The closure a first-class callable of a method gives (`$object->method(...)`)
+     *
+     * @param  TNamedObject|TTemplateParam|null  $static_type
+     */
+    private static function getClosureOfCall(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Context $context,
+        MethodIdentifier $method_id,
+        ?MethodStorage $method_storage,
+        ?Atomic $static_type,
+        TemplateResult $template_result,
+        ?string $parent_class,
+        bool $final_receiver,
+    ): Union {
+        if (!$method_storage) {
+            return Type::getClosure();
+        }
+
+        $codebase = $statements_analyzer->codebase;
+
+        [$closure, $method_template_types] = self::getInheritedClosure(
+            $codebase,
+            $method_id,
+            $method_storage,
+            $statements_analyzer,
+        );
+
+        $closure_type = self::getFirstClassCallableType(
+            $codebase,
+            $stmt,
+            $closure,
+            $template_result,
+            $method_template_types,
+            $codebase->methods->getAppearingMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name,
+            $static_type,
+            $parent_class,
+            $final_receiver,
+            true,
+        );
+
+        // the closure holds the object, whose `$this` its call takes
+        // (see FunctionCallReturnTypeFetcher::taintCallableReceiver())
+        if ($method_storage->specialize_call
+            && !$method_storage->is_static
+            && $statements_analyzer->getTaintFlowGraphWithSuppressed()
+        ) {
+            $closure_type = $closure_type->setParentNodes(
+                self::getReceiverParentNodes($statements_analyzer, $stmt->var, $context),
+            );
+        }
+
+        return $closure_type;
+    }
+
+    /**
+     * The return type of a builtin method, from its stub ($stubbed_return_type) or else from the call map
+     *
+     * @param  TNamedObject|TTemplateParam|null  $static_type
+     */
+    private static function getReturnTypeOfBuiltin(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        MethodIdentifier $method_id,
+        string $call_map_id,
+        ?Union $stubbed_return_type,
+        ?Atomic $static_type,
+        TemplateResult $template_result,
+        ?string $parent_class,
+        bool $final_receiver,
+    ): Union {
+        $return_type = $stubbed_return_type
+            ? self::getCallReturnType(
+                $statements_analyzer,
+                $stmt,
+                $stubbed_return_type,
+                $template_result,
+                $method_id,
+            )
+            : InternalCallMapHandler::getCallablesFromCallMap($call_map_id)[0]->return_type ?? null;
+
+        if ($return_type === null) {
+            throw new UnexpectedValueException('Shouldn’t get here');
+        }
+
+        if ($return_type->isFalsable()) {
+            $return_type = $return_type->setProperties(['ignore_falsable_issues' => true]);
+        }
+
+        return TypeExpander::expandUnion(
+            $statements_analyzer->codebase,
+            $return_type,
+            $method_id->fq_class_name,
+            $static_type,
+            $parent_class,
+            true,
+            false,
+            $final_receiver,
+            true,
+        );
+    }
+
+    /**
+     * The return type a return type provider of the class of the method gives, if there is one
+     *
+     * @param ?non-empty-list<Union> $type_params
+     */
+    public static function getReturnTypeOfProvider(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Context $context,
+        MethodIdentifier $method_id,
+        ?array $type_params,
+    ): ?Union {
+        $return_type_provider = $statements_analyzer->codebase->methods->return_type_provider;
+
+        if (!$return_type_provider->has($method_id->fq_class_name)) {
+            return null;
+        }
+
+        return $return_type_provider->getReturnType(
+            $statements_analyzer,
+            $method_id->fq_class_name,
+            $method_id->method_name,
+            $stmt,
+            $context,
+            new CodeLocation($statements_analyzer, $stmt->name),
+            $type_params,
+        );
+    }
+
+    /**
+     * Whether the receiver is an intersection with a PDOException or one of its children
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isIntersectedWithPdoException(Codebase $codebase, ?Atomic $static_type): bool
+    {
+        if (!$static_type instanceof TNamedObject || !$static_type->extra_types) {
+            return false;
+        }
+
+        foreach ([$static_type, ...$static_type->getIntersectionTypes()] as $part) {
+            if ($part instanceof TNamedObject
+                && (strtolower($part->value) === strtolower(PDOException::class)
+                    || ($codebase->classlike_storage_provider->has($part->value)
+                        && $codebase->classExtends($part->value, PDOException::class)))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the call is of getCode() on exceptions with an int code: those of `Exception` and `RuntimeException`
+     * themselves, of `PDOException` and its children, and of an intersection with one of them, can have another
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isGetCodeOfIntCode(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        ?Atomic $static_type,
+    ): bool {
+        $fq_class_name = $method_id->fq_class_name;
+
+        return $method_id->method_name === 'getcode'
+            && $fq_class_name !== Exception::class
+            && $fq_class_name !== RuntimeException::class
+            && $fq_class_name !== PDOException::class
+            && (
+                $codebase->classImplements($fq_class_name, Throwable::class)
+                || $codebase->interfaceExtends($fq_class_name, Throwable::class)
+            )
+            && !$codebase->classExtends($fq_class_name, PDOException::class)
+            && !self::isIntersectedWithPdoException($codebase, $static_type);
+    }
+
+    /**
+     * What the provider of the mixin the method was found on gives the call, or else the provider of the class
+     * declaring the method
+     */
+    private static function getReturnTypeOfMixinOrDeclaringClass(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Context $context,
+        MethodIdentifier $method_id,
+        ?MethodIdentifier $declaring_method_id,
+        MethodIdentifier $premixin_method_id,
+        Atomic $lhs_type_part,
+    ): ?Union {
+        $return_type_provider = $statements_analyzer->codebase->methods->return_type_provider;
+        $fq_class_name = $method_id->fq_class_name;
+        $type_params = $lhs_type_part instanceof TGenericObject ? $lhs_type_part->type_params : null;
+
+        $fq_class_name_lc = strtolower($fq_class_name);
+
+        // a mixin that declares the method is left to the provider of the declaring class
+        if ($fq_class_name_lc !== strtolower($premixin_method_id->fq_class_name)
+            && $fq_class_name_lc !== strtolower($declaring_method_id->fq_class_name ?? '')
+        ) {
+            $return_type_candidate = self::getReturnTypeOfProvider(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $method_id,
+                $type_params,
+            );
+
+            if ($return_type_candidate) {
+                return $return_type_candidate;
+            }
+        }
+
+        if (!$declaring_method_id
+            || $declaring_method_id === $method_id
+            || !$return_type_provider->has($declaring_method_id->fq_class_name)
+        ) {
+            return null;
+        }
+
+        return $return_type_provider->getReturnType(
+            $statements_analyzer,
+            $declaring_method_id->fq_class_name,
+            $declaring_method_id->method_name,
+            $stmt,
+            $context,
+            new CodeLocation($statements_analyzer, $stmt->name),
+            $type_params,
+            $fq_class_name,
+            $method_id->method_name,
         );
     }
 
@@ -385,26 +601,17 @@ final class MethodCallReturnTypeFetcher
 
         // the event of taintMethodCallResult() is about the receiver; this one is about the call
         if ($taint_flow_graph) {
-            $event = new AddRemoveTaintsEvent(
-                $stmt,
-                $context,
-                $statements_analyzer,
-                $statements_analyzer->getCodebase(),
-            );
-            $dispatcher = $statements_analyzer->getCodebase()->config->eventDispatcher;
+            [$result_added_taints, $result_removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
 
-            $result_added_taints = $dispatcher->dispatchAddTaints($event);
-            $result_removed_taints = $dispatcher->dispatchRemoveTaints($event);
-
-            [$call_added_taints, $call_removed_taints] = $dispatcher->dispatchAddRemoveCallTaints(
-                new AddRemoveCallTaintsEvent(
-                    $statements_analyzer->getCodebase(),
+            $codebase = $statements_analyzer->codebase;
+            [$call_added_taints, $call_removed_taints] = $codebase->config->eventDispatcher
+                ->dispatchAddRemoveCallTaints(new AddRemoveCallTaintsEvent(
+                    $codebase,
                     $cased_method_id,
                     null,
                     null,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                ),
-            );
+                    new CodeLocation($statements_analyzer, $stmt),
+                ));
             $result_added_taints |= $call_added_taints;
             $result_removed_taints |= $call_removed_taints;
         }
@@ -436,32 +643,36 @@ final class MethodCallReturnTypeFetcher
                 $args,
                 new CodeLocation($statements_analyzer, $stmt->name),
                 $return_type_candidate,
-                $statements_analyzer->node_data->getType($stmt->var),
+                $context,
+                $stmt->var,
             );
         }
 
         // what is sent to a generator becomes the value of its yield expressions (what it gives back, see
         // YieldAnalyzer::taintGenerator(), flows as dictionaries/InternalTaintObjectFlowMap.php says)
-        if (strtolower((string) $declaring_method_id) === 'generator::send'
+        if ($taint_flow_graph
             && isset($args[0])
-            && $taint_flow_graph
+            && strtolower((string) $declaring_method_id) === 'generator::send'
             && ($var_type = $statements_analyzer->node_data->getType($stmt->var))
             && $var_type->parent_nodes
             && ($sent_type = $statements_analyzer->node_data->getType($args[0]->value))
-            && $sent_type->parent_nodes
         ) {
             $sent_node = DataFlowNode::getForAssignment(
                 'sent to the generator',
                 new CodeLocation($statements_analyzer, $args[0]->value),
             );
 
-            $taint_flow_graph->addNode($sent_node);
+            if ($sent_type->parent_nodes === []) {
+                $taint_flow_graph->addLiteralGeneratorSend($sent_node, $var_type->parent_nodes);
+            } else {
+                $taint_flow_graph->addNode($sent_node);
 
-            foreach ($sent_type->parent_nodes as $parent_node) {
-                $taint_flow_graph->addPath($parent_node, $sent_node, 'arg');
+                foreach ($sent_type->parent_nodes as $parent_node) {
+                    $taint_flow_graph->addPath($parent_node, $sent_node, 'arg');
+                }
+
+                $taint_flow_graph->addGeneratorSend($sent_node, $var_type->parent_nodes);
             }
-
-            $taint_flow_graph->addGeneratorSend($sent_node, $var_type->parent_nodes);
         }
 
         return NativeClassTaintAnalyzer::taint(
@@ -475,128 +686,105 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
-     * What the method removes from its return depends on the arguments of this call: its result has a node of its own,
-     * as $method_call_node may be shared with the other calls, the last call deciding for all
-     *
-     * @param list<PhpParser\Node\Arg> $args
+     * Adds the sources a call of the method returns into $method_call_node: its own, and those of the methods it
+     * implements or overrides. A method implementing or overriding a source is one too, unless it says what it returns
+     * itself or opts out with `@psalm-taint-source none`. Its own `@psalm-taint-add` and `@psalm-taint-escape` apply
+     * to the source.
      */
-    private static function escapeReturnByArguments(
+    public static function taintUsingStorage(
         Codebase $codebase,
-        TaintFlowGraph|CombinedFlowGraph|VariableUseGraph $graph,
-        MethodStorage $method_storage,
-        ?TemplateResult $template_result,
-        array $args,
         MethodIdentifier $method_id,
-        CodeLocation $node_location,
+        MethodStorage $method_storage,
+        TaintFlowGraph $graph,
         DataFlowNode $method_call_node,
-        Union &$return_type_candidate,
     ): void {
-        $removed_taints = $template_result
-            ? FunctionCallReturnTypeFetcher::getConditionallyRemovedTaints(
-                $codebase,
-                $method_storage,
-                $template_result,
-                $args,
-            )
-            : 0;
+        $input_taints = $codebase->getInputTaints();
 
-        if (!$removed_taints) {
+        FunctionCallReturnTypeFetcher::taintUsingStorage($method_storage, $graph, $method_call_node, $input_taints);
+
+        $source_storages = self::getInheritedSources($codebase, $method_id, $method_storage);
+
+        if ($source_storages === []) {
             return;
         }
 
-        $escaped_node = DataFlowNode::getForAssignment((string) $method_id . '-escaped', $node_location);
+        $removed_taints = $method_storage->removed_taints
+            | ($method_storage->signature_return_type?->getTaintsToRemove($input_taints) ?? 0);
+        $inherited_taints = 0;
 
-        $graph->addNode($escaped_node);
-        $graph->addPath($method_call_node, $escaped_node, 'conditionally-escaped', 0, $removed_taints);
+        foreach ($source_storages as $source_storage) {
+            $inherited_taints |= $source_storage->taint_source_types;
 
-        $return_type_candidate = $return_type_candidate->setParentNodes([$escaped_node->id => $escaped_node]);
+            FunctionCallReturnTypeFetcher::addReturnKeySources(
+                $source_storage,
+                $graph,
+                $method_call_node,
+                $removed_taints,
+            );
+        }
+
+        // adds to the taints of the source added above for the node
+        $taints = $inherited_taints === 0
+            ? 0
+            : ($inherited_taints | $method_storage->added_taints) & ~$removed_taints;
+
+        if ($taints !== 0) {
+            $graph->addSource($method_call_node->setTaints($taints));
+        }
     }
 
     /**
-     * A method implementing or overriding a source is one too, unless it says what it returns itself or opts out with
-     * `@psalm-taint-source none`. Its own `@psalm-taint-add` and `@psalm-taint-escape` apply to the source.
+     * @psalm-mutation-free
+     */
+    private static function isSource(FunctionLikeStorage $method_storage): bool
+    {
+        return $method_storage->taint_source_types !== 0
+            || $method_storage->taint_source_keys !== []
+            || $method_storage->conditional_taint_sources !== [];
+    }
+
+    /**
+     * The storages of the sources (`@psalm-taint-source`) that $method_id implements or overrides, through the methods
+     * that don't say it themselves: none if it is a source of its own, or opts out with `@psalm-taint-source none`
      *
+     * @return list<MethodStorage>
      * @psalm-capabilities read-props
      */
-    public static function getSourceTaintsOfOverride(
+    public static function getInheritedSources(
         Codebase $codebase,
         MethodIdentifier $method_id,
-        MethodStorage $method_storage,
-    ): int {
-        if ($method_storage->taint_source_types !== 0
-            || $method_storage->conditional_taint_sources !== []
-            || $method_storage->no_taint_source
-        ) {
-            return 0;
-        }
-
-        $inherited_taints = self::getInheritedTaintSources($codebase, $method_id);
-
-        return ($inherited_taints === 0 ? 0 : $inherited_taints | $method_storage->added_taints)
-            & ~$method_storage->removed_taints;
+        FunctionLikeStorage $method_storage,
+    ): array {
+        return self::isSource($method_storage) || $method_storage->no_taint_source
+            ? []
+            : self::getOverriddenSources($codebase, $method_id, []);
     }
 
     /**
-     * The taints the methods $method_id implements or overrides are sources of (`@psalm-taint-source`), through the
-     * ones that don't say it themselves. A method with `@psalm-taint-source none` hides the sources of the methods it
-     * overrides.
-     *
-     * @param array<string, true> $visited
-     * @psalm-capabilities read-props
-     */
-    public static function getInheritedTaintSources(
-        Codebase $codebase,
-        MethodIdentifier $method_id,
-        array $visited = [],
-    ): int {
-        $visited[(string) $method_id] = true;
-
-        if (!$codebase->classlike_storage_provider->has($method_id->fq_class_name)) {
-            return 0;
-        }
-
-        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
-        $overridden_method_ids = $class_storage->overridden_method_ids[$method_id->method_name] ?? [];
-        $visited = self::hideOptedOutSources($codebase, $overridden_method_ids, $visited);
-        $taints = 0;
-
-        foreach ($overridden_method_ids as $overridden_method_id) {
-            if (isset($visited[(string) $overridden_method_id])
-                || !$codebase->methods->hasStorage($overridden_method_id)
-            ) {
-                continue;
-            }
-
-            $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
-            $taints |= $overridden_storage->taint_source_types
-                ?: self::getInheritedTaintSources($codebase, $overridden_method_id, $visited);
-        }
-
-        return $taints;
-    }
-
-    /**
-     * The storages of the methods with conditional sources that $method_id implements or overrides, without sources of
-     * its own nor of another kind in between
+     * A method with a `@psalm-taint-source` of its own, or `none`, hides the sources of the methods it overrides.
      *
      * @param array<string, true> $visited
      * @return list<MethodStorage>
      * @psalm-capabilities read-props
      */
-    public static function getInheritedConditionalTaintSources(
+    private static function getOverriddenSources(
         Codebase $codebase,
         MethodIdentifier $method_id,
-        array $visited = [],
+        array $visited,
     ): array {
-        $visited[(string) $method_id] = true;
-
         if (!$codebase->classlike_storage_provider->has($method_id->fq_class_name)) {
             return [];
         }
 
         $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
         $overridden_method_ids = $class_storage->overridden_method_ids[$method_id->method_name] ?? [];
-        $visited = self::hideOptedOutSources($codebase, $overridden_method_ids, $visited);
+
+        if ($overridden_method_ids === []) {
+            return [];
+        }
+
+        $visited[(string) $method_id] = true;
+        $visited = self::hideOverriddenSources($codebase, $overridden_method_ids, $visited);
         $storages = [];
 
         foreach ($overridden_method_ids as $overridden_method_id) {
@@ -608,49 +796,50 @@ final class MethodCallReturnTypeFetcher
 
             $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
 
-            if ($overridden_storage->conditional_taint_sources !== []) {
-                $storages[] = $overridden_storage;
-            } elseif ($overridden_storage->taint_source_types === 0) {
-                $storages = [
-                    ...$storages,
-                    ...self::getInheritedConditionalTaintSources($codebase, $overridden_method_id, $visited),
-                ];
-            }
+            $storages = self::isSource($overridden_storage)
+                ? [...$storages, $overridden_storage]
+                : [...$storages, ...self::getOverriddenSources($codebase, $overridden_method_id, $visited)];
         }
 
         return $storages;
     }
 
     /**
-     * Marks visited the methods with `@psalm-taint-source none` and those they override, whose sources they hide. The
-     * overridden methods of an ancestor are listed with the ones of its descendants, so they are skipped before any of
-     * them is read.
+     * Marks visited the methods overridden by those that say what they return themselves, whose sources they hide, and
+     * the ones of these with `@psalm-taint-source none`. The overridden methods of an ancestor are listed with the ones
+     * of its descendants, so they are skipped before any of them is read.
      *
      * @param array<string, MethodIdentifier> $overridden_method_ids
      * @param array<string, true> $visited
      * @return array<string, true>
      * @psalm-capabilities read-props
      */
-    private static function hideOptedOutSources(
+    private static function hideOverriddenSources(
         Codebase $codebase,
         array $overridden_method_ids,
         array $visited,
     ): array {
         foreach ($overridden_method_ids as $overridden_method_id) {
-            if ($codebase->methods->hasStorage($overridden_method_id)
-                && $codebase->methods->getStorage($overridden_method_id)->no_taint_source
-            ) {
+            if (!$codebase->methods->hasStorage($overridden_method_id)) {
+                continue;
+            }
+
+            $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
+
+            if ($overridden_storage->no_taint_source) {
                 $visited[(string) $overridden_method_id] = true;
+            } elseif (!self::isSource($overridden_storage)) {
+                continue;
+            }
 
-                $opted_out_class = $overridden_method_id->fq_class_name;
+            $overridden_class = $overridden_method_id->fq_class_name;
 
-                if ($codebase->classlike_storage_provider->has($opted_out_class)) {
-                    $hidden_method_ids = $codebase->classlike_storage_provider->get($opted_out_class)
-                        ->overridden_method_ids[$overridden_method_id->method_name] ?? [];
+            if ($codebase->classlike_storage_provider->has($overridden_class)) {
+                $hidden_method_ids = $codebase->classlike_storage_provider->get($overridden_class)
+                    ->overridden_method_ids[$overridden_method_id->method_name] ?? [];
 
-                    foreach ($hidden_method_ids as $hidden_method_id) {
-                        $visited[(string) $hidden_method_id] = true;
-                    }
+                foreach ($hidden_method_ids as $hidden_method_id) {
+                    $visited[(string) $hidden_method_id] = true;
                 }
             }
         }
@@ -669,7 +858,7 @@ final class MethodCallReturnTypeFetcher
         CodeLocation $method_location,
         string $specialization_key,
     ): DataFlowNode {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $body_method_id = FunctionLikeAnalyzer::getBodyMethodId($codebase, $method_id);
 
         // the body of an inherited method analyzed for the class of the object (see InheritedMethodTaints)
@@ -706,7 +895,7 @@ final class MethodCallReturnTypeFetcher
 
         return (($var_id !== null && isset($context->vars_in_scope[$var_id])
             ? $context->vars_in_scope[$var_id]
-            : $statements_analyzer->node_data->getType($var_expr))?->parent_nodes ?? []);
+            : $statements_analyzer->node_data->getType($var_expr))->parent_nodes ?? []);
     }
 
     /**
@@ -734,12 +923,9 @@ final class MethodCallReturnTypeFetcher
         }
         $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
-        $event = new AddRemoveTaintsEvent($var_expr, $context, $statements_analyzer, $codebase);
-
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($var_expr, $context);
 
         $method_storage = $codebase->methods->getStorage(
             $declaring_method_id,
@@ -750,241 +936,107 @@ final class MethodCallReturnTypeFetcher
         // the nodes of the body of the method are keyed by the class it is analyzed as one of, which for a method
         // of a trait is the class using it
         $body_method_id = FunctionLikeAnalyzer::getBodyMethodId($codebase, $method_id);
-        $cased_body_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $method_id);
+        $cased_body_method_id = $body_method_id->fq_class_name . '::' . $method_storage->cased_name;
 
-        $is_declaring = (string) $body_method_id === (string) $method_id;
+        // only taint analysis follows the receiver: the variable-use graph doesn't need it
+        $var_id = $taint_flow_graph
+            ? ExpressionIdentifier::getExtendedVarId($var_expr, null, $statements_analyzer)
+            : null;
 
-        $var_id = ExpressionIdentifier::getExtendedVarId(
-            $var_expr,
-            null,
-            $statements_analyzer,
-        );
-
-        $specialize_call = TaintFlowGraph::isCallSpecialized(
-            $taint_flow_graph,
-            $codebase,
-            $method_storage,
-            $node_location,
-        );
+        $specialization_location = $taint_flow_graph
+            && TaintFlowGraph::isCallSpecialized($taint_flow_graph, $codebase, $method_storage, $node_location)
+            ? $node_location
+            : null;
 
         // what the object holds before the call, which a specialized call may replace in the context below
-        $receiver_parent_nodes = self::getReceiverParentNodes($statements_analyzer, $var_expr, $context);
+        $receiver_parent_nodes = $taint_flow_graph
+            ? self::getReceiverParentNodes($statements_analyzer, $var_expr, $context)
+            : [];
 
-        if ($specialize_call && $taint_flow_graph) {
-            // the receiver is only tracked through calls explicitly specialized: see FunctionLikeAnalyzer
-            // a receiver without a variable, like `(new A())->m()`, enters the body through its own type
-            $receiver_type = $var_id !== null && isset($context->vars_in_scope[$var_id])
-                ? $context->vars_in_scope[$var_id]
-                : ($var_id === null ? $statements_analyzer->node_data->getType($var_expr) : null);
-
-            if ($method_storage->specialize_call && $receiver_type !== null) {
-                $parent_nodes = $receiver_type->parent_nodes;
-
-                $var_node = $var_id !== null
-                    ? DataFlowNode::getForAssignment($var_id, new CodeLocation($statements_analyzer, $var_expr))
-                    : null;
-
-                // This call is specialized by its own location, whatever specializations the receiver's nodes
-                // carry: the parent of a receiver without a variable, like `(new A())->m()`, is the specialized
-                // `$this out of A::__construct` of the `new`. Keyed by that, the return node would be a
-                // specialization the call's body never exits into.
-                $call_specialization_key = DataFlowNode::getSpecializationKey($node_location);
-
-                // the body of an inherited method analyzed for the class of the object (see InheritedMethodTaints)
-                $body_suffix = $is_declaring
-                    ? null
-                    : InheritedMethodTaints::getBodySuffix(
-                        $statements_analyzer,
-                        $method_id->fq_class_name,
-                        $declaring_method_id,
-                    );
-
-                $method_location = $method_storage->location;
-
-                if ($method_location) {
-                    // the body of the method, declared by this class or the one it inherits it from, takes `$this`
-                    // from this node: this call enters it with its own specialization, like the arguments do, so
-                    // that what it returns is this object's and not every object's
-                    $this_parent_node = self::getThisInNode(
-                        $statements_analyzer,
-                        $method_id,
-                        $declaring_method_id,
-                        $method_location,
-                        $call_specialization_key,
-                    );
-
-                    $taint_flow_graph->addNode($this_parent_node);
-
-                    foreach ($parent_nodes as $parent_node) {
-                        $taint_flow_graph->addPath(
-                            $parent_node,
-                            $this_parent_node,
-                            '=',
-                            $added_taints,
-                            $removed_taints,
-                        );
-                    }
-                }
-
-                // Build the return node the same way whether or not this class declares the
-                // method (it used to get a dedicated location-less 'inherited-method' node when
-                // inherited): a single getForMethodReturn() that derives the node's location from
-                // the declaring-method storage. This gives the inherited-call node a meaningful
-                // definition location -- the method's return-type location -- instead of null, so
-                // a taint trace points at where the method is actually defined; and, since that
-                // location is a pure function of the (declaring) storage, it keeps id -> location
-                // deterministic across forked workers.
-                $method_call_node = DataFlowNode::getForMethodReturn(
-                    $cased_method_id,
-                    $method_storage,
-                    $node_location,
-                );
-
-                $taint_flow_graph->addNode($method_call_node);
-
-                // what the method leaves in the object, which isn't what it returns
-                if ($var_node !== null && $method_location) {
-                    $taint_flow_graph->addNode($var_node);
-
-                    $this_out_node = InheritedMethodTaints::withMethodSuffix(
-                        $declaring_method_id,
-                        $body_suffix,
-                        static fn(): DataFlowNode => DataFlowNode::getForAssignment(
-                            '$this out of ' . $cased_body_method_id,
-                            $method_location,
-                            $method_call_node->specialization_key,
-                        ),
-                    );
-
-                    $taint_flow_graph->addNode($this_out_node);
-                    $taint_flow_graph->addPath(
-                        $this_out_node,
-                        $var_node,
-                        'method-call-' . $method_id->method_name,
-                        $added_taints,
-                        $removed_taints,
-                    );
-
-                    // a stubbed method has no body to take `$this` through: the object keeps what it has
-                    if ($method_storage->stubbed) {
-                        $taint_flow_graph->addPath(
-                            self::getThisInNode(
-                                $statements_analyzer,
-                                $method_id,
-                                $declaring_method_id,
-                                $method_location,
-                                $call_specialization_key,
-                            ),
-                            $this_out_node,
-                            '$this',
-                        );
-                    }
-                }
-
-                if (!$is_declaring) {
-                    $declaring_method_call_node = InheritedMethodTaints::withMethodSuffix(
-                        $declaring_method_id,
-                        $body_suffix,
-                        static fn(): DataFlowNode => DataFlowNode::getForMethodReturn(
-                            $cased_body_method_id,
-                            $method_storage,
-                            null,
-                            0,
-                            $method_call_node->specialization_key,
-                        ),
-                    );
-
-                    $taint_flow_graph->addNode($declaring_method_call_node);
-                    $taint_flow_graph->addPath($declaring_method_call_node, $method_call_node, 'parent');
-                }
-
-                $return_type_candidate = $return_type_candidate->setParentNodes([
-                    $method_call_node->id => $method_call_node,
-                ]);
-
-                if ($var_id !== null && $var_node !== null) {
-                    $context->vars_in_scope[$var_id] = $receiver_type->setParentNodes(
-                        [$var_node->id => $var_node],
-                    );
-                }
-            } else {
-                $method_call_node = DataFlowNode::getForMethodReturn(
-                    $cased_method_id,
-                    $method_storage,
-                    $node_location,
-                );
-
-                if (!$is_declaring) {
-                    $declaring_method_call_node = InheritedMethodTaints::withMethodSuffix(
-                        $declaring_method_id,
-                        InheritedMethodTaints::getBodySuffix(
-                            $statements_analyzer,
-                            $method_id->fq_class_name,
-                            $declaring_method_id,
-                        ),
-                        static fn(): DataFlowNode => DataFlowNode::getForMethodReturn(
-                            $cased_body_method_id,
-                            $method_storage,
-                            $node_location,
-                        ),
-                    );
-
-                    $taint_flow_graph->addNode($declaring_method_call_node);
-                    $taint_flow_graph->addPath($declaring_method_call_node, $method_call_node, 'parent');
-                }
-
-                $taint_flow_graph->addNode($method_call_node);
-
-                $return_type_candidate = $return_type_candidate->setParentNodes([
-                    $method_call_node->id => $method_call_node,
-                ]);
-            }
-        } else {
-            // only unspecialized calls take the body's own return node: it would connect every
-            // specialized call's result to the taint returned by any call. Usage tracking works
-            // through the specialized nodes just the same.
-            $method_call_node = DataFlowNode::getForMethodReturn(
-                $cased_method_id,
-                $method_storage,
+        // the body of an inherited method analyzed for the class of the object (see InheritedMethodTaints)
+        $is_declaring = (string) $body_method_id === (string) $method_id;
+        $body_suffix = $is_declaring
+            ? null
+            : InheritedMethodTaints::getBodySuffix(
+                $statements_analyzer,
+                $method_id->fq_class_name,
+                $declaring_method_id,
             );
 
-            if (!$is_declaring) {
-                $declaring_method_call_node = InheritedMethodTaints::withMethodSuffix(
-                    $declaring_method_id,
-                    InheritedMethodTaints::getBodySuffix(
-                        $statements_analyzer,
-                        $method_id->fq_class_name,
-                        $declaring_method_id,
-                    ),
-                    static fn(): DataFlowNode => DataFlowNode::getForMethodReturn(
-                        $cased_body_method_id,
-                        $method_storage,
-                        null,
-                    ),
-                );
+        // only unspecialized calls take the body's own return node: it would connect every specialized call's result
+        // to the taint returned by any call
+        $method_call_node = DataFlowNode::getForMethodReturn(
+            $cased_method_id,
+            $method_storage,
+            $specialization_location,
+        );
 
-                $graph->addNode($declaring_method_call_node);
-                $graph->addPath($declaring_method_call_node, $method_call_node, 'parent');
-            }
-
-            $graph->addNode($method_call_node);
-
-            $return_type_candidate = $return_type_candidate->setParentNodes([
-                $method_call_node->id => $method_call_node,
-            ]);
+        // the receiver is only tracked through calls explicitly specialized: see FunctionLikeAnalyzer
+        if ($taint_flow_graph && $specialization_location && $method_storage->specialize_call) {
+            self::taintSpecializedReceiver(
+                $statements_analyzer,
+                $graph,
+                $taint_flow_graph,
+                $context,
+                $var_expr,
+                $var_id,
+                $method_id,
+                $declaring_method_id,
+                $method_storage,
+                $cased_body_method_id,
+                $body_suffix,
+                $specialization_location,
+                $added_taints,
+                $removed_taints,
+            );
         }
 
-        self::escapeReturnByArguments(
-            $codebase,
-            $graph,
-            $method_storage,
-            $template_result,
-            $args,
-            $method_id,
-            $node_location,
-            $method_call_node,
-            $return_type_candidate,
-        );
+        // the nodes of specialized calls stay out of the variable-use graph
+        $call_graph = $taint_flow_graph && $specialization_location ? $taint_flow_graph : $graph;
+        $call_graph->addNode($method_call_node);
+
+        if (!$is_declaring) {
+            $declaring_method_call_node = InheritedMethodTaints::withMethodSuffix(
+                $declaring_method_id,
+                $body_suffix,
+                static fn(): DataFlowNode => DataFlowNode::getForMethodReturn(
+                    $cased_body_method_id,
+                    $method_storage,
+                    $specialization_location,
+                ),
+            );
+
+            $call_graph->addNode($declaring_method_call_node);
+            $call_graph->addPath($declaring_method_call_node, $method_call_node, 'parent');
+        }
+
+        $return_type_candidate = $return_type_candidate->setParentNodes([
+            $method_call_node->id => $method_call_node,
+        ]);
+
+        $conditionally_removed_taints = $template_result
+            ? FunctionCallReturnTypeFetcher::getConditionallyRemovedTaints(
+                $codebase,
+                $method_storage,
+                $template_result,
+                $args,
+            )
+            : 0;
+
+        if ($conditionally_removed_taints) {
+            $escaped_node = FunctionCallReturnTypeFetcher::addEscapedCallNode(
+                $graph,
+                $taint_flow_graph,
+                (string) $method_id,
+                $node_location,
+                $method_call_node,
+                0,
+                $conditionally_removed_taints,
+                0,
+            );
+
+            $return_type_candidate = $return_type_candidate->setParentNodes([$escaped_node->id => $escaped_node]);
+        }
 
         if (!$taint_flow_graph) {
             return;
@@ -1011,8 +1063,8 @@ final class MethodCallReturnTypeFetcher
         // `@psalm-flow ($this) -> $callback()`: the callables given to the method get the object it is called on
         if ($method_storage->callable_param_argument_this_sources !== []) {
             $receiver_node = DataFlowNode::getForCallReceiver(
-                FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $method_id),
-                $specialize_call ? $node_location : null,
+                $cased_body_method_id,
+                $specialization_location,
             );
             $taint_flow_graph->addNode($receiver_node);
 
@@ -1022,11 +1074,12 @@ final class MethodCallReturnTypeFetcher
         }
 
         $dispatch_node = self::getReturnDispatchNode(
-            $codebase,
+            $statements_analyzer,
             $taint_flow_graph,
             $method_id,
             $method_storage,
             $node_location,
+            $args,
             $receiver_parent_nodes,
         );
 
@@ -1039,7 +1092,7 @@ final class MethodCallReturnTypeFetcher
             $taint_flow_graph,
             (string) $method_id,
             $args,
-            $specialize_call ? $node_location : null,
+            $specialization_location,
             $method_call_node,
             $codebase->getInputTaints(),
             $method_storage->removed_taints,
@@ -1051,25 +1104,12 @@ final class MethodCallReturnTypeFetcher
             $taint_flow_graph,
             $cased_method_id,
             $method_id,
-            $specialize_call ? $node_location : null,
+            $specialization_location,
             $method_call_node,
             $method_storage->removed_taints,
         );
 
-        FunctionCallReturnTypeFetcher::taintUsingStorage(
-            $method_storage,
-            $taint_flow_graph,
-            $method_call_node,
-            $codebase->getInputTaints(),
-        );
-
-        // a source replaces the one of the node taintUsingStorage() added
-        $taints = self::getSourceTaintsOfOverride($codebase, $method_id, $method_storage)
-            & ~($method_storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0);
-
-        if ($taints !== 0) {
-            $taint_flow_graph->addSource($method_call_node->setTaints($taints));
-        }
+        self::taintUsingStorage($codebase, $method_id, $method_storage, $taint_flow_graph, $method_call_node);
 
         $return_type_candidate = TaintStore::taintCall(
             $statements_analyzer,
@@ -1080,7 +1120,7 @@ final class MethodCallReturnTypeFetcher
             $return_type_candidate,
             $cased_method_id,
             $method_id,
-            $specialize_call ? $node_location : null,
+            $specialization_location,
         );
 
         $return_type_candidate = DatabaseTaints::taintCall(
@@ -1091,27 +1131,20 @@ final class MethodCallReturnTypeFetcher
             $args,
             $node_location,
             $return_type_candidate,
-            $statements_analyzer->node_data->getType($var_expr),
+            $context,
+            $var_expr,
         );
 
-        ConditionalTaintSinks::taintCall(
+        $return_type_candidate = FunctionCallReturnTypeFetcher::taintDeclaredEffects(
             $statements_analyzer,
             $taint_flow_graph,
             $method_storage,
             $args,
             $cased_method_id,
-            $node_location,
-        );
-
-        $return_type_candidate = ConditionalTaintSources::taintCall(
-            $statements_analyzer,
-            $taint_flow_graph,
-            $method_storage,
-            $args,
-            $cased_method_id,
-            $node_location,
-            $return_type_candidate,
             $method_id,
+            $node_location,
+            $specialization_location,
+            $return_type_candidate,
         );
 
         $return_type_candidate = ReceiverPropertyTaints::taintCall(
@@ -1154,6 +1187,111 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
+     * Takes the object a specialized call is made on through the body of the method: into its `$this`, and from what
+     * the method leaves in it back to the variable holding it, if any
+     */
+    private static function taintSpecializedReceiver(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph|CombinedFlowGraph|VariableUseGraph $graph,
+        TaintFlowGraph $taint_flow_graph,
+        Context $context,
+        PhpParser\Node\Expr $var_expr,
+        ?string $var_id,
+        MethodIdentifier $method_id,
+        MethodIdentifier $declaring_method_id,
+        MethodStorage $method_storage,
+        string $cased_body_method_id,
+        ?string $body_suffix,
+        CodeLocation $call_location,
+        int $added_taints,
+        int $removed_taints,
+    ): void {
+        // a receiver without a variable, like `(new A())->m()`, enters the body through its own type
+        $receiver_type = $var_id !== null
+            ? $context->vars_in_scope[$var_id] ?? null
+            : $statements_analyzer->node_data->getType($var_expr);
+
+        if ($receiver_type === null) {
+            return;
+        }
+
+        $var_node = $var_id !== null
+            ? DataFlowNode::getForAssignment($var_id, new CodeLocation($statements_analyzer, $var_expr))
+            : null;
+
+        $method_location = $method_storage->location;
+
+        if ($method_location) {
+            // This call is specialized by its own location, whatever specializations the receiver's nodes carry: the
+            // parent of a receiver without a variable, like `(new A())->m()`, is the specialized
+            // `$this out of A::__construct` of the `new`. Keyed by that, the return node would be a specialization the
+            // call's body never exits into.
+            $specialization_key = DataFlowNode::getSpecializationKey($call_location);
+
+            // the body of the method, declared by this class or the one it inherits it from, takes `$this` from this
+            // node: this call enters it with its own specialization, like the arguments do, so that what it returns is
+            // this object's and not every object's
+            $this_in_node = self::getThisInNode(
+                $statements_analyzer,
+                $method_id,
+                $declaring_method_id,
+                $method_location,
+                $specialization_key,
+            );
+
+            $taint_flow_graph->addNode($this_in_node);
+
+            foreach ($receiver_type->parent_nodes as $parent_node) {
+                $taint_flow_graph->addPath($parent_node, $this_in_node, '=', $added_taints, $removed_taints);
+            }
+
+            // what the method leaves in the object, which isn't what it returns
+            if ($var_node !== null) {
+                $taint_flow_graph->addNode($var_node);
+
+                $this_out_node = InheritedMethodTaints::withMethodSuffix(
+                    $declaring_method_id,
+                    $body_suffix,
+                    static fn(): DataFlowNode => DataFlowNode::getForAssignment(
+                        '$this out of ' . $cased_body_method_id,
+                        $method_location,
+                        $specialization_key,
+                    ),
+                );
+
+                $taint_flow_graph->addNode($this_out_node);
+                $taint_flow_graph->addPath(
+                    $this_out_node,
+                    $var_node,
+                    'method-call-' . $method_id->method_name,
+                    $added_taints,
+                    $removed_taints,
+                );
+
+                // a stubbed method has no body to take `$this` through: the object keeps what it has
+                if ($method_storage->stubbed) {
+                    $taint_flow_graph->addPath($this_in_node, $this_out_node, '$this');
+                }
+            }
+        }
+
+        if ($var_id === null || $var_node === null) {
+            return;
+        }
+
+        // `($x = new A())->m()` doesn't read `$x`, so its later reads are what use the assignment
+        if ($var_expr instanceof PhpParser\Node\Expr\Assign || $var_expr instanceof PhpParser\Node\Expr\AssignRef) {
+            $graph->addNode($var_node);
+
+            foreach ($receiver_type->parent_nodes as $parent_node) {
+                $graph->addPath($parent_node, $var_node, '=', 0, TaintKind::ALL);
+            }
+        }
+
+        $context->vars_in_scope[$var_id] = $receiver_type->setParentNodes([$var_node->id => $var_node]);
+    }
+
+    /**
      * The node of what a virtual call of a method at $call_location gets from the methods that may run instead, those
      * of the classes extending the class it is called on, or null if there are none.
      *
@@ -1168,14 +1306,19 @@ final class MethodCallReturnTypeFetcher
      * do: the object of the call, from $receiver_parent_nodes, as their `$this`, and its arguments (see
      * ArgumentAnalyzer::getDispatchRoutes()), whose taints only reach what that call returns.
      *
+     * Neither do those removing taints depending on their arguments (`@psalm-taint-escape ($raw is true ? null :
+     * "html")`): what they return goes to each call without what the arguments of that call have them remove.
+     *
+     * @param list<PhpParser\Node\Arg> $args
      * @param array<string, DataFlowNode> $receiver_parent_nodes
      */
     public static function getReturnDispatchNode(
-        Codebase $codebase,
+        StatementsAnalyzer $statements_analyzer,
         TaintFlowGraph $taint_flow_graph,
         MethodIdentifier $method_id,
         MethodStorage $method_storage,
         CodeLocation $call_location,
+        array $args,
         array $receiver_parent_nodes = [],
     ): ?DataFlowNode {
         // a constructor is called on the class it constructs, a private method is not overridden
@@ -1186,102 +1329,32 @@ final class MethodCallReturnTypeFetcher
             return null;
         }
 
+        $codebase = $statements_analyzer->codebase;
         $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
 
         if ($class_storage->dependent_classlikes === []) {
             return null;
         }
 
-        $cased_method_id = $class_storage->name . '::' . (string) $method_storage->cased_name;
+        $cased_method_id = $class_storage->name . '::' . $codebase->methods->getCasedMethodName($method_id);
         $dispatch_node = DataFlowNode::getForReturnDispatch($cased_method_id);
 
         if ($taint_flow_graph->isEmptyDispatch($dispatch_node)) {
             return null;
         }
 
-        $call_specialized_overrides = $taint_flow_graph->getCallSpecializedDispatch($dispatch_node);
+        $overrides = $taint_flow_graph->getCallSpecializedDispatch($dispatch_node)
+            // all the virtual calls go through what the first one adds
+            ?? InheritedMethodTaints::outsideOfBodies(static fn(): ?array => self::addReturnDispatch(
+                $codebase,
+                $taint_flow_graph,
+                $dispatch_node,
+                $class_storage->dependent_classlikes,
+                $method_id,
+            ));
 
-        if ($call_specialized_overrides === null) {
-            $return_nodes = [];
-            $call_specialized_overrides = [];
-            $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
-
-            foreach ($class_storage->dependent_classlikes as $dependent_classlike_lc => $_) {
-                $dependent_method_id = new MethodIdentifier($dependent_classlike_lc, $method_id->method_name);
-
-                // the method the objects of the class run, which it may inherit from a class not extending this one
-                $dependent_appearing_method_id = $codebase->methods->getAppearingMethodId($dependent_method_id);
-                $dependent_declaring_method_id = $codebase->methods->getDeclaringMethodId($dependent_method_id);
-
-                if ($dependent_appearing_method_id === null
-                    || $dependent_declaring_method_id === null
-                    || (string) $dependent_appearing_method_id === (string) $appearing_method_id
-                ) {
-                    continue;
-                }
-
-                $dependent_storage = $codebase->methods->getStorage($dependent_declaring_method_id);
-
-                // the body of a method of a trait is analyzed as one of each class using it
-                $cased_body_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id);
-
-                // A method specialized by call, with a body, is entered by each virtual call with its own
-                // specialization, keyed by the location of the call, as its other calls are: the object, the
-                // arguments and what it returns of them stay that call's
-                if ($dependent_storage->specialize_call && $dependent_storage->location !== null) {
-                    $call_specialized_overrides[$cased_body_method_id] = [
-                        'cased_body_method_id' => $cased_body_method_id,
-                        'body_method_id' => (string) FunctionLikeAnalyzer::getBodyMethodId(
-                            $codebase,
-                            $dependent_method_id,
-                        ),
-                        'storage' => $dependent_storage,
-                        'offsets' => [],
-                        'variadic_offset' => null,
-                    ];
-
-                    continue;
-                }
-
-                // What the body of a method specialized speculatively returns leaves its return node through the
-                // specializations of the node, and only when the node has no path of its own: the dispatch is
-                // then one more call site of it, keyed by the location of the method
-                $specialization_location = $dependent_storage->location !== null
-                    && TaintFlowGraph::isCallSpecialized(
-                        $taint_flow_graph,
-                        $codebase,
-                        $dependent_storage,
-                        $dependent_storage->location,
-                    ) ? $dependent_storage->location : null;
-
-                $return_node = DataFlowNode::getForMethodReturn(
-                    $cased_body_method_id,
-                    $dependent_storage,
-                    $specialization_location,
-                );
-
-                $return_nodes[$return_node->id] = $return_node;
-            }
-
-            $call_specialized_overrides = array_values($call_specialized_overrides);
-
-            // no other method may run: the classes extending this one inherit the method
-            if ($return_nodes === [] && $call_specialized_overrides === []) {
-                $taint_flow_graph->addEmptyDispatch($dispatch_node);
-
-                return null;
-            }
-
-            $taint_flow_graph->addCallSpecializedDispatch($dispatch_node, $call_specialized_overrides);
-
-            if ($return_nodes !== []) {
-                $taint_flow_graph->addNode($dispatch_node);
-
-                foreach ($return_nodes as $return_node) {
-                    $taint_flow_graph->addNode($return_node);
-                    $taint_flow_graph->addPath($return_node, $dispatch_node, 'dispatch');
-                }
-            }
+        if ($overrides === null) {
+            return null;
         }
 
         $call_node = DataFlowNode::getForAssignment($dispatch_node->label, $call_location);
@@ -1294,21 +1367,39 @@ final class MethodCallReturnTypeFetcher
 
         $call_specialization_key = DataFlowNode::getSpecializationKey($call_location);
 
-        foreach ($call_specialized_overrides as $override) {
+        foreach ($overrides as $override) {
             $dependent_storage = $override['storage'];
-            $return_node = DataFlowNode::getForMethodReturn(
-                $override['cased_body_method_id'],
-                $dependent_storage,
-                $call_location,
-            );
+            $is_specialized = self::isDispatchSpecialized($dependent_storage);
+            $return_node = $is_specialized
+                ? DataFlowNode::getForMethodReturn(
+                    $override['cased_body_method_id'],
+                    $dependent_storage,
+                    $call_location,
+                )
+                : InheritedMethodTaints::outsideOfBodies(static fn(): DataFlowNode => self::getSharedReturnNode(
+                    $codebase,
+                    $taint_flow_graph,
+                    $override['cased_body_method_id'],
+                    $dependent_storage,
+                ));
 
             $taint_flow_graph->addNode($return_node);
-            $taint_flow_graph->addPath($return_node, $call_node, 'dispatch');
+            $taint_flow_graph->addPath(
+                $return_node,
+                $call_node,
+                'dispatch',
+                0,
+                self::getTaintsRemovedByOverride($statements_analyzer, $dependent_storage, $args),
+            );
 
             // The body takes `$this` from a node (see FunctionLikeAnalyzer), the one of this call's specialization:
             // without what the plugins add to and remove from this call, which apply to its result on a node of its
             // own
-            if ($receiver_parent_nodes === [] || $method_storage->is_static || $dependent_storage->location === null) {
+            if (!$is_specialized
+                || $receiver_parent_nodes === []
+                || $method_storage->is_static
+                || $dependent_storage->location === null
+            ) {
                 continue;
             }
 
@@ -1326,6 +1417,152 @@ final class MethodCallReturnTypeFetcher
         }
 
         return $call_node;
+    }
+
+    /**
+     * Whether each virtual call enters the override with a specialization of its own (see getReturnDispatchNode())
+     *
+     * @psalm-mutation-free
+     */
+    private static function isDispatchSpecialized(MethodStorage $override_storage): bool
+    {
+        return $override_storage->specialize_call && $override_storage->location !== null;
+    }
+
+    /**
+     * The taints the override removes from what it returns to a virtual call given $args
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     */
+    private static function getTaintsRemovedByOverride(
+        StatementsAnalyzer $statements_analyzer,
+        MethodStorage $override_storage,
+        array $args,
+    ): int {
+        if ($override_storage->conditionally_removed_taints === []) {
+            return 0;
+        }
+
+        return FunctionCallReturnTypeFetcher::getConditionallyRemovedTaints(
+            $statements_analyzer->codebase,
+            $override_storage,
+            ConditionalTaintSinks::getTemplateResult(
+                $override_storage,
+                ConditionalTaintSources::getTypesByParam($statements_analyzer, $override_storage, $args),
+            ),
+            $args,
+        );
+    }
+
+    /**
+     * The return node of an override that the virtual calls share
+     */
+    private static function getSharedReturnNode(
+        Codebase $codebase,
+        TaintFlowGraph $taint_flow_graph,
+        string $cased_body_method_id,
+        MethodStorage $override_storage,
+    ): DataFlowNode {
+        // What the body of a method specialized speculatively returns leaves its return node through the
+        // specializations of the node, and only when the node has no path of its own: the dispatch is then one more
+        // call site of it, keyed by the location of the method
+        $specialization_location = $override_storage->location !== null
+            && TaintFlowGraph::isCallSpecialized(
+                $taint_flow_graph,
+                $codebase,
+                $override_storage,
+                $override_storage->location,
+            ) ? $override_storage->location : null;
+
+        return DataFlowNode::getForMethodReturn($cased_body_method_id, $override_storage, $specialization_location);
+    }
+
+    /**
+     * Links the return nodes of the methods that may run instead of $method_id to $dispatch_node, once, and returns
+     * those each call links itself, specialized by call or removing taints depending on its arguments (see
+     * getReturnDispatchNode()), or null if no other method may run.
+     *
+     * @param array<lowercase-string, bool> $dependent_classlikes
+     * @return list<CallSpecializedOverride>|null
+     */
+    private static function addReturnDispatch(
+        Codebase $codebase,
+        TaintFlowGraph $taint_flow_graph,
+        DataFlowNode $dispatch_node,
+        array $dependent_classlikes,
+        MethodIdentifier $method_id,
+    ): ?array {
+        $return_nodes = [];
+        $overrides_by_call = [];
+        $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
+
+        foreach ($dependent_classlikes as $dependent_classlike_lc => $_) {
+            $dependent_method_id = new MethodIdentifier($dependent_classlike_lc, $method_id->method_name);
+
+            // the method the objects of the class run, which it may inherit from a class not extending this one
+            $dependent_appearing_method_id = $codebase->methods->getAppearingMethodId($dependent_method_id);
+            $dependent_declaring_method_id = $codebase->methods->getDeclaringMethodId($dependent_method_id);
+
+            if ($dependent_appearing_method_id === null
+                || $dependent_declaring_method_id === null
+                || (string) $dependent_appearing_method_id === (string) $appearing_method_id
+            ) {
+                continue;
+            }
+
+            $dependent_storage = $codebase->methods->getStorage($dependent_declaring_method_id);
+
+            // the body of a method of a trait is analyzed as one of each class using it
+            $cased_body_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id);
+
+            if (self::isDispatchSpecialized($dependent_storage)
+                || $dependent_storage->conditionally_removed_taints !== []
+            ) {
+                $overrides_by_call[$cased_body_method_id] = [
+                    'cased_body_method_id' => $cased_body_method_id,
+                    'body_method_id' => (string) FunctionLikeAnalyzer::getBodyMethodId(
+                        $codebase,
+                        $dependent_method_id,
+                    ),
+                    'storage' => $dependent_storage,
+                    'offsets' => [],
+                    'variadic_offset' => null,
+                ];
+
+                continue;
+            }
+
+            $return_node = self::getSharedReturnNode(
+                $codebase,
+                $taint_flow_graph,
+                $cased_body_method_id,
+                $dependent_storage,
+            );
+
+            $return_nodes[$return_node->id] = $return_node;
+        }
+
+        $overrides_by_call = array_values($overrides_by_call);
+
+        // no other method may run: the classes extending this one inherit the method
+        if ($return_nodes === [] && $overrides_by_call === []) {
+            $taint_flow_graph->addEmptyDispatch($dispatch_node);
+
+            return null;
+        }
+
+        $taint_flow_graph->addCallSpecializedDispatch($dispatch_node, $overrides_by_call);
+
+        if ($return_nodes !== []) {
+            $taint_flow_graph->addNode($dispatch_node);
+
+            foreach ($return_nodes as $return_node) {
+                $taint_flow_graph->addNode($return_node);
+                $taint_flow_graph->addPath($return_node, $dispatch_node, 'dispatch');
+            }
+        }
+
+        return $overrides_by_call;
     }
 
     /**
@@ -1353,34 +1590,30 @@ final class MethodCallReturnTypeFetcher
         // a signature return type without a docblock one inherits the docblock return type of the parent, as a
         // call does
         if ($method_storage->return_type !== null && $method_storage->has_docblock_return_type) {
-            return [
-                new TClosure(
-                    $params,
-                    $method_storage->return_type,
-                    $method_storage->capabilities,
-                    callable_id: $callable_id,
-                ),
-                $method_storage->template_types ?? [],
-            ];
+            $return_type = $method_storage->return_type;
+            $template_types = $method_storage->template_types;
+        } else {
+            $self_class = null;
+            $return_type = $codebase->methods->getMethodReturnType(
+                $codebase,
+                $method_id,
+                $self_class,
+                $statements_analyzer,
+            );
+
+            $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
+            $documenting_method_id = $appearing_method_id !== null
+                ? $codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name)
+                    ->documenting_method_ids[$appearing_method_id->method_name] ?? null
+                : null;
+            $template_types = ($documenting_method_id !== null
+                ? $codebase->methods->getStorage($documenting_method_id)->template_types
+                : null) ?? $method_storage->template_types;
         }
 
-        $self_class = null;
-        $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
-        $documenting_method_id = $appearing_method_id !== null
-            ? $codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name)
-                ->documenting_method_ids[$appearing_method_id->method_name] ?? null
-            : null;
-
         return [
-            new TClosure(
-                $params,
-                $codebase->methods->getMethodReturnType($codebase, $method_id, $self_class, $statements_analyzer),
-                $method_storage->capabilities,
-                callable_id: $callable_id,
-            ),
-            ($documenting_method_id !== null
-                ? $codebase->methods->getStorage($documenting_method_id)->template_types
-                : null) ?? $method_storage->template_types ?? [],
+            new TClosure($params, $return_type, $method_storage->capabilities, callable_id: $callable_id),
+            $template_types ?? [],
         ];
     }
 
@@ -1474,7 +1707,7 @@ final class MethodCallReturnTypeFetcher
         MethodIdentifier $method_id,
         Union $return_type,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $secondary_return_type_location = null;
 
@@ -1510,6 +1743,60 @@ final class MethodCallReturnTypeFetcher
         } finally {
             IssueBuffer::setIssueGroup($issue_group);
         }
+    }
+
+    /**
+     * The value of `func_num_args()` in the method for a call
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getPassedArgCount(
+        Codebase $codebase,
+        PhpParser\Node\Expr\CallLike $call,
+        MethodIdentifier $method_id,
+    ): int {
+        if ($call->isFirstClassCallable()) {
+            return 0;
+        }
+
+        $args = $call->getArgs();
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
+        $params = $codebase->methods->hasStorage($declaring_method_id)
+            ? $codebase->methods->getStorage($declaring_method_id)->params
+            : null;
+
+        return ($params !== null ? FunctionCallAnalyzer::getFuncNumArgs($args, $params) : null) ?? count($args);
+    }
+
+    /**
+     * The return type of a called method with its templates replaced by what the call binds them to
+     */
+    public static function getCallReturnType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\CallLike $stmt,
+        Union $return_type_candidate,
+        TemplateResult $template_result,
+        MethodIdentifier $method_id,
+        ?FunctionLikeStorage $overload = null,
+        ?ClassLikeStorage $static_call_class_storage = null,
+    ): Union {
+        return self::replaceTemplateTypes(
+            ReturnTypeVariables::open(
+                $statements_analyzer,
+                $stmt,
+                $overload ?? $method_id,
+                $return_type_candidate,
+                $template_result,
+            ),
+            $template_result,
+            $method_id,
+            // only read to bind the templates
+            $template_result->template_types
+                ? self::getPassedArgCount($statements_analyzer->codebase, $stmt, $method_id)
+                : 0,
+            $statements_analyzer->codebase,
+            $static_call_class_storage,
+        );
     }
 
     /**
@@ -1573,7 +1860,7 @@ final class MethodCallReturnTypeFetcher
      * The bounds the arguments give, with the caller's `static` resolved: expanding the return type with the class
      * the call is made on leaves it alone
      */
-    private static function withCallerStaticResolved(TemplateResult $template_result): TemplateResult
+    public static function withCallerStaticResolved(TemplateResult $template_result): TemplateResult
     {
         $resolved_template_result = null;
 
@@ -1633,7 +1920,7 @@ final class MethodCallReturnTypeFetcher
         return [
             $template_type->defining_class => [
                 new TemplateBound(
-                    $static_call_class_storage?->template_extended_params
+                    $static_call_class_storage->template_extended_params
                         [$template_type->defining_class][$template_type->param_name]
                     ?? Type::getNever(),
                 ),

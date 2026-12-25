@@ -288,6 +288,38 @@ class A {
 }
 ```
 
+### UndefinedThisPropertyAssignment and UndefinedThisPropertyFetch
+
+Running `vendor/bin/psalter --issues=UndefinedThisPropertyAssignment,UndefinedThisPropertyFetch` on
+
+```php
+<?php
+class Test {
+    function fun1(): void {
+        $this->intProps = 123;
+        $this->objectProps = new Test();
+    }
+}
+```
+
+gives
+
+```php
+<?php
+class Test {
+    public $intProps;
+
+    public $objectProps;
+
+    function fun1(): void {
+        $this->intProps = 123;
+        $this->objectProps = new Test();
+    }
+}
+```
+
+and running `vendor/bin/psalter --issues=MissingPropertyType` then gives them types. Properties used in traits and readonly classes, properties a subclass declares, and those of a class that it or a subclass gives `__get()` or `__set()`, are left as they are.
+
 ### MismatchingDocblockParamType
 
 Given
@@ -447,7 +479,7 @@ new A();
 
 ### PossiblyUnusedMethod
 
-This removes protected/public unused methods.
+This removes protected/public unused methods, except constructors.
 
 Running `vendor/bin/psalter --issues=PossiblyUnusedMethod` on
 
@@ -474,7 +506,7 @@ new A();
 
 ### UnusedProperty
 
-This removes private unused properties.
+This removes private unused properties, except properties that are still written.
 
 Running `vendor/bin/psalter --issues=UnusedProperty` on
 
@@ -501,7 +533,7 @@ new A();
 
 ### PossiblyUnusedProperty
 
-This removes protected/public unused properties.
+This removes protected/public unused properties, except properties that are still written.
 
 Running `vendor/bin/psalter --issues=PossiblyUnusedProperty` on
 
@@ -581,6 +613,42 @@ function foo() : string {
 $a = foo();
 ```
 
+### UnusedPsalmSuppress
+
+This removes the issues a `@psalm-suppress` annotation suppresses in vain, the annotation once it suppresses none, and
+the docblock once it is empty
+
+Running `vendor/bin/psalter --issues=UnusedPsalmSuppress` on
+
+```php
+<?php
+/** @psalm-suppress MixedAssignment */
+$a = 5;
+
+function f(mixed $m): void {
+    /**
+     * @psalm-suppress MixedAssignment, InvalidArgument
+     */
+    $b = $m;
+    echo (string) $b;
+}
+```
+
+gives
+
+```php
+<?php
+$a = 5;
+
+function f(mixed $m): void {
+    /**
+     * @psalm-suppress MixedAssignment
+     */
+    $b = $m;
+    echo (string) $b;
+}
+```
+
 ### ParamNameMismatch
 
 This aligns child class param names with their parent.
@@ -614,5 +682,62 @@ class AChild extends A {
     public function foo(string $str, bool $b = false) : void {
         echo $str;
     }
+}
+```
+
+### LegacySyntax
+
+This replaces `empty` in an array type with `array{}`.
+
+Running `vendor/bin/psalter --issues=LegacySyntax` on
+
+```php
+<?php
+
+/**
+ * @param list<empty> $ids
+ * @return array<string, list<empty>>
+ */
+function none(array $ids): array {
+    return ['a' => $ids];
+}
+```
+
+gives
+
+```php
+<?php
+
+/**
+ * @param array{} $ids
+ * @return array<string, array{}>
+ */
+function none(array $ids): array {
+    return ['a' => $ids];
+}
+```
+
+### LooseEqualityComparison
+
+This replaces `==` with `===`, and `!=` and `<>` with `!==`, when they give the same result for every value of the
+compared types.
+
+Running `vendor/bin/psalter --issues=LooseEqualityComparison --php-version=8.0` on
+
+```php
+<?php
+
+function f(int $i, string $s, string $t, float $f): bool {
+    return $i == 0 || $s <> 'abc' || $t == '10' || $f == 1.0;
+}
+```
+
+gives
+
+```php
+<?php
+
+function f(int $i, string $s, string $t, float $f): bool {
+    return $i === 0 || $s !== 'abc' || $t == '10' || $f == 1.0;
 }
 ```

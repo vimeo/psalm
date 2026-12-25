@@ -6,12 +6,11 @@ namespace Psalm\Type\Atomic;
 
 use Override;
 use Psalm\Codebase;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
-
-use function implode;
 
 /**
  * denotes a template parameter that has been previously specified in a `@template` tag.
@@ -52,6 +51,82 @@ final class TTemplateParam extends Atomic
     }
 
     /**
+     * Whether the value can be null: the bound of the template and of every template it is intersected with has null
+     * or is `mixed`, one of them has null, and it isn't intersected with a class (`T as ?Node` and `Node` give a Node)
+     */
+    public function canBeNull(): bool
+    {
+        return self::canEveryBoundBe($this->getIntersectedBounds(), 'null');
+    }
+
+    /**
+     * Whether the value can be false, as canBeNull() tells about null
+     */
+    public function canBeFalse(): bool
+    {
+        return self::canEveryBoundBe($this->getIntersectedBounds(), 'false');
+    }
+
+    /**
+     * The bounds of the template and of every template it is intersected with, or null when it is intersected with
+     * another type, which is never null or false
+     *
+     * @return non-empty-list<Union>|null
+     */
+    public function getIntersectedBounds(): ?array
+    {
+        $bounds = [$this->as];
+
+        foreach ($this->extra_types as $extra_type) {
+            if (!$extra_type instanceof self) {
+                return null;
+            }
+
+            $bounds[] = $extra_type->as;
+        }
+
+        return $bounds;
+    }
+
+    /**
+     * @param non-empty-list<Union>|null $bounds
+     * @param 'null'|'false' $type
+     * @psalm-pure
+     */
+    private static function canEveryBoundBe(?array $bounds, string $type): bool
+    {
+        if ($bounds === null) {
+            return false;
+        }
+
+        $has_type = false;
+
+        foreach ($bounds as $bound) {
+            if ($type === 'null' ? $bound->isNullable() : $bound->isFalsable()) {
+                $has_type = true;
+            } elseif (!self::isMixedBound($bound)) {
+                return false;
+            }
+        }
+
+        return $has_type;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isMixedBound(Union $bound): bool
+    {
+        foreach ($bound->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TMixed || $atomic instanceof TNonEmptyMixed) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * The same template is a different type once narrowed: `T as Node` is not `T as U`.
      */
     #[Override]
@@ -68,7 +143,7 @@ final class TTemplateParam extends Atomic
     public function getKey(bool $include_extra = true): string
     {
         if ($include_extra && $this->extra_types) {
-            return $this->param_name . ':' . $this->defining_class . '&' . implode('&', $this->extra_types);
+            return $this->param_name . ':' . $this->defining_class . '&' . $this->getIntersectionTypesKey();
         }
 
         return $this->param_name . ':' . $this->defining_class;
@@ -83,6 +158,11 @@ final class TTemplateParam extends Atomic
     #[Override]
     public function getId(bool $exact = true): string
     {
+        // a template of a callable type is declared by the callable it is in, which prints it
+        if (CallableTemplates::isOwner($this->defining_class)) {
+            return $exact ? $this->param_name . $this->getIntersectionTypesId($exact) : $this->param_name;
+        }
+
         if (!$exact) {
             return $this->param_name;
         }
@@ -93,21 +173,6 @@ final class TTemplateParam extends Atomic
         }
 
         return $this->param_name . ':' . $this->defining_class . ' as ' . $this->as->getId($exact);
-    }
-
-    /**
-     * @param array<lowercase-string, string> $aliased_classes
-     * @return null
-     * @psalm-pure
-     */
-    #[Override]
-    public function toPhpString(
-        ?string $namespace,
-        array $aliased_classes,
-        ?string $this_class,
-        int $analysis_php_version_id,
-    ): ?string {
-        return null;
     }
 
     /**
@@ -149,15 +214,6 @@ final class TTemplateParam extends Atomic
     }
 
     /**
-     * @psalm-pure
-     */
-    #[Override]
-    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
-    {
-        return false;
-    }
-
-    /**
      * @return static
      */
     #[Override]
@@ -166,7 +222,7 @@ final class TTemplateParam extends Atomic
         ?Codebase $codebase,
     ): self {
         $intersection = $this->replaceIntersectionTemplateTypesWithArgTypes($template_result, $codebase);
-        if (!$intersection) {
+        if ($intersection === null) {
             return $this;
         }
         $cloned = clone $this;

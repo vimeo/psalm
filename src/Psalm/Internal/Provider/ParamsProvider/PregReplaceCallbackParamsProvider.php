@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ParamsProvider;
 
 use Override;
-use PhpParser\Node\Arg;
-use PhpParser\Node\Expr\ConstFetch;
-use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\FunctionParamsProviderEvent;
@@ -61,18 +59,13 @@ final class PregReplaceCallbackParamsProvider implements FunctionParamsProviderI
             'preg_replace_callback',
         )->params;
 
-        $flags_arg = null;
-        foreach ($event->getCallArgs() as $position => $call_arg) {
-            if ($call_arg->unpack) {
-                return $params;
-            }
-
-            if ($call_arg->name !== null ? $call_arg->name->toString() === 'flags' : $position === 5) {
-                $flags_arg = $call_arg;
-            }
-        }
-
-        $flags = $flags_arg !== null ? self::getFlags($event, $statements_source, $flags_arg) : null;
+        $flags_arg = ArgumentsAnalyzer::getArgByPositionOrName($event->getCallArgs(), 5, 'flags');
+        $flags_type = $flags_arg !== null
+            ? SimpleTypeInferer::inferArgType($statements_source, $flags_arg->value, $event->getContext())
+            : null;
+        $flags = $flags_type !== null && $flags_type->isSingleIntLiteral()
+            ? $flags_type->getSingleIntLiteral()->value
+            : null;
 
         if ($flags === null || ($flags & (PREG_UNMATCHED_AS_NULL | PREG_OFFSET_CAPTURE)) === 0) {
             return $params;
@@ -99,13 +92,7 @@ final class PregReplaceCallbackParamsProvider implements FunctionParamsProviderI
                 if ($atomic_type instanceof TCallable && isset($atomic_type->params[0])) {
                     $callback_params = $atomic_type->params;
                     $callback_params[0] = $callback_params[0]->setType($matches);
-                    $atomic_type = new TCallable(
-                        $callback_params,
-                        $atomic_type->return_type,
-                        $atomic_type->purity,
-                        $atomic_type->from_docblock,
-                        $atomic_type->callable_id,
-                    );
+                    $atomic_type = $atomic_type->replace($callback_params, $atomic_type->return_type);
                 }
 
                 $callback_types[] = $atomic_type;
@@ -115,35 +102,5 @@ final class PregReplaceCallbackParamsProvider implements FunctionParamsProviderI
         }
 
         return $params;
-    }
-
-    /**
-     * The flags, when they are an int literal
-     */
-    private static function getFlags(
-        FunctionParamsProviderEvent $event,
-        StatementsAnalyzer $statements_source,
-        Arg $flags_arg,
-    ): ?int {
-        $flags_type = SimpleTypeInferer::infer(
-            $statements_source->getCodebase(),
-            $statements_source->node_data,
-            $flags_arg->value,
-            $statements_source->getAliases(),
-            $statements_source,
-        );
-
-        if (!$flags_type && $flags_arg->value instanceof ConstFetch) {
-            $flags_type = ConstFetchAnalyzer::getConstType(
-                $statements_source,
-                $flags_arg->value->name->toString(),
-                true,
-                $event->getContext(),
-            );
-        }
-
-        return $flags_type !== null && $flags_type->isSingleIntLiteral()
-            ? $flags_type->getSingleIntLiteral()->value
-            : null;
     }
 }

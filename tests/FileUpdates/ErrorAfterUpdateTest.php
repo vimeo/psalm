@@ -6,6 +6,7 @@ namespace Psalm\Tests\FileUpdates;
 
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Config;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
@@ -38,7 +39,7 @@ final class ErrorAfterUpdateTest extends TestCase
 
         $providers = new Providers(
             $this->file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             null,
             null,
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -106,7 +107,7 @@ final class ErrorAfterUpdateTest extends TestCase
     }
 
     /**
-     * @return array<string,array{file_stages:array<int,array<string,string>>,error_message:string}>
+     * @return array<string,array{file_stages:array<int,array<string,string>>,error_message:string,ignored_issues?:array<string,string>}>
      */
     public static function providerTestInvalidUpdates(): array
     {
@@ -157,6 +158,43 @@ final class ErrorAfterUpdateTest extends TestCase
                     ],
                 ],
                 'error_message' => 'UndefinedMethod',
+            ],
+            'invalidateCallOfAPrivateStaticMethodThroughASubclassThatDeclaresIt' => [
+                'file_stages' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            namespace Foo;
+
+                            /** @psalm-api */
+                            class A {
+                                private static function m(): int { return 1; }
+                                public static function test(): int { return B::m(); }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace Foo;
+
+                            /** @psalm-api */
+                            final class B extends A {}',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            namespace Foo;
+
+                            /** @psalm-api */
+                            class A {
+                                private static function m(): int { return 1; }
+                                public static function test(): int { return B::m(); }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace Foo;
+
+                            /** @psalm-api */
+                            final class B extends A {
+                                public static function m(): string { return "a"; }
+                            }',
+                    ],
+                ],
+                'error_message' => 'InvalidReturnStatement',
             ],
             'invalidateCallerOfAMethodOfTheMixinOfATrait' => [
                 'file_stages' => [
@@ -319,6 +357,168 @@ final class ErrorAfterUpdateTest extends TestCase
                 ],
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'constantOnlyTheAnalysisFindsIsGoneAfterItsFileChange' => [
+                'file_stages' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            namespace Settings;
+
+                            $name = "Settings\\\\LIMIT";
+                            define($name, 10);',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace App;
+
+                            echo \Settings\LIMIT;',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            namespace Settings;
+
+                            $name = "Settings\\\\MAXIMUM";
+                            define($name, 10);',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace App;
+
+                            echo \Settings\LIMIT . "";',
+                    ],
+                ],
+                'error_message' => 'UndefinedConstant',
+            ],
+            'invalidateMethodCallingAFunctionAfterItsSignatureChange' => [
+                'file_stages' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'functions.php' => '<?php
+                            namespace Foo;
+
+                            function helper() : int {
+                                return 1;
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace Foo;
+
+                            require_once __DIR__ . "/functions.php";
+
+                            final class B {
+                                public function foo() : int {
+                                    return helper();
+                                }
+                            }
+
+                            echo (new B)->foo();',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'functions.php' => '<?php
+                            namespace Foo;
+
+                            function helper() : string {
+                                return "a";
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace Foo;
+
+                            require_once __DIR__ . "/functions.php";
+
+                            final class B {
+                                public function foo() : int {
+                                    return helper();
+                                }
+                            }
+
+                            echo (new B)->foo();',
+                    ],
+                ],
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'invalidateMethodCallingAFunctionDeclaredIfItDoesNotExistAfterItsSignatureChange' => [
+                'file_stages' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'functions.php' => '<?php
+                            namespace Foo;
+
+                            if (!function_exists("Foo\helper")) {
+                                function helper() : int {
+                                    return 1;
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace Foo;
+
+                            require_once __DIR__ . "/functions.php";
+
+                            final class B {
+                                public function foo() : int {
+                                    return helper();
+                                }
+                            }
+
+                            echo (new B)->foo();',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'functions.php' => '<?php
+                            namespace Foo;
+
+                            if (!function_exists("Foo\helper")) {
+                                function helper() : string {
+                                    return "a";
+                                }
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace Foo;
+
+                            require_once __DIR__ . "/functions.php";
+
+                            final class B {
+                                public function foo() : int {
+                                    return helper();
+                                }
+                            }
+
+                            echo (new B)->foo();',
+                    ],
+                ],
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'invalidateFunctionCallingAFunctionAfterItsSignatureChange' => [
+                'file_stages' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'functions.php' => '<?php
+                            namespace Foo;
+
+                            function helper() : int {
+                                return 1;
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'caller.php' => '<?php
+                            namespace Foo;
+
+                            require_once __DIR__ . "/functions.php";
+
+                            function caller() : int {
+                                return helper();
+                            }
+
+                            echo caller();',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'functions.php' => '<?php
+                            namespace Foo;
+
+                            function helper() : string {
+                                return "a";
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'caller.php' => '<?php
+                            namespace Foo;
+
+                            require_once __DIR__ . "/functions.php";
+
+                            function caller() : int {
+                                return helper();
+                            }
+
+                            echo caller();',
+                    ],
+                ],
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'invalidateAfterSkippedAnalysis' => [
                 'file_stages' => [
                     [
@@ -411,6 +611,7 @@ final class ErrorAfterUpdateTest extends TestCase
                     ],
                 ],
                 'error_message' => 'NullableReturnStatement',
+                'ignored_issues' => ['LessSpecificReturnType' => Config::REPORT_SUPPRESS],
             ],
             'invalidateMissingConstructorAfterPropertyChange' => [
                 'file_stages' => [

@@ -10,6 +10,8 @@
         <ignored-regex>#^\[BC\] CHANGED: Value of constant Psalm\\DocComment::PSALM_ANNOTATIONS changed from #</ignored-regex>
         <!-- The list of the extensions Psalm has stubs for grows with each new stub (zstd). -->
         <ignored-regex>#^\[BC\] CHANGED: Property Psalm\\Config\#\$php_extensions changed default value from #</ignored-regex>
+        <!-- The list of the extensions the callmaps describe grows with them, and uses the names Composer gives them. -->
+        <ignored-regex>#^\[BC\] CHANGED: Property Psalm\\Config\#\$php_extensions_supported_by_psalm_callmaps changed default value from #</ignored-regex>
         <!-- Making a suggestion opt-in moves its issue from -1 to -2 (feature-specific errors): both are reported as errors, so severity is unchanged. -->
         <ignored-regex>#^\[BC\] CHANGED: Value of constant Psalm\\Issue\\CodeIssue::ERROR_LEVEL changed from -1 to -2$#</ignored-regex>
         <!-- Adding a taint kind (redirect) shifts the bits after it and changes the aggregates; plugins use them symbolically. -->
@@ -18,7 +20,13 @@
         <ignored-regex>#^\[BC\] CHANGED: Property Psalm\\Codebase\#\$taint_count changed default value from #</ignored-regex>
         <!-- The CWEs an issue reports, which reports print, move to an issue added for some of them (CWE-601 to TaintedRedirect). -->
         <ignored-regex>#^\[BC\] CHANGED: Value of constant Psalm\\Issue\\[A-Za-z]+::CWE_IDS changed from #</ignored-regex>
+        <!-- The destructor only nulled a property the engine releases anyway; nothing can rely on calling it. -->
+        <ignored-regex>#^\[BC\] REMOVED: Method Psalm\\Context\#__destruct\(\) was removed$#</ignored-regex>
+        <!-- Internal interfaces, used by the language server only; nothing called this method. -->
+        <ignored-regex>#^\[BC\] REMOVED: Method Psalm\\Internal\\LanguageServer\\(EmitterInterface|ProtocolReader)\#listeners\(\)( \(inherited from [^)]+\))? was removed$#</ignored-regex>
         <!-- A property no release has: it was added after 7.24.1. -->
         <ignored-regex>#^\[BC\] REMOVED: Property Psalm\\Storage\\FileStorage\#\$builtin_param_classlikes was removed$#</ignored-regex>
+        <!-- A promoted property has no default: the constructor still requires $by_ref, which is only declared apart from it. -->
+        <ignored-regex>#^\[BC\] CHANGED: Property Psalm\\Storage\\FunctionLikeParameter\#\$by_ref changed default value from NULL to false$#</ignored-regex>
     </baseline>
 </roave-bc-check>

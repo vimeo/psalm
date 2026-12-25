@@ -34,7 +34,7 @@ final class RelayPlugin implements AfterExpressionAnalysisInterface
 
         if ($expr->name->toLowerString() === 'relay' && isset($expr->getArgs()[0])) {
             $type = $event->getStatementsSource()->getNodeTypeProvider()->getType($expr->getArgs()[0]->value);
-            foreach ($type?->parent_nodes ?? [] as $parent_node) {
+            foreach ($type->parent_nodes ?? [] as $parent_node) {
                 $graph->addPath($parent_node, $relay, 'arg');
             }
         } elseif ($expr->name->toLowerString() === 'deliver') {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\FileManipulation;
 
 use Override;
+use Psalm\Tests\TestConfig;
 
 /**
  * @psalm-immutable
@@ -51,6 +52,45 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
             ],
+            'addTheTypesOfPropertiesOnTheSameLine' => [
+                'input' => '<?php
+                    class A {
+                        public $a = 1; public $b = "x";
+                    }',
+                'output' => '<?php
+                    class A {
+                        public int $a = 1; public string $b = "x";
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addTheDocblocksOfPropertiesOnTheSameLine' => [
+                'input' => '<?php
+                    class A {
+                        public $z;
+                        public $a = 1; public $b = "x";
+                    }',
+                'output' => '<?php
+                    class A {
+                        public $z;
+
+                        /**
+                         * @var int
+                         *
+                         * @psalm-var 1
+                         */
+                        public $a = 1; /**
+                         * @var string
+                         *
+                         * @psalm-var \'x\'
+                         */
+                        public $b = "x";
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
             'addMissingUnionType56' => [
                 'input' => '<?php
                     class A {
@@ -84,6 +124,147 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                 'php_version' => '5.6',
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
+            ],
+            'dontAddMissingPropertyTypeSuppressedByTheConfig' => [
+                'input' => '<?php
+                    class A {
+                        public $v;
+
+                        public function __construct() {
+                            if (rand(0, 1)) {
+                                $this->v = 4;
+                            } else {
+                                $this->v = "hello";
+                            }
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        public $v;
+
+                        public function __construct() {
+                            if (rand(0, 1)) {
+                                $this->v = 4;
+                            } else {
+                                $this->v = "hello";
+                            }
+                        }
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('MissingPropertyType', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
+            ],
+            'addMissingTypeWithTheBoundOfAConditionalParam80' => [
+                'input' => '<?php
+                    class A {
+                        public $v;
+
+                        public function __construct() {
+                            $this->v = [];
+                        }
+
+                        /**
+                         * @param list<int> $values
+                         * @return ($values is non-empty-list ? true : bool)
+                         */
+                        public function set(array $values): bool {
+                            $this->v = $values;
+                            return $values !== [];
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /**
+                         * @var int[]
+                         *
+                         * @psalm-var list<int>
+                         */
+                        public array $v;
+
+                        public function __construct() {
+                            $this->v = [];
+                        }
+
+                        /**
+                         * @param list<int> $values
+                         * @return ($values is non-empty-list ? true : bool)
+                         */
+                        public function set(array $values): bool {
+                            $this->v = $values;
+                            return $values !== [];
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => false,
+            ],
+            'addMissingTypeWithTheBoundOfTheUnderscorePurity80' => [
+                'input' => '<?php
+                    class A {
+                        public $f;
+
+                        /**
+                         * @param Closure[_](): int $f
+                         */
+                        public function __construct(Closure $f) {
+                            $this->f = $f;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /**
+                         * @var Closure
+                         *
+                         * @psalm-var Closure[impure]():int
+                         */
+                        public $f;
+
+                        /**
+                         * @param Closure[_](): int $f
+                         */
+                        public function __construct(Closure $f) {
+                            $this->f = $f;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => false,
+            ],
+            'dontAddMixedTypeOfAConditionalParam80' => [
+                'input' => '<?php
+                    class A {
+                        public $v;
+
+                        /**
+                         * @return ($x is int ? true : bool)
+                         */
+                        public function set(mixed $x): bool {
+                            $this->v = $x;
+                            return is_int($x);
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        public $v;
+
+                        /**
+                         * @return ($x is int ? true : bool)
+                         */
+                        public function set(mixed $x): bool {
+                            $this->v = $x;
+                            return is_int($x);
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => false,
             ],
             'addMissingNullableType56' => [
                 'input' => '<?php
@@ -294,6 +475,35 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
             ],
+            'addMissingDocblockTypeBeforeTheCommentAfterTheDocblock' => [
+                'input' => '<?php
+                    class A {
+                        /** The number */
+                        // phpcs:ignore
+                        public $u;
+
+                        public function __construct(int $i) {
+                            $this->u = $i;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /**
+                         * The number
+                         *
+                         * @var int
+                         */
+                        // phpcs:ignore
+                        public $u;
+
+                        public function __construct(int $i) {
+                            $this->u = $i;
+                        }
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
             'addMissingTypehintsSpacedProperly' => [
                 'input' => '<?php
                     class A {
@@ -337,6 +547,40 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                         }
                     }',
                 'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addMissingTypeWithAnEnumCaseDefault' => [
+                'input' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    class A {
+                        public $suit = Suit::Hearts;
+
+                        public function change(): void {
+                            $this->suit = Suit::Spades;
+                        }
+                    }',
+                'output' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    class A {
+                        /**
+                         * @var Suit::Hearts|Suit::Spades
+                         */
+                        public Suit $suit = Suit::Hearts;
+
+                        public function change(): void {
+                            $this->suit = Suit::Spades;
+                        }
+                    }',
+                'php_version' => '8.1',
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
             ],

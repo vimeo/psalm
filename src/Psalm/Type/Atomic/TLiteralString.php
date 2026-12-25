@@ -40,7 +40,8 @@ class TLiteralString extends TString
     public function __construct(string $value, bool $from_docblock = false)
     {
         $config = Config::getInstance();
-        if (strlen($value) >= $config->max_string_length) {
+        // the name of a class is kept whatever its length
+        if (!$this instanceof TLiteralClassString && strlen($value) >= $config->max_string_length) {
             throw new InvalidArgumentException(
                 'Literal string length should be below the configured limit ('
                 . $config->max_string_length
@@ -90,7 +91,7 @@ class TLiteralString extends TString
             return 'string';
         }
 
-        if (mb_strlen($this->value) > 80) {
+        if (strlen($this->value) > 80 && mb_strlen($this->value) > 80) {
             return self::quote(mb_substr($this->value, 0, 80) . '...');
         }
 

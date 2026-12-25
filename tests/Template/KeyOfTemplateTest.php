@@ -23,6 +23,250 @@ final class KeyOfTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'itemOfATemplateBoundedByAShapeAtATemplateKeyOfIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{a: string, b: int}
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     * @return T[K]
+                     */
+                    function at(array $t, string $k) {
+                        return $t[$k];
+                    }
+
+                    $a = at(["a" => "x", "b" => 1], "a");
+                    $b = at(["a" => "x", "b" => 1], "b");
+                ',
+                'assertions' => [
+                    '$a===' => "'x'",
+                    '$b===' => '1',
+                ],
+            ],
+            'itemOfAClassTemplateBoundedByAShapeAtAMethodTemplateKeyOfIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{a: string, b: int}
+                     */
+                    final class Box {
+                        /** @var T */
+                        public $data;
+
+                        /** @param T $data */
+                        public function __construct(array $data) {
+                            $this->data = $data;
+                        }
+
+                        /**
+                         * @template K of key-of<T>
+                         * @param K $k
+                         * @return T[K]
+                         */
+                        public function get(string $k) {
+                            return $this->data[$k];
+                        }
+                    }
+
+                    $a = (new Box(["a" => "x", "b" => 1]))->get("a");
+                ',
+                'assertions' => [
+                    '$a===' => "'x'",
+                ],
+            ],
+            'issetOfAnItemOfATemplateBoundedByAShapeAtATemplateKeyOfIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{a?: string, b: int}
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function has(array $t, string $k): bool {
+                        return isset($t[$k]);
+                    }
+                ',
+            ],
+            'itemOfATemplateAtATemplateKeyOfItIsWithinTheValuesOfTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, string|int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function scalarReturn(array $t, string $k): string|int {
+                        return $t[$k];
+                    }
+
+                    /**
+                     * @template T of array{a: int, b: string}
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function shapeReturn(array $t, string $k): int|string {
+                        return $t[$k];
+                    }
+
+                    /**
+                     * @template T of list<string>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function listReturn(array $t, int $k): string {
+                        return $t[$k];
+                    }
+
+                    /**
+                     * @template T of array<string, string|int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     * @return value-of<T>
+                     */
+                    function valueOfReturn(array $t, string $k) {
+                        return $t[$k];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'itemOfATemplateAtATemplateKeyOfItIsNarrowedAsAValueOfTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, string|int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function localUse(array $t, string $k): int {
+                        $x = $t[$k];
+                        return is_string($x) ? strlen($x) : $x + 1;
+                    }
+
+                    /**
+                     * @template T of array<string, string|int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function cast(array $t, string $k): string {
+                        return "x" . (string) $t[$k];
+                    }',
+            ],
+            'itemOfATemplateAtATemplateKeyOfItKeepsItsTypeAfterAConditionOnIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, string>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     * @return T[K]
+                     */
+                    function truthy(array $t, string $k) {
+                        $x = $t[$k];
+                        if ($x) {
+                            echo "set";
+                        }
+
+                        return $x;
+                    }
+
+                    /**
+                     * @template T of array<string, string>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     * @return T[K]
+                     */
+                    function emptiness(array $t, string $k) {
+                        $x = $t[$k];
+                        if (empty($x)) {
+                            echo "empty";
+                        }
+
+                        return $x;
+                    }',
+            ],
+            'offsetOfAnItemOfATemplateAtATemplateKeyOfIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, array{x: int}>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function nested(array $t, string $k): int {
+                        return $t[$k]["x"];
+                    }',
+            ],
+            'itemOfATemplateAtAUnionOfTemplateKeysOfIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @template K of key-of<T>
+                     * @template L of key-of<T>
+                     * @param T $t
+                     * @param K|L $k
+                     * @return T[K|L]
+                     */
+                    function ofAnArray(array $t, string $k) {
+                        return $t[$k];
+                    }
+
+                    /**
+                     * @template T of array{a: string, b: int}
+                     * @template K of key-of<T>
+                     * @template L of key-of<T>
+                     * @param T $t
+                     * @param K|L $k
+                     * @return T[K|L]
+                     */
+                    function ofAShape(array $t, string $k) {
+                        return $t[$k];
+                    }',
+            ],
+            'itemOfATemplateAtANullableTemplateKeyOfIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K|null $k
+                     * @return T[K]
+                     */
+                    function f(array $t, ?string $k) {
+                        return $t[$k];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayOffset'],
+            ],
+            'itemOfATemplateAtATemplateKeyOfItOrAnotherKey' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K|"z" $k
+                     */
+                    function at(array $t, string $k): int {
+                        return $t[$k];
+                    }',
+            ],
+            'itemOfATemplateAtATemplateThatIsAKeyOfItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @template K of string
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function at(array $t, string $k): int {
+                        return $t[$k];
+                    }',
+            ],
             'assertionOfKeyOfAnArrayTemplateWithSeveralKeyTypesNarrowsTheirUnion' => [
                 'code' => '<?php
                     /** @template T of array<int|string, mixed> */
@@ -253,6 +497,130 @@ final class KeyOfTemplateTest extends TestCase
                     function toListOfKeys(array $array): array {
                         return array_keys($array);
                     }',
+            ],
+            'offsetOfAKeyOfATemplateBoundedByAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template TMapping of array{a: 1, b: 2}
+                     * @template TKey of key-of<TMapping>
+                     * @param TKey $key
+                     * @return 1|2
+                     */
+                    function get(string $key): int {
+                        $mapping = ["a" => 1, "b" => 2];
+                        return $mapping[$key];
+                    }',
+            ],
+            'offsetOfAKeyOfATemplateBoundedByAClassConstant' => [
+                'code' => '<?php
+                    final class Services {
+                        const MAPPING = ["a" => 1, "b" => 2];
+
+                        /**
+                         * @template TMapping of Services::MAPPING
+                         * @template TKey of key-of<TMapping>
+                         * @param TKey $key
+                         * @return 1|2
+                         */
+                        public function get(string $key): int {
+                            $mapping = self::MAPPING;
+                            return $mapping[$key];
+                        }
+                    }',
+            ],
+            'argumentOfAMethodAtAKeyOfATemplateBoundedByAStaticClassConstantIsAKeyOfThatOfTheCalledClass' => [
+                'code' => '<?php
+                    abstract class Services {
+                        /** @var array<string, int> */
+                        const MAPPING = [];
+
+                        /**
+                         * @template TMapping of static::MAPPING
+                         * @template TKey of key-of<TMapping>
+                         * @param TKey $key
+                         */
+                        public function get($key): void {}
+                    }
+
+                    final class More extends Services {
+                        const MAPPING = ["c" => 3];
+                    }
+
+                    (new More())->get("c");
+                ',
+            ],
+            'argumentOfAMethodAtAKeyOfATemplateBoundedByAClassConstant' => [
+                'code' => '<?php
+                    final class Services {
+                        const MAPPING = ["a" => 1, "b" => 2];
+
+                        /**
+                         * @template TMapping of self::MAPPING
+                         * @template TKey of key-of<TMapping>
+                         * @param TKey $key
+                         */
+                        public function get($key): void {}
+
+                        /**
+                         * @template TMapping of self::MAPPING
+                         * @template TValue of value-of<TMapping>
+                         * @param TValue $value
+                         */
+                        public function has($value): void {}
+                    }
+
+                    (new Services())->get("a");
+                    (new Services())->has(2);',
+            ],
+            'offsetOfAKeyOfATemplateBoundedByATypeAlias' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type Mapping = array{a: 1, b: 2}
+                     */
+                    final class Services {
+                        /**
+                         * @template TMapping of Mapping
+                         * @template TKey of key-of<TMapping>
+                         * @param TKey $key
+                         * @return 1|2
+                         */
+                        public function get(string $key): int {
+                            $mapping = ["a" => 1, "b" => 2];
+                            return $mapping[$key];
+                        }
+                    }',
+            ],
+            'offsetOfAKeyOfATemplateBoundedByPropertiesOf' => [
+                'code' => '<?php
+                    final class Point {
+                        public int $x = 0;
+                        public int $y = 0;
+                    }
+
+                    /**
+                     * @template TProperties of properties-of<Point>
+                     * @template TKey of key-of<TProperties>
+                     * @param TKey $key
+                     * @return 1|2
+                     */
+                    function get(string $key): int {
+                        $mapping = ["x" => 1, "y" => 2];
+                        return $mapping[$key];
+                    }',
+            ],
+            'valueOfATemplateIsAValueOfItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template TMapping of array{a: int, b: string}
+                     * @template TValue of value-of<TMapping>
+                     * @param TValue $value
+                     */
+                    function get(int|string $value): int|string {
+                        return $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'keyOfTemplateNarrowedByIdentity' => [
                 'code' => '<?php
@@ -514,6 +882,252 @@ final class KeyOfTemplateTest extends TestCase
                         return $k . "x";
                     }',
             ],
+            'returnTemplateBoundedByKeyOfTemplateInferredFromArgument' => [
+                'code' => '<?php
+                    interface I {
+                        /**
+                         * @template TKey of key-of<TArr>
+                         * @template TArr of array<string, int>
+                         * @param TArr $arr
+                         * @return TKey
+                         */
+                        public function direct(array $arr);
+
+                        /**
+                         * @template TKey of key-of<TArr>
+                         * @template TArr of TInput
+                         * @template TInput of array<string, int>
+                         * @param TArr $arr
+                         * @return TKey
+                         */
+                        public function chained(array $arr);
+
+                        /**
+                         * @template TKey of key-of<TMid>
+                         * @template TMid of TArr
+                         * @template TArr of array<string, int>
+                         * @param TArr $arr
+                         * @return TKey
+                         */
+                        public function throughUninferred(array $arr);
+
+                        /**
+                         * @template TKey of key-of<TArr>
+                         * @template TArr of array<string, int>
+                         * @param TArr $arr
+                         * @return TKey
+                         */
+                        public static function fromStatic(array $arr);
+                    }
+
+                    /**
+                     * @template TKey of key-of<TArr>
+                     * @template TArr of array<string, int>
+                     * @param TArr $arr
+                     * @return TKey
+                     */
+                    function keyOfArg(array $arr) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @param array<string, int> $generic
+                     * @return array{string, string, string, string, string, string, string}
+                     */
+                    function t(I $i, array $generic): array {
+                        $direct = $i->direct(["a" => 1]);
+                        /** @psalm-check-type-exact $direct = \'a\' */
+                        $chained = $i->chained(["a" => 1]);
+                        /** @psalm-check-type-exact $chained = \'a\' */
+                        $through_uninferred = $i->throughUninferred(["a" => 1]);
+                        /** @psalm-check-type-exact $through_uninferred = \'a\' */
+                        $static = $i::fromStatic(["a" => 1, "b" => 2]);
+                        /** @psalm-check-type-exact $static = \'a\'|\'b\' */
+                        $function = keyOfArg(["a" => 1, "b" => 2]);
+                        /** @psalm-check-type-exact $function = \'a\'|\'b\' */
+                        $named = keyOfArg(arr: ["a" => 1]);
+                        /** @psalm-check-type-exact $named = \'a\' */
+                        $of_generic = keyOfArg($generic);
+                        /** @psalm-check-type-exact $of_generic = string */
+
+                        return [$direct, $chained, $through_uninferred, $static, $function, $named, $of_generic];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnTemplateBoundedByKeyOfClassTemplateOfReceiver' => [
+                'code' => '<?php
+                    /**
+                     * @template TArr of array<string, int>
+                     */
+                    abstract class Base {
+                        /**
+                         * @template TKey of key-of<TArr>
+                         * @return TKey
+                         */
+                        public function key() {
+                            throw new Exception();
+                        }
+
+                        /**
+                         * @return key-of<TArr>
+                         */
+                        public function ownKey() {
+                            return $this->key();
+                        }
+                    }
+
+                    /**
+                     * @extends Base<array{e: 1}>
+                     */
+                    final class Child extends Base {}
+
+                    /**
+                     * @param Base<array{x: 1, y: 2}> $base
+                     * @return array{string, string}
+                     */
+                    function t(Base $base, Child $child): array {
+                        $of_receiver = $base->key();
+                        /** @psalm-check-type-exact $of_receiver = \'x\'|\'y\' */
+                        $of_extended = $child->key();
+                        /** @psalm-check-type-exact $of_extended = \'e\' */
+
+                        return [$of_receiver, $of_extended];
+                    }',
+            ],
+            'returnTemplateBoundedByIndexedAccessOfTemplateBoundToItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template TArr of array<string, int>
+                     * @template TKey of key-of<TArr>
+                     * @template TVal of TArr[TKey]
+                     * @param TArr $arr
+                     * @return TVal
+                     */
+                    function offsetVal(array $arr) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template TVal of TArr[TKey]
+                     * @template TKey of key-of<TArr>
+                     * @template TArr of array<string, int>
+                     * @param TArr $arr
+                     * @return list<TVal>
+                     */
+                    function offsetValsDeclaredInReverse(array $arr): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template TArr of array<string, int>
+                     * @template TKey of key-of<TArr>
+                     * @template TVal of TArr[TKey]
+                     * @template TOut of list<TVal>
+                     * @param TArr $arr
+                     * @return TOut
+                     */
+                    function boundUsingTheIndexedAccess(array $arr) {
+                        throw new Exception();
+                    }
+
+                    final class C {
+                        /**
+                         * @template TArr of array<string, int>
+                         * @template TKey of key-of<TArr>
+                         * @template TVal of TArr[TKey]
+                         * @param TArr $arr
+                         * @return TVal
+                         */
+                        public function offsetVal(array $arr) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function useInt(int $_i): void {}
+
+                    function t(C $c): void {
+                        $value = offsetVal(["a" => 1, "b" => 2]);
+                        /** @psalm-check-type-exact $value = 1|2 */
+                        useInt($value);
+                        $values = offsetValsDeclaredInReverse(["a" => 1, "b" => 2]);
+                        /** @psalm-check-type-exact $values = list<1|2> */
+                        $nested = boundUsingTheIndexedAccess(["a" => 1, "b" => 2]);
+                        /** @psalm-check-type-exact $nested = list<1|2> */
+                        $of_method = $c->offsetVal(["a" => 1]);
+                        /** @psalm-check-type-exact $of_method = 1 */
+                        useInt($of_method);
+                    }',
+            ],
+            'returnTemplateBoundedByIndexedAccessOfArrayThatIsNotAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template TArr of array<array-key, int>
+                     * @template TKey of key-of<TArr>
+                     * @template TVal of TArr[TKey]
+                     * @param TArr $arr
+                     * @return list<TVal>
+                     */
+                    function offsetVals(array $arr): array {
+                        return [];
+                    }
+
+                    /**
+                     * @param array<string, int> $generic
+                     */
+                    function t(array $generic): void {
+                        $of_generic = offsetVals($generic);
+                        /** @psalm-check-type-exact $of_generic = list<int> */
+                        $of_list = offsetVals([10, 20]);
+                        /** @psalm-check-type-exact $of_list = list<10|20> */
+                        $of_empty = offsetVals([]);
+                        /** @psalm-check-type-exact $of_empty = array<never, never> */
+                    }',
+            ],
+            'returnTemplateBoundedByKeyOfTemplateTheCallDoesNotInferStaysNever' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of key-of<TArr>
+                     * @template TArr of array<string, int>
+                     * @return list<TKey>
+                     */
+                    function noParam(): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template TKey of key-of<TArr>
+                     * @template TArr of array<string, int>
+                     * @param TArr $arr
+                     * @return list<TKey>
+                     */
+                    function optionalParam(array $arr = []): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template TA of array-key
+                     * @template TB
+                     * @template TC of array<TA, TB>
+                     * @param TA $a
+                     * @return list<TC>
+                     */
+                    function partlyInferred($a): array {
+                        return [];
+                    }
+
+                    $no_param = noParam();
+                    $omitted = optionalParam();
+                    $of_empty = optionalParam([]);
+                    $partly_inferred = partlyInferred("a");',
+                'assertions' => [
+                    '$no_param===' => 'array<never, never>',
+                    '$omitted===' => 'array<never, never>',
+                    '$of_empty===' => 'array<never, never>',
+                    '$partly_inferred===' => 'array<never, never>',
+                ],
+            ],
             'keyOfClassTemplateInArithmetic' => [
                 'code' => '<?php
                     /**
@@ -538,6 +1152,133 @@ final class KeyOfTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'itemOfATemplateBoundedByAShapeAtAKeyOfAnotherTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{a: string, b: int}
+                     * @template U of array{c: string}
+                     * @template K of key-of<U>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function at(array $t, string $k): string {
+                        return (string) $t[$k];
+                    }
+                ',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:41',
+            ],
+            'itemOfATemplateBoundedByAShapeAtATemplateKeyOfItOrAnotherKey' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{a: string, b: int}
+                     * @template K of key-of<T>|"z"
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function at(array $t, string $k): string {
+                        return (string) $t[$k];
+                    }
+                ',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:41',
+            ],
+            'offsetOfAKeyOfATemplateThatTheArrayMayNotHaveIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @template TMapping of array{a: 1, b: 2}
+                     * @template TKey of key-of<TMapping>
+                     * @param TKey $key
+                     */
+                    function get(string $key): int {
+                        $mapping = ["a" => 1];
+                        return $mapping[$key];
+                    }
+                ',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32',
+            ],
+            'argumentOfAMethodAtAKeyOfATemplateBoundedByAStaticClassConstantIsOneOfTheKeysOfThatOfTheCalledClass' => [
+                'code' => '<?php
+                    abstract class Services {
+                        /** @var array<string, int> */
+                        const MAPPING = [];
+
+                        /**
+                         * @template TMapping of static::MAPPING
+                         * @template TKey of key-of<TMapping>
+                         * @param TKey $key
+                         */
+                        public function get($key): void {}
+                    }
+
+                    final class More extends Services {
+                        const MAPPING = ["c" => 3];
+                    }
+
+                    (new More())->get("a");
+                ',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:39 - Argument 1 of More::get expects \'c\', but \'a\' provided',
+            ],
+            'argumentOfAMethodAtAKeyOfATemplateBoundedByAClassConstantIsOneOfItsKeys' => [
+                'code' => '<?php
+                    final class Services {
+                        const MAPPING = ["a" => 1, "b" => 2];
+
+                        /**
+                         * @template TMapping of self::MAPPING
+                         * @template TKey of key-of<TMapping>
+                         * @param TKey $key
+                         */
+                        public function get($key): void {}
+                    }
+
+                    (new Services())->get("z");
+                ',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:43 - Argument 1 of Services::get expects \'a\'|\'b\', but \'z\' provided',
+            ],
+            'offsetOfAKeyOfATemplateBoundedByAConstantThatIsNotDefinedIsChecked' => [
+                'code' => '<?php
+                    final class Services {}
+
+                    /**
+                     * @template TMapping of Services::MAPPING
+                     * @template TKey of key-of<TMapping>
+                     * @param TKey $key
+                     */
+                    function get($key): int {
+                        $mapping = ["a" => 1];
+                        return $mapping[$key];
+                    }
+                ',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
+            ],
+            'itemOfATemplateAtATemplateThatIsNoKeyOfItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @template K of int
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function at(array $t, int $k): int {
+                        return $t[$k];
+                    }
+                ',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32',
+            ],
+            'itemOfATemplateAtATemplateKeyOfItIsNoTypeOutsideTheValuesOfTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, string|int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function f(array $t, string $k): string {
+                        $x = $t[$k];
+                        return $x;
+                    }
+                ',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+            ],
             'keyOfTemplateIdenticalToImpossibleLiteral' => [
                 'code' => '<?php
                     /**
@@ -595,7 +1336,7 @@ final class KeyOfTemplateTest extends TestCase
                         }
                     }
                 ',
-                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using a decimal-int-string offset, expecting string',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using a decimal-int-string offset $k, expecting string',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -617,7 +1358,7 @@ final class KeyOfTemplateTest extends TestCase
                         }
                     }
                 ',
-                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using offset value of \'5\', expecting string',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using offset $k of value \'5\', expecting string',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -639,7 +1380,7 @@ final class KeyOfTemplateTest extends TestCase
                         }
                     }
                 ',
-                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using a decimal-int-string offset, expecting string',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using a decimal-int-string offset $k, expecting string',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -661,7 +1402,7 @@ final class KeyOfTemplateTest extends TestCase
                         }
                     }
                 ',
-                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using offset value of \'5\', expecting string',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38 - Cannot access value on variable $this->p using offset $k of value \'5\', expecting string',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

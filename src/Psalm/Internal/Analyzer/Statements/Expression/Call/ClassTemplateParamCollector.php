@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
-use AssertionError;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\PurityArguments;
 use Psalm\Internal\Type\StarProjection;
@@ -14,6 +15,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
@@ -24,14 +26,47 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_keys;
-use function array_merge;
-use function array_search;
+use function reset;
 
 /**
  * @internal
  */
 final class ClassTemplateParamCollector
 {
+    /**
+     * The template params of a call through `__call()`, with those of the object `__call()` runs on, which type what it
+     * writes to the object, next to those of the method called (a method of a mixin of the class)
+     *
+     * @param array<string, array<string, Union>> $class_template_params
+     * @return array<string, array<string, Union>>
+     */
+    public static function addMagicCallParams(
+        Codebase $codebase,
+        array $class_template_params,
+        ClassLikeStorage $class_storage,
+        ?Atomic $lhs_type_part,
+        bool $self_call,
+    ): array {
+        $magic_method_class_storage = $codebase->methods->getClassLikeStorageForMethod(
+            new MethodIdentifier($class_storage->name, '__call'),
+        );
+
+        $magic_call_params = self::collect(
+            $codebase,
+            $magic_method_class_storage,
+            $class_storage,
+            '__call',
+            $lhs_type_part,
+            $self_call,
+        ) ?? [];
+
+        foreach ($magic_call_params as $template_name => $params_by_class) {
+            $class_template_params[$template_name] = $params_by_class + ($class_template_params[$template_name] ?? []);
+        }
+
+        return $class_template_params;
+    }
+
     /**
      * @param lowercase-string $method_name
      * @return array<string, non-empty-array<string, Union>>|null
@@ -46,6 +81,13 @@ final class ClassTemplateParamCollector
         ?Atomic $lhs_type_part = null,
         bool $self_call = false,
     ): ?array {
+        if (($class_storage->template_types ?? []) === []
+            && ($static_class_storage->template_types ?? []) === []
+            && ($static_class_storage->template_extended_params ?? []) === []
+        ) {
+            return null;
+        }
+
         $class_storage = self::getDocumentingClassStorage(
             $codebase,
             $class_storage,
@@ -53,153 +95,53 @@ final class ClassTemplateParamCollector
             $method_name,
         );
 
-        $non_trait_class_storage = $class_storage->is_trait
-            ? $static_class_storage
-            : $class_storage;
-
-        $template_types = $class_storage->template_types;
-
         [$template_types, $candidate_class_storages] = self::getOverriddenTemplates(
             $codebase,
             $class_storage,
             $static_class_storage,
-            $non_trait_class_storage,
             $method_name,
-            $template_types,
         );
 
-        if (!$template_types) {
+        if ($template_types === []) {
             return null;
         }
 
-        $class_template_params = [];
-        $e = $static_class_storage->template_extended_params;
+        $own_template_params = $lhs_type_part instanceof TGenericObject
+            ? self::getOwnTemplateParams(
+                $codebase,
+                $static_class_storage,
+                StarProjection::resolveReads($lhs_type_part, $codebase),
+            )
+            : [];
+        $class_template_params = $class_storage === $static_class_storage ? $own_template_params : [];
 
-        if ($lhs_type_part instanceof TGenericObject) {
-            $lhs_type_part = StarProjection::resolveReads($lhs_type_part, $codebase);
-
-            if ($class_storage === $static_class_storage && $class_storage->template_types) {
-                $class_template_params = self::getOwnTemplateParams($codebase, $class_storage, $lhs_type_part);
-            }
-
-            $template_result = null;
-            if ($class_storage !== $static_class_storage && $static_class_storage->template_types) {
-                $templates = self::collect(
-                    $codebase,
+        foreach ($template_types as $template_name => $type_map) {
+            // the templates of the classes documenting the method resolve against the receiver as well
+            foreach ($candidate_class_storages as $candidate_class_storage) {
+                $extended_type = self::getExtendedType(
                     $static_class_storage,
-                    $static_class_storage,
-                    null,
-                    $lhs_type_part,
+                    $candidate_class_storage->name,
+                    $template_name,
                 );
-                if ($templates === null) {
-                    throw new AssertionError("Could not collect templates!");
-                }
-                $template_result = new TemplateResult(
-                    $static_class_storage->template_types,
-                    $templates,
-                );
-            }
-            foreach ($template_types as $type_name => $_) {
-                // the templates of the classes documenting the method resolve against the receiver as well
-                foreach ($candidate_class_storages as $candidate_class_storage) {
-                    if ($candidate_class_storage !== $class_storage
-                        && $candidate_class_storage !== $static_class_storage
-                        && $template_result !== null
-                        && isset($e[$candidate_class_storage->name][$type_name])
-                        && !isset($class_template_params[$type_name][$candidate_class_storage->name])
-                    ) {
-                        $resolved_type = self::resolveTemplateParam(
+
+                if ($extended_type !== null) {
+                    $class_template_params[$template_name][$candidate_class_storage->name]
+                        = self::resolveExtendedType(
                             $codebase,
-                            $e[$candidate_class_storage->name][$type_name],
+                            $extended_type,
                             $static_class_storage,
-                            $lhs_type_part,
-                            $template_result,
+                            $own_template_params,
                         );
-
-                        if ($resolved_type !== null) {
-                            $class_template_params[$type_name][$candidate_class_storage->name] = $resolved_type;
-                        }
-                    }
-                }
-
-                if (isset($class_template_params[$type_name][$class_storage->name])) {
-                    continue;
-                }
-
-                if ($class_storage !== $static_class_storage
-                    && isset($e[$class_storage->name][$type_name])
-                ) {
-                    $input_type_extends = $e[$class_storage->name][$type_name];
-
-                    $output_type_extends = self::resolveTemplateParam(
-                        $codebase,
-                        $input_type_extends,
-                        $static_class_storage,
-                        $lhs_type_part,
-                        $template_result,
-                    );
-
-                    $class_template_params[$type_name][$class_storage->name]
-                        = $output_type_extends ?? Type::getMixed();
-                } else {
-                    $class_template_params[$type_name][$class_storage->name] = Type::getMixed();
                 }
             }
-        }
 
-        foreach ($template_types as $type_name => $type_map) {
-            foreach ($type_map as $type) {
-                foreach ($candidate_class_storages as $candidate_class_storage) {
-                    if ($candidate_class_storage !== $static_class_storage
-                        && isset($e[$candidate_class_storage->name][$type_name])
-                        && !isset($class_template_params[$type_name][$candidate_class_storage->name])
-                    ) {
-                        // the arguments the object was created with replace the templates of its own class
-                        $resolved_type = null;
-
-                        if ($lhs_type_part instanceof TGenericObject
-                            && $static_class_storage->template_types !== null
-                        ) {
-                            $own_params = self::collect(
-                                $codebase,
-                                $static_class_storage,
-                                $static_class_storage,
-                                null,
-                                $lhs_type_part,
-                            );
-
-                            $resolved_type = self::resolveTemplateParam(
-                                $codebase,
-                                $e[$candidate_class_storage->name][$type_name],
-                                $static_class_storage,
-                                $lhs_type_part,
-                                $own_params !== null
-                                    ? new TemplateResult($static_class_storage->template_types, $own_params)
-                                    : null,
-                            );
-                        }
-
-                        $class_template_params[$type_name][$candidate_class_storage->name] = $resolved_type
-                            ?? new Union(
-                                self::expandType(
-                                    $codebase,
-                                    $e[$candidate_class_storage->name][$type_name],
-                                    $e,
-                                    $static_class_storage->name,
-                                    $static_class_storage->template_types,
-                                ),
-                            );
-                    }
-                }
-
-                if (!$self_call) {
-                    // a receiver without type arguments is its templates' bounds, also where the templates of the
-                    // classes it extends are mapped already
-                    if (!isset($class_template_params[$type_name][$class_storage->name])) {
-                        $class_template_params[$type_name][$class_storage->name]
-                            = PurityArguments::getOmittedArgument($type);
-                    }
-                }
+            if ($lhs_type_part instanceof TGenericObject) {
+                $class_template_params[$template_name][$class_storage->name] ??= Type::getMixed();
+            } elseif (!$self_call) {
+                // a receiver without type arguments is its templates' bounds, also where the templates of the
+                // classes it extends are mapped already
+                $class_template_params[$template_name][$class_storage->name]
+                    ??= PurityArguments::getOmittedArgument(reset($type_map));
             }
         }
 
@@ -207,7 +149,7 @@ final class ClassTemplateParamCollector
     }
 
     /**
-     * The class templates, bound to the type arguments of the receiver
+     * The templates of the class of the receiver, bound to its type arguments, `mixed` for one that is missing
      *
      * @return array<string, array<string, Union>>
      * @psalm-capabilities read-props|write-this-props|write-props
@@ -229,11 +171,12 @@ final class ClassTemplateParamCollector
         foreach ($class_storage->template_types ?? [] as $type_name => $_) {
             if (isset($lhs_type_params[$i])) {
                 $own_template_params[$type_name][$class_storage->name] = $lhs_type_params[$i];
-            } elseif (isset($class_storage->purity_templates[$type_name])
-                && isset($class_storage->template_defaults[$type_name])
-            ) {
+            } else {
                 // a purity template left out (`Box<int>`) has its default
-                $own_template_params[$type_name][$class_storage->name] = $class_storage->template_defaults[$type_name];
+                $own_template_params[$type_name][$class_storage->name]
+                    = isset($class_storage->purity_templates[$type_name])
+                        ? $class_storage->template_defaults[$type_name] ?? Type::getMixed()
+                        : Type::getMixed();
             }
 
             $i++;
@@ -245,47 +188,30 @@ final class ClassTemplateParamCollector
     /**
      * The templates of the class and of the classes declaring the methods it overrides, and those classes
      *
-     * @param array<string, non-empty-array<string, Union>>|null $template_types the templates of the class
-     * @return array{array<string, non-empty-array<string, Union>>|null, non-empty-list<ClassLikeStorage>}
+     * @return array{array<string, non-empty-array<string, Union>>, non-empty-list<ClassLikeStorage>}
      * @psalm-capabilities read-props
      */
     private static function getOverriddenTemplates(
         Codebase $codebase,
         ClassLikeStorage $class_storage,
         ClassLikeStorage $static_class_storage,
-        ClassLikeStorage $non_trait_class_storage,
         ?string $method_name,
-        ?array $template_types,
     ): array {
+        $template_types = $class_storage->template_types ?? [];
         $candidate_class_storages = [$class_storage];
 
-        if ($static_class_storage->template_extended_params
-            && $method_name
-            && !empty($non_trait_class_storage->overridden_method_ids[$method_name])
-        ) {
-            foreach ($non_trait_class_storage->overridden_method_ids[$method_name] as $overridden_method_id) {
-                $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
+        if ($method_name !== null && ($static_class_storage->template_extended_params ?? []) !== []) {
+            $non_trait_class_storage = $class_storage->is_trait ? $static_class_storage : $class_storage;
 
-                if (!$overridden_storage->return_type || $overridden_storage->return_type->isNull()) {
-                    continue;
-                }
-
+            foreach ($non_trait_class_storage->overridden_method_ids[$method_name] ?? [] as $overridden_method_id) {
                 $overridden_class_storage = $codebase->classlike_storage_provider->get(
                     $overridden_method_id->fq_class_name,
                 );
-                $overridden_template_types = $overridden_class_storage->template_types;
 
-                if (!$template_types) {
-                    $template_types = $overridden_template_types;
-                } elseif ($overridden_template_types) {
-                    foreach ($overridden_template_types as $template_name => $template_map) {
-                        $template_types[$template_name] = isset($template_types[$template_name])
-                            ? array_merge($template_types[$template_name], $template_map)
-                            : $template_map;
-                    }
+                if ($overridden_class_storage->template_types !== null) {
+                    $template_types += $overridden_class_storage->template_types;
+                    $candidate_class_storages[] = $overridden_class_storage;
                 }
-
-                $candidate_class_storages[] = $overridden_class_storage;
             }
         }
 
@@ -351,43 +277,26 @@ final class ClassTemplateParamCollector
             return;
         }
 
-        $star_templates = [];
-        $input_bounds = [];
-
-        foreach ($class_template_params as $template_name => $defining_classes) {
-            foreach ($defining_classes as $defining_class => $_) {
-                $offset = self::getOwnTemplateOffset($static_class_storage, $defining_class, $template_name);
-                $projection = $offset === null
-                    ? null
-                    : self::getProjection($static_class_storage, $lhs_type_part, $offset);
-
-                if ($offset !== null && $projection?->isUnknown()) {
-                    $star_templates[$template_name][$defining_class]
-                        = $projection === TypeArgumentProjection::Covariant ? $projection : true;
-
-                    // what is written to a `contravariant X` argument is `X`, what is read from it is the bound
-                    if ($projection === TypeArgumentProjection::Contravariant) {
-                        $input_bounds[$template_name][$defining_class] = $lhs_type_part->type_params[$offset];
-                    }
-                }
-            }
-        }
-
+        $own_class = $static_class_storage->name;
         $own_stars = [];
         $own_input_bounds = [];
 
         foreach (array_keys($static_class_storage->template_types ?? []) as $offset => $template_name) {
-            $projection = self::getProjection($static_class_storage, $lhs_type_part, $offset);
+            $projection = self::getProjection($static_class_storage, $lhs_type_part, $offset, $template_name);
 
             if ($projection?->isUnknown()) {
-                $own_stars[$template_name][$static_class_storage->name]
+                $own_stars[$template_name][$own_class]
                     = $projection === TypeArgumentProjection::Covariant ? $projection : true;
 
+                // what is written to a `contravariant X` argument is `X`, what is read from it is the bound
                 if ($projection === TypeArgumentProjection::Contravariant) {
-                    $own_input_bounds[$template_name][$static_class_storage->name]
-                        = $lhs_type_part->type_params[$offset];
+                    $own_input_bounds[$template_name][$own_class] = $lhs_type_part->type_params[$offset];
                 }
             }
+        }
+
+        if ($own_stars === []) {
+            return;
         }
 
         $own_params = self::getOwnTemplateParams(
@@ -400,18 +309,47 @@ final class ClassTemplateParamCollector
         $star_result->markStarBindings($own_stars, $own_input_bounds);
         $input_result = $star_result->withStarPosition(true);
 
+        $star_templates = [];
+        $input_bounds = [];
+
         foreach ($class_template_params as $template_name => $defining_classes) {
             foreach ($defining_classes as $defining_class => $_) {
-                $extended_type = $static_class_storage->template_extended_params[$defining_class][$template_name]
-                    ?? null;
+                if ($defining_class === $own_class) {
+                    if (isset($own_stars[$template_name])) {
+                        $star_templates[$template_name][$own_class] = $own_stars[$template_name][$own_class];
+                    }
 
-                if ($extended_type === null || isset($star_templates[$template_name][$defining_class])) {
+                    if (isset($own_input_bounds[$template_name])) {
+                        $input_bounds[$template_name][$own_class] = $own_input_bounds[$template_name][$own_class];
+                    }
+
+                    continue;
+                }
+
+                $extended_type = self::getExtendedType($static_class_storage, $defining_class, $template_name);
+
+                if ($extended_type === null) {
+                    continue;
+                }
+
+                $input_type = TemplateInferredTypeReplacer::replace($extended_type, $input_result, $codebase);
+                $extended_atomic = $extended_type->isSingleAtomic() ? $extended_type->getSingleAtomic() : null;
+
+                if ($extended_atomic instanceof TTemplateParam
+                    && isset($own_stars[$extended_atomic->param_name][$extended_atomic->defining_class])
+                ) {
+                    $star_templates[$template_name][$defining_class]
+                        = $own_stars[$extended_atomic->param_name][$extended_atomic->defining_class];
+
+                    if (isset($own_input_bounds[$extended_atomic->param_name])) {
+                        $input_bounds[$template_name][$defining_class] = $input_type;
+                    }
+
                     continue;
                 }
 
                 $starred_type = TemplateInferredTypeReplacer::replace($extended_type, $star_result, $codebase);
                 $bound_type = TemplateInferredTypeReplacer::replace($extended_type, $bound_result, $codebase);
-                $input_type = TemplateInferredTypeReplacer::replace($extended_type, $input_result, $codebase);
 
                 if ($starred_type->getId() !== $bound_type->getId() || $input_type->getId() !== $bound_type->getId()) {
                     $star_templates[$template_name][$defining_class] = $starred_type;
@@ -433,6 +371,7 @@ final class ClassTemplateParamCollector
         ClassLikeStorage $static_class_storage,
         TGenericObject $lhs_type_part,
         int $offset,
+        string $template_name,
     ): ?TypeArgumentProjection {
         $projection = $lhs_type_part->getProjection($offset);
 
@@ -440,10 +379,7 @@ final class ClassTemplateParamCollector
             return $projection;
         }
 
-        $template_name = array_keys($static_class_storage->template_types ?? [])[$offset] ?? null;
-        $bound = $template_name !== null
-            ? $static_class_storage->template_types[$template_name][$static_class_storage->name] ?? null
-            : null;
+        $bound = $static_class_storage->template_types[$template_name][$static_class_storage->name] ?? null;
 
         return $bound !== null && $bound->getId() === $lhs_type_part->type_params[$offset]->getId()
             ? null
@@ -451,158 +387,77 @@ final class ClassTemplateParamCollector
     }
 
     /**
-     * The offset of the template of the class that a template of a class it extends stands for exactly, through the
-     * classes in between (`ParentBox::T` is `Middle::U`, which is `Child::V`)
+     * What the class extends a template of one of its ancestors with, through the classes in between (`ParentBox::T`
+     * is `Middle::U`, which is `Child::V`), or null for any other template
      *
-     * @psalm-mutation-free
+     * @psalm-external-mutation-free
      */
-    private static function getOwnTemplateOffset(
+    private static function getExtendedType(
         ClassLikeStorage $static_class_storage,
         string $defining_class,
         string $template_name,
-    ): ?int {
-        $seen = [];
-
-        while ($defining_class !== $static_class_storage->name) {
-            if (isset($seen[$defining_class . '::' . $template_name])) {
-                return null;
-            }
-
-            $seen[$defining_class . '::' . $template_name] = true;
-            $extended_type = $static_class_storage->template_extended_params[$defining_class][$template_name] ?? null;
-            $extended_atomic = $extended_type?->isSingleAtomic() ? $extended_type->getSingleAtomic() : null;
-
-            if (!$extended_atomic instanceof TTemplateParam) {
-                return null;
-            }
-
-            $defining_class = $extended_atomic->defining_class;
-            $template_name = $extended_atomic->param_name;
-        }
-
-        $offset = array_search($template_name, array_keys($static_class_storage->template_types ?? []), true);
-
-        return $offset === false ? null : $offset;
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    private static function resolveTemplateParam(
-        Codebase $codebase,
-        Union $input_type_extends,
-        ClassLikeStorage $static_class_storage,
-        TGenericObject $lhs_type_part,
-        ?TemplateResult $template_result = null,
     ): ?Union {
-        $output_type_extends = null;
-        foreach ($input_type_extends->getAtomicTypes() as $type_extends_atomic) {
-            if ($type_extends_atomic instanceof TTemplateParam) {
-                if (isset(
-                    $static_class_storage
-                            ->template_types
-                                [$type_extends_atomic->param_name]
-                                [$type_extends_atomic->defining_class],
-                )
-                ) {
-                    $mapped_offset = array_search(
-                        $type_extends_atomic->param_name,
-                        array_keys($static_class_storage->template_types),
-                        true,
-                    );
+        $extended_params = $static_class_storage->template_extended_params ?? [];
+        $extended_type = $extended_params[$defining_class][$template_name] ?? null;
 
-                    if ($mapped_offset !== false
-                        && isset($lhs_type_part->type_params[$mapped_offset])
-                    ) {
-                        $output_type_extends = Type::combineUnionTypes(
-                            $lhs_type_part->type_params[$mapped_offset],
-                            $output_type_extends,
-                        );
-                    }
-                } elseif (isset(
-                    $static_class_storage
-                        ->template_extended_params
-                            [$type_extends_atomic->defining_class]
-                            [$type_extends_atomic->param_name],
-                )) {
-                    $nested_output_type = self::resolveTemplateParam(
-                        $codebase,
-                        $static_class_storage
-                        ->template_extended_params
-                            [$type_extends_atomic->defining_class]
-                            [$type_extends_atomic->param_name],
-                        $static_class_storage,
-                        $lhs_type_part,
-                        $template_result,
-                    );
-                    if ($nested_output_type !== null) {
-                        $output_type_extends = Type::combineUnionTypes(
-                            $nested_output_type,
-                            $output_type_extends,
-                        );
-                    }
-                }
-            } else {
-                if ($template_result !== null) {
-                    $type_extends_atomic = $type_extends_atomic->replaceTemplateTypesWithArgTypes(
-                        $template_result,
-                        $codebase,
-                    );
-                }
-                $output_type_extends = Type::combineUnionTypes(
-                    new Union([$type_extends_atomic]),
-                    $output_type_extends,
-                );
-            }
-        }
-        return $output_type_extends;
+        return $extended_type?->hasTemplate()
+            ? TypeCombiner::combine(Methods::getExtendedTemplatedTypes(
+                new TTemplateParam($template_name, Type::getMixed(), $defining_class),
+                $extended_params,
+            ))
+            : $extended_type;
     }
 
     /**
-     * @param array<string, array<string, Union>> $e
-     * @return non-empty-list<Atomic>
+     * The type a class extends a template with, with its constants expanded and its templates replaced by the type
+     * arguments of the receiver
+     *
+     * @param array<string, array<string, Union>> $own_template_params
      */
-    private static function expandType(
+    private static function resolveExtendedType(
         Codebase $codebase,
-        Union $input_type_extends,
-        array $e,
-        string $static_fq_class_name,
-        ?array $static_template_types,
-    ): array {
-        $output_type_extends = [];
+        Union $extended_type,
+        ClassLikeStorage $static_class_storage,
+        array $own_template_params,
+    ): Union {
+        $extended_atomic = $extended_type->isSingleAtomic() ? $extended_type->getSingleAtomic() : null;
 
-        foreach ($input_type_extends->getAtomicTypes() as $type_extends_atomic) {
-            if ($type_extends_atomic instanceof TTemplateParam
-                && ($static_fq_class_name !== $type_extends_atomic->defining_class
-                    || !isset($static_template_types[$type_extends_atomic->param_name]))
-                && isset($e[$type_extends_atomic->defining_class][$type_extends_atomic->param_name])
-            ) {
-                $output_type_extends = [...$output_type_extends, ...self::expandType(
-                    $codebase,
-                    $e[$type_extends_atomic->defining_class][$type_extends_atomic->param_name],
-                    $e,
-                    $static_fq_class_name,
-                    $static_template_types,
-                )];
-            } elseif ($type_extends_atomic instanceof TClassConstant) {
-                $expanded = TypeExpander::expandAtomic(
-                    $codebase,
-                    $type_extends_atomic,
-                    $type_extends_atomic->fq_classlike_name,
-                    $type_extends_atomic->fq_classlike_name,
-                    null,
-                    true,
-                    true,
-                );
-
-                foreach ($expanded as $type) {
-                    $output_type_extends[] = $type;
-                }
-            } else {
-                $output_type_extends[] = $type_extends_atomic;
-            }
+        if ($extended_atomic instanceof TTemplateParam
+            && $extended_atomic->extra_types === []
+            && isset($own_template_params[$extended_atomic->param_name][$extended_atomic->defining_class])
+        ) {
+            return $own_template_params[$extended_atomic->param_name][$extended_atomic->defining_class];
         }
 
-        return $output_type_extends;
+        $types = [];
+
+        foreach ($extended_type->getAtomicTypes() as $atomic_type) {
+            if (!ConstFetchAnalyzer::isConstantType($codebase, $atomic_type)) {
+                $types[] = $atomic_type;
+                continue;
+            }
+
+            $fq_classlike_name = $atomic_type instanceof TClassConstant ? $atomic_type->fq_classlike_name : null;
+
+            $types = [...$types, ...TypeExpander::expandAtomic(
+                $codebase,
+                $atomic_type,
+                $fq_classlike_name,
+                $fq_classlike_name,
+                null,
+                true,
+                true,
+            )];
+        }
+
+        $expanded_type = TypeCombiner::combine($types, $codebase);
+
+        return $own_template_params === []
+            ? $expanded_type
+            : TemplateInferredTypeReplacer::replace(
+                $expanded_type,
+                new TemplateResult($static_class_storage->template_types ?? [], $own_template_params),
+                $codebase,
+            );
     }
 }

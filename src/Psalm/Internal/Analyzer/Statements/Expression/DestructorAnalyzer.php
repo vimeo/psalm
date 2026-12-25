@@ -58,7 +58,7 @@ final class DestructorAnalyzer
         string $what,
         PhpParser\Node $node,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TNamedObject) {
@@ -117,8 +117,8 @@ final class DestructorAnalyzer
     /**
      * What a variable, property or array element holds before it is assigned, as far as the
      * context knows it without analysing the target: its type in scope, else the declared type
-     * of the property or the value type of the array holding it. An appended element holds
-     * nothing.
+     * of the property or what the array holding it has under the key (any key when the offset is
+     * not a literal). An appended element holds nothing.
      */
     private static function getHeldType(
         StatementsAnalyzer $statements_analyzer,
@@ -158,7 +158,7 @@ final class DestructorAnalyzer
                 : null;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($expr instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
             $separator = $var_id === null ? false : strpos($var_id, '::$');
@@ -215,17 +215,44 @@ final class DestructorAnalyzer
                 return null;
             }
 
+            $key = self::getLiteralKey($expr->dim);
             $value_types = [];
 
             foreach ($array_type->getAtomicTypes() as $atomic_type) {
                 if ($atomic_type instanceof TKeyedArray) {
-                    $value_types[] = $atomic_type->getGenericValueType();
+                    if ($key === null) {
+                        $value_types[] = $atomic_type->getGenericValueType();
+                    } elseif (isset($atomic_type->properties[$key])) {
+                        $value_types[] = $atomic_type->properties[$key];
+                    } elseif ($atomic_type->fallback_params !== null) {
+                        $value_types[] = $atomic_type->fallback_params[1];
+                    }
                 } elseif ($atomic_type instanceof TArray) {
                     $value_types[] = $atomic_type->type_params[1];
                 }
             }
 
             return $value_types ? Type::combineUnionTypeArray($value_types, $codebase) : null;
+        }
+
+        return null;
+    }
+
+    /**
+     * The array key a literal offset stands for, or null when the offset is not a literal
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getLiteralKey(PhpParser\Node\Expr $dim): int|string|null
+    {
+        if ($dim instanceof PhpParser\Node\Scalar\Int_) {
+            return $dim->value;
+        }
+
+        if ($dim instanceof PhpParser\Node\Scalar\String_) {
+            $int_key = ArrayAnalyzer::getLiteralArrayKeyInt($dim->value);
+
+            return $int_key === false ? $dim->value : $int_key;
         }
 
         return null;
@@ -239,7 +266,7 @@ final class DestructorAnalyzer
         string $fq_class_name,
         string $property_name,
     ): ?Union {
-        $storage_provider = $statements_analyzer->getCodebase()->classlike_storage_provider;
+        $storage_provider = $statements_analyzer->codebase->classlike_storage_provider;
 
         if (!$storage_provider->has($fq_class_name)) {
             return null;
@@ -268,7 +295,7 @@ final class DestructorAnalyzer
         array $stmts,
         array $param_ids,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $candidates = [];
 

@@ -1,6 +1,6 @@
 # Psalm perf and issue-diff harness
 
-Every non-draft PR to `master` or `6.x` that changes more than docs, tests or CI (changes to `perf.yml` count) runs Psalm on a pinned corpus of real projects (`corpus.yml`) with the merge-base (base) and the PR head (head) side by side on the same runner, and reports peak memory, wall time, weighted issues and the exact issues added or removed (job summary and the `perf-report` artifact).
+Every non-draft PR to `master` or `6.x` that changes more than docs, tests or CI (changes to `perf.yml` count) runs Psalm on a pinned corpus of real projects (`corpus.yml`) with the merge-base (base) and the PR head (head) side by side on the same runner, and reports peak memory, peak RSS (informational), wall time, weighted issues and the exact issues added or removed (job summary and the `perf-report` artifact).
 
 - ❌ fail (only this fails the check): Psalm memory more than 5 % above base (not when the PR changes `composer.json`); head timed out or ran out of memory while base used less than half of that limit; any other head crash.
 - ⚠️ warn: a timeout or memory crash with base already above half of the limit, wall time of a project more than 10 % above base after a re-run, wall time summed over the compared projects more than 5 % above base (neither when the PR changes `composer.json`), a missing or invalid result, a setup failure, or 💥 (base crashed or timed out, so the project is not comparable).
@@ -18,9 +18,11 @@ An issue removed and added at the same file, line and column is listed under **C
 + …possibly different type NodeInterface|(TParent:VariableNodeDefinition as NodeParentInterface|null) provided
 ```
 
-The report has a collapsed **Hot files** block, only when some project has a file whose analysis CPU grew by at least 0.2 s and 20 % from base to head: up to 10 such files per project, with the CPU of the scan stages, analysis.files and taint, taken from the first run of each side. It is informational and never changes the verdict. A line below it lists the projects without data and why (an old merge-base or a 6.x PR without `--debug-performance[=PATH]`, a missing or invalid profile).
+The report has a collapsed **Hot files** block, only when some project has a file whose analysis CPU grew by at least 0.2 s and 20 % from base to head: up to 10 such files per project, with the CPU of the scan stages, analysis.files and taint, taken from the first run of each side. It is informational and never changes the verdict. Below it, one line per reason lists the projects that have no profile, and so no hot files, caps or work (an old merge-base or a 6.x PR without `--debug-performance[=PATH]`, a missing or invalid profile).
 
-A collapsed **Caps** block follows when the profiles have `caps`: for each threshold that cuts an analysis short (docs/running_psalm/performance.md), how many times each project reached it, base → head. Each one is a place where Psalm knows less. The title counts the caps whose count changed from base, and they come first. It is informational too.
+A collapsed **Caps** block follows when the profiles have `caps` and some count changed from base (or base did not count them): for each threshold that cuts an analysis short (docs/running_psalm/performance.md), how many times each project reached it, base → head. Each one is a place where Psalm knows less. The title counts the caps whose count changed from base, and they come first. It is informational too.
+
+A collapsed **Work** block comes last, when the profiles have `work`: how many statements and expressions the analysis went through, how many passes over functions and loop bodies, `Context` clones, reconciliations and union combinations (docs/running_psalm/performance.md), summed over the projects, base → head, with the projects where each count changed most. Unlike times, these counts are the same in every run of the same code, so any change comes from the PR, even when the timings are lost in the noise. When no count changed, a single line says so. It is informational too.
 
 The profiles of both sides are in the `perf-report` artifact (`profiles/<project>.base.json` and `.head.json`); open them at https://psalm.dev/profile/.
 
@@ -32,7 +34,7 @@ The sticky PR comment is posted by `perf-comment.yml` (`workflow_run`), which Gi
 
 Run it manually for a PR with `gh workflow run Perf -f pr=<number>` (only works once the workflow is on the default branch).
 
-Add or bump a project: edit `corpus.yml` (the header lists every field; pin `ref` to a commit SHA) and add it to exactly one job.
+Add or bump a project: edit `corpus.yml` (the header lists every field; pin `ref` to a commit SHA) and add it to exactly one job. The harness drops the project's `require-dev` before `composer update`.
 
 Run one job locally (needs `yq`, `jq`, `gtimeout` on macOS; both checkouts need `composer install --no-dev`, base and head may be the same directory):
 

@@ -5,8 +5,16 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_filter;
+use function array_map;
+use function array_values;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -16,12 +24,745 @@ final class GeneratorTest extends TestCase
     use ValidCodeAnalysisTestTrait;
 
     /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideYieldFromAnUndefinedClass(): iterable
+    {
+        yield 'of a call' => [
+            '<?php
+                namespace P1293;
+
+                function inner(): Generator {
+                    yield 1;
+                }
+
+                function outer(): Generator {
+                    yield from inner();
+                }',
+            [
+                'UndefinedClass 4:35',
+                'UndefinedClass 8:35',
+                'UndefinedClass 9:32',
+            ],
+        ];
+        yield 'whose result is used' => [
+            '<?php
+                namespace P1293;
+
+                function inner(): Generator {
+                    yield 1;
+                }
+
+                function outer(): \Generator {
+                    $r = yield from inner();
+                    return $r;
+                }',
+            [
+                'UndefinedClass 4:35',
+                'UndefinedClass 9:37',
+            ],
+        ];
+        yield 'in a function returning iterable' => [
+            '<?php
+                namespace P1293;
+
+                function inner(): Missing {
+                    return new Missing();
+                }
+
+                /**
+                 * @return iterable<int>
+                 */
+                function outer(): iterable {
+                    yield from inner();
+                }',
+            [
+                'UndefinedClass 4:35',
+                'UndefinedClass 5:32',
+                'UndefinedClass 12:32',
+            ],
+        ];
+    }
+
+    /**
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('provideYieldFromAnUndefinedClass')]
+    public function testYieldFromAnUndefinedClassReportsIt(string $code, array $expected_issues): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            $expected_issues,
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->type === 'UndefinedClass',
+                )),
+            ),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{0: string, 1: list<string>, 2?: bool}>
+     * @psalm-pure
+     */
+    public static function provideWhatSuspendingForgets(): iterable
+    {
+        yield 'Fiber::suspend() forgets properties' => [
+            '<?php
+                final class Cache {
+                    public static ?string $last = null;
+                    private ?string $value = null;
+                    public function set(string $value): void { $this->value = $value; self::$last = $value; }
+
+                    public function load(): void {
+                        if ($this->value !== null || self::$last !== null) {
+                            return;
+                        }
+                        Fiber::suspend();
+                        if ($this->value !== null) {
+                            echo $this->value;
+                        }
+                        if (self::$last !== null) {
+                            echo self::$last;
+                        }
+                    }
+                }',
+            [],
+        ];
+        yield 'Fiber::suspend() may leave null in a property' => [
+            '<?php
+                final class Cache {
+                    public ?string $value = null;
+
+                    public function load(): string {
+                        if ($this->value === null) {
+                            return "";
+                        }
+                        Fiber::suspend();
+                        return $this->value;
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+        ];
+        yield 'Fiber::suspend() in a loop waiting for a property' => [
+            '<?php
+                final class Deferred {
+                    private ?string $value = null;
+                    public function resolve(string $value): void { $this->value = $value; }
+
+                    public function wait(): string {
+                        while ($this->value === null) {
+                            Fiber::suspend();
+                        }
+                        return $this->value;
+                    }
+                }',
+            [],
+        ];
+        yield 'Fiber::suspend() keeps local variables and readonly properties' => [
+            '<?php
+                final class Node {
+                    public function __construct(public readonly ?string $name) {}
+
+                    public function load(?string $alias): string {
+                        if ($this->name === null || $alias === null) {
+                            return "";
+                        }
+                        Fiber::suspend();
+                        return $this->name . $alias;
+                    }
+                }',
+            [],
+        ];
+        yield 'Fiber::suspend() forgets the results of methods, even when properties are remembered after calls' => [
+            '<?php
+                final class Job {
+                    private ?string $result = null;
+                    public function finish(string $result): void { $this->result = $result; }
+                    public function getResult(): ?string { return $this->result; }
+
+                    public function wait(): string {
+                        if ($this->getResult() === null) {
+                            return "";
+                        }
+                        Fiber::suspend();
+                        return $this->getResult();
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+            true,
+        ];
+        yield 'yield forgets properties' => [
+            '<?php
+                final class Cache {
+                    public static ?string $last = null;
+                    private ?string $value = null;
+                    public function set(string $value): void { $this->value = $value; self::$last = $value; }
+
+                    /** @return Generator<int, int, mixed, void> */
+                    public function load(): Generator {
+                        if ($this->value !== null || self::$last !== null) {
+                            return;
+                        }
+                        yield 1;
+                        if ($this->value !== null) {
+                            echo $this->value;
+                        }
+                        if (self::$last !== null) {
+                            echo self::$last;
+                        }
+                    }
+                }',
+            [],
+        ];
+        yield 'yield may leave null in a property' => [
+            '<?php
+                final class Cache {
+                    public ?string $value = null;
+
+                    /** @return Generator<int, int, mixed, string> */
+                    public function load(): Generator {
+                        if ($this->value === null) {
+                            return "";
+                        }
+                        yield 1;
+                        return $this->value;
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidReturnType'],
+        ];
+        yield 'yield in a loop waiting for a property' => [
+            '<?php
+                final class Deferred {
+                    private ?string $value = null;
+                    public function resolve(string $value): void { $this->value = $value; }
+
+                    /** @return Generator<int, int, mixed, string> */
+                    public function wait(): Generator {
+                        while ($this->value === null) {
+                            yield 1;
+                        }
+                        return $this->value;
+                    }
+                }',
+            [],
+        ];
+        yield 'yield keeps local variables and readonly properties' => [
+            '<?php
+                final class Node {
+                    public function __construct(public readonly ?string $name) {}
+
+                    /** @return Generator<int, int, mixed, string> */
+                    public function load(?string $alias): Generator {
+                        if ($this->name === null || $alias === null) {
+                            return "";
+                        }
+                        yield 1;
+                        return $this->name . $alias;
+                    }
+                }',
+            [],
+        ];
+        yield 'yield forgets the results of methods, even when properties are remembered after calls' => [
+            '<?php
+                final class Job {
+                    private ?string $result = null;
+                    public function finish(string $result): void { $this->result = $result; }
+                    public function getResult(): ?string { return $this->result; }
+
+                    /** @return Generator<int, int, mixed, string> */
+                    public function wait(): Generator {
+                        if ($this->getResult() === null) {
+                            return "";
+                        }
+                        yield 1;
+                        return $this->getResult();
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidReturnType'],
+            true,
+        ];
+        yield 'yield from forgets properties' => [
+            '<?php
+                final class Cache {
+                    public static ?string $last = null;
+                    private ?string $value = null;
+                    public function set(string $value): void { $this->value = $value; self::$last = $value; }
+
+                    /** @return Generator<int, int, mixed, void> */
+                    public function load(): Generator {
+                        if ($this->value !== null || self::$last !== null) {
+                            return;
+                        }
+                        yield from [1, 2];
+                        if ($this->value !== null) {
+                            echo $this->value;
+                        }
+                        if (self::$last !== null) {
+                            echo self::$last;
+                        }
+                    }
+                }',
+            [],
+        ];
+        yield 'yield from may leave null in a property' => [
+            '<?php
+                final class Cache {
+                    public ?string $value = null;
+
+                    /** @return Generator<int, int, mixed, string> */
+                    public function load(): Generator {
+                        if ($this->value === null) {
+                            return "";
+                        }
+                        yield from [1, 2];
+                        return $this->value;
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidReturnType'],
+        ];
+        yield 'yield from in a loop waiting for a property' => [
+            '<?php
+                final class Deferred {
+                    private ?string $value = null;
+                    public function resolve(string $value): void { $this->value = $value; }
+
+                    /** @return Generator<int, int, mixed, string> */
+                    public function wait(): Generator {
+                        while ($this->value === null) {
+                            yield from [1, 2];
+                        }
+                        return $this->value;
+                    }
+                }',
+            [],
+        ];
+        yield 'yield from keeps local variables and readonly properties' => [
+            '<?php
+                final class Node {
+                    public function __construct(public readonly ?string $name) {}
+
+                    /** @return Generator<int, int, mixed, string> */
+                    public function load(?string $alias): Generator {
+                        if ($this->name === null || $alias === null) {
+                            return "";
+                        }
+                        yield from [1, 2];
+                        return $this->name . $alias;
+                    }
+                }',
+            [],
+        ];
+        yield 'yield from forgets the results of methods, even when properties are remembered after calls' => [
+            '<?php
+                final class Job {
+                    private ?string $result = null;
+                    public function finish(string $result): void { $this->result = $result; }
+                    public function getResult(): ?string { return $this->result; }
+
+                    /** @return Generator<int, int, mixed, string> */
+                    public function wait(): Generator {
+                        if ($this->getResult() === null) {
+                            return "";
+                        }
+                        yield from [1, 2];
+                        return $this->getResult();
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidReturnType'],
+            true,
+        ];
+        yield 'a callable of Fiber::suspend() forgets nothing' => [
+            '<?php
+                final class Job {
+                    private ?string $result = null;
+                    public function finish(string $result): void { $this->result = $result; }
+                    public function getResult(): ?string { return $this->result; }
+
+                    public function load(): string {
+                        if ($this->getResult() === null) {
+                            return "";
+                        }
+                        $suspend = Fiber::suspend(...);
+                        $result = $this->getResult();
+                        $suspend();
+                        return $result;
+                    }
+                }',
+            [],
+            true,
+        ];
+        yield 'a while condition calling something after its test of a property' => [
+            '<?php
+                function tick(): bool { return (bool) rand(0, 1); }
+
+                final class Deferred {
+                    private ?string $value = null;
+                    public function resolve(string $value): void { $this->value = $value; }
+
+                    public function wait(): string {
+                        while ($this->value === null || tick()) {
+                            tick();
+                        }
+                        return $this->value;
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+        ];
+        yield 'a for condition calling something after its test of a property' => [
+            '<?php
+                function tick(): bool { return (bool) rand(0, 1); }
+
+                final class Deferred {
+                    private ?string $value = null;
+                    public function resolve(string $value): void { $this->value = $value; }
+
+                    public function wait(): string {
+                        for (; $this->value === null || tick();) {
+                            tick();
+                        }
+                        return $this->value;
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+        ];
+        yield 'a while condition suspending after its test of a property' => [
+            '<?php
+                function tick(): bool { return (bool) rand(0, 1); }
+
+                final class Deferred {
+                    private ?string $value = null;
+                    public function resolve(string $value): void { $this->value = $value; }
+
+                    public function wait(): string {
+                        while ($this->value === null || Fiber::suspend() === 1) {
+                            tick();
+                        }
+                        return $this->value;
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+        ];
+        yield 'a loop waiting for a property with a continue' => [
+            '<?php
+                function tick(): bool { return (bool) rand(0, 1); }
+
+                final class Deferred {
+                    private ?string $value = null;
+                    public function resolve(string $value): void { $this->value = $value; }
+
+                    public function wait(): string {
+                        while ($this->value === null) {
+                            if (tick()) {
+                                continue;
+                            }
+                            tick();
+                        }
+                        return $this->value;
+                    }
+                }',
+            [],
+        ];
+        yield 'a static property tested before a call in a while condition' => [
+            '<?php
+                function tick(): bool { return (bool) rand(0, 1); }
+
+                final class Deferred {
+                    public static ?string $value = null;
+
+                    public static function wait(): string {
+                        while (self::$value === null || tick()) {
+                            tick();
+                        }
+                        return self::$value;
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+        ];
+        yield 'a method tested before a suspension in a while condition' => [
+            '<?php
+                final class Job {
+                    private ?string $result = null;
+                    public function finish(string $result): void { $this->result = $result; }
+                    public function getResult(): ?string { return $this->result; }
+
+                    public function wait(): string {
+                        while ($this->getResult() === null || Fiber::suspend() === 1) {
+                            echo "waiting";
+                        }
+                        return $this->getResult();
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+            true,
+        ];
+        yield 'Fiber::suspend() forgets superglobals' => [
+            '<?php
+                function load(): void {
+                    if (isset($_SESSION["user"])) {
+                        return;
+                    }
+                    Fiber::suspend();
+                    if (isset($_SESSION["user"])) {
+                        echo "logged in";
+                    }
+                }',
+            [],
+        ];
+        yield 'yield forgets a global bound in the function' => [
+            '<?php
+                /** @return Generator<int, int, mixed, void> */
+                function load(): Generator {
+                    /** @var ?string $last */
+                    global $last;
+                    if ($last !== null) {
+                        return;
+                    }
+                    yield 1;
+                    if ($last !== null) {
+                        echo $last;
+                    }
+                }',
+            [],
+        ];
+        yield 'yield from forgets a global bound in the function' => [
+            '<?php
+                /** @return Generator<int, int, mixed, void> */
+                function load(): Generator {
+                    /** @var ?string $last */
+                    global $last;
+                    if ($last !== null) {
+                        return;
+                    }
+                    yield from [1];
+                    if ($last !== null) {
+                        echo $last;
+                    }
+                }',
+            [],
+        ];
+        yield 'Fiber::suspend() forgets a global bound in the function' => [
+            '<?php
+                function load(): void {
+                    /** @var ?string $last */
+                    global $last;
+                    if ($last !== null) {
+                        return;
+                    }
+                    Fiber::suspend();
+                    if ($last !== null) {
+                        echo $last;
+                    }
+                }',
+            [],
+        ];
+        yield 'Fiber::suspend() may leave null in a global bound in the function' => [
+            '<?php
+                function load(): string {
+                    /** @var ?string $last */
+                    global $last;
+                    if ($last === null) {
+                        return "";
+                    }
+                    Fiber::suspend();
+                    return $last;
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+        ];
+        yield 'a global bound in the function keeps its narrowing without a suspension' => [
+            '<?php
+                function load(): void {
+                    /** @var ?string $last */
+                    global $last;
+                    if ($last !== null) {
+                        return;
+                    }
+                    if ($last !== null) {
+                        echo $last;
+                    }
+                }',
+            ['TypeDoesNotContainType', 'NoValue'],
+        ];
+        yield 'another call in a loop waiting for a property' => [
+            '<?php
+                function tick(): void { echo "tick"; }
+
+                final class Deferred {
+                    private ?string $value = null;
+                    private static ?string $last = null;
+                    public function resolve(string $value): void { $this->value = $value; self::$last = $value; }
+
+                    public function wait(): string {
+                        while ($this->value === null) {
+                            tick();
+                        }
+                        return $this->value;
+                    }
+
+                    public static function waitForLast(): string {
+                        for (; self::$last === null;) {
+                            tick();
+                        }
+                        return self::$last;
+                    }
+
+                    public function waitOrGiveUp(): string {
+                        while ($this->value === null) {
+                            tick();
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                        }
+                        return $this->value;
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+        ];
+    }
+
+    /**
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('provideWhatSuspendingForgets')]
+    public function testWhatSuspendingForgets(
+        string $code,
+        array $expected_issues,
+        bool $remember_property_assignments = false,
+    ): void {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $config->remember_property_assignments_after_call = $remember_property_assignments;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            $expected_issues,
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    /**
      * @psalm-pure
      */
     #[Override]
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'theValueOfAYieldIsWhatIsSentToTheGenerator' => [
+                'code' => '<?php
+                    $f = fn() => yield 1;
+
+                    function noDeclaredGenerator() {
+                        $x = yield 1;
+                        /** @psalm-check-type-exact $x = mixed */;
+                    }
+
+                    /** @return Generator<int, int, string, void> */
+                    function sendsString(): Generator {
+                        $x = yield 1;
+                        /** @psalm-check-type-exact $x = string */;
+                    }
+
+                    /** @return Generator<int, int, void, void> */
+                    function sendsNothing(): Generator {
+                        $x = yield 1;
+                        /** @psalm-check-type-exact $x = null */;
+                    }',
+                'assertions' => [
+                    '$f===' => 'Closure[pure]():Generator[pure]<int, 1, mixed, mixed>',
+                ],
+                'ignored_issues' => ['MissingReturnType', 'MissingClosureReturnType', 'MixedAssignment'],
+            ],
+            'theValueOfAYieldOfAGeneratorSentStatic' => [
+                'code' => '<?php
+                    class A {
+                        const NAME = "a";
+
+                        /** @return Generator<int, int, static, void> */
+                        public function sentStatic(): Generator {
+                            $x = yield 1;
+                            echo $x->name();
+                        }
+
+                        /** @return Generator<int, int, self::NAME, void> */
+                        public function sentConstant(): Generator {
+                            $x = yield 1;
+                            /** @psalm-check-type-exact $x = "a" */;
+                        }
+
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    trait T1 {
+                        /** @return Generator<int, int, static, void> */
+                        public function inTrait(): Generator {
+                            $x = yield 1;
+                            echo $x->inUser();
+                        }
+                    }
+
+                    final class B {
+                        use T1;
+
+                        public function inUser(): string {
+                            return "b";
+                        }
+                    }',
+            ],
+            'theValueOfAYieldOfAGeneratorSentStaticHasTheTemplatesOfTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public $value) {}
+
+                        /** @return Generator<int, int, static, T> */
+                        public function next(): Generator {
+                            $sent = yield 1;
+                            return $sent->value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'theValueOfAYieldInATraitMethodIsWhatIsSentToTheGenerator' => [
+                'code' => '<?php
+                    trait T1 {
+                        /** @return Generator<int, int, string, void> */
+                        public function a(): Generator {
+                            $x = yield 1;
+                            if ($x === "sent") {}
+                        }
+
+                        public function b() {
+                            $x = yield 1;
+                            if ($x === null) {}
+                        }
+                    }
+
+                    final class C {
+                        use T1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType', 'MixedAssignment'],
+            ],
             'voidTReturnReadThroughATemplateOrAFirstClassCallableIsNull' => [
                 'code' => '<?php
                     /** @return Generator<int, string, mixed, void> */
@@ -497,6 +1238,20 @@ final class GeneratorTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'yieldFromOfAnOuterGeneratorSentStatic' => [
+                'code' => '<?php
+                    class A {
+                        /** @return Generator<int, string, A, void> */
+                        public function inner(): Generator {
+                            yield "a";
+                        }
+
+                        /** @return Generator<int, string, static, void> */
+                        public function outer(): Generator {
+                            yield from $this->inner();
+                        }
+                    }',
+            ],
             'yieldFromInAFunctionWithoutADeclaredReturnType' => [
                 'code' => '<?php
                     /** @return Generator<int, string, int, void> */
@@ -563,6 +1318,23 @@ final class GeneratorTest extends TestCase
                 'assertions' => [
                     '$a' => 'int|null',
                 ],
+            ],
+            'generatorOfYieldsAndYieldFromsHasTheTypesOfAll' => [
+                'code' => '<?php
+                    /** @return ArrayIterator<string, int> */
+                    function ints(): ArrayIterator { return new ArrayIterator(["a" => 1]); }
+                    /** @return ArrayObject<int, bool> */
+                    function bools(): ArrayObject { return new ArrayObject([true]); }
+
+                    $a = (function () { yield from ["a", "b"]; yield 1.5; })();
+                    $b = (function () { yield 1.5; yield from ints(); yield from bools(); })();
+                    foreach ($b as $key => $value) {}',
+                'assertions' => [
+                    '$a===' => "Generator[pure]<int, 'a'|'b'|float(1.5), mixed, null>",
+                    '$key===' => 'int|string',
+                    '$value===' => 'bool|float(1.5)|int',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType', 'PossiblyUndefinedGlobalVariable'],
             ],
             'generatorReturnType' => [
                 'code' => '<?php
@@ -662,6 +1434,41 @@ final class GeneratorTest extends TestCase
                       /** @var int */
                       $value = yield from other_generator();
                       var_export($value);
+                    }',
+            ],
+            'yieldOfANestedClosureDoesNotMakeTheOuterOneAGenerator' => [
+                'code' => '<?php
+                    $outer = function () {
+                        $inner = function () {
+                            yield 1;
+                        };
+                        return 5;
+                    };
+                    $r = $outer();
+
+                    $arrow = fn() => yield 1;
+                    $g = $arrow();',
+                'assertions' => [
+                    '$r===' => '5',
+                    // what `yield` gives is what is sent to the generator
+                    '$g===' => 'Generator[pure]<int, 1, mixed, mixed>',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'generatorMethodOfATrait' => [
+                'code' => '<?php
+                    trait T {
+                        /** @return Generator<int, int|bool, mixed, void> */
+                        public function gen(bool $b): Generator {
+                            if (rand(0, 1)) {
+                                yield 1;
+                            } elseif (yield $b) {
+                                return;
+                            }
+                        }
+                    }
+                    final class A {
+                        use T;
                     }',
             ],
             'generatorVoidReturn' => [
@@ -803,13 +1610,116 @@ final class GeneratorTest extends TestCase
                         yield;
                     }',
             ],
+            'unreachableYieldAfterAReturnedValue' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, mixed, int> */
+                    function gen(): Generator {
+                        return 1;
+                        yield "a";
+                    }',
+            ],
+            'unreachableYieldOfAnotherTypeOrAfterAThrow' => [
+                'code' => '<?php
+                    /** @return Generator<int, string> */
+                    function returns(): Generator {
+                        return;
+                        yield 1;
+                    }
+
+                    /** @return Generator<int, string, mixed, never> */
+                    function throws(): Generator {
+                        if (rand(0, 1)) {
+                            throw new LogicException();
+                        } else {
+                            throw new RuntimeException();
+                        }
+                        yield;
+                    }',
+            ],
+            'closureWhoseYieldIsUnreachableIsAGenerator' => [
+                'code' => '<?php
+                    /** @param iterable<int, string> $_strings */
+                    function take(iterable $_strings): void {}
+
+                    $empty = function () { return; yield; };
+                    take($empty());
+
+                    $value = function () { return 5; yield 1; };
+                    $throws = function () { throw new LogicException(); yield 1; };
+                    $partly = function (bool $b) {
+                        yield "a";
+                        if ($b) {
+                            return 1;
+                        } else {
+                            return 2;
+                        }
+                        yield 3;
+                    };',
+                'assertions' => [
+                    '$empty' => 'Closure[pure]():Generator[pure]<never, never, mixed, null>',
+                    '$value===' => 'Closure[pure]():Generator[pure]<never, never, mixed, 5>',
+                    '$throws' => 'Closure[pure]():Generator[pure]<never, never, mixed, never>',
+                    '$partly===' => 'Closure[pure](bool):Generator[pure]<int, \'a\', mixed, 1|2>',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'keyOfAGenerator' => [
+                'code' => '<?php
+                    /** @param Generator<string, int> $g */
+                    function key_of(Generator $g): string {
+                        return $g->key();
+                    }
+
+                    $empty = (function () { return; yield; })();
+                    $key = $empty->key();',
+                'assertions' => [
+                    '$key' => 'null',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'yieldFromAGeneratorThatYieldsNothing' => [
+                'code' => '<?php
+                    /**
+                     * @param Generator<never, never, mixed, null> $g
+                     * @return Generator<int, string>
+                     */
+                    function delegate(Generator $g): Generator {
+                        yield from $g;
+                        yield 1 => "a";
+                    }
+
+                    $empty = function () { return; yield; };
+                    $outer = function () use ($empty) { yield from $empty(); };
+                    foreach ($empty() as $k => $v) {
+                        echo $k ?? $v;
+                    }
+                    $array = iterator_to_array($empty());',
+                'assertions' => [
+                    '$outer' => 'Closure[pure]():Generator[pure]<never, never, mixed, null>',
+                    '$array' => 'array<never, never>',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'foreachOverAGeneratorOfVoid' => [
+                'code' => '<?php
+                    /** @param Generator<int, void> $g */
+                    function last(Generator $g): ?string {
+                        $last = "x";
+                        foreach ($g as $v) {
+                            $last = $v;
+                        }
+                        /** @psalm-check-type-exact $last = "x"|null */;
+                        return $last;
+                    }',
+            ],
             'yieldFromTwiceWithVoidSend' => [
                 'code' => '<?php
                     /**
                      * @return \Generator<int, string, void, string>
                      */
                     function test(): \Generator {
-                        return yield "value";
+                        yield "value";
+                        return "value";
                     }
 
                     function load(string $rsa_key): \Generator {
@@ -867,6 +1777,8 @@ final class GeneratorTest extends TestCase
                 'assertions' => [
                     '$_a' => 'Closure[pure]():Generator[pure]<int, string, mixed, RuntimeException>',
                 ],
+                // what `yield` gives is what is sent to the generator
+                'ignored_issues' => ['MixedArgument'],
             ],
             'detectYieldInArray' => [
                 'code' => '<?php
@@ -874,7 +1786,8 @@ final class GeneratorTest extends TestCase
                     $_a = function() { return [yield "a"]; };
                     ',
                 'assertions' => [
-                    '$_a' => 'Closure[pure]():Generator[pure]<int, string, mixed, list{string}>',
+                    // what `yield` gives is what is sent to the generator
+                    '$_a' => 'Closure[pure]():Generator[pure]<int, string, mixed, list{mixed}>',
                 ],
             ],
             'generatorReturnNullOrNothingWithIterableReturnType' => [
@@ -2227,6 +3140,59 @@ final class GeneratorTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'convertingAnObjectWhoseToStringWritesItAfterHandingItOver' => [
+                'code' => '<?php
+                    final class Task {
+                        public int $uses = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            Fiber::suspend($this);
+                            $this->uses++;
+                            return "x";
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function hand(): string {
+                        return (string) new Task();
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:41 - The context is pure but possibly-mutating method Task::__toString requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'mutatingAnObjectWhoseToStringHandedItOver' => [
+                'code' => '<?php
+                    final class Task {
+                        public int $uses = 0;
+
+                        /** @psalm-capabilities read-props */
+                        public function __toString(): string {
+                            Fiber::suspend($this);
+                            return "x";
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function use(): void {
+                            $this->uses++;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function hand(): string {
+                        $task = new Task();
+                        $name = "$task";
+                        $task->use();
+                        return $name;
+                    }',
+                'error_message' => 'method Task::use requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'callingAgainAMethodThatWritesTheObjectItHandsOverThroughAFunction' => [
                 'code' => '<?php
                     /** @psalm-pure */
@@ -2342,6 +3308,28 @@ final class GeneratorTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33 - The declared return type \'Generator<int, string, string, int>\' for gen is incorrect, got \'Generator<int, 1, mixed, 5',
             ],
+            'returningTheValueOfAYieldOfAGeneratorWithAVoidSendType' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, void, string> */
+                    function test(): Generator {
+                        return yield "value";
+                    }',
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The declared return type \'string\' for test is not nullable, but the function returns \'null',
+            ],
+            'returningTheValueOfAYieldOfAGeneratorWithAVoidSendTypeInATrait' => [
+                'code' => '<?php
+                    trait T1 {
+                        /** @return Generator<int, string, void, string> */
+                        public function test(): Generator {
+                            return yield "value";
+                        }
+                    }
+
+                    final class C {
+                        use T1;
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:37 - The declared return type \'Generator<int, string, void, string>\' for T1::test is incorrect, got \'Generator<int, \'value\', mixed, null',
+            ],
             'yieldFromOfAnOuterGeneratorWithoutASendTypeToAnInnerOneExpectingInt' => [
                 'code' => '<?php
                     /** @return Generator<int, string, int, void> */
@@ -2405,6 +3393,17 @@ final class GeneratorTest extends TestCase
                 'error_message' => 'InvalidIterator - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - yield from forwards send() values of type null to Generator<int, string, int, void',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'codeAfterAForeachOverAnEmptyGeneratorIsAnalysed' => [
+                'code' => '<?php
+                    /** @param Generator<never, never, mixed, null> $g */
+                    function f(Generator $g): void {
+                        foreach ($g as $_v) {
+                            echo 1;
+                        }
+                        echo strlen([]);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'shouldWarnAboutNoGeneratorReturn' => [
                 'code' => '<?php

@@ -23,6 +23,16 @@ The options making curl throttle a transfer (`CURLOPT_MAX_RECV_SPEED_LARGE`, ...
 - Cap the value (`min($seconds, 5)`) before it reaches `sleep`.
 - Validate it against the range your feature needs.
 
+```php
+<?php
+
+sleep(min((int) $_GET["seconds"], 5)); // safe
+sleep(max(0, (int) $_GET["seconds"])); // TaintedSleep: only the lower end is bounded
+sleep(min((int) $_GET["seconds"], 100000)); // TaintedSleep: a cap above 60 doesn't limit a delay
+sleep((int) $_GET["seconds"] & 0xFFFF); // TaintedSleep: 65535 seconds is still a long wait
+curl_setopt(curl_init(), CURLOPT_MAX_RECV_SPEED_LARGE, min((int) $_GET["speed"], 50)); // TaintedSleep: a low speed limit is the slow transfer
+```
+
 ## Further resources
 
 - [OWASP Wiki for Denial of Service](https://owasp.org/www-community/attacks/Denial_of_Service)

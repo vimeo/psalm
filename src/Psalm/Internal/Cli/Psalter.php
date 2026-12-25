@@ -9,7 +9,6 @@ use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
-use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\IssueBuffer;
@@ -110,10 +109,7 @@ final class Psalter
             'file' => 'f',
         ]);
 
-        if (isset($options['c']) && is_array($options['c'])) {
-            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
-            exit(1);
-        }
+        CliUtils::rejectSeveralConfigs($options);
 
         if (array_key_exists('h', $options)) {
             echo <<<HELP
@@ -179,15 +175,18 @@ final class Psalter
                 --find-unused-code
                     Include unused code as a candidate for removal
 
-                --threads=INT|auto
+                --threads=INT|auto|-INT|INT%
                     If greater than one, Psalm will run the scan and analysis on multiple threads,
                     speeding things up.
-                    `auto` (the default) uses the threads setting of the config, or else one thread per CPU core.
+                    `auto` (the default) uses the threads setting of the config, or else one thread per CPU Psalm
+                    may use (within a CPU limit of the container). `-2` is two fewer than those CPUs, `50%` half of
+                    them.
 
-                --scan-threads=INT|auto
+                --scan-threads=INT|auto|-INT|INT%
                     If greater than one, Psalm will run the scan on multiple threads, speeding things up
                     (if specified, takes priority over the --threads flag).
-                    `auto` (the default) uses the scanThreads setting of the config, or else one thread per CPU core.
+                    `auto` (the default) uses the scanThreads setting of the config, or else one thread per CPU
+                    Psalm may use. `-INT` and `INT%` are as for --threads.
 
                 --codeowner=[codeowner]
                     You can specify a GitHub code ownership group, and only that owner's code will be updated.
@@ -208,7 +207,7 @@ final class Psalter
 
         if (!isset($options['issues']) &&
             !isset($options['list-supported-issues']) &&
-            (!isset($options['plugin']) || $options['plugin'] === false)
+            !isset($options['plugin'])
         ) {
             fwrite(
                 STDERR,
@@ -236,8 +235,6 @@ final class Psalter
 
         // If Xdebug is enabled, restart without it
         CliUtils::createRestarter('PSALTER')->check();
-
-        Preloader::preload();
 
         $paths_to_check = CliUtils::getPathsToCheck($options['f'] ?? null);
 
@@ -318,41 +315,23 @@ final class Psalter
                 $files_for_codeowners;
         }
 
-        if (isset($options['allow-backwards-incompatible-changes'])) {
-            $allow_backwards_incompatible_changes = filter_var(
-                $options['allow-backwards-incompatible-changes'],
-                FILTER_VALIDATE_BOOLEAN,
-                ['flags' => FILTER_NULL_ON_FAILURE],
-            );
+        $allow_backwards_incompatible_changes = self::parseBoolOption(
+            $options,
+            'allow-backwards-incompatible-changes',
+        );
 
-            if ($allow_backwards_incompatible_changes === null) {
-                fwrite(
-                    STDERR,
-                    '--allow-backwards-incompatible-changes expects a boolean value [true|false|1|0]' . PHP_EOL,
-                );
-                exit(1);
-            }
-
+        if ($allow_backwards_incompatible_changes !== null) {
             $project_analyzer->getCodebase()->allow_backwards_incompatible_changes
                 = $allow_backwards_incompatible_changes;
         }
 
-        if (isset($options['add-newline-between-docblock-annotations'])) {
-            $doc_block_add_new_line_before_return = filter_var(
-                $options['add-newline-between-docblock-annotations'],
-                FILTER_VALIDATE_BOOLEAN,
-                ['flags' => FILTER_NULL_ON_FAILURE],
-            );
+        $add_newline_between_annotations = self::parseBoolOption(
+            $options,
+            'add-newline-between-docblock-annotations',
+        );
 
-            if ($doc_block_add_new_line_before_return === null) {
-                fwrite(
-                    STDERR,
-                    '--add-newline-between-docblock-annotations expects a boolean value [true|false|1|0]' . PHP_EOL,
-                );
-                exit(1);
-            }
-
-            ParsedDocblock::addNewLineBetweenAnnotations($doc_block_add_new_line_before_return);
+        if ($add_newline_between_annotations !== null) {
+            ParsedDocblock::addNewLineBetweenAnnotations($add_newline_between_annotations);
         }
 
         $find_unused_code = array_key_exists('find-unused-code', $options);
@@ -371,6 +350,10 @@ final class Psalter
 
         if ($find_unused_code) {
             $project_analyzer->getCodebase()->reportUnusedCode();
+        }
+
+        if (isset($keyed_issues['UnusedPsalmSuppress']) || isset($keyed_issues['all'])) {
+            $project_analyzer->trackUnusedSuppressions();
         }
 
         $project_analyzer->alterCodeAfterCompletion(
@@ -410,11 +393,30 @@ final class Psalter
             }
 
             $project_analyzer->check($current_dir);
-        } elseif ($paths_to_check) {
+        } else {
             $project_analyzer->checkPaths($paths_to_check);
         }
 
         IssueBuffer::finish($project_analyzer, false, $start_time);
+    }
+
+    /**
+     * The value of an option like --allow-backwards-incompatible-changes=BOOL, null if it isn't given
+     */
+    private static function parseBoolOption(array $options, string $name): ?bool
+    {
+        if (!isset($options[$name])) {
+            return null;
+        }
+
+        $value = filter_var($options[$name], FILTER_VALIDATE_BOOLEAN, ['flags' => FILTER_NULL_ON_FAILURE]);
+
+        if ($value === null) {
+            fwrite(STDERR, '--' . $name . ' expects a boolean value [true|false|1|0]' . PHP_EOL);
+            exit(1);
+        }
+
+        return $value;
     }
 
     /** @return array<string, array<int, string>> */
@@ -432,7 +434,7 @@ final class Psalter
         }
 
         $codeowners_file = file_get_contents($codeowners_file_path);
-        assert($codeowners_file != false);
+        assert($codeowners_file !== false);
 
         $codeowner_lines = array_map(
             static function (string $line): array {
@@ -502,7 +504,7 @@ final class Psalter
                 exit(1);
             }
 
-            if ($desired_codeowner[0] !== '@') {
+            if (!str_starts_with($desired_codeowner, '@')) {
                 fwrite(STDERR, '--codeowner option must start with @' . PHP_EOL);
                 exit(1);
             }
@@ -510,7 +512,7 @@ final class Psalter
             $matched_file = false;
 
             foreach ($codeowner_files as $file_path => $owners) {
-                if (in_array(strtolower($desired_codeowner), $owners)) {
+                if (in_array(strtolower($desired_codeowner), $owners, true)) {
                     $paths_to_check[] = $file_path;
                     $matched_file = true;
                 }

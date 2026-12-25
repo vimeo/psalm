@@ -14,13 +14,16 @@ use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Process\Process;
 
 use function Psalm\Internal\Stubs\assertEntryParameters;
+use function Psalm\Internal\Stubs\getExtensionChanges;
 use function chmod;
 use function dirname;
+use function explode;
 use function file_put_contents;
 use function getenv;
 use function sys_get_temp_dir;
 use function uniqid;
 
+use const PHP_BINARY;
 use const PHP_OS_FAMILY;
 
 final class CallMapGenerationTest extends TestCase
@@ -93,6 +96,91 @@ final class CallMapGenerationTest extends TestCase
                 ],
             ),
         );
+    }
+
+    public function testVariadicTakenByAnOverloadIsNotAddedBack(): void
+    {
+        require_once dirname(__DIR__, 2) . '/bin/stubs/gen_callmap_utils.php';
+        new ProjectAnalyzer(new TestConfig(), new Providers(new FileProvider()));
+
+        $reflected = [0 => 'mixed', 'stream' => 'mixed', 'format' => 'string', '&...vars=' => 'mixed'];
+        $override = [0 => 'false|list<mixed>', 'stream' => 'resource', 'format' => 'string'];
+
+        self::assertSame($override, assertEntryParameters('fscanf', $reflected, $override, true));
+        self::assertSame(
+            $override + ['&...vars=' => 'mixed'],
+            assertEntryParameters('fscanf', $reflected, $override),
+        );
+    }
+
+    public function testExtensionsListTheVersionsTheyChangeIn(): void
+    {
+        require_once dirname(__DIR__, 2) . '/bin/stubs/gen_callmap_utils.php';
+
+        self::assertSame(
+            [
+                'added' => [81 => 'a'],
+                'class::' => [80 => 'a', 82 => 'b'],
+                'moved' => [80 => 'a', 81 => 'b'],
+                'removed' => [80 => 'a', 81 => null, 82 => 'a'],
+            ],
+            getExtensionChanges([
+                80 => ['removed' => 'a', 'moved' => 'a', 'class::x' => 'a', 'class::y' => 'a'],
+                81 => ['moved' => 'b', 'added' => 'a', 'class::x' => 'a'],
+                82 => ['removed' => 'a', 'moved' => 'b', 'added' => 'a', 'class::x' => 'b'],
+            ]),
+        );
+    }
+
+    public function testGrpcIsBuiltInALayerOfItsOwn(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            self::markTestSkipped('The build script requires a POSIX shell environment.');
+        }
+
+        $path = getenv('PATH');
+        self::assertNotFalse($path, 'PATH must be available to run the build script.');
+
+        $commands = sys_get_temp_dir() . '/psalm-build-docker-test-' . uniqid();
+        $filesystem = new Filesystem();
+        $filesystem->mkdir($commands);
+
+        try {
+            file_put_contents($commands . '/docker', <<<'SH'
+                #!/bin/sh
+                echo '{"config": {"Env": ["PHP_VERSION=7.3.33"]}}'
+                SH);
+            // no PIE release supports the PHP version, and the newest PECL release of every extension is 9.8.7
+            file_put_contents($commands . '/curl', <<<'SH'
+                #!/bin/sh
+                case "$*" in
+                    *repo.packagist.org*) echo '{"packages": {}}' ;;
+                    *pecl.php.net*) echo 9.8.7 ;;
+                    *) exit 1 ;;
+                esac
+                SH);
+            chmod($commands . '/docker', 0755);
+            chmod($commands . '/curl', 0755);
+
+            foreach (['7.0' => '1.52.1', '7.1' => '1.84.0', '7.2' => '1.80.0', '7.3' => '9.8.7'] as $version => $grpc) {
+                $process = new Process(
+                    [PHP_BINARY, dirname(__DIR__, 2) . '/bin/stubs/build_docker.php', '--dockerfile', $version],
+                    null,
+                    ['PATH' => $commands . ':' . $path],
+                    timeout: 30,
+                );
+                $process->run();
+                self::assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+
+                $layers = explode('ARG CACHEBUST', $process->getOutput());
+                self::assertCount(2, $layers);
+                self::assertStringContainsString("\nRUN install-php-extensions grpc-$grpc\n", $layers[0]);
+                self::assertStringContainsString('install-php-extensions igbinary memcached soap ', $layers[1]);
+                self::assertStringNotContainsString('grpc', $layers[1]);
+            }
+        } finally {
+            $filesystem->remove($commands);
+        }
     }
 
     public function testFailedImagePreventsMergingCallmaps(): void

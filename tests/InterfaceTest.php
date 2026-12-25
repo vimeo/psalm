@@ -20,6 +20,81 @@ final class InterfaceTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testPropertyBreakingTheContractOfAParentClassAndItsInterfaceIsReportedOnce(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface I {
+                    public int $v { get; set; }
+                }
+
+                interface J extends I {
+                    public int $v { get; set; }
+                }
+
+                abstract class AbstractParent implements I {
+                    abstract public int $v { get; set; }
+                }
+
+                class StoredParent implements I {
+                    public int $v = 1;
+                }
+
+                class ReadonlyParent implements I {
+                    public function __construct(public public(set) readonly int $v) {}
+                }
+
+                final class A extends AbstractParent {
+                    public private(set) int $v = 1;
+                }
+
+                final class B extends StoredParent {
+                    protected int $v = 1;
+                }
+
+                final class C extends StoredParent {
+                    public private(set) int $v = 1;
+                }
+
+                final class D extends StoredParent {
+                    public function __construct(public readonly int $v) {}
+                }
+
+                final class E extends ReadonlyParent {
+                    public function __construct(public readonly int $v) {}
+                }
+
+                final class F implements J {
+                    public private(set) int $v = 1;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $messages = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'OverriddenPropertyAccess') {
+                $messages[] = $issue->message;
+            }
+        }
+
+        $this->assertSame([
+            'Property ReadonlyParent::$v does not implement the set hook of I::$v',
+            'Property A::$v has a more restrictive set visibility (private(set)) than AbstractParent::$v (public(set))',
+            'Property B::$v has different access level than StoredParent::$v',
+            'Property C::$v has a more restrictive set visibility (private(set)) than StoredParent::$v (public(set))',
+            'Property D::$v cannot redeclare the non-readonly property StoredParent::$v as readonly',
+            'Property E::$v is readonly, so implicitly protected(set), a more restrictive set visibility than '
+                . 'ReadonlyParent::$v (public(set))',
+            'Property F::$v has a more restrictive set visibility (private(set)) than J::$v (public(set))',
+        ], $messages);
+    }
+
     public function testHookedInterfacePropertyProvider(): void
     {
         $this->project_analyzer->getCodebase()->properties->property_type_provider->registerClosure(
@@ -511,6 +586,26 @@ final class InterfaceTest extends TestCase
                         }
 
                         return 0;
+                    }',
+            ],
+            'propertyOfAnIntersectedInterfaceReadByALiteralName' => [
+                'code' => '<?php
+                    interface I {}
+
+                    /** @param I&object{foo: int} $x */
+                    function shape(object $x): int {
+                        return $x->{"foo"};
+                    }
+
+                    class WithoutFoo {}
+
+                    class WithFoo {
+                        public int $foo = 0;
+                    }
+
+                    /** @param I&WithoutFoo&WithFoo $x */
+                    function declaringClass(object $x): int {
+                        return $x->{"foo"};
                     }',
             ],
             'propertyDeclaredByAnInterfaceWinsOverItsMixinWhenRemembered' => [
@@ -1648,6 +1743,102 @@ final class InterfaceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'interfacePropertyWithBothHooksImplementedByAStoredProperty' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    final class Plain implements I {
+                        public int $v = 1;
+                    }
+
+                    final class OnlyAGetHook implements I {
+                        public int $v = 1 {
+                            get => $this->v + 1;
+                        }
+                    }
+
+                    final class OnlyASetHook implements I {
+                        public int $v = 1 {
+                            set => $value + 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyWithGetHookImplementedWithARestrictedSetVisibility' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; }
+                    }
+
+                    final class ProtectedSet implements I {
+                        public protected(set) int $v = 1;
+                    }
+
+                    final class PrivateSet implements I {
+                        public private(set) int $v = 1;
+                    }
+
+                    final class ReadonlyProperty implements I {
+                        public function __construct(public readonly int $v) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyInheritedFromAnAbstractClassWithoutItsSetHook' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    abstract class P implements I {
+                        public int $v {
+                            get => 1;
+                        }
+                    }
+
+                    final class X extends P {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyImplementedWithAHookOfTheParentClass' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    abstract class P implements I {
+                        public int $v {
+                            get => 1;
+                        }
+                    }
+
+                    final class A extends P {
+                        public int $v {
+                            set {
+                                echo $value;
+                            }
+                        }
+                    }
+
+                    class Stored {
+                        public int $v = 1;
+                    }
+
+                    final class B extends Stored implements I {
+                        public int $v {
+                            get => 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'interfacePropertyWithGetHookAfterInstanceofNarrowing' => [
                 'code' => '<?php
                     interface FieldInterface {}
@@ -1936,6 +2127,38 @@ final class InterfaceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'interfaceHookWinsOverPseudoPropertyOfClassInIntersection' => [
+                'code' => '<?php
+                    /** @property-read string $v */
+                    abstract class Magic {
+                        public function __get(string $name): mixed {
+                            return "";
+                        }
+                    }
+
+                    interface L {
+                        public int $v { get; }
+                    }
+
+                    /** @return Magic&L */
+                    function classFirst(): Magic&L {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return L&Magic */
+                    function interfaceFirst(): L&Magic {
+                        throw new RuntimeException();
+                    }
+
+                    $v = classFirst()->v;
+                    $w = interfaceFirst()->v;',
+                'assertions' => [
+                    '$v===' => 'int',
+                    '$w===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'interfacePropertyWithObjectShapePropertyKeepsShapeType' => [
                 'code' => '<?php
                     class C {}
@@ -2088,6 +2311,18 @@ final class InterfaceTest extends TestCase
                 'error_message' => 'NoInterfaceProperties',
                 'error_levels' => [],
                 'php_version' => '8.4',
+            ],
+            'propertyFetchOnAnIntersectionWithAMissingClass' => [
+                'code' => '<?php
+                    interface Manager {}
+
+                    /** @psalm-suppress UndefinedClass */
+                    function f(Manager $m): void {
+                        if ($m instanceof MissingEm) {
+                            echo $m->prop;
+                        }
+                    }',
+                'error_message' => 'NoInterfaceProperties',
             ],
             'hookedInvalidDirectWrite' => [
                 'code' => '<?php
@@ -2768,6 +3003,176 @@ final class InterfaceTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'interfacePropertyImplementedWithoutItsSetHook' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    final class A implements I {
+                        public int $v {
+                            get => 1;
+                        }
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - Property A::$v does not implement the set hook of I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyImplementedWithoutItsGetHook' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    final class A implements I {
+                        public int $v {
+                            set {
+                                echo $value;
+                            }
+                        }
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - Property A::$v does not implement the get hook of I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyWithSetHookImplementedAsReadonly' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    final class A implements I {
+                        public function __construct(public readonly int $v) {}
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:73 - Property A::$v is readonly',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyWithSetHookImplementedAsPublicSetReadonly' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    final class A implements I {
+                        public function __construct(public public(set) readonly int $v) {}
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:85 - Property A::$v does not implement the set hook of I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyWithSetHookImplementedAsPublicSetReadonlyInImmutableClass' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    /** @psalm-immutable */
+                    final class A implements I {
+                        public function __construct(public public(set) readonly int $v) {}
+                    }',
+                'error_message' => 'Property A::$v does not implement the set hook of I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyWithSetHookInheritedAsPublicSetReadonlyFromTaintSpecializedClass' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    /** @psalm-taint-specialize */
+                    class P {
+                        public function __construct(public public(set) readonly int $v) {}
+                    }
+
+                    /** @psalm-taint-specialize */
+                    final class A extends P implements I {}',
+                'error_message' => 'Property A::$v does not implement the set hook of I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyWithSetHookImplementedWithPrivateSet' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    final class A implements I {
+                        public private(set) int $v = 1;
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:49 - Property A::$v has a more restrictive set visibility (private(set)) than I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyImplementedAsPrivate' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; }
+                    }
+
+                    final class A implements I {
+                        private int $v = 1;
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37 - Property A::$v has different access level than I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyImplementedByATraitWithoutItsSetHook' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    trait T {
+                        public int $v {
+                            get => 1;
+                        }
+                    }
+
+                    final class A implements I {
+                        use T;
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - Property A::$v does not implement the set hook of I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyImplementedByAParentClassWithoutItsSetHook' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    class P {
+                        public int $v {
+                            get => 1;
+                        }
+                    }
+
+                    final class A extends P implements I {}',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:33 - Property A::$v does not implement the set hook of I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyOfAParentInterfaceImplementedWithoutItsSetHook' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    interface J extends I {}
+
+                    abstract class P implements J {}
+
+                    final class A extends P {
+                        public int $v {
+                            get => 1;
+                        }
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:36 - Property A::$v does not implement the set hook of I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'privateInterfacePropertyWithHooks' => [
                 'code' => '<?php
                     interface A {
@@ -3086,6 +3491,14 @@ final class InterfaceTest extends TestCase
                     class A implements Container {}',
                 'error_message' => 'DeprecatedInterface',
             ],
+            'deprecatedInterfaceWithExtends' => [
+                'code' => '<?php
+                    /** @deprecated */
+                    interface Container {}
+
+                    interface Child extends Container {}',
+                'error_message' => 'DeprecatedInterface - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:45 - Container is marked deprecated',
+            ],
             'inheritMultipleInterfacesWithConflictingDocblocks' => [
                 'code' => '<?php
                     interface I1 {
@@ -3134,6 +3547,14 @@ final class InterfaceTest extends TestCase
                         public function withoutAnyReturnType();
                     }',
                 'error_message' => 'MissingReturnType',
+            ],
+            'missingReturnTypeWithInvalidReturnTypeSuppressed' => [
+                'code' => '<?php
+                    interface foo {
+                        public function withoutAnyReturnType();
+                    }',
+                'error_message' => 'MissingReturnType',
+                'error_levels' => ['InvalidReturnType'],
             ],
             'missingParamType' => [
                 'code' => '<?php
