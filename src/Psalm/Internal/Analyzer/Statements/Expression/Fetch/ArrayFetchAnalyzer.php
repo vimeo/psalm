@@ -1335,7 +1335,10 @@ final class ArrayFetchAnalyzer
                         if ($invalid_offset_types !== []) {
                             $expected_offset_types[] = 'array-key';
 
-                            if (count($invalid_offset_types) < count($offset_type->getAtomicTypes())) {
+                            if (count($invalid_offset_types) < count($offset_type->getAtomicTypes())
+                                // offsetSet() takes a key of any type
+                                || self::isWrittenByOffsetSetOnly($codebase, $array_type, $offset_type)
+                            ) {
                                 $has_valid_expected_offset = true;
                             }
                         }
@@ -3552,6 +3555,22 @@ final class ArrayFetchAnalyzer
             final: $receiver_storage->final,
             expand_generic: true,
         );
+    }
+
+    /**
+     * Whether a write under the offset, which can't be a key of an array, succeeds only where the nullable type is an
+     * ArrayAccess: PHP throws for the array it would make of the null
+     */
+    public static function isWrittenByOffsetSetOnly(Codebase $codebase, Union $array_type, Union $offset_type): bool
+    {
+        return $array_type->isNullable()
+            && !$offset_type->hasMixed()
+            && count(self::getUncastableOffsetTypes($offset_type)) === count($offset_type->getAtomicTypes())
+            && array_any(
+                $array_type->getAtomicTypes(),
+                static fn(Atomic $type): bool => $type instanceof TNamedObject
+                    && self::isIndexableObject($codebase, $type, false),
+            );
     }
 
     /**
