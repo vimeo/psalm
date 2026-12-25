@@ -420,5 +420,98 @@ final class CleanedValuesTest extends TestCase
             if (filter_var($a, FILTER_VALIDATE_URL)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             if (filter_var($a, FILTER_VALIDATE_EMAIL)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
         '];
+
+        yield 'preg_replace() of a class of characters' => ['<?php
+            $a = (string) $_GET["a"];
+            $db = new mysqli();
+            echo preg_replace("/[^0-9a-z,]+/i", "_", $a);
+            echo preg_replace("/\W/", "", $a);
+            echo preg_replace("/\D+/", "", $a);
+            echo preg_replace("/[<>\"\'`]/", "", $a);
+            unlink((string) preg_replace("/[^a-zA-Z0-9_-]/", "", $a));
+            shell_exec("run " . preg_replace("/[^a-z0-9]/", "", $a));
+            $db->query("select * from t where a = " . preg_replace("/[^a-z0-9]/", "", $a));
+
+            echo preg_replace("/[<>]/", "", $a); // TaintedTextWithQuotes
+            echo preg_replace("/[^a-z<>]/", "", $a); // TaintedHtml
+            echo preg_replace("/[^a-z]{2,}/", "", $a); // TaintedHtml, TaintedTextWithQuotes
+            echo preg_replace("/[^a-z]*x/", "", $a); // TaintedHtml, TaintedTextWithQuotes
+            echo preg_replace("/[^a-z]/", "", $a, 1); // TaintedHtml, TaintedTextWithQuotes
+            echo preg_replace("/[^a-z]/", "$0", $a); // TaintedHtml, TaintedTextWithQuotes
+            echo preg_replace("/[^\D]/", "", $a); // TaintedHtml, TaintedTextWithQuotes
+            unlink((string) preg_replace("/[^a-z.]/", "", $a)); // TaintedFile
+            unlink((string) preg_replace("/[^a-z]/", "../", $a)); // TaintedFile
+            shell_exec("run " . preg_replace("/[^a-z ]/", "", $a)); // TaintedShell
+            $db->query("select * from t where a = " . preg_replace("/[^a-z ]/", "", $a)); // TaintedSql
+            $name = (string) preg_replace("/\W/", "", $a);
+            $name(); // TaintedCallable
+        '];
+
+        yield 'str_replace() of characters' => ['<?php
+            $a = (string) $_GET["a"];
+            echo str_replace(["\'", "\"", "<", ">", "`"], ["%27", "%22", "%3C", "%3E", ""], $a);
+            echo str_replace(["a", "<", ">", "\"", "\'", "`"], ["<", ""], $a);
+            header("A: " . str_replace(["\r", "\n"], "", $a));
+            unlink(str_replace(["/", "\\\\", "\0", "."], "", $a));
+
+            echo str_replace("<", "", $a); // TaintedHtml, TaintedTextWithQuotes
+            echo str_replace(["<", ">", "a"], ["", "", "<"], $a); // TaintedHtml, TaintedTextWithQuotes
+            echo str_replace(["<script>", "</"], "", $a); // TaintedHtml, TaintedTextWithQuotes
+            echo str_replace(["<", ">", (string) $_GET["b"]], "", $a); // TaintedHtml, TaintedTextWithQuotes
+            header("A: " . str_replace("\r\n", "", $a)); // TaintedHeader
+            header("Location: " . str_replace(["\r", "\n"], "", $a)); // TaintedRedirect
+            unlink(str_replace("../", "", $a)); // TaintedFile
+            unlink(str_replace(["/", "\\\\", "\0"], "", $a)); // TaintedFile
+        '];
+
+        yield 'characters refused by preg_match() or strpbrk()' => ['<?php
+            $a = (string) $_GET["a"];
+            if (!preg_match("/[<>\"\'`]/", $a)) { echo $a; }
+            if (!preg_match("/[^a-z0-9]/i", $a)) { echo $a; }
+            if (preg_match("/\W/", $a) === 0) { echo $a; }
+            if (preg_match("/\W/", $a) == 0) { echo $a; }
+            if (preg_match("/\W/", $a) !== 1) { echo $a; }
+            if (preg_match("/[^a-z]/u", $a) === 0) { echo $a; }
+            if (!strpbrk($a, "<>\"\'`")) { echo $a; }
+            if (strpbrk($a, "<>\"\'`0") === false) { echo $a; }
+
+            if (preg_match("/[^a-z0-9]/", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (preg_match("/\W/", $a) !== 0) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (preg_match("/\W/", $a) === false) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (preg_match("/\W/", $a) !== false) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            // invalid UTF-8 makes preg_match() return false
+            if (!preg_match("/[^a-z]/u", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (preg_match("/[^a-z]/u", $a) !== 1) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (preg_match("/[^a-z]/u", $a) == 0) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (!preg_match("/^[^a-z]/", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (!preg_match("/[^a-z]{2}/", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (!preg_match("/[^a-z]/A", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (!preg_match("/[^a-z]/", $a, $matches, 0, 3)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (!strpbrk($a, "<>\"\'`0")) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (strpbrk($a, "<>\"\'`") !== false) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+
+            if (preg_match("/[^a-z]/", $a)) { throw new Exception(); }
+            echo $a;
+        '];
+
+        yield 'what a pattern matches' => ['<?php
+            $a = (string) $_GET["a"];
+            if (preg_match("/([a-z]+)-(\d+)/", $a, $b)) { echo $b[0], $b[1], $b[2]; }
+            if (preg_match("/^(?<name>\w+)|\d+$/m", $a, $b)) { echo $b["name"] ?? ""; }
+            if (preg_match("/\w+/", $a, $b, PREG_OFFSET_CAPTURE)) { echo $b[0][0]; }
+            preg_match_all("/\w+/", $a, $b);
+            echo implode(",", $b[0]);
+            preg_match_all("/\w+/", $a, $b, PREG_SET_ORDER);
+            foreach ($b as $c) { echo $c[0]; }
+
+            if (preg_match("/<(\w+)>/", $a, $b)) { echo $b[1]; } // TaintedHtml
+            if (preg_match("/(.+)/", $a, $b)) { echo $b[1]; } // TaintedHtml, TaintedTextWithQuotes
+            if (preg_match("/(\S+)/", $a, $b)) { echo $b[1]; } // TaintedHtml, TaintedTextWithQuotes
+            if (preg_match("/(?=(.*))a/", $a, $b)) { echo $b[1]; } // TaintedHtml, TaintedTextWithQuotes
+            if (preg_match((string) $_GET["b"], $a, $b)) { echo $b[0]; } // TaintedHtml, TaintedTextWithQuotes
+            if (preg_match("/(\w+)/", $a, $b)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (preg_match("/\/(\w+)/", $a, $b)) { unlink($b[0]); } // TaintedFile
+            if (preg_match("/\w+/", $a, $b)) { $b[0](); } // TaintedCallable
+        '];
     }
 }
