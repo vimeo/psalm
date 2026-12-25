@@ -708,6 +708,34 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'writeToAMutableObjectKeepsMemoizedResultOfATemplatedImmutableObjectHoldingNone' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Baz {
+                        public string $str = "";
+                    }
+                    /** @psalm-immutable */
+                    final class Point {
+                        public function __construct(public int $x) {}
+                        public function getX(): int { return $this->x; }
+                    }
+                    /**
+                     * @template T of Point
+                     * @param T $point
+                     * @return 1
+                     */
+                    function f(Baz $baz, Point $point): int {
+                        if ($point->getX() !== 1) {
+                            return 1;
+                        }
+                        $baz->str = "baz";
+                        return $point->getX();
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'writeToAnItemOfAVariableKeyedByAPropertyKeepsMemoizedResultOfAnImmutableObject' => [
                 'code' => <<<'PHP'
                     <?php
@@ -7335,6 +7363,34 @@ final class CapabilitiesTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:12',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'writeToAMutableObjectForgetsMemoizedResultOfATemplatedImmutableObjectHoldingIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Baz {
+                        public string $str = "";
+                    }
+                    /** @psalm-immutable */
+                    final class Foobar {
+                        public function __construct(public ?Baz $baz) {}
+                        public function getStr(): ?string { return $this->baz?->str; }
+                    }
+                    /**
+                     * @template T of Foobar
+                     * @param T $foobar
+                     * @return ""
+                     */
+                    function f(Foobar $foobar, Baz $baz): string {
+                        if ($foobar->getStr() !== "") {
+                            return "";
+                        }
+                        $baz->str = "baz";
+                        return $foobar->getStr();
+                    }
+                    PHP,
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:12',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

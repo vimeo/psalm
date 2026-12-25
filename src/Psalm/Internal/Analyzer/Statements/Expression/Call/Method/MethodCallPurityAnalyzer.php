@@ -1038,6 +1038,15 @@ final class MethodCallPurityAnalyzer
     public static function mayReadMutableObjects(Codebase $codebase, Union $object_type): bool
     {
         foreach ($object_type->getAtomicTypes() as $atomic) {
+            // a template is what its bound is
+            if ($atomic instanceof TTemplateParam) {
+                if (self::mayReadMutableObjects($codebase, $atomic->as)) {
+                    return true;
+                }
+
+                continue;
+            }
+
             if (!$atomic instanceof TNamedObject || !$codebase->classlike_storage_provider->has($atomic->value)) {
                 continue;
             }
