@@ -1109,6 +1109,99 @@ final class ReferenceTest extends TestCase
                     '$out===' => 'array{a: \'s\'}',
                 ],
             ],
+            'arrayItemBoundToItselfKeepsItsType' => [ // #18406
+                'code' => '<?php
+                    $data = ["total" => 1];
+                    $data["total"] = &$data["total"];
+                ',
+                'assertions' => [
+                    '$data===' => 'array{total: 1}',
+                ],
+            ],
+            'arrayItemOfUnknownKeyBoundToItselfKeepsTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $a
+                     * @return array<string, int>
+                     */
+                    function f(array $a, string $k): array {
+                        $a[$k] = &$a[$k];
+                        return $a;
+                    }
+                ',
+            ],
+            'propertyItemBoundToItselfKeepsTheProperty' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array<string, int> */
+                        public array $a = ["x" => 1];
+
+                        /** @return array<string, int> */
+                        public function f(): array {
+                            $this->a["x"] = &$this->a["x"];
+                            return $this->a;
+                        }
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => ['UnsupportedPropertyReferenceUsage'],
+            ],
+            'missingArrayItemBoundToItselfIsCreatedAsNull' => [
+                'code' => '<?php
+                    $a = [];
+                    $a["x"] = &$a["x"];
+                ',
+                'assertions' => [
+                    '$a===' => 'array{x: null}',
+                ],
+            ],
+            'arrayItemBoundToItselfInABranchMayBeCreatedAsNull' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: int} $a
+                     * @return array{x?: int|null}
+                     */
+                    function f(array $a): array {
+                        if (rand(0, 1) === 1) {
+                            $a["x"] = &$a["x"];
+                        }
+                        return $a;
+                    }
+                ',
+            ],
+            'arrayItemBoundToItselfIsStillWrittenThroughItsReference' => [
+                'code' => '<?php
+                    $a = ["x" => 1];
+                    $b = &$a["x"];
+                    $a["x"] = &$a["x"];
+                    $b = "s";
+                ',
+                'assertions' => [
+                    '$a===' => 'array{x: \'s\'}',
+                ],
+            ],
+            'arrayItemBoundToItselfStillWritesTheVariableItIsBoundTo' => [
+                'code' => '<?php
+                    $b = 1;
+                    $a = [];
+                    $a["x"] = &$b;
+                    $a["x"] = &$a["x"];
+                    $a["x"] = "s";
+                ',
+                'assertions' => [
+                    '$a===' => 'array{x: \'s\'}',
+                    '$b===' => '\'s\'',
+                ],
+            ],
+            'arrayItemBoundToItselfIsTheValueOfTheAssignment' => [
+                'code' => '<?php
+                    $a = ["x" => 1];
+                    $b = ($a["x"] = &$a["x"]);
+                ',
+                'assertions' => [
+                    '$b===' => '1',
+                ],
+            ],
             'itemOfUnknownKeyBoundToItemOfTheSameArray' => [
                 'code' => '<?php
                     /** @param array<string, int> $a */
