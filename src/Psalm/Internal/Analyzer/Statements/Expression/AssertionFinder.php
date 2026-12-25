@@ -172,6 +172,14 @@ use function substr;
 
 use const ARRAY_FILTER_USE_KEY;
 use const COUNT_NORMAL;
+use const FILTER_FORCE_ARRAY;
+use const FILTER_NULL_ON_FAILURE;
+use const FILTER_REQUIRE_ARRAY;
+use const FILTER_VALIDATE_BOOLEAN;
+use const FILTER_VALIDATE_FLOAT;
+use const FILTER_VALIDATE_INT;
+use const FILTER_VALIDATE_IP;
+use const FILTER_VALIDATE_MAC;
 use const PHP_INT_MAX;
 use const PHP_INT_MIN;
 
@@ -1455,6 +1463,8 @@ final class AssertionFinder
             && isset($expr->getArgs()[1])
         ) {
             return self::getPatternMatchAssertions($expr, $source, $this_class_name);
+        } elseif ($source instanceof StatementsAnalyzer && $function_id === 'filter_var') {
+            return self::getValidatedValueAssertions($args, $source, $this_class_name, false);
         } elseif ($source instanceof StatementsAnalyzer
             && $function_id === 'str_starts_with'
             && isset($expr->getArgs()[1])
@@ -3898,12 +3908,23 @@ final class AssertionFinder
             if (!$value && $strict && self::canBeFalsyButNotFalse($base_conditional, $source)) {
                 // `preg_match() !== false` is also true when it found no match, and `=== false` false, so only the
                 // assertions a function declares for when it doesn't return false (`strpos() !== false`) hold
-                $base_assertions = ($base_conditional instanceof PhpParser\Node\Expr\FuncCall
-                        || $base_conditional instanceof PhpParser\Node\Expr\MethodCall
-                        || $base_conditional instanceof PhpParser\Node\Expr\StaticCall)
-                    && !$base_conditional->isFirstClassCallable()
-                    ? self::processCustomAssertion($base_conditional, $this_class_name, $source)
-                    : [];
+                if ($source instanceof StatementsAnalyzer
+                    && self::isFunctionCallToOneOf($base_conditional, $source, ['filter_var'], 2)
+                ) {
+                    $base_assertions = self::getValidatedValueAssertions(
+                        $base_conditional->getArgs(),
+                        $source,
+                        $this_class_name,
+                        true,
+                    );
+                } else {
+                    $base_assertions = ($base_conditional instanceof PhpParser\Node\Expr\FuncCall
+                            || $base_conditional instanceof PhpParser\Node\Expr\MethodCall
+                            || $base_conditional instanceof PhpParser\Node\Expr\StaticCall)
+                        && !$base_conditional->isFirstClassCallable()
+                        ? self::processCustomAssertion($base_conditional, $this_class_name, $source)
+                        : [];
+                }
             } elseif ($base_conditional instanceof PhpParser\Node\Expr\FuncCall
                 && !$base_conditional->isFirstClassCallable()
             ) {
@@ -5080,6 +5101,88 @@ final class AssertionFinder
     }
 
     /**
+     * A string filter_var() validates as an IP or MAC address, a number or a bool holds few characters. As it trims
+     * numbers and bools, these can have a line break around them.
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param bool $not_false whether the result is known not to be false, rather than to be truthy
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
+     */
+    private static function getValidatedValueAssertions(
+        array $args,
+        StatementsAnalyzer $source,
+        ?string $this_class_name,
+        bool $not_false,
+    ): array {
+        $value_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 0, 'value', stop_at_unpack: false);
+        $filter_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 1, 'filter', stop_at_unpack: false);
+        $options_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 2, 'options', stop_at_unpack: false);
+        $filter_type = $filter_arg !== null ? $source->node_data->getType($filter_arg->value) : null;
+
+        if ($value_arg === null
+            || array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)
+            || $filter_type === null
+            || !$filter_type->isSingleIntLiteral()
+            || $filter_type->isFromTypeVariable()
+            || ($options_arg !== null
+                && !self::failsOnInvalidValues($source->node_data->getType($options_arg->value), $not_false))
+        ) {
+            return [];
+        }
+
+        $filter = $filter_type->getSingleIntLiteral()->value;
+
+        // `1'000` is a float with FILTER_FLAG_ALLOW_THOUSAND
+        if ($filter === FILTER_VALIDATE_FLOAT && $options_arg !== null) {
+            return [];
+        }
+
+        $removed_taints = match ($filter) {
+            FILTER_VALIDATE_IP, FILTER_VALIDATE_MAC => PatternCharacters::getTaintsRemoved('/^[0-9a-fA-F.:-]+$/D')
+                | TaintKind::INPUT_SHELL,
+            FILTER_VALIDATE_INT, FILTER_VALIDATE_FLOAT, FILTER_VALIDATE_BOOLEAN => (new Union([new Atomic\TNumericString()]))
+                ->getTaintsToRemove($source->getCodebase()->getInputTaints()),
+            default => 0,
+        };
+        $var_id = self::getStringFormVarId($value_arg->value, $this_class_name, $source);
+
+        return $removed_taints === 0 || $var_id === null
+            ? []
+            : [[$var_id => [[new MatchesPattern($removed_taints)]]]];
+    }
+
+    /**
+     * Whether filter_var() returns false for an invalid value with these options, or null where it only has to be
+     * falsy: not a default value, nor an array of the results for each item of the value
+     */
+    private static function failsOnInvalidValues(?Union $options_type, bool $not_false): bool
+    {
+        if ($options_type?->isSingleIntLiteral() === true) {
+            return ($options_type->getSingleIntLiteral()->value
+                & (FILTER_REQUIRE_ARRAY | FILTER_FORCE_ARRAY | ($not_false ? FILTER_NULL_ON_FAILURE : 0))) === 0;
+        }
+
+        $shape = $options_type?->isSingleAtomic() === true ? $options_type->getSingleAtomic() : null;
+
+        if (!$shape instanceof TKeyedArray || $shape->fallback_params !== null) {
+            return false;
+        }
+
+        $flags_type = $shape->properties['flags'] ?? null;
+        $filter_options_type = $shape->properties['options'] ?? null;
+        $filter_options = $filter_options_type?->isSingleAtomic() === true
+            ? $filter_options_type->getSingleAtomic()
+            : null;
+
+        return ($flags_type === null
+                || ($flags_type->isSingleIntLiteral() && self::failsOnInvalidValues($flags_type, $not_false)))
+            && ($filter_options_type === null
+                || ($filter_options instanceof TKeyedArray
+                    && $filter_options->fallback_params === null
+                    && !isset($filter_options->properties['default'])));
+    }
+
+    /**
      * @return array<string, non-empty-list<non-empty-list<Assertion>>>
      */
     private static function getCtypeAssertions(
@@ -5431,11 +5534,13 @@ final class AssertionFinder
             return [];
         }
 
+        $needle_type = $source->node_data->getType($first_arg);
+        $strict = $strict || self::isLooseSearchStrict($needle_type, $second_arg_type);
+
         $first_var_name = ExpressionIdentifier::getExtendedVarId($first_arg, $this_class_name, $source)
             ?? ($strict ? self::getStringCastNeedleVarId($expr, $source, $this_class_name) : null);
 
         $haystack_var_name = ExpressionIdentifier::getExtendedVarId($haystack_expr, $this_class_name, $source);
-        $needle_type = $source->node_data->getType($first_arg);
         $needle_singleton = $needle_type !== null ? self::getInArraySingletonNeedle($needle_type) : null;
         $is_array_template = $second_arg_type->isSingleAtomic()
             && self::isArrayTemplate($second_arg_type->getSingleAtomic());
@@ -5502,6 +5607,46 @@ final class AssertionFinder
         }
 
         return $if_types !== [] ? [$if_types] : $non_empty_haystack;
+    }
+
+    /**
+     * Whether `==` finds in the haystack what `===` does: `==` compares two strings as numbers only if both are
+     * numeric, and an array never equals a string
+     */
+    private static function isLooseSearchStrict(?Union $needle_type, Union $haystack_type): bool
+    {
+        if ($needle_type === null || $needle_type->isFromTypeVariable() || $haystack_type->isFromTypeVariable()) {
+            return false;
+        }
+
+        foreach ($needle_type->getAtomicTypes() as $needle_atomic) {
+            if (!$needle_atomic instanceof TString
+                && !$needle_atomic instanceof TArray
+                && !$needle_atomic instanceof TKeyedArray
+            ) {
+                return false;
+            }
+        }
+
+        foreach ($haystack_type->getAtomicTypes() as $haystack_atomic) {
+            $value_type = match (true) {
+                $haystack_atomic instanceof TKeyedArray => $haystack_atomic->getGenericValueType(),
+                $haystack_atomic instanceof TArray => $haystack_atomic->type_params[1],
+                default => null,
+            };
+
+            if ($value_type === null || !$value_type->allStringLiterals()) {
+                return false;
+            }
+
+            foreach ($value_type->getLiteralStrings() as $literal) {
+                if (is_numeric($literal->value)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**

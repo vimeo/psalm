@@ -116,6 +116,7 @@ use Psalm\Type\Atomic\TTrue;
 use ReflectionProperty;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
@@ -1242,6 +1243,13 @@ class Reconciler
                 }
             }
 
+            if (str_ends_with($key, ']')
+                && $statements_analyzer->taint_flow_graph
+                && self::isAssertedNotNull($old_new_types[$key] ?? [])
+            ) {
+                $existing_types = self::narrowKnownKeys($statements_analyzer, $key_parts, $existing_types);
+            }
+
             if (!$did_type_exist && isset($existing_types[$key]) && isset($reference_graph[$key_parts[0]])) {
                 // If key is new, create references for other variables that reference the root variable.
                 $reference_key_parts = $key_parts;
@@ -1422,6 +1430,78 @@ class Reconciler
         }
 
         return false;
+    }
+
+    /**
+     * @param array<array<int, Assertion>> $assertions
+     * @psalm-pure
+     */
+    private static function isAssertedNotNull(array $assertions): bool
+    {
+        return array_any(
+            $assertions,
+            static fn(array $alternatives): bool => array_all(
+                $alternatives,
+                static fn(Assertion $assertion): bool => $assertion instanceof IsIsset
+                    || $assertion instanceof ArrayKeyExists
+                    || $assertion instanceof Truthy
+                    || $assertion instanceof NonEmpty,
+            ),
+        );
+    }
+
+    /**
+     * Where `isset($map[$k])` holds, `$k` is one of the keys of `$map`: if the code wrote them all, no taint is left in
+     * it
+     *
+     * @param non-empty-list<string> $key_parts
+     * @param array<string, Union> $existing_types
+     * @return array<string, Union>
+     */
+    private static function narrowKnownKeys(
+        StatementsAnalyzer $statements_analyzer,
+        array $key_parts,
+        array $existing_types,
+    ): array {
+        $graph = $statements_analyzer->data_flow_graph;
+
+        foreach ($key_parts as $i => $key_part) {
+            $index = $key_parts[$i + 1] ?? '';
+
+            if ($graph === null || $key_part !== '[' || !str_contains($index, '$') || !isset($existing_types[$index])) {
+                continue;
+            }
+
+            $array_key = implode('', array_slice($key_parts, 0, $i));
+            $array_type = $existing_types[$array_key]
+                ?? (str_contains($array_key, '::') && !str_contains($array_key, '$')
+                    ? self::getClassConstantTypeOfKey($statements_analyzer->codebase, $array_key, $statements_analyzer)
+                    : null);
+
+            if ($array_type === null
+                || $array_type->isFromTypeVariable()
+                || !array_all(
+                    $array_type->getAtomicTypes(),
+                    static fn(Atomic $atomic): bool => $atomic instanceof TNull
+                        || ($atomic instanceof TKeyedArray && $atomic->fallback_params === null),
+                )
+            ) {
+                continue;
+            }
+
+            $existing_types[$index] = $existing_types[$index]
+                ->setParentNodes(NarrowedTaints::narrow(
+                    $graph,
+                    $existing_types[$index]->parent_nodes,
+                    TaintKind::ALL,
+                    0,
+                ))
+                ->setProperties([
+                    'narrowed_taints' => NarrowedTaints::isReadFromItsHolder($index) ? TaintKind::ALL : 0,
+                ]);
+        }
+
+        return $existing_types;
     }
 
     /**
