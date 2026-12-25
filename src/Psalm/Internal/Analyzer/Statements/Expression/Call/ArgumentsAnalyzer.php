@@ -1131,6 +1131,7 @@ final class ArgumentsAnalyzer
                     $offset,
                     $context->self,
                     $context->calling_method_id ?? $context->calling_function_id,
+                    by_ref: $param->by_ref,
                 );
             }
         }
@@ -1851,6 +1852,7 @@ final class ArgumentsAnalyzer
                 $offset,
                 $context->self,
                 $context->calling_method_id ?? $context->calling_function_id,
+                by_ref: $param->by_ref,
             );
         }
 
@@ -1986,6 +1988,7 @@ final class ArgumentsAnalyzer
                 $offset,
                 $context->self,
                 $context->calling_method_id ?? $context->calling_function_id,
+                by_ref: true,
             );
         }
 
@@ -4520,17 +4523,8 @@ final class ArgumentsAnalyzer
                     $param_offset,
                     $context->self,
                     $context->calling_method_id ?: $context->calling_function_id,
+                    by_ref: true,
                 );
-
-                if ($input_type && $template_result->lower_bounds) {
-                    TemplateStandinTypeReplacer::markBoundsFromReplaceableValue(
-                        $codebase,
-                        $template_result,
-                        self::getGeneratedTemplate($type)->as ?? $type,
-                        $input_type,
-                        $param_offset,
-                    );
-                }
 
                 $type = $template_result->lower_bounds
                     ? TemplateInferredTypeReplacer::replace($type, $template_result, $codebase)

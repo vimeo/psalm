@@ -11095,6 +11095,129 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nullOfAByRefParamIsNotWhatACallbackThatReadsTheTemplateTakes' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param T $value
+                     * @param callable(T): int $read
+                     */
+                    function inspect(mixed &$slot, mixed $value, callable $read): void {
+                        $slot = $value;
+                        $read($value);
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param callable(): T $make
+                     * @param callable(T): int $read
+                     */
+                    function make(mixed &$slot, callable $make, callable $read): void {
+                        $slot = $make();
+                        $read($slot);
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param T $value
+                     * @param callable((T is A ? A : int)): int $read
+                     */
+                    function decide(mixed &$slot, mixed $value, callable $read): void {
+                        $slot = $value;
+                    }
+
+                    /** @template T */
+                    final class Inspector {
+                        /**
+                         * @param T|null $slot
+                         * @param T $value
+                         * @param callable(T): int $read
+                         */
+                        public function __construct(mixed &$slot, mixed $value, callable $read) {
+                            $slot = $value;
+                            $read($value);
+                        }
+
+                        /**
+                         * @template U
+                         * @param U|null $slot
+                         * @param U $value
+                         * @param callable(U): int $read
+                         */
+                        public static function inspect(mixed &$slot, mixed $value, callable $read): void {
+                            $slot = $value;
+                            $read($value);
+                        }
+                    }
+
+                    final class A { public int $id = 1; }
+
+                    $null = null;
+                    inspect($null, new A(), fn($v) => $v->id);
+                    $null2 = null;
+                    make($null2, fn() => new A(), fn($v) => $v->id);
+                    $null3 = null;
+                    new Inspector($null3, new A(), fn($v) => $v->id);
+                    $null4 = null;
+                    Inspector::inspect($null4, new A(), fn($v) => $v->id);
+                    $null5 = null;
+                    decide($null5, new A(), fn($v) => $v->id);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullOfAByRefParamOfAnInheritedConstructorDoesNotBindTheTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Slot {
+                        /**
+                         * @param T|null $slot
+                         * @param T $value
+                         */
+                        public function __construct(mixed &$slot, public mixed $value) {
+                            $slot = $value;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Slot<T|int>
+                     */
+                    final class IntOrSlot extends Slot {}
+
+                    /** @return IntOrSlot<string> */
+                    function make(): IntOrSlot {
+                        $null = null;
+                        return new IntOrSlot($null, "a");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullOfAByRefParamDoesNotBindATemplateOfTheBoundOfItsTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template TSlot of T|null
+                     * @param TSlot $slot
+                     * @param T $value
+                     * @return T
+                     */
+                    function put(mixed &$slot, mixed $value): mixed {
+                        return $value;
+                    }
+
+                    $null = null;
+                    $put_null = put($null, 1);',
+                'assertions' => [
+                    '$put_null===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'valueOfAByRefParamBindsTheTemplateThatNothingElseBinds' => [
                 'code' => '<?php
                     /**
@@ -11167,7 +11290,9 @@ final class FunctionTemplateTest extends TestCase
                     $string = "a";
                     $string_for_callable = notCallable($string, true);
                     $closure = fn(): int => 1;
-                    $callable = notCallable($closure, true);',
+                    $callable = notCallable($closure, true);
+                    $closure_or_string = rand(0, 1) ? fn(): int => 1 : "a";
+                    $string_or_callable = notCallable($closure_or_string, true);',
                 'assertions' => [
                     '$get_null===' => 'null',
                     '$get_undefined===' => 'null',
@@ -11179,6 +11304,7 @@ final class FunctionTemplateTest extends TestCase
                     '$stringable_for_string===' => 'Exception|true',
                     '$string_for_callable===' => "'a'|true",
                     '$callable===' => 'true',
+                    '$string_or_callable===' => "'a'|Closure[pure]():1|true",
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',

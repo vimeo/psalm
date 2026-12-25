@@ -60,7 +60,6 @@ use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
-use function array_diff_key;
 use function array_fill;
 use function array_filter;
 use function array_flip;
@@ -101,6 +100,7 @@ final class TemplateStandinTypeReplacer
         ?string $calling_class = null,
         ?string $calling_function = null,
         bool $replace = true,
+        bool $by_ref = false,
     ): void {
         self::replace(
             $union_type,
@@ -112,6 +112,7 @@ final class TemplateStandinTypeReplacer
             $calling_class,
             $calling_function,
             $replace,
+            by_ref: $by_ref,
         );
     }
 
@@ -513,57 +514,44 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
-     * Marks the bounds a by-reference argument gave the bare templates of the union, if the template-free atoms take
-     * all of the input
+     * Whether the template-free atoms of the union take all of the input, as `null` does for `T|null`
+     *
+     * @param array<string, Atomic> $original_atomic_types
      */
-    public static function markBoundsFromReplaceableValue(
+    private static function isTakenByTemplateFreeAtomics(
         Codebase $codebase,
-        TemplateResult $template_result,
-        Union $union_type,
         Union $input_type,
-        int $input_arg_offset,
-    ): void {
-        $templates = [];
-        $template_free_atomic_types = [];
+        array $original_atomic_types,
+    ): bool {
+        $template_free_atomic_types = array_filter(
+            $original_atomic_types,
+            static fn(Atomic $atomic_type): bool => !self::holdsATemplate([$atomic_type]),
+        );
 
-        foreach ($union_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateParam) {
-                $templates[] = $atomic_type;
-            } elseif (!self::holdsATemplate([$atomic_type])
-                // `object` and any literal string are contained by a callable, even if they are not one
-                && (!$atomic_type instanceof TCallable || $input_type->hasCallableType())
-            ) {
-                $template_free_atomic_types[] = $atomic_type;
-            }
-        }
+        return array_all(
+            $input_type->getAtomicTypes(),
+            static function (Atomic $input_atomic_type) use ($codebase, $template_free_atomic_types): bool {
+                // an `object` and a literal string are contained by a callable, even if they are not one
+                $container_atomic_types = $input_atomic_type->isCallableType()
+                    ? $template_free_atomic_types
+                    : array_filter(
+                        $template_free_atomic_types,
+                        static fn(Atomic $atomic_type): bool => !$atomic_type instanceof TCallable,
+                    );
+                $comparison_result = new TypeComparisonResult();
 
-        $comparison_result = new TypeComparisonResult();
-
-        if ($templates === []
-            || $template_free_atomic_types === []
-            || !UnionTypeComparator::isContainedBy(
-                $codebase,
-                $input_type,
-                new Union($template_free_atomic_types),
-                union_comparison_result: $comparison_result,
-                // an int given for a float is still an int
-                allow_float_int_equality: false,
-            )
-            || $comparison_result->to_string_cast
-        ) {
-            return;
-        }
-
-        foreach ($templates as $template) {
-            foreach ($template_result->lower_bounds[$template->param_name][$template->defining_class] ?? [] as $bound) {
-                // the bound of a named argument of a method call may have this offset too
-                if ($bound->arg_offset === $input_arg_offset
-                    && array_diff_key($bound->type->getAtomicTypes(), $input_type->getAtomicTypes()) === []
-                ) {
-                    $bound->from_replaceable_value = true;
-                }
-            }
-        }
+                return $container_atomic_types !== []
+                    && UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        new Union([$input_atomic_type]),
+                        new Union($container_atomic_types),
+                        union_comparison_result: $comparison_result,
+                        // an int given for a float is still an int
+                        allow_float_int_equality: false,
+                    )
+                    && !$comparison_result->to_string_cast;
+            },
+        );
     }
 
     /**
@@ -607,6 +595,8 @@ final class TemplateStandinTypeReplacer
      *
      * This method fills in the values in $template_result based on how the various atomic types
      * of $union_type match up to the types inside $input_type
+     *
+     * @param bool $by_ref whether $input_type is what an argument passed by reference holds before the call
      */
     public static function replace(
         Union $union_type,
@@ -621,6 +611,7 @@ final class TemplateStandinTypeReplacer
         bool $add_lower_bound = false,
         ?string $bound_equality_classlike = null,
         int $depth = 1,
+        bool $by_ref = false,
     ): Union {
         if ($union_type->getRecursiveParts() !== null) {
             return $union_type;
@@ -700,7 +691,7 @@ final class TemplateStandinTypeReplacer
                 $bound_counts = self::countLowerBounds($template_result);
             }
 
-            if ($atomic_input_type && count($original_atomic_types) > 1) {
+            if ($atomic_input_type) {
                 $atomic_input_type = self::withoutInputOfOtherAtomicTypes(
                     $codebase,
                     $template_result,
@@ -736,8 +727,9 @@ final class TemplateStandinTypeReplacer
                 $add_lower_bound,
                 $bound_equality_classlike,
                 $depth,
-                count($original_atomic_types) === 1,
+                $original_atomic_types,
                 $had_template,
+                $by_ref,
             );
             $atomic_types = [...$atomic_types, ...$handled_atomics];
 
@@ -803,6 +795,10 @@ final class TemplateStandinTypeReplacer
         Atomic $atomic_type,
         array $original_atomic_types,
     ): ?Union {
+        if (count($original_atomic_types) === 1) {
+            return $input_type;
+        }
+
         if ($atomic_type instanceof TTemplateParam) {
             // each template of `K|V` given for `K|V` takes itself
             if ($input_type->hasType($atomic_type->getKey())) {
@@ -1184,6 +1180,7 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
+     * @param array<string, Atomic> $original_atomic_types those of the union $atomic_type is of
      * @return list<Atomic>
      */
     private static function handleAtomicStandin(
@@ -1200,9 +1197,12 @@ final class TemplateStandinTypeReplacer
         bool $add_lower_bound,
         ?string $bound_equality_classlike,
         int $depth,
-        bool $was_single,
+        array $original_atomic_types,
         bool &$had_template,
+        bool $by_ref,
     ): array {
+        $was_single = count($original_atomic_types) === 1;
+
         // the name, without the type parameters or purity arguments
         $key = substr($key, 0, strcspn($key, '<['));
 
@@ -1225,6 +1225,10 @@ final class TemplateStandinTypeReplacer
                 $depth,
                 $was_single,
                 $had_template,
+                $by_ref,
+                $by_ref
+                    && $input_type
+                    && self::isTakenByTemplateFreeAtomics($codebase, $input_type, $original_atomic_types),
             );
         }
 
@@ -2482,6 +2486,8 @@ final class TemplateStandinTypeReplacer
         int $depth,
         bool $was_single,
         bool &$had_template,
+        bool $by_ref,
+        bool $from_replaceable_value,
     ): array {
         // the templates of the class being analysed are the types of the object the code runs for, unless the
         // result is for another object: the receiver of a call (`$other->add()` inside the class of `$other`) or
@@ -2567,6 +2573,7 @@ final class TemplateStandinTypeReplacer
                         $add_lower_bound,
                         $bound_equality_classlike,
                         $depth + 1,
+                        $by_ref,
                     );
                 }
 
@@ -2654,6 +2661,7 @@ final class TemplateStandinTypeReplacer
                 $add_lower_bound,
                 $bound_equality_classlike,
                 $depth + 1,
+                $by_ref,
             );
 
             // the template inside its own bound is declared without one: it takes the input as it is
@@ -2780,11 +2788,19 @@ final class TemplateStandinTypeReplacer
                 }
 
                 foreach ($lower_bound_keys as $lower_bound_key) {
+                    $lower_bound = new TemplateBound(
+                        $generic_param,
+                        $depth,
+                        $input_arg_offset,
+                        $bound_equality_classlike,
+                    );
+                    $lower_bound->from_replaceable_value = $from_replaceable_value;
+
                     self::addLowerBound(
                         $template_result,
                         $lower_bound_key,
                         $atomic_type->defining_class,
-                        new TemplateBound($generic_param, $depth, $input_arg_offset, $bound_equality_classlike),
+                        $lower_bound,
                     );
                 }
             }
@@ -3737,15 +3753,17 @@ final class TemplateStandinTypeReplacer
             return $lower_bounds;
         }
 
-        $other_bounds = array_filter(
-            $lower_bounds,
-            static fn(TemplateBound $bound): bool => !$bound->from_replaceable_value,
-        );
+        if (array_any($lower_bounds, static fn(TemplateBound $bound): bool => $bound->from_replaceable_value)) {
+            $other_bounds = array_filter(
+                $lower_bounds,
+                static fn(TemplateBound $bound): bool => !$bound->from_replaceable_value,
+            );
 
-        if ($other_bounds !== []
-            && array_any($other_bounds, static fn(TemplateBound $bound): bool => !$bound->type->isNever())
-        ) {
-            $lower_bounds = $other_bounds;
+            if ($other_bounds !== []
+                && array_any($other_bounds, static fn(TemplateBound $bound): bool => !$bound->type->isNever())
+            ) {
+                $lower_bounds = $other_bounds;
+            }
         }
 
         usort(
