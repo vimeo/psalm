@@ -31,7 +31,9 @@ use function implode;
 use function in_array;
 use function json_encode;
 use function ksort;
+use function memory_get_peak_usage;
 use function memory_get_usage;
+use function memory_reset_peak_usage;
 use function range;
 use function serialize;
 use function sort;
@@ -1689,5 +1691,75 @@ final class TaintFlowGraphTest extends TestCase
         $this->assertSame([$sink_line, $sink_line], $html_lines);
         $this->assertSame(2 * 21, $taint_issues);
         $this->assertLessThan(2_000_000_000, $nanoseconds);
+    }
+
+    /**
+     * Each key fetched from the parameter of a specialized function is followed on its own (see
+     * TaintFlowResolution::getFilter()). Where the values fetched meet again, the rest of the body mustn't be walked
+     * once for each of them, however long it is.
+     */
+    public function testKeysFetchedFromAParameterDontEachWalkALongBody(): void
+    {
+        $keys = 60;
+        $steps = 1_000;
+
+        $body = '';
+        for ($i = 1; $i <= $keys; $i++) {
+            $body .= "    \$x .= \$a['k$i'];\n";
+        }
+
+        for ($i = 1; $i <= $steps; $i++) {
+            // two ways to go on, or the walk would skip the nodes
+            $body .= "    \$x = rand(0, 1) ? \$x . 'a' : \$x . 'b';\n";
+        }
+
+        $code = "<?php\n"
+            . "/**\n"
+            . " * @psalm-taint-specialize\n"
+            . " * @param array<string, string> \$a\n"
+            . " */\n"
+            . "function f(array \$a): void {\n"
+            . "    \$x = '';\n"
+            . $body
+            . "    echo \$x;\n"
+            . "}\n"
+            . "f(['k1' => (string) \$_GET['a']]);\n"
+            . "f(['k$keys' => (string) \$_POST['b']]);\n"
+            . "f(['other' => (string) \$_COOKIE['c']]);\n";
+        $echo_line = 8 + $keys + $steps;
+
+        IssueBuffer::clear();
+        $this->project_analyzer->trackTaintedInputs();
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+
+        $path = self::$src_dir_path . 'somefile.php';
+        $this->file_provider->registerFile($path, $code);
+        $codebase->addFilesToAnalyze([$path => $path]);
+        $codebase->scanFiles();
+        $this->project_analyzer->getConfig()->visitStubFiles($codebase);
+
+        $graph = new TaintFlowGraph();
+        $codebase->taint_flow_graph = $graph;
+        (new FileAnalyzer($this->project_analyzer, $path, $codebase->config->shortenFileName($path)))
+            ->analyze(new Context());
+
+        memory_reset_peak_usage();
+        $before = memory_get_usage();
+        $graph->connectSinksAndSources($codebase->progress);
+        $bytes = memory_get_peak_usage() - $before;
+
+        $html_lines = [];
+
+        foreach (IssueBuffer::getIssuesData() as $file_issues) {
+            foreach ($file_issues as $issue) {
+                if ($issue->type === 'TaintedHtml') {
+                    $html_lines[$issue->line_from] = true;
+                }
+            }
+        }
+
+        $this->assertSame([$echo_line => true], $html_lines);
+        $this->assertLessThan(15_000_000, $bytes);
     }
 }
