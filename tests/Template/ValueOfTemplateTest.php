@@ -149,6 +149,24 @@ final class ValueOfTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'overrideReturnsAValueOfAnEnumTheClassBinds' => [
+                'code' => '<?php
+                    enum Suit: string { case Hearts = "h"; case Spades = "s"; }
+
+                    /** @template T of BackedEnum */
+                    abstract class Repo {
+                        /** @return value-of<T> */
+                        abstract public function value(): int|string;
+                    }
+
+                    /** @extends Repo<Suit> */
+                    final class SuitRepo extends Repo {
+                        public function value(): int|string { return "h"; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'overrideDeclaresTheValuesOfATemplateTheClassBinds' => [
                 'code' => '<?php
                     /** @template T of array<string, mixed> */
@@ -888,6 +906,24 @@ final class ValueOfTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'overrideReturnsNoValueOfAnEnumTheClassBinds' => [
+                'code' => '<?php
+                    enum Suit: string { case Hearts = "h"; case Spades = "s"; }
+
+                    /** @template T of BackedEnum */
+                    abstract class Repo {
+                        /** @return value-of<T> */
+                        abstract public function value(): int|string;
+                    }
+
+                    /** @extends Repo<Suit> */
+                    final class SuitRepo extends Repo {
+                        public function value(): int|string { return "zzz"; }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'overrideReturnsNoValueOfATemplateTheClassBinds' => [
                 'code' => '<?php
                     /** @template T of array<string, mixed> */
