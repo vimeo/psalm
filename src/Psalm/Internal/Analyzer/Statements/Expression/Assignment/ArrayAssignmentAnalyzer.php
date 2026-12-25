@@ -36,6 +36,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\TypeVisitor\DisjointShapeCollapser;
+use Psalm\Internal\TypeVisitor\ItemNodesGatherer;
 use Psalm\Issue\ImpurePropertyAssignment;
 use Psalm\Issue\InvalidArrayAssignment;
 use Psalm\IssueBuffer;
@@ -425,6 +426,26 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * For the first write under a key that is not known, which adds the nodes of the value to those of the other items.
+     * The next ones under this key start from the array before it, and a write under a known key adds to no other item:
+     * going through all the items for each of them would take a time growing with the square of their number
+     */
+    private static function gatherItemNodes(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Union $array_type,
+    ): Union {
+        if ($statements_analyzer->data_flow_graph) {
+            (new ItemNodesGatherer(
+                $statements_analyzer->data_flow_graph,
+                new CodeLocation($statements_analyzer, $stmt),
+            ))->traverse($array_type);
+        }
+
+        return $array_type;
+    }
+
+    /**
      * @param list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
      */
     private static function updateArraysHoldingWrittenItems(
@@ -787,6 +808,10 @@ final class ArrayAssignmentAnalyzer
             $is_nested_write && $current_dim !== null && !$is_string_offset_write,
         );
         $new_child_type = self::withoutDisjointShapesOfAWrite($new_child_type, $array_type, $current_type);
+
+        if ($array_before_item_writes === null) {
+            $new_child_type = self::gatherItemNodes($statements_analyzer, $child_stmts[0], $new_child_type);
+        }
 
         self::rememberArrayBeforeItemWrites(
             $context,
@@ -3429,6 +3454,7 @@ final class ArrayAssignmentAnalyzer
             $new_child_type = self::writeItemOfChild(
                 $statements_analyzer,
                 $codebase,
+                $child_stmt,
                 $child_stmt_type,
                 $current_type,
                 $current_dim,
@@ -3446,6 +3472,7 @@ final class ArrayAssignmentAnalyzer
             $write_below = static function (Union $item_type) use (
                 $statements_analyzer,
                 $codebase,
+                $child_stmt,
                 $current_type,
                 $current_dim,
                 $is_nested,
@@ -3465,6 +3492,7 @@ final class ArrayAssignmentAnalyzer
                 $written_item_type = self::writeItemOfChild(
                     $statements_analyzer,
                     $codebase,
+                    $child_stmt,
                     $item_type,
                     $current_type,
                     $current_dim,
@@ -3599,6 +3627,7 @@ final class ArrayAssignmentAnalyzer
     private static function writeItemOfChild(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
+        PhpParser\Node\Expr\ArrayDimFetch $child_stmt,
         Union $child_stmt_type,
         Union $current_type,
         ?PhpParser\Node\Expr $current_dim,
@@ -3697,6 +3726,10 @@ final class ArrayAssignmentAnalyzer
 
         if ($item_may_be_missing || $array_type->isNullable()) {
             $new_child_type = self::withAnArrayOfTheWrittenOffsetOnly($new_child_type, $array_assignment_type);
+        }
+
+        if ($array_before_item_writes === null) {
+            $new_child_type = self::gatherItemNodes($statements_analyzer, $child_stmt, $new_child_type);
         }
 
         self::rememberArrayBeforeItemWrites($context, $item_var_id, $array_var_id, $array_type, $new_child_type);
