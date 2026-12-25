@@ -1475,6 +1475,9 @@ final class LoopAnalyzer
             Perf\Collector::work('loop.body_passes');
         }
 
+        // a pass starts without the variables the previous one defined
+        $continue_context->included_files = [];
+
         $statements_analyzer->analyze($stmts, $continue_context, null, $loop_scope->body_start);
 
         $first_assigned_after_stop = self::forgetWhatTheCodeNotAnalysedWrites($statements_analyzer, $continue_context);

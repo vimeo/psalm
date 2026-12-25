@@ -119,6 +119,7 @@ final class TryAnalyzer
         $context->try_scope = $outer_try_scope;
 
         $context->has_returned = false;
+        $context->included_files = [];
 
         // the contexts of the catches are cloned from the one before the try: the references the try body rebinds
         // stay bound there
