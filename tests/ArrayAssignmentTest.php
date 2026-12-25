@@ -1292,6 +1292,61 @@ final class ArrayAssignmentTest extends TestCase
                     '$a===' => 'list{' . implode(', ', array_fill(0, 100, '\'x\'')) . ', ...<\'x\'>}',
                 ],
             ],
+            'writeAtTheCountOfAListAppendsToIt' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function getList(): array {
+                        return [];
+                    }
+
+                    $a = getList();
+                    $a[count($a)] = 1;
+                    $b = getList();
+                    $b[\\sizeof($b)] = 1;',
+                'assertions' => [
+                    '$a===' => 'non-empty-list<int>',
+                    '$b===' => 'non-empty-list<int>',
+                ],
+            ],
+            'writeAtTheCountOfAListPropertyInALoopKeepsItAList' => [
+                'code' => '<?php
+                    final class Test {
+                        /** @var list<int> */
+                        public array $list = [];
+
+                        /** @param list<int> $other */
+                        public function add(array $other): void {
+                            foreach ($other as $v) {
+                                $this->list[count($this->list)] = $v;
+                            }
+                        }
+                    }',
+            ],
+            'writeAtTheCountOfAnotherArrayIsNoAppend' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function getList(): array {
+                        return [];
+                    }
+
+                    /** @return array<int, int> */
+                    function getMap(): array {
+                        return [];
+                    }
+
+                    $other = getList();
+                    $a = getList();
+                    $a[count($other)] = 1;
+                    $b = getList();
+                    $b[count($b, COUNT_RECURSIVE)] = 1;
+                    $c = getMap();
+                    $c[count($c)] = 1;',
+                'assertions' => [
+                    '$a===' => 'non-empty-array<int<0, max>, int>',
+                    '$b===' => 'non-empty-array<int<0, max>, int>',
+                    '$c===' => 'non-empty-array<int, int>',
+                ],
+            ],
             'writeUnderAKeyOfTheRestOfAShapeKeepsItsItems' => [
                 'code' => '<?php
                     /** @var list{int, int, ...<int>} $next */

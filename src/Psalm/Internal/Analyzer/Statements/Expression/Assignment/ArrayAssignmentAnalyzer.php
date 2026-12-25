@@ -12,6 +12,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
@@ -225,9 +226,20 @@ final class ArrayAssignmentAnalyzer
             ? null
             : self::getAppendUnderAnotherKey($statements_analyzer, $root_type, $child_stmts);
 
-        if ($append !== null) {
-            [$append_stmt, $next_key] = $append;
-            $append_stmt->dim = new VirtualInt($next_key, $append_stmt->getAttributes());
+        // a write at count($list) is an append
+        $count_dim = $append === null
+            ? self::getCountOfTheList($statements_analyzer, $root_array_expr, $root_type, $child_stmts)
+            : null;
+
+        if ($count_dim !== null) {
+            self::analyzeDim($statements_analyzer, $count_dim, $context);
+        }
+
+        if ($append !== null || $count_dim !== null) {
+            $rewritten_stmt = $append[0] ?? $stmt;
+            $rewritten_stmt->dim = $append !== null
+                ? new VirtualInt($append[1], $rewritten_stmt->getAttributes())
+                : null;
 
             try {
                 return self::updateArrayType(
@@ -241,7 +253,7 @@ final class ArrayAssignmentAnalyzer
                     true,
                 );
             } finally {
-                $append_stmt->dim = null;
+                $rewritten_stmt->dim = $count_dim;
             }
         }
 
@@ -577,6 +589,48 @@ final class ArrayAssignmentAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * The key count($list) of a write to the list $list
+     *
+     * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
+     */
+    private static function getCountOfTheList(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $root_array_expr,
+        Union $root_type,
+        array $child_stmts,
+    ): ?PhpParser\Node\Expr {
+        $dim = $child_stmts[0]->dim;
+
+        if (count($child_stmts) !== 1 || $dim === null) {
+            return null;
+        }
+
+        foreach ($root_type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TKeyedArray || !$atomic->is_list) {
+                return null;
+            }
+        }
+
+        $counted = AssertionFinder::getCountedArray($dim, $statements_analyzer);
+
+        if ($counted === null) {
+            return null;
+        }
+
+        $root_var_id = ExpressionIdentifier::getExtendedVarId(
+            $root_array_expr,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        return $root_var_id !== null && $root_var_id === ExpressionIdentifier::getExtendedVarId(
+            $counted,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        ) ? $dim : null;
     }
 
     /**
