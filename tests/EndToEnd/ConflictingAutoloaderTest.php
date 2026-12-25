@@ -8,6 +8,7 @@ use Override;
 use PHPUnit\Framework\TestCase;
 use Psalm\Tests\TemporaryDirectory;
 
+use function array_keys;
 use function array_map;
 use function dirname;
 use function file_get_contents;
@@ -22,6 +23,7 @@ use function unlink;
 
 use const GLOB_BRACE;
 use const JSON_THROW_ON_ERROR;
+use const PHP_BINARY;
 
 /**
  * Runs Psalm on projects whose autoloader requires files that declare functions of the packages Psalm requires.
@@ -55,7 +57,7 @@ final class ConflictingAutoloaderTest extends TestCase
     public function testAnotherMajorVersionOfAPackageOfPsalmDeclaresAFunctionInAnotherFile(): void
     {
         // amphp/sync 2 declares createChannelPair(int): array and synchronized() in src/functions.php
-        $this->installPackage('amphp/sync', 'lib/functions.php', <<<'PHP'
+        $this->installPackage('amphp/sync', ['lib/functions.php' => <<<'PHP'
             <?php
             namespace Amp\Sync
             {
@@ -73,7 +75,7 @@ final class ConflictingAutoloaderTest extends TestCase
                     return strlen('two');
                 }
             }
-            PHP);
+            PHP]);
         $this->write('src/run.php', <<<'PHP'
             <?php
             namespace Acme;
@@ -91,16 +93,19 @@ final class ConflictingAutoloaderTest extends TestCase
 
     public function testPsalmLoadsItsOwnVersionOfAFileOfTheSameName(): void
     {
-        // amphp/sync 2 declares createChannelPair(int): array in the same file
-        $this->installPackage('amphp/sync', 'src/functions.php', <<<'PHP'
-            <?php
-            namespace Amp\Sync;
+        // amphp/sync 2 declares createChannelPair(int): array in src/functions.php
+        $this->installPackage('amphp/sync', [
+            'lib/chars.php' => "<?php\nnamespace Amp\\Serialization;\n\nfunction encodeUnprintableChars(): void {}\n",
+            'src/functions.php' => <<<'PHP'
+                <?php
+                namespace Amp\Sync;
 
-            function createChannelPair(string $one): string
-            {
-                return $one;
-            }
-            PHP);
+                function createChannelPair(string $one): string
+                {
+                    return $one;
+                }
+                PHP,
+        ]);
         $this->write('loaded.php', <<<'PHP'
             <?php
             file_put_contents(
@@ -119,17 +124,69 @@ final class ConflictingAutoloaderTest extends TestCase
 
     public function testAConstantIsNotDeclaredTwice(): void
     {
-        $this->installPackage(
-            'amphp/process',
-            'lib/functions.php',
-            "<?php\nnamespace Amp\\Process;\n\nconst IS_WINDOWS = 'one';\n",
-        );
+        // amphp/process 2 declares IS_WINDOWS in src/functions.php
+        $this->installPackage('amphp/process', [
+            'lib/functions.php' => "<?php\nnamespace Amp\\Process;\n\nconst OTHER = [1, 2], IS_WINDOWS = 'one';\n",
+            'lib/sync.php' => "<?php\nnamespace Amp\\Sync;\n\nfunction synchronized(): void {}\n",
+        ]);
         $this->write('src/run.php', "<?php\nnamespace Acme;\n\necho strlen(\\Amp\\Process\\IS_WINDOWS);\n");
 
         $output = $this->analyse();
 
         self::assertStringNotContainsString('already defined', $output);
         self::assertStringContainsString('No errors found!', $output);
+    }
+
+    public function testAFunctionMovedToAFileOfTheSameNameAsAnotherOneOfPsalm(): void
+    {
+        // Psalm's file of this name only declares functions under conditions
+        $this->installPackage('symfony/polyfill-mbstring', [
+            'bootstrap.php' => "<?php\nnamespace Amp\\Sync;\n\nfunction synchronized(int \$i): int { return \$i; }\n",
+        ]);
+        $this->write('src/run.php', "<?php\nnamespace Acme;\n\necho \\Amp\\Sync\\synchronized(1);\n");
+
+        self::assertStringContainsString('No errors found!', $this->analyse());
+    }
+
+    public function testTheProjectCallsAFunctionOfAFileOfTheSameNameWhileItIsLoaded(): void
+    {
+        $this->installPackage('amphp/sync', [
+            'src/functions.php' => <<<'PHP'
+                <?php
+                namespace Amp\Sync;
+
+                \define('ACME_SYNC', 'x');
+
+                function createChannelPair(string $one): string
+                {
+                    return $one;
+                }
+                PHP,
+            'src/init.php' => "<?php\n\\define('ACME_PAIR', \\Amp\\Sync\\createChannelPair(\\ACME_SYNC));\n",
+        ]);
+        $this->write('src/run.php', "<?php\nnamespace Acme;\n\necho \\Amp\\Sync\\createChannelPair('one');\n");
+
+        self::assertStringContainsString('No errors found!', $this->analyse());
+    }
+
+    public function testATruncatedFileOfTheProjectIsReportedAsPhpReportsIt(): void
+    {
+        $this->write('composer.json', '{"autoload": {"files": ["init.php"]}}');
+        $this->write('init.php', "<?php\nnamespace");
+        $this->write('src/run.php', '<?php');
+        $this->dumpAutoload();
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--no-cache', '--no-progress'],
+            $this->project_dir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        self::assertStringContainsString(
+            'syntax error, unexpected end of file',
+            $process->getOutput() . $process->getErrorOutput(),
+        );
     }
 
     public function testThePackageOfPsalmIsTheAnalysedProject(): void
@@ -187,13 +244,18 @@ final class ConflictingAutoloaderTest extends TestCase
         self::assertSame('1', file_get_contents($this->project_dir . '/loaded.txt'));
     }
 
-    private function installPackage(string $name, string $file, string $code): void
+    /**
+     * @param array<string, string> $files
+     */
+    private function installPackage(string $name, array $files): void
     {
         $this->write('package/composer.json', json_encode(
-            ['name' => $name, 'version' => '1.0.0', 'autoload' => ['files' => [$file]]],
+            ['name' => $name, 'version' => '1.0.0', 'autoload' => ['files' => array_keys($files)]],
             JSON_THROW_ON_ERROR,
         ));
-        $this->write('package/' . $file, $code);
+        foreach ($files as $file => $code) {
+            $this->write('package/' . $file, $code);
+        }
         $this->write('composer.json', json_encode([
             'require' => [$name => '1.0.0'],
             'repositories' => [
