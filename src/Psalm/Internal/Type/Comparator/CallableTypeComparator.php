@@ -231,8 +231,8 @@ final class CallableTypeComparator
                     $codebase,
                     $input_return,
                     $container_type_part->return_type,
-                    false,
-                    false,
+                    $input_return->ignore_nullable_issues,
+                    $input_return->ignore_falsable_issues,
                     $atomic_comparison_result,
                 )
             ) {
