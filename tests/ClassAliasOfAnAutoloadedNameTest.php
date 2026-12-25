@@ -9,6 +9,7 @@ use Psalm\Config;
 use Psalm\Context;
 use Psalm\IssueBuffer;
 
+use function array_column;
 use function assert;
 use function file_put_contents;
 use function getcwd;
@@ -228,6 +229,70 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
     }
 
     /**
+     * The autoloader has run the file it finds for the old name, which gives it in a way that a scan can't follow
+     */
+    public function testAnOldNameAFileTheAutoloaderRanAliasesInALoopIsTheClassItNames(): void
+    {
+        $this->requireAliasesOfClient('PsalmTestLoopAliasLib', '');
+
+        $this->analyze('<?php
+            function get(PsalmTestLoopAliasLib\OldClient $client): PsalmTestLoopAliasLib\Client {
+                echo $client->get();
+                return $client;
+            }');
+    }
+
+    public function testAnOldNameAFileTheAutoloaderRanAliasesInALoopKeepsTheDeprecationOfItsDeclarationThatNeverRuns(): void
+    {
+        $this->requireAliasesOfClient('PsalmTestDeprecatedLoopAliasLib', '
+            if (false) {
+                /** @deprecated */
+                class OldClient extends Client {}
+            }');
+
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            function old(PsalmTestDeprecatedLoopAliasLib\Client $client): PsalmTestDeprecatedLoopAliasLib\OldClient {
+                return $client;
+            }');
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            ['DeprecatedClass'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
+    /**
+     * Psalm's own process may hold an alias of the name, which the file of the project that the autoloader finds, and
+     * has not run, declares as a class
+     */
+    public function testANameAFileTheAutoloaderHasNotRunDeclaresIsItsClass(): void
+    {
+        $other_path = $this->lib_dir . DIRECTORY_SEPARATOR . 'Other.php';
+        file_put_contents($other_path, '<?php
+            namespace PsalmTestUnrunAliasLib;
+            class Other {}
+            class_alias(Other::class, "PsalmTestUnrunAliasLib\Named");');
+        /** @psalm-suppress UnresolvableInclude */
+        require_once $other_path;
+
+        $this->writeFileOf('PsalmTestUnrunAliasLib\Named', 'Named.php', '<?php
+            namespace PsalmTestUnrunAliasLib;
+            class Named {
+                public function own(): int {
+                    return 1;
+                }
+            }');
+
+        $this->analyze('<?php
+            function own(PsalmTestUnrunAliasLib\Named $named): int {
+                return $named->own();
+            }');
+    }
+
+    /**
      * realpath() gives no path for it
      */
     public function testAClassOfAnArchive(): void
@@ -240,6 +305,44 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
             function get(Lib\Packed $packed): int {
                 return $packed->get();
             }');
+    }
+
+    /**
+     * Runs, as the autoloader does with the files it is given, a file of $namespace that gives the class `Client` the
+     * name `OldClient` with class_alias() in a loop, and has the autoloader find it for that name
+     */
+    private function requireAliasesOfClient(string $namespace, string $declarations): void
+    {
+        $client_path = $this->writeFileOf($namespace . '\Client', 'Client.php', '<?php
+            namespace ' . $namespace . ';
+            class Client {
+                public function get(): string {
+                    return "a";
+                }
+            }');
+        $aliases_path = $this->writeFileOf($namespace . '\OldClient', 'aliases.php', '<?php
+            namespace ' . $namespace . ';
+            foreach ([Client::class => "' . $namespace . '\OldClient"] as $class => $alias) {
+                class_alias($class, $alias);
+            }' . $declarations);
+
+        /** @psalm-suppress UnresolvableInclude */
+        require_once $client_path;
+        /** @psalm-suppress UnresolvableInclude */
+        require_once $aliases_path;
+    }
+
+    /** A file of the library the autoloader finds for the class-like $name */
+    private function writeFileOf(string $name, string $file_name, string $contents): string
+    {
+        $path = $this->lib_dir . DIRECTORY_SEPARATOR . $file_name;
+        file_put_contents($path, $contents);
+
+        $config = $this->project_analyzer->getConfig();
+        assert($config instanceof TestConfig);
+        $config->composer_files[$name] = $path;
+
+        return $path;
     }
 
     /** A file of the library the autoloader finds for the class-like `Lib\<name>` */
