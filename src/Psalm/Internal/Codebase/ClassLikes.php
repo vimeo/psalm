@@ -21,6 +21,7 @@ use Psalm\Exception\UnpopulatedClasslikeException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
+use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -1904,6 +1905,44 @@ final class ClassLikes
         FileManipulationBuffer::addCodeMigrations($code_migrations);
     }
 
+    /**
+     * The class and the method whose code $source is: the code of an anonymous class moves with the code around it
+     *
+     * @param lowercase-string|null $calling_method_id
+     * @return array{?string, ?lowercase-string}
+     */
+    private function getCodeAroundAnonymousClasses(StatementsSource $source, ?string $calling_method_id): array
+    {
+        $fq_class_name = $source->getFQCLN();
+
+        while ($fq_class_name !== null
+            && $this->classlike_storage_provider->has($fq_class_name)
+            && $this->classlike_storage_provider->get($fq_class_name)->anonymous
+        ) {
+            while (!$source instanceof ClassLikeAnalyzer) {
+                $source = $source->getSource();
+            }
+
+            $source = $source->getSource();
+            $fq_class_name = $source->getFQCLN();
+            $calling_method_id = null;
+
+            for ($outer = $source; !$outer instanceof ClassLikeAnalyzer; $outer = $outer->getSource()) {
+                if ($outer instanceof MethodAnalyzer) {
+                    $calling_method_id = strtolower((string) $outer->getMethodId());
+
+                    break;
+                }
+
+                if ($outer->getSource() === $outer) {
+                    break;
+                }
+            }
+        }
+
+        return [$fq_class_name, $calling_method_id];
+    }
+
     public function handleClassLikeReferenceInMigration(
         Codebase $codebase,
         StatementsSource $source,
@@ -1913,11 +1952,18 @@ final class ClassLikes
         bool $force_change = false,
         bool $was_self = false,
     ): bool {
-        if ($class_name_node instanceof VirtualNode) {
+        // an anonymous class has no name to write, only `self` and `static`
+        if ($class_name_node instanceof VirtualNode
+            || ($this->classlike_storage_provider->has($fq_class_name)
+                && $this->classlike_storage_provider->get($fq_class_name)->anonymous)
+        ) {
             return false;
         }
-        $calling_fq_class_name = $source->getFQCLN();
-        $calling_method_id = $context?->calling_method_id;
+        [$calling_fq_class_name, $calling_method_id] = $this->getCodeAroundAnonymousClasses(
+            $source,
+            $context?->calling_method_id,
+        );
+        $anonymous_class = $calling_fq_class_name === $source->getFQCLN() ? null : $source->getFQCLN();
         $file_path = $source->getFilePath();
         $start = (int) $class_name_node->getAttribute('startFilePos');
         $end = (int) $class_name_node->getAttribute('endFilePos') + 1;
@@ -1943,6 +1989,7 @@ final class ClassLikes
                 $end,
                 $class_name_node instanceof PhpParser\Node\Scalar\MagicConst\Class_,
                 $was_self,
+                $anonymous_class,
             );
 
             return true;
@@ -1965,7 +2012,7 @@ final class ClassLikes
                     $new_fq_class_name,
                     $source_namespace,
                     $uses_flipped,
-                    $migrated_source_fqcln,
+                    $anonymous_class ?? $migrated_source_fqcln,
                     $was_self,
                 ) . ($class_name_node instanceof PhpParser\Node\Scalar\MagicConst\Class_ ? '::class' : '');
             }
@@ -1997,6 +2044,8 @@ final class ClassLikes
                     $start,
                     $end,
                     $class_name_node instanceof PhpParser\Node\Scalar\MagicConst\Class_,
+                    false,
+                    $anonymous_class,
                 );
             }
 
@@ -2123,7 +2172,11 @@ final class ClassLikes
         CodeLocation $type_location,
         ?string $calling_method_id,
     ): void {
-        $calling_fq_class_name = $source->getFQCLN();
+        [$calling_fq_class_name, $calling_method_id] = $this->getCodeAroundAnonymousClasses(
+            $source,
+            $calling_method_id,
+        );
+        $anonymous_class = $calling_fq_class_name === $source->getFQCLN() ? null : $source->getFQCLN();
         $fq_class_name_lc = strtolower($calling_fq_class_name ?? '');
 
         $moved_type = false;
@@ -2144,6 +2197,7 @@ final class ClassLikes
                 $source->getFilePath(),
                 $bounds[0],
                 $bounds[1],
+                $anonymous_class,
             );
 
             $moved_type = true;
@@ -2172,7 +2226,7 @@ final class ClassLikes
                         $type->toNamespacedString(
                             $source_namespace,
                             $uses_flipped,
-                            $migrated_source_fqcln,
+                            $anonymous_class ?? $migrated_source_fqcln,
                             false,
                         ),
                     )]);
@@ -2205,6 +2259,7 @@ final class ClassLikes
                 $source->getFilePath(),
                 $bounds[0],
                 $bounds[1],
+                $anonymous_class,
             );
         }
     }
@@ -2291,6 +2346,7 @@ final class ClassLikes
         int $source_end,
         bool $add_class_constant = false,
         bool $allow_self = false,
+        ?string $this_class = null,
     ): void {
         $destination_class_storage = $this->classlike_storage_provider->get($destination_fq_class_name);
 
@@ -2305,7 +2361,7 @@ final class ClassLikes
                 $fq_class_name,
                 $destination_class_storage->aliases->namespace,
                 $destination_class_storage->aliases->uses_flipped,
-                $destination_class_storage->name,
+                $this_class ?? $destination_class_storage->name,
                 $allow_self,
             ) . ($add_class_constant ? '::class' : ''),
         )]);
@@ -2320,6 +2376,7 @@ final class ClassLikes
         string $source_file_path,
         int $source_start,
         int $source_end,
+        ?string $this_class = null,
     ): void {
         $destination_class_storage = $this->classlike_storage_provider->get($destination_fq_class_name);
 
@@ -2333,7 +2390,7 @@ final class ClassLikes
             $type->toNamespacedString(
                 $destination_class_storage->aliases->namespace,
                 $destination_class_storage->aliases->uses_flipped,
-                $destination_class_storage->name,
+                $this_class ?? $destination_class_storage->name,
                 false,
             ),
         )]);
