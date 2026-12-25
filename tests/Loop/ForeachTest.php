@@ -589,7 +589,7 @@ final class ForeachTest extends TestCase
             ],
             'mongodbCursorInterfaceWithTypeArgumentsYieldsItsKeysAndDocuments' => [
                 'code' => '<?php
-                    /** @param MongoDB\Driver\CursorInterface<array<array-key, mixed>> $cursor */
+                    /** @param MongoDB\Driver\CursorInterface<int, array<array-key, mixed>> $cursor */
                     function rows(MongoDB\Driver\CursorInterface $cursor): void {
                         foreach ($cursor as $key => $document) {
                             /** @psalm-check-type-exact $key = int */;
@@ -598,7 +598,7 @@ final class ForeachTest extends TestCase
                         $current = $cursor->current();
                         /** @psalm-check-type-exact $current = array<array-key, mixed> */;
                         $currentKey = $cursor->key();
-                        /** @psalm-check-type-exact $currentKey = int|null */;
+                        /** @psalm-check-type-exact $currentKey = int */;
                     }',
             ],
             'variableAssignedBeforeABreakTwoLevelsOutInsideALoopIsDefinedAfterTheLoopItLeaves' => [

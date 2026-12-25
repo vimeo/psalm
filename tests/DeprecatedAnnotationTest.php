@@ -637,6 +637,13 @@ final class DeprecatedAnnotationTest extends TestCase
                     $hedge = $manager->getReadPreference()->hedge;',
                 'error_message' => 'DeprecatedProperty',
             ],
+            'deprecatedInheritedMethodIsNamedForTheDeclaringClass' => [
+                'code' => '<?php
+                    class MyConnection extends \AMQPConnection {}
+
+                    (new MyConnection())->getTimeout();',
+                'error_message' => 'AMQPConnection::getTimeout',
+            ],
             'deprecatedCloneMethodWithCall' => [
                 'code' => '<?php
                     class Foo {
