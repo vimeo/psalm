@@ -101,6 +101,7 @@ final class PatternCharacters
         private readonly bool $case_insensitive,
         private readonly bool $dot_all,
         private readonly bool $unicode,
+        private readonly bool $has_top_level_alternatives = false,
     ) {
     }
 
@@ -155,7 +156,7 @@ final class PatternCharacters
     }
 
     /**
-     * The same, with those of text put in a command: `sql` between quotes, and `shell`
+     * The same, with those of text put in a command: `sql` and `shell`
      *
      * @psalm-pure
      */
@@ -163,7 +164,88 @@ final class PatternCharacters
     {
         return self::getTaintsNotIn($characters)
             | (strpbrk($characters, '\'"`\\') === false ? TaintKind::INPUT_SQL : 0)
+            | (self::holdsOnly($characters, self::SQL_SAFE_CHARACTERS) ? TaintKind::INPUT_SQL_UNQUOTED : 0)
             | (self::holdsOnly($characters, self::SHELL_SAFE_CHARACTERS) ? TaintKind::INPUT_SHELL : 0);
+    }
+
+    /**
+     * The taints what $pattern matches in a string, and so any group of it, can't carry: none if the analysis can't
+     * tell which characters it holds
+     *
+     * @psalm-pure
+     */
+    public static function getTaintsNotInMatches(string $pattern): int
+    {
+        // an anchor matches no character, with m neither
+        $split = self::splitDelimiters($pattern, 'iumsDUSA');
+
+        if ($split === null) {
+            return 0;
+        }
+
+        [$body, $modifiers] = $split;
+        $start = ($body[0] ?? '') === '^' ? 1 : 0;
+        $end = strlen($body);
+
+        if (substr($body, -1) === '$' && !self::isEscaped($body, $end - 1)) {
+            $end--;
+        }
+
+        $matcher = new self(
+            substr($body, $start, $end - $start),
+            str_contains($modifiers, 'i'),
+            str_contains($modifiers, 's'),
+            str_contains($modifiers, 'u'),
+            true,
+        );
+
+        return $matcher->parseAlternatives(false) && $matcher->offset === strlen($matcher->body)
+            ? self::getTaintsOfTextNotIn($matcher->chars)
+            : 0;
+    }
+
+    /**
+     * The bytes a string in which $pattern matches nothing can hold, for a pattern that only consists of a class: all
+     * but those of the class, or those a negated class (`[^a-z]`, `\W`) lists. Null for any other pattern.
+     *
+     * @psalm-pure
+     */
+    public static function getCharactersOfTextWithout(string $pattern): ?string
+    {
+        $split = self::splitDelimiters($pattern, 'iumsDUS');
+
+        if ($split === null) {
+            return null;
+        }
+
+        [$body, $modifiers] = $split;
+        $start = substr($body, 0, 2);
+        $is_negated = $start === '[^' || in_array($start, ['\\D', '\\W', '\\S'], true);
+
+        if ($start === '[^') {
+            // the class that isn't negated
+            $body = (($body[2] ?? '') === '^' ? '[\\' : '[') . substr($body, 2);
+        } elseif ($is_negated) {
+            $body = strtolower($start) . substr($body, 2);
+        } elseif (($body[0] ?? '') !== '[' || preg_match('/\\\\[DWS]/', $body) === 1) {
+            // `[\W]` is read as if it held every character
+            return null;
+        }
+
+        $is_unicode = str_contains($modifiers, 'u');
+        $matcher = new self($body, str_contains($modifiers, 'i'), str_contains($modifiers, 's'), $is_unicode);
+
+        // `[^a-z]{2,}` lets a single character pass
+        if (!$matcher->parseAtom()
+            || $matcher->parseQuantifier() !== 1
+            || $matcher->offset !== strlen($matcher->body)
+        ) {
+            return null;
+        }
+
+        return $is_negated
+            ? $matcher->chars
+            : count_chars($matcher->chars, 4) . ($is_unicode ? self::getBytes(128, 255) : '');
     }
 
     /**
@@ -397,13 +479,12 @@ final class PatternCharacters
     }
 
     /**
-     * The body of $pattern, its modifiers and the offset in the body of what comes after the start anchor; null if
-     * the pattern isn't anchored at the start, or has a modifier that isn't understood
+     * The body of $pattern and its modifiers, null if one isn't among $known_modifiers
      *
-     * @return array{string, string, int}|null
+     * @return array{string, string}|null
      * @psalm-pure
      */
-    private static function splitAnchoredAtStart(string $pattern): ?array
+    private static function splitDelimiters(string $pattern, string $known_modifiers): ?array
     {
         if (strlen($pattern) < 3 || ctype_alnum($pattern[0]) || $pattern[0] === '\\' || $pattern[0] === ' ') {
             return null;
@@ -418,12 +499,26 @@ final class PatternCharacters
 
         $modifiers = substr($pattern, $end + 1);
 
+        return self::holdsOnly($modifiers, $known_modifiers) ? [substr($pattern, 1, $end - 1), $modifiers] : null;
+    }
+
+    /**
+     * The body of $pattern, its modifiers and the offset in the body of what comes after the start anchor; null if
+     * the pattern isn't anchored at the start, or has a modifier that isn't understood
+     *
+     * @return array{string, string, int}|null
+     * @psalm-pure
+     */
+    private static function splitAnchoredAtStart(string $pattern): ?array
+    {
         // m anchors every line, x changes what whitespace means
-        if (strspn($modifiers, 'iusDUSA') !== strlen($modifiers)) {
+        $split = self::splitDelimiters($pattern, 'iusDUSA');
+
+        if ($split === null) {
             return null;
         }
 
-        $body = substr($pattern, 1, $end - 1);
+        [$body, $modifiers] = $split;
 
         if (str_contains($modifiers, 'A')) {
             return [$body, $modifiers, 0];
@@ -486,7 +581,7 @@ final class PatternCharacters
             }
 
             if ($char === '|') {
-                if (!$in_group) {
+                if (!$in_group && !$this->has_top_level_alternatives) {
                     return false;
                 }
 
