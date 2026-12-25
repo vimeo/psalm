@@ -308,6 +308,50 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
             }');
     }
 
+    public function testATemplatedClassIsExtendedByTheAliasOfANameDeclaredWhereItNeverRuns(): void
+    {
+        $this->loadLib('NeverDeclaredBox.php', '<?php
+            namespace PsalmTestAliasLib;
+            /** @template T */
+            class NewBox {
+                /** @param T $value */
+                public function __construct(public $value) {}
+            }
+            class_alias(NewBox::class, OldBox::class);
+            if (false) {
+                class OldBox {}
+            }
+            /** @extends NewBox<int> */
+            class IntBox extends OldBox {}');
+
+        $this->analyze('<?php
+            function get(PsalmTestAliasLib\IntBox $box): int {
+                return $box->value;
+            }');
+    }
+
+    public function testATemplatedInterfaceIsExtendedByTheAliasOfANameDeclaredWhereItNeverRuns(): void
+    {
+        $this->loadLib('NeverDeclaredSource.php', '<?php
+            namespace PsalmTestAliasLib;
+            /** @template T */
+            interface NewSource {
+                /** @return T */
+                public function get();
+            }
+            class_alias(NewSource::class, OldSource::class);
+            if (false) {
+                interface OldSource {}
+            }
+            /** @extends NewSource<int> */
+            interface IntSource extends OldSource {}');
+
+        $this->analyze('<?php
+            function get(PsalmTestAliasLib\IntSource $source): int {
+                return $source->get();
+            }');
+    }
+
     /**
      * No Composer autoloader maps the class-like, and its file does not parse in the analysed PHP version
      */
