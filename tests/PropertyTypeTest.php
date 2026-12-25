@@ -11666,6 +11666,61 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyWithoutANativeTypeAndANullablePropertyTagReadInConstructor' => [
+                'code' => '<?php
+                    /** @property int|null $p */
+                    final class A {
+                        public $p;
+
+                        public function __construct() {
+                            if ($this->p === null) {
+                                $this->p = 1;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPropertyType'],
+            ],
+            'propertyWithAPropertyTagOfAStubbedParentReadAfterItsConstructor' => [
+                'code' => '<?php
+                    final class Foo {
+                        public int $z = 0;
+                    }
+
+                    /** @extends ReflectionClass<Foo> */
+                    final class FooReflection extends ReflectionClass {
+                        private int $k;
+
+                        public function __construct(int $k) {
+                            parent::__construct(Foo::class);
+                            $this->k = $k;
+                            $class = $this->name;
+                            echo (new $class)->z;
+                        }
+
+                        public function getK(): int {
+                            return $this->k;
+                        }
+                    }',
+            ],
+            'narrowedMagicPropertyReadInAClosure' => [
+                'code' => '<?php
+                    /** @property int|null $p */
+                    final class A {
+                        public function __get(string $name): ?int {
+                            return $name === "p" ? 1 : null;
+                        }
+
+                        /** @return Closure(): ?int */
+                        public function read(): Closure {
+                            if ($this->p === null) {
+                                return fn(): ?int => null;
+                            }
+
+                            return fn(): ?int => $this->p;
+                        }
+                    }',
+            ],
             'uninitializedPropertyWithANativeTypeIsNotNull' => [
                 'code' => '<?php
                     final class A {
