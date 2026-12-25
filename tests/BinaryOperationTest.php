@@ -3752,6 +3752,45 @@ final class BinaryOperationTest extends TestCase
                     '$b' => 'float',
                 ],
             ],
+            'incrementOfTheItemsOfAnArrayThatStartsEmptyCountsFromOne' => [
+                'code' => '<?php
+                    /** @param list<string> $keys */
+                    function countKeys(array $keys): int {
+                        $counts = [];
+                        foreach ($keys as $key) {
+                            if ($key !== "") {
+                                $counts[$key]++;
+                            }
+                        }
+                        /** @psalm-check-type-exact $counts = array<non-empty-string, int<1, max>> */;
+                        return count($counts);
+                    }
+
+                    /** @param list<string> $keys */
+                    function printUnique(array $keys): void {
+                        $counts = [];
+                        foreach ($keys as $key) {
+                            $counts[$key]++;
+                        }
+                        foreach ($counts as $key => $count) {
+                            if ($count === 1) {
+                                echo $key;
+                            }
+                        }
+                    }
+
+                    /** @param list<string> $keys */
+                    function decrementAndAdd(array $keys): void {
+                        $down = [];
+                        $added = [];
+                        foreach ($keys as $key) {
+                            $down[$key]--;
+                            $added[$key] += 1;
+                        }
+                        /** @psalm-check-type-exact $down = array<string, int<min, -1>> */;
+                        /** @psalm-check-type-exact $added = array<string, int<1, max>> */;
+                    }',
+            ],
             'intArithmeticAssignmentAdditionFromFunction' => [
                 'code' => '<?php
                     function intFunc(): int {
@@ -7105,6 +7144,14 @@ final class BinaryOperationTest extends TestCase
                     $a = "hello";
                     $a++;',
                 'error_message' => 'StringIncrement - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - Incrementing a non-numeric string is deprecated since PHP 8.5, use str_increment() instead',
+            ],
+            'incrementOfAnItemOfAnEmptyArrayOutsideALoopIsAnEmptyArrayAccess' => [
+                'code' => '<?php
+                    function f(): void {
+                        $counts = [];
+                        $counts["a"]++;
+                    }',
+                'error_message' => 'EmptyArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
             ],
             'stringIncrementOnPhp85' => [
                 'code' => '<?php

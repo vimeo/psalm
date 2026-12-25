@@ -113,7 +113,12 @@ final class ArithmeticOpAnalyzer
     ): void {
         $codebase ??= $statements_source?->getCodebase();
 
-        [$left_type, $right_type] = self::getOperandTypes($codebase, $nodes->getType($left), $nodes->getType($right));
+        [$left_type, $right_type] = self::getOperandTypes(
+            $codebase,
+            $nodes->getType($left),
+            $nodes->getType($right),
+            $parent,
+        );
 
         if ($left_type && $right_type) {
             if (self::reportNullOperand($statements_source, $left, $left_type, 'Left')
@@ -214,26 +219,56 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
-     * The types the operation is computed with: an operand that is never takes the type of the other one
+     * The types the operation is computed with: an operand that is never, as the item of an empty array is, takes the
+     * type of the other one, or counts as the 0 that null is when a number is added to it or taken from it
      *
      * @return array{?Union, ?Union}
      */
-    private static function getOperandTypes(?Codebase $codebase, ?Union $left_type, ?Union $right_type): array
-    {
+    private static function getOperandTypes(
+        ?Codebase $codebase,
+        ?Union $left_type,
+        ?Union $right_type,
+        PhpParser\Node $parent,
+    ): array {
         if ($codebase) {
             $left_type = $left_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $left_type) : null;
             $right_type = $right_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $right_type) : null;
         }
 
+        $adds = $parent instanceof PhpParser\Node\Expr\BinaryOp\Plus
+            || $parent instanceof PhpParser\Node\Expr\BinaryOp\Minus
+            || $parent instanceof PhpParser\Node\Expr\PreInc
+            || $parent instanceof PhpParser\Node\Expr\PostInc
+            || $parent instanceof PhpParser\Node\Expr\PreDec
+            || $parent instanceof PhpParser\Node\Expr\PostDec;
+
         if ($left_type && $left_type->isNever()) {
-            return [$right_type, $right_type];
+            $zero = $adds && $right_type && self::isNumber($right_type);
+
+            return [$zero ? Type::getInt(false, 0) : $right_type, $right_type];
         }
 
         if ($right_type && $right_type->isNever()) {
-            return [$left_type, $left_type];
+            $zero = $adds && $left_type && self::isNumber($left_type);
+
+            return [$left_type, $zero ? Type::getInt(false, 0) : $left_type];
         }
 
         return [$left_type, $right_type];
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isNumber(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TInt && !$atomic instanceof TFloat) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static function reportStringIncrement(
