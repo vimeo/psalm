@@ -6,6 +6,7 @@ namespace Psalm\Type\Atomic;
 
 use Override;
 use Psalm\Codebase;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
@@ -39,7 +40,8 @@ final class TTemplateKeyOf extends Atomic
     #[Override]
     public function getId(bool $exact = true): string
     {
-        if (!$exact) {
+        // a template of a callable type is declared by the callable it is in, which prints it
+        if (!$exact || CallableTemplates::isOwner($this->defining_class)) {
             return 'key-of<' . $this->param_name . '>';
         }
 
@@ -57,29 +59,6 @@ final class TTemplateKeyOf extends Atomic
         bool $use_phpdoc_format,
     ): string {
         return 'key-of<' . $this->param_name . '>';
-    }
-
-    /**
-     * @param array<lowercase-string, string> $aliased_classes
-     * @psalm-pure
-     */
-    #[Override]
-    public function toPhpString(
-        ?string $namespace,
-        array $aliased_classes,
-        ?string $this_class,
-        int $analysis_php_version_id,
-    ): ?string {
-        return null;
-    }
-
-    /**
-     * @psalm-pure
-     */
-    #[Override]
-    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
-    {
-        return false;
     }
 
     /**

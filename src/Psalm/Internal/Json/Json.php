@@ -16,6 +16,7 @@ use function is_string;
 use function json_encode;
 use function json_last_error_msg;
 use function preg_replace_callback;
+use function str_replace;
 
 use const JSON_PRETTY_PRINT;
 use const JSON_UNESCAPED_SLASHES;
@@ -29,29 +30,18 @@ use const JSON_UNESCAPED_UNICODE;
 final class Json
 {
     public const PRETTY = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
-    // from https://stackoverflow.com/a/11709412
+    // skips the well-formed sequences (RFC 3629) and matches each other byte
     private const INVALID_UTF_REGEXP = <<<'EOF'
-    /(
-        [\xC0-\xC1] # Invalid UTF-8 Bytes
-        | [\xF5-\xFF] # Invalid UTF-8 Bytes
-        | \xE0[\x80-\x9F] # Overlong encoding of prior code point
-        | \xF0[\x80-\x8F] # Overlong encoding of prior code point
-        | [\xC2-\xDF](?![\x80-\xBF]) # Invalid UTF-8 Sequence Start
-        | [\xE0-\xEF](?![\x80-\xBF]{2}) # Invalid UTF-8 Sequence Start
-        | [\xF0-\xF4](?![\x80-\xBF]{3}) # Invalid UTF-8 Sequence Start
-        | (?<=[\x00-\x7F\xF5-\xFF])[\x80-\xBF] # Invalid UTF-8 Sequence Middle
-        | (?<!
-            [\xC2-\xDF]
-            |[\xE0-\xEF]
-            |[\xE0-\xEF][\x80-\xBF]
-            |[\xF0-\xF4]
-            |[\xF0-\xF4][\x80-\xBF]
-            |[\xF0-\xF4][\x80-\xBF]{2}
-        )[\x80-\xBF] # Overlong Sequence
-        | (?<=[\xE0-\xEF])[\x80-\xBF](?![\x80-\xBF]) # Short 3 byte sequence
-        | (?<=[\xF0-\xF4])[\x80-\xBF](?![\x80-\xBF]{2}) # Short 4 byte sequence
-        | (?<=[\xF0-\xF4][\x80-\xBF])[\x80-\xBF](?![\x80-\xBF]) # Short 4 byte sequence (2)
-    )/x
+    /(?:
+        [\x00-\x7F]
+        | [\xC2-\xDF][\x80-\xBF]
+        | \xE0[\xA0-\xBF][\x80-\xBF]
+        | [\xE1-\xEC\xEE\xEF][\x80-\xBF]{2}
+        | \xED[\x80-\x9F][\x80-\xBF]
+        | \xF0[\x90-\xBF][\x80-\xBF]{2}
+        | [\xF1-\xF3][\x80-\xBF]{3}
+        | \xF4[\x80-\x8F][\x80-\xBF]{2}
+    )++(*SKIP)(*FAIL) | ./xs
     EOF;
 
     /**
@@ -71,7 +61,7 @@ final class Json
 
         $result = json_encode($data, $options);
 
-        if ($result == false) {
+        if ($result === false) {
             $result = json_encode(self::scrub($data), $options);
         }
 
@@ -81,6 +71,28 @@ final class Json
         }
 
         return $result;
+    }
+
+    /**
+     * An item of a list as encode() writes it in the list, for a list too long to encode as one string: the list is
+     * '[' . implode(',', its items) . endList(), or '[]' without items
+     *
+     * @param array<array-key, mixed> $item
+     * @psalm-pure
+     */
+    public static function encodeListItem(array $item, int $options): string
+    {
+        $json = self::encode($item, $options);
+
+        return ($options & JSON_PRETTY_PRINT) === 0 ? $json : "\n    " . str_replace("\n", "\n    ", $json);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    public static function endList(int $options): string
+    {
+        return ($options & JSON_PRETTY_PRINT) === 0 ? ']' : "\n]";
     }
 
     /**

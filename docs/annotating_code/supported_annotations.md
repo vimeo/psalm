@@ -94,8 +94,8 @@ echo $b->a; // works
 
 The members of the class, of its parent classes and of its interfaces, their `@method`s and `@property`s included,
 come first. A member the class lacks is looked up in its mixins in declaration order, then in those of its traits,
-then in those of its parent class, and so on. The mixins of a mixin are looked up right after it, and the first mixin
-with the member wins:
+then in those of its parent class, and so on. An interface has the mixins of the interfaces it extends after its own. The
+mixins of a mixin are looked up right after it, and the first mixin with the member wins:
 
 ```php
 class Deep { public function a(): int { return 1; } }
@@ -128,6 +128,31 @@ $child->d(); // null: the class's own `@method` comes first
 
 A mixin's `@method`s are only used through a `__call()`, and its `@property`s through a `__get()`: those of the class,
 or of the mixin when the class is an interface.
+
+A `@mixin T` has the members of each class of the intersection `T` is bound to, and those of the bound of a template:
+
+```php
+class Reader { public function read(): int { return 1; } }
+interface Tagged { public function tag(): string; }
+
+/**
+ * @template T of object
+ * @mixin T
+ */
+class Host { public function __call(string $name, array $args): mixed { return null; } }
+
+/**
+ * @template U of Reader
+ * @param Host<Reader&Tagged> $a
+ * @param Host<U> $b
+ */
+function f(Host $a, Host $b): void {
+    $a->read(); // int
+    $a->tag();  // string
+    $b->read(); // int
+    $b->tag();  // UndefinedMagicMethod
+}
+```
 
 
 ## Psalm-specific tags
@@ -535,6 +560,16 @@ echo $b->s;
 $b->s = "boo"; // disallowed
 ```
 
+A static property has no constructor, so the annotation is reported there:
+
+```php
+<?php
+class C {
+  /** @readonly */
+  public static int $n = 0; // InvalidDocblock
+}
+```
+
 ### Purity and capabilities
 
 Psalm tracks the side effects a function, method or closure may have as a set of capabilities:
@@ -824,6 +859,30 @@ class NormalClass {
 }
 ```
 
+On an interface, it requires each implementing class to extend the class, and an object of the interface has the public properties and instance methods of that class:
+
+```php
+<?php
+abstract class DatabaseModel {
+  public function save(): bool {
+    return true;
+  }
+}
+
+/**
+ * @psalm-require-extends DatabaseModel
+ */
+interface SoftDeletes {}
+
+class Post extends DatabaseModel implements SoftDeletes {} // valid
+
+class Comment implements SoftDeletes {} // ExtensionRequirementViolation
+
+function delete(SoftDeletes $model): bool {
+  return $model->save(); // no issue
+}
+```
+
 ### `@psalm-require-implements`
 
 Behaves the same way as `@psalm-require-extends`, but for interfaces.
@@ -950,9 +1009,25 @@ function decode(): Generator {
     return json_decode($data);
 }
 ```
-Psalm only reads the types: at runtime a coroutine runner (for instance the one of amphp or Revolt) has to resume the generator with the value of the yielded object.
+The parts of a yielded union without `@psalm-yield` are sent back as they are, unless the declared `Generator` has a send type:
 
-This annotation supports only generic types, meaning that e.g. `@psalm-yield string` would be ignored.
+```php
+<?php
+/** @param Promise<int>|null $promise */
+function f($promise): iterable {
+    $a = yield $promise; // int|null
+}
+
+/**
+ * @param Promise<int>|null $promise
+ * @return Generator<int, Promise<int>|null, int, void>
+ */
+function g($promise): Generator {
+    $a = yield $promise; // int
+}
+```
+
+Psalm only reads the types: at runtime a coroutine runner (for instance the one of amphp or Revolt) has to resume the generator with the value of the yielded object.
 
 ### `@api`, `@psalm-api`
 

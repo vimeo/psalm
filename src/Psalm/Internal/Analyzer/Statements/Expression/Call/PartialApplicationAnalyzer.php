@@ -24,14 +24,15 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Assignment\StaticPropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
-use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\InvalidNamedArgument;
 use Psalm\Issue\ParseError;
@@ -45,7 +46,6 @@ use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
-use UnexpectedValueException;
 
 use function array_pop;
 use function count;
@@ -66,8 +66,8 @@ final class PartialApplicationAnalyzer
         PartialApplication $stmt,
         Context $context,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
-        $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $codebase = $statements_analyzer->codebase;
+        $code_location = new CodeLocation($statements_analyzer, $stmt);
 
         self::checkPhpVersion($statements_analyzer, $stmt);
 
@@ -101,14 +101,17 @@ final class PartialApplicationAnalyzer
                 && ($atomic = $callee_type->getSingleAtomic()) instanceof TClosure
                 && $atomic->params !== null
             ) {
-                $closure = $atomic;
+                // the first-class callable of a generic function binds its parameters as at the templates' bounds
+                $closure = $atomic->callable_id !== null
+                    ? CallableTemplates::atBounds($codebase, $atomic)
+                    : $atomic;
             }
         }
 
         $binding = null;
 
         if ($closure) {
-            $signature = self::getCallMapSignature($statements_analyzer, $stmt, $closure);
+            $signature = self::getCallMapSignature($statements_analyzer, $stmt->args, $closure);
             $closure = $signature ?? $closure;
 
             $method_id = self::getMethodId($statements_analyzer, $stmt, $context);
@@ -164,11 +167,11 @@ final class PartialApplicationAnalyzer
 
     public static function checkPhpVersion(StatementsAnalyzer $statements_analyzer, PartialApplication $stmt): void
     {
-        if ($statements_analyzer->getCodebase()->analysis_php_version_id < 8_06_00) {
+        if ($statements_analyzer->codebase->analysis_php_version_id < 8_06_00) {
             IssueBuffer::maybeAdd(
                 new ParseError(
                     'Partial function application requires PHP 8.6',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -250,7 +253,7 @@ final class PartialApplicationAnalyzer
     private static function getCallMapSignatures(StatementsAnalyzer $statements_analyzer, string $function_id): ?array
     {
         if (!InternalCallMapHandler::inCallMap($function_id)
-            || $statements_analyzer->getCodebase()->functions->hasStubbedFunction($function_id)
+            || $statements_analyzer->codebase->functions->hasStubbedFunction($function_id)
         ) {
             return null;
         }
@@ -262,11 +265,14 @@ final class PartialApplicationAnalyzer
 
     /**
      * The closure of the one signature of a callmap function with several that takes as many arguments as the
-     * application writes (`version_compare(?, '8.6', '>=')` is the one with an operator), if there is one
+     * application, or the call of its first-class callable, writes (`version_compare(?, '8.6', '>=')` is the one with
+     * an operator), if there is one
+     *
+     * @param array<Arg|ArgPlaceholder|VariadicPlaceholder> $args
      */
-    private static function getCallMapSignature(
+    public static function getCallMapSignature(
         StatementsAnalyzer $statements_analyzer,
-        PartialApplication $stmt,
+        array $args,
         TClosure $closure,
     ): ?TClosure {
         if ($closure->callable_id === null || str_contains($closure->callable_id, '::')) {
@@ -281,7 +287,7 @@ final class PartialApplicationAnalyzer
 
         $arg_count = 0;
 
-        foreach ($stmt->args as $arg) {
+        foreach ($args as $arg) {
             // a named argument or `...` doesn't tell how many parameters there are
             if ($arg instanceof VariadicPlaceholder || $arg->name !== null || ($arg instanceof Arg && $arg->unpack)) {
                 return null;
@@ -325,6 +331,8 @@ final class PartialApplicationAnalyzer
 
     /**
      * The method the first-class callable of a method call refers to, when its class is known
+     *
+     * @psalm-capabilities read-props
      */
     private static function getMethodId(
         StatementsAnalyzer $statements_analyzer,
@@ -345,16 +353,16 @@ final class PartialApplicationAnalyzer
                 ? $atomic->value
                 : null;
         } elseif ($call->class instanceof Name) {
-            $fq_class_name = match ($call->class->toLowerString()) {
-                'self', 'static' => $context->self,
-                'parent' => $statements_analyzer->getParentFQCLN(),
-                default => ClassLikeAnalyzer::getFQCLNFromNameObject($call->class, $statements_analyzer->getAliases()),
-            };
+            $fq_class_name = CallableStringResolver::getClassInScope(
+                $statements_analyzer->codebase,
+                ClassLikeAnalyzer::getFQCLNFromNameObject($call->class, $statements_analyzer->getAliases()),
+                $context->self,
+            );
         } else {
             return null;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($fq_class_name === null
             || !$codebase->classlike_storage_provider->has($codebase->classlikes->getUnAliasedName($fq_class_name))
@@ -552,6 +560,11 @@ final class PartialApplicationAnalyzer
      */
     private static function hasTemplates(StatementsAnalyzer $statements_analyzer, TClosure $closure): bool
     {
+        // the binding of the parameters of a generic closure would keep no templates of it
+        if ($closure->templates !== null) {
+            return true;
+        }
+
         foreach ([...$closure->params ?? [], $closure] as $part) {
             $type = $part instanceof TClosure ? $part->return_type : $part->type;
 
@@ -567,14 +580,10 @@ final class PartialApplicationAnalyzer
             return false;
         }
 
-        try {
-            return (bool) $statements_analyzer->getCodebase()->functions->getStorage(
-                $statements_analyzer,
-                $closure->callable_id,
-            )->template_types;
-        } catch (UnexpectedValueException) {
-            return false;
-        }
+        return (bool) $statements_analyzer->codebase->functions->findStorage(
+            $statements_analyzer,
+            $closure->callable_id,
+        )?->template_types;
     }
 
     /**
@@ -644,7 +653,7 @@ final class PartialApplicationAnalyzer
         $param_type = $param->type ?? Type::getMixed();
         // what any later call of the closure may leave in it, whatever it is called with
         $out_type = TypeExpander::expandUnion(
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             $param->out_type ?? $param_type,
             null,
             null,
@@ -668,12 +677,8 @@ final class PartialApplicationAnalyzer
             && ($prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $root)) !== null
             && ($object_type = $statements_analyzer->node_data->getType($root->var)) !== null
         ) {
-            foreach ($object_type->getAtomicTypes() as $atomic) {
-                if (!$atomic instanceof TNamedObject) {
-                    continue;
-                }
-
-                $property_id = $atomic->value . '::$' . $prop_name;
+            foreach (InstancePropertyFetchAnalyzer::getObjects($object_type) as $object) {
+                $property_id = $object->value . '::$' . $prop_name;
                 $declaring_class_storage = ArgumentsAnalyzer::getDeclaringClassStorage(
                     $statements_analyzer,
                     $property_id,
@@ -686,12 +691,23 @@ final class PartialApplicationAnalyzer
                         $root,
                         $property_id,
                         $declaring_class_storage->properties[$prop_name],
+                        $declaring_class_storage,
                         $context,
                         $object_type->reference_free && $object_type->allow_mutations,
                         true,
                     );
                 }
             }
+        }
+
+        if ($root instanceof StaticPropertyFetch) {
+            StaticPropertyAssignmentAnalyzer::addAssignedTypeToAliases(
+                $statements_analyzer,
+                $root,
+                $context,
+                $root === $location ? $type : Type::getMixed(),
+                is_written_later: true,
+            );
         }
 
         if ($location instanceof Variable) {
@@ -709,7 +725,6 @@ final class PartialApplicationAnalyzer
                     null,
                     $type,
                     $context,
-                    true,
                     false,
                     true,
                 );
@@ -721,25 +736,25 @@ final class PartialApplicationAnalyzer
                 return false;
             }
         } elseif ($var_id !== null) {
-            // taking a reference to a property does not assign it
+            // taking a reference to a property does not assign it, but a call of the closure may
+            $context->forgetPropertyDescendents($var_id);
+
+            if ($location instanceof PropertyFetch) {
+                InstancePropertyAssignmentAnalyzer::addAssignedTypeToPossibleAliases(
+                    $statements_analyzer,
+                    $context,
+                    $var_id,
+                    null,
+                    $type,
+                    true,
+                );
+            }
+
             $context->vars_in_scope[$var_id] = $type;
         }
 
         // each call of the closure passes the location by reference: the callee may read it
-        $root_var_id = ExpressionIdentifier::getExtendedVarId(
-            $root,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
-
-        if ($root_var_id !== null
-            && isset($context->vars_in_scope[$root_var_id])
-            && ($variable_use_graph = $statements_analyzer->variable_use_graph)
-        ) {
-            foreach ($context->vars_in_scope[$root_var_id]->parent_nodes as $parent_node) {
-                $variable_use_graph->addPath($parent_node, DataFlowNode::getForVariableUse(), 'variable-use');
-            }
-        }
+        AssignmentAnalyzer::markReferencedLocationAsUsed($statements_analyzer, $root, $context);
 
         return null;
     }

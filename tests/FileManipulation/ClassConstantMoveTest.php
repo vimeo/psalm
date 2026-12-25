@@ -12,7 +12,7 @@ use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
 
-use function strpos;
+use function str_contains;
 
 final class ClassConstantMoveTest extends DeferredAnalyzerTestCase
 {
@@ -28,7 +28,7 @@ final class ClassConstantMoveTest extends DeferredAnalyzerTestCase
         array $migrations,
     ): void {
         $test_name = $this->getTestName();
-        if (strpos($test_name, 'SKIPPED-') !== false) {
+        if (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
@@ -289,6 +289,164 @@ final public const FOO_BAR = 15;
 
                         public function bar() : void {
                             echo $this->get()::BAR;
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\A::BAR',
+                ],
+            ],
+            'renameClassConstantFetchedThroughASubclass' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        const FOO = 15;
+                    }
+
+                    class B extends A {
+                        public function bar() : void {
+                            echo self::FOO . static::FOO . B::FOO;
+                        }
+                    }
+
+                    class C extends A {
+                        const FOO = 16;
+
+                        public function bar() : void {
+                            echo self::FOO;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        const BAR = 15;
+                    }
+
+                    class B extends A {
+                        public function bar() : void {
+                            echo self::BAR . static::BAR . B::BAR;
+                        }
+                    }
+
+                    class C extends A {
+                        const BAR = 16;
+
+                        public function bar() : void {
+                            echo self::BAR;
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\A::BAR',
+                ],
+            ],
+            'renameClassConstantOverriddenThroughInterfaces' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    interface I {
+                        const FOO = 1;
+                    }
+
+                    interface J extends I {
+                        const FOO = 2;
+                    }
+
+                    class A implements J {
+                        const FOO = 3;
+                    }
+
+                    enum E: int implements I {
+                        const FOO = 4;
+                        case One = 1;
+                    }
+
+                    echo I::FOO . J::FOO . A::FOO . E::FOO;',
+                'output' => '<?php
+                    namespace Ns;
+
+                    interface I {
+                        const BAR = 1;
+                    }
+
+                    interface J extends I {
+                        const BAR = 2;
+                    }
+
+                    class A implements J {
+                        const BAR = 3;
+                    }
+
+                    enum E: int implements I {
+                        const BAR = 4;
+                        case One = 1;
+                    }
+
+                    echo I::BAR . J::BAR . A::BAR . E::BAR;',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\A::BAR',
+                ],
+            ],
+            'renameClassConstantOverriddenInAnAnonymousClass' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        const FOO = 1;
+                    }
+
+                    echo (new class extends A {
+                        const FOO = 2;
+                    })::FOO;',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        const BAR = 1;
+                    }
+
+                    echo (new class extends A {
+                        const BAR = 2;
+                    })::BAR;',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\A::BAR',
+                ],
+            ],
+            'renamePrivateClassConstantLeavesTheOneOfTheChildClass' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        private const FOO = 1;
+
+                        public function get(): int {
+                            return self::FOO;
+                        }
+                    }
+
+                    class B extends A {
+                        const FOO = 2;
+
+                        public function getOwn(): int {
+                            return self::FOO;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        private const BAR = 1;
+
+                        public function get(): int {
+                            return self::BAR;
+                        }
+                    }
+
+                    class B extends A {
+                        const FOO = 2;
+
+                        public function getOwn(): int {
+                            return self::FOO;
                         }
                     }',
                 'migrations' => [

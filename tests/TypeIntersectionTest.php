@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TEmptyMixed;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -82,6 +83,37 @@ final class TypeIntersectionTest extends TestCase
         }
     }
 
+    public function testMixedTypesIntersectIntoTheNarrowestOne(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $mixed = Type::getMixed();
+        $non_empty = Type::parseString('non-empty-mixed');
+        $empty = new Union([new TEmptyMixed()]);
+
+        foreach ([
+            [$mixed, Type::getMixed(), 'mixed'],
+            [$mixed, $non_empty, 'non-empty-mixed'],
+            [$mixed, $empty, 'empty-mixed'],
+            [$non_empty, Type::parseString('non-empty-mixed'), 'non-empty-mixed'],
+            [$non_empty, $empty, null],
+            [Type::parseString('list<mixed>'), Type::parseString('list<non-empty-mixed>'), 'list<non-empty-mixed>'],
+            [
+                Type::parseString('array{a: mixed}'),
+                Type::parseString('array{a: non-empty-mixed}'),
+                'array{a: non-empty-mixed}',
+            ],
+        ] as [$left, $right, $expected]) {
+            foreach ([[$left, $right], [$right, $left]] as [$type_1, $type_2]) {
+                $intersection = Type::intersectUnionTypes($type_1, $type_2, $codebase);
+                $this->assertSame(
+                    $expected,
+                    $intersection?->getId(),
+                    $type_1->getId() . ' & ' . $type_2->getId(),
+                );
+            }
+        }
+    }
+
     public function testLiteralIntersectionKeepsTheFlagsBothTypesHave(): void
     {
         $codebase = $this->project_analyzer->getCodebase();
@@ -104,6 +136,119 @@ final class TypeIntersectionTest extends TestCase
         $this->assertNotNull($intersection);
         $this->assertSame("'c'|1|3", $intersection->getId());
         $this->assertFalse($intersection->possibly_undefined);
+    }
+
+    public function testLiteralStringAndRefinedStringIntersectIntoTheLiteralString(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+
+        foreach ([
+            ['literal-string', 'lowercase-string', 'literal-string'],
+            ['literal-string', 'non-empty-lowercase-string', 'non-empty-literal-string'],
+            ['literal-string', 'lowercase-string&non-falsy-string', 'literal-string&non-falsy-string'],
+            ['non-empty-literal-string', 'non-falsy-string&numeric-string', 'literal-string&non-falsy-string'],
+            ['literal-string', 'numeric-string', 'non-empty-literal-string'],
+            ['non-empty-literal-string', 'lowercase-string', 'non-empty-literal-string'],
+            ['non-empty-literal-string', 'lowercase-string&numeric-string', 'non-empty-literal-string'],
+        ] as [$literal, $refined, $expected]) {
+            foreach ([[$literal, $refined], [$refined, $literal]] as [$left, $right]) {
+                $intersection = Type::intersectUnionTypes(Type::parseString($left), Type::parseString($right), $codebase);
+                $this->assertSame($expected, $intersection?->getId(), "$left & $right");
+            }
+        }
+    }
+
+    public function testStringsWithoutATypeForBothIntersectIntoOneOfThem(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+
+        foreach ([
+            ['callable-string', 'lowercase-string', 'callable-string'],
+            ['callable-string', 'literal-string', 'callable-string'],
+            ['class-string', 'lowercase-string', 'class-string'],
+            ['class-string', 'literal-string', 'class-string'],
+            ['trait-string', 'literal-string', 'trait-string'],
+            ['class-string', 'numeric-string', null],
+            ['decimal-int-string', 'non-falsy-string', 'decimal-int-string'],
+            ['decimal-int-string', 'literal-string', 'decimal-int-string'],
+            ['decimal-int-string', 'class-string', null],
+            ['lowercase-string', "'Abc'", null],
+        ] as [$type_1, $type_2, $expected]) {
+            foreach ([[$type_1, $type_2], [$type_2, $type_1]] as [$left, $right]) {
+                $intersection = Type::intersectUnionTypes(Type::parseString($left), Type::parseString($right), $codebase);
+                $this->assertSame($expected, $intersection?->getId(), "$left & $right");
+            }
+        }
+    }
+
+    public function testSingleLetterIntersectsIntoTheRefinedStringThatIsNotEmpty(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $letter = Type::getSingleLetter();
+
+        foreach ([
+            'lowercase-string' => 'non-empty-lowercase-string',
+            'literal-string' => 'non-empty-literal-string',
+            'non-falsy-string' => 'non-falsy-string',
+            'numeric-string' => 'numeric-string',
+            "'abc'" => null,
+            'class-string' => null,
+        ] as $string => $expected) {
+            $type = Type::parseString($string);
+
+            foreach ([[$letter, $type], [$type, $letter]] as [$left, $right]) {
+                $intersection = Type::intersectUnionTypes($left, $right, $codebase);
+                $this->assertSame($expected, $intersection?->getId(), $string);
+            }
+        }
+    }
+
+    public function testOverlappingArraysIntersectIntoTheKeysAndValuesOfBoth(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+
+        foreach ([
+            ['array<array-key, int>', 'array<int, scalar>', 'array<int, int>'],
+            ['non-empty-array<array-key, int>', 'array<int, scalar>', 'non-empty-array<int, int>'],
+            ['array<int, int>', 'array<int, string>', null],
+            ['array<int, int>', 'array<string, int>', null],
+            ['list<mixed>', 'iterable<int, string>', 'list<string>'],
+            ['list<int|string>', 'array<int, bool|string>', 'list<string>'],
+            ['list<int|string>', 'non-empty-array<int, bool|string>', 'non-empty-list<string>'],
+            ['non-empty-list<int|string>', 'iterable<array-key, bool|string>', 'non-empty-list<string>'],
+            ['list<int|string>', 'array<string, bool|string>', null],
+            ['list<int>', 'array<int, string>', null],
+            ['list<int|string>', 'iterable<int<min, -1>, bool|string>', null],
+            ['list<int|string>', 'array<0, bool|string>', null],
+            ['list<int|string>', 'non-empty-array<int<1, max>, bool|string>', null],
+            ['list<mixed>', 'iterable<int, string>&Countable', null],
+            ['array<int, mixed>', 'iterable<array-key, string>&Countable', null],
+            ['array<int, mixed>', 'iterable<array-key, string>', 'array<int, string>'],
+        ] as [$type_1, $type_2, $expected]) {
+            foreach ([[$type_1, $type_2], [$type_2, $type_1]] as [$left, $right]) {
+                $intersection = Type::intersectUnionTypes(Type::parseString($left), Type::parseString($right), $codebase);
+                $this->assertSame($expected, $intersection?->getId(), "$left & $right");
+            }
+        }
+    }
+
+    public function testIntersectionWithMixedKeepsTheOtherType(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $type = Type::parseString('int|string')->setProperties([
+            'from_docblock' => true,
+            'possibly_undefined' => true,
+        ]);
+
+        foreach ([[$type, Type::getMixed()], [Type::getMixed(), $type]] as [$left, $right]) {
+            $intersection = Type::intersectUnionTypes($left, $right, $codebase);
+            $this->assertNotNull($intersection);
+            $this->assertSame('int|string', $intersection->getId());
+            $this->assertTrue($intersection->from_docblock);
+            $this->assertFalse($intersection->possibly_undefined);
+        }
+
+        $this->assertTrue($type->possibly_undefined);
     }
 
     public function testArrayIntersectionPreservesNestedGenericElements(): void

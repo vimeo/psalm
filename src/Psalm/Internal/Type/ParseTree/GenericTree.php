@@ -23,6 +23,11 @@ final class GenericTree extends ParseTree
     public ?int $offset_end = null;
 
     /**
+     * The name as written, if it differs from the resolved one (an import alias, a qualified name)
+     */
+    public ?string $text = null;
+
+    /**
      * The purity arguments given in brackets before the type parameters, if any
      * (`Traversable[pure]<int, string>`).
      */

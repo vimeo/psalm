@@ -21,6 +21,8 @@ final class AssignedProperty
         public Union $assignment_type,
         public bool $through_set_hook = false,
         public ?Union $read_type = null,
+        public ?Union $native_type = null,
+        public bool $read_through_get_hook = false,
     ) {
     }
 }

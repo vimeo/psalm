@@ -28,11 +28,14 @@ final class TypeVariableBounds
     /**
      * @param list<TemplateBound> $lower_bounds
      * @param list<TemplateBound> $upper_bounds
+     * @param bool $from_call whether the variable stands for a template of a called function-like: a use that what
+     *     the arguments gave it doesn't fit is reported there, and only what later uses add is left to reconciliation
      * @psalm-mutation-free
      */
     public function __construct(
         public array $lower_bounds = [],
         public array $upper_bounds = [],
+        public readonly bool $from_call = false,
     ) {
         $this->initial_lower_bound_count = count($lower_bounds);
 

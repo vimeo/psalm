@@ -5,14 +5,18 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
+use Psalm\Exception\CodeException;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+use ReflectionFunction;
 
 use function array_filter;
 use function array_map;
 use function explode;
+use function function_exists;
 use function implode;
 use function str_replace;
 
@@ -56,6 +60,82 @@ final class NativeSymbolAvailabilityTest extends TestCase
         );
 
         $this->assertCount(2, $unused_calls);
+    }
+
+    /**
+     * A polyfill of a native function Psalm has no signature of (the runtime doesn't have it natively, and no stub
+     * declares it) stays known with allFunctionsGlobal: imageavif() of ext-gd, and clamp() of PHP 8.6, which Psalm's
+     * own symfony/polyfill-php86 defines in this process.
+     */
+    #[DataProvider('providerPolyfilledFunctions')]
+    public function testPolyfillOfFunctionWithoutNativeSignatureIsGlobal(string $function): void
+    {
+        if (function_exists($function) && (new ReflectionFunction($function))->isInternal()) {
+            $this->markTestSkipped($function . '() is native in this process');
+        }
+
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->all_functions_global = true;
+
+        $this->addFile(
+            'polyfill.php',
+            '<?php
+                if (!function_exists("' . $function . '")) {
+                    function ' . $function . '(int $i): int {
+                        return $i;
+                    }
+                }
+            ',
+        );
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(): int {
+                    return ' . $function . '(1);
+                }
+            ',
+        );
+        $codebase->addFilesToAnalyze(['polyfill.php' => 'polyfill.php']);
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string}>
+     */
+    public static function providerPolyfilledFunctions(): iterable
+    {
+        yield 'imageavif' => ['imageavif'];
+        yield 'clamp' => ['clamp'];
+    }
+
+    /**
+     * opcache, which the callmaps only list from PHP 7.2 on, is still dated for the functions later versions add.
+     * Psalm knows such a function only through a runtime that has it.
+     */
+    public function testOpcacheFunctionBelowItsVersion(): void
+    {
+        if (!function_exists('opcache_jit_blacklist')) {
+            $this->markTestSkipped('opcache_jit_blacklist() needs opcache on PHP 8.4 or later');
+        }
+
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                opcache_jit_blacklist(function (): void {});
+            ',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage(
+            'Function opcache_jit_blacklist is not defined for the analysed PHP version 8.3 (it was introduced in PHP 8.4',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
     }
 
     /**
@@ -189,6 +269,114 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '7.4',
         ];
 
+        yield 'typesOfAClosureUnderAPhpVersionIdGuard' => [
+            'code' => '<?php
+                function a(): ?Closure {
+                    if (PHP_VERSION_ID >= 80000) {
+                        return function (WeakMap $m): WeakMap {
+                            return $m;
+                        };
+                    }
+
+                    return null;
+                }
+
+                function b(): ?Closure {
+                    return class_exists(WeakMap::class) ? fn(WeakMap $m): WeakMap => $m : null;
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '7.4',
+        ];
+
+        yield 'varDocblockUnderAPhpVersionIdGuard' => [
+            'code' => '<?php
+                function a(object $o): void {
+                    if (PHP_VERSION_ID >= 80000) {
+                        /** @var WeakMap<object, int> $m */
+                        $m = $o;
+                        echo count($m);
+                    }
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '7.4',
+        ];
+
+        yield 'varDocblockOfAGlobalUnderAPhpVersionIdGuard' => [
+            'code' => '<?php
+                function a(): void {
+                    if (PHP_VERSION_ID >= 80000) {
+                        /** @var WeakMap<object, int> $m */
+                        global $m;
+                        echo count($m);
+                    }
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '7.4',
+        ];
+
+        yield 'foreachUnderAPhpVersionIdGuard' => [
+            'code' => '<?php
+                function a(object $o): void {
+                    if (PHP_VERSION_ID >= 80000 && $o instanceof WeakMap) {
+                        foreach ($o as $_) {
+                            echo "a";
+                        }
+                    }
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['MixedAssignment'],
+            'php_version' => '7.4',
+        ];
+
+        yield 'comparedClassOfAnObjectUnderAPhpVersionIdGuard' => [
+            'code' => '<?php
+                function a(object $o): int {
+                    if (PHP_VERSION_ID >= 80000 && get_class($o) === WeakMap::class) {
+                        return count($o);
+                    }
+
+                    return 0;
+                }
+
+                function b(object $o): int {
+                    if (PHP_VERSION_ID >= 80000) {
+                        switch (get_class($o)) {
+                            case WeakMap::class:
+                                return count($o);
+                        }
+                    }
+
+                    return 0;
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '7.4',
+        ];
+
+        yield 'returnedClassNameUnderAPhpVersionIdGuard' => [
+            'code' => '<?php
+                /** @return class-string|null */
+                function a(): ?string {
+                    if (PHP_VERSION_ID >= 80000) {
+                        return "WeakMap";
+                    }
+
+                    return null;
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['LessSpecificReturnStatement', 'MoreSpecificReturnType'],
+            'php_version' => '7.4',
+        ];
+
         yield 'guardedByClassExists' => [
             'code' => '<?php
                 function a(): ?object {
@@ -310,6 +498,118 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'assertions' => [],
             'ignored_issues' => [],
             'php_version' => '8.0',
+        ];
+
+        yield 'methodExistsOfMethodBelowItsVersion' => [
+            'code' => '<?php
+                function a(ReflectionClass $r): bool {
+                    if (method_exists($r, "isEnum") && $r->isEnum()) {
+                        return true;
+                    }
+
+                    return false;
+                }
+
+                function b(ReflectionClass $r): bool {
+                    if (!method_exists($r, "isEnum")) {
+                        return false;
+                    }
+
+                    return $r->isEnum() === true;
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'methodExistsOfInheritedMethodBelowItsVersion' => [
+            'code' => '<?php
+                /** @extends ReflectionClass<object> */
+                final class R extends ReflectionClass {}
+
+                function a(R $r): bool {
+                    return method_exists($r, "isEnum") && $r->isEnum();
+                }
+
+                function b(ReflectionObject $r): bool {
+                    return method_exists($r, "isEnum") && $r->isEnum();
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'foreachOverNativeTraversableBelowItsIteratorMethodsVersion' => [
+            'code' => '<?php
+                function f(DOMNodeList $l, DOMNamedNodeMap $m, SimpleXMLElement $x): void {
+                    foreach ($l as $_node) {}
+                    foreach ($m as $_attr) {}
+                    foreach ($x as $_child) {}
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '7.4',
+        ];
+
+        yield 'oldStyleConstructorOfNativeClassBelowPhp80' => [
+            'code' => '<?php
+                final class H extends SoapHeader {
+                    public function __construct() {
+                        parent::__construct("ns", "n");
+                    }
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '7.4',
+        ];
+
+        yield 'subclassRetypesMethodOfLaterVersion' => [
+            'code' => '<?php
+                final class M extends mysqli {
+                    public function quote_string(int $i): int {
+                        return $i;
+                    }
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.2',
+        ];
+
+        yield 'subclassDeclaresMethodOfLaterVersion' => [
+            'code' => '<?php
+                final class M extends mysqli {
+                    /**
+                     * @param string $string
+                     * @return string
+                     */
+                    public function quote_string($string) {
+                        return "\'" . $this->real_escape_string($string) . "\'";
+                    }
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.2',
+        ];
+
+        yield 'methodExistsOfStubbedMethodBelowItsVersion' => [
+            'code' => '<?php
+                function f(mysqli $m): string {
+                    if (method_exists($m, "quote_string")) {
+                        return $m->quote_string("a");
+                    }
+
+                    return "";
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.2',
         ];
 
         // PhpVersionedClasses.phpstub is parsed with the target version's grammar, so it must stay free of
@@ -748,6 +1048,20 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '8.5',
         ];
 
+        // on a runtime older than PHP 8.4, which doesn't define them
+        yield 'php84DomConstantsAreDefined' => [
+            'code' => '<?php
+                $ns = Dom\HTML_NO_DEFAULT_NS;
+                $err = \Dom\INDEX_SIZE_ERR;
+            ',
+            'assertions' => [
+                '$ns===' => '2147483648',
+                '$err===' => '1',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.4',
+        ];
+
         yield 'stubConstantWithAVarDocblockHasTheDocblockType' => [
             'code' => '<?php
                 $icuVersion = INTL_ICU_VERSION;
@@ -966,12 +1280,49 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '8.1',
         ];
 
+        yield 'windowsOnlyConstantBelowItsVersion' => [
+            'code' => '<?php
+                $event = PHP_WINDOWS_EVENT_CTRL_C;
+            ',
+            'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:26 - Constant'
+                . ' PHP_WINDOWS_EVENT_CTRL_C is not defined for the analysed PHP version 7.3 (it was introduced in PHP'
+                . ' 7.4',
+            'error_levels' => [],
+            'php_version' => '7.3',
+        ];
+
+        yield 'namespacedConstantBelowItsVersion' => [
+            'code' => '<?php
+                $ns = Dom\HTML_NO_DEFAULT_NS;
+            ',
+            'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:23 - Constant'
+                . ' Dom\HTML_NO_DEFAULT_NS is not defined for the analysed PHP version 8.3 (it was introduced in PHP'
+                . ' 8.4',
+            'error_levels' => [],
+            'php_version' => '8.3',
+        ];
+
         yield 'docblockClassBelowItsVersion' => [
             'code' => '<?php
                 /** @param WeakMap<object, int> $m */
                 function f($m): void {}
             ',
             'error_message' => 'UndefinedDocblockClass',
+            'error_levels' => [],
+            'php_version' => '7.4',
+        ];
+
+        yield 'closureTypeUnderAGuardForAnOlderVersion' => [
+            'code' => '<?php
+                function a(): ?Closure {
+                    if (PHP_VERSION_ID >= 70400) {
+                        return function (WeakMap $m): void {};
+                    }
+
+                    return null;
+                }
+            ',
+            'error_message' => 'UndefinedClass',
             'error_levels' => [],
             'php_version' => '7.4',
         ];
@@ -1051,6 +1402,83 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '8.0',
         ];
 
+        yield 'inheritedMethodBelowItsVersion' => [
+            'code' => '<?php
+                function f(ReflectionObject $r): bool {
+                    return $r->isEnum();
+                }
+            ',
+            'error_message' => 'Method ReflectionObject::isEnum is not defined for the analysed PHP version 8.0'
+                . ' (it was introduced in PHP 8.1',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'domMethodBelowItsVersion' => [
+            'code' => '<?php
+                function f(DOMElement $e): void {
+                    $e->remove();
+                }
+            ',
+            'error_message' => 'Method DOMElement::remove is not defined for the analysed PHP version 7.4'
+                . ' (it was introduced in PHP 8.0',
+            'error_levels' => [],
+            'php_version' => '7.4',
+        ];
+
+        yield 'explicitIteratorMethodBelowItsVersion' => [
+            'code' => '<?php
+                function f(DOMNodeList $l): Iterator {
+                    return $l->getIterator();
+                }
+            ',
+            'error_message' => 'Method DOMNodeList::getIterator is not defined for the analysed PHP version 7.4'
+                . ' (it was introduced in PHP 8.0',
+            'error_levels' => [],
+            'php_version' => '7.4',
+        ];
+
+        yield 'subclassDeclaresMethodInItsVersion' => [
+            'code' => '<?php
+                final class M extends mysqli {
+                    /** @return string */
+                    public function quote_string($string) {
+                        return "\'" . $this->real_escape_string($string) . "\'";
+                    }
+                }
+            ',
+            'error_message' => 'ImmutableDependency',
+            'error_levels' => [],
+            'php_version' => '8.6',
+        ];
+
+        yield 'stubbedMethodBelowItsVersion' => [
+            'code' => '<?php
+                function f(mysqli $m): string {
+                    return $m->quote_string("a");
+                }
+            ',
+            'error_message' => 'Method mysqli::quote_string is not defined for the analysed PHP version 8.2'
+                . ' (it was introduced in PHP 8.6',
+            'error_levels' => [],
+            'php_version' => '8.2',
+        ];
+
+        yield 'methodExistsOfStubbedMethodInItsVersion' => [
+            'code' => '<?php
+                function f(mysqli $m): string {
+                    if (method_exists($m, "quote_string")) {
+                        return $m->quote_string("a");
+                    }
+
+                    return "";
+                }
+            ',
+            'error_message' => 'RedundantCondition',
+            'error_levels' => [],
+            'php_version' => '8.6',
+        ];
+
         yield 'php86DurationBelowItsVersion' => [
             'code' => '<?php
                 function f(Time\Duration $d): void {}
@@ -1115,6 +1543,20 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'SodiumCryptoXofShake256State' => 'SodiumCryptoXofShake256State',
             'SodiumCryptoXofTurboshake128State' => 'SodiumCryptoXofTurboshake128State',
             'SodiumCryptoXofTurboshake256State' => 'SodiumCryptoXofTurboshake256State',
+            'SortDirection' => 'SortDirection',
+            'IoPollBackend' => 'Io\Poll\Backend',
+            'IoPollEvent' => 'Io\Poll\Event',
+            'StreamErrorCode' => 'StreamErrorCode',
+            'StreamErrorMode' => 'StreamErrorMode',
+            'StreamErrorStore' => 'StreamErrorStore',
+            'UriHostType' => 'Uri\Rfc3986\UriHostType',
+            'UriType' => 'Uri\Rfc3986\UriType',
+            'UrlHostType' => 'Uri\WhatWg\UrlHostType',
+            'UrlPercentEncodingMode' => 'Uri\WhatWg\UrlPercentEncodingMode',
+            'SnmpMib' => 'Snmp\Mib',
+            'SnmpOidOutput' => 'Snmp\OidOutput',
+            'SnmpOutput' => 'Snmp\Output',
+            'SnmpStringOutput' => 'Snmp\StringOutput',
         ];
 
         foreach ($classesNewIn86 as $case => $class) {

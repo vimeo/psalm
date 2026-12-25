@@ -5,19 +5,14 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Atomic\TBool;
-use Psalm\Type\Atomic\TFalse;
-use Psalm\Type\Atomic\TNever;
-use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
-
-use function assert;
-use function count;
 
 /**
  * @internal
@@ -35,86 +30,33 @@ final class MbInternalEncodingReturnTypeProvider implements FunctionReturnTypePr
     }
 
     #[Override]
-    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
+    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
     {
         $call_args = $event->getCallArgs();
-        if (count($call_args) === 0) {
+        if (!$call_args) {
             return Type::getString();
         }
 
-        $statements_source = $event->getStatementsSource();
-        $nodeTypeProvider = $statements_source->getNodeTypeProvider();
-        $codebase = $statements_source->getCodebase();
+        $source = $event->getStatementsSource();
+        // PHP 8.0 made the parameter nullable, and throws for an unknown encoding instead of returning false
+        $is_php_8 = $source->getCodebase()->analysis_php_version_id >= 8_00_00;
 
-        $first_arg_type = $nodeTypeProvider->getType($call_args[0]->value);
-        if ($first_arg_type === null) {
-            if ($codebase->analysis_php_version_id >= 8_00_00) {
-                return new Union([new TString(), new TTrue()]);
-            }
-
-            return new Union([new TString(), new TBool()]);
+        if ($call_args[0]->unpack) {
+            return new Union([new TString(), $is_php_8 ? new TTrue() : new TBool()]);
         }
 
-        $has_stringable = false;
-        $has_tostring = false;
-        $has_string = false;
-        $has_null = false;
-        $has_unknown = false;
+        $encoding_type = $source->getNodeTypeProvider()->getType($call_args[0]->value) ?? Type::getMixed();
 
-        foreach ($first_arg_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof Type\Atomic\TNamedObject
-                && $codebase->classlikes->classImplements($atomic_type->value, 'Stringable')
-            ) {
-                $has_stringable = true;
-                continue;
-            }
-
-            if ($atomic_type instanceof Type\Atomic\TObjectWithProperties
-                && isset($atomic_type->methods['__tostring'])
-            ) {
-                $has_tostring = true;
-                continue;
-            }
-
-            if ($atomic_type instanceof TString) {
-                $has_string = true;
-                continue;
-            }
-
-            if ($atomic_type instanceof TNull) {
-                $has_null = true;
-                continue;
-            }
-
-            $has_unknown = true;
+        if (!$is_php_8) {
+            return $encoding_type->isNull() ? Type::getFalse() : Type::getBool();
         }
 
-        $list_return_atomics = [];
-        if ($has_string || $has_stringable || $has_tostring) {
-            if ($codebase->analysis_php_version_id >= 8_00_00) {
-                $list_return_atomics[] = new TTrue();
-            } else {
-                $list_return_atomics[] = new TBool();
-            }
+        if ($encoding_type->isNull()) {
+            return Type::getString();
         }
 
-        if ($has_null) {
-            if ($codebase->analysis_php_version_id >= 8_00_00) {
-                $list_return_atomics[] = new TString();
-            } else {
-                $list_return_atomics[] = new TFalse();
-            }
-        }
-
-        if ($has_unknown) {
-            if ($codebase->analysis_php_version_id >= 8_00_00) {
-                $list_return_atomics[] = new TNever();
-            } else {
-                $list_return_atomics[] = new TNull();
-            }
-        }
-
-        assert($list_return_atomics !== []);
-        return new Union($list_return_atomics);
+        return NullsafeChainState::canBeNull($encoding_type)
+            ? new Union([new TString(), new TTrue()])
+            : Type::getTrue();
     }
 }

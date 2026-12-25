@@ -16,6 +16,7 @@ use function array_intersect_key;
 use function array_keys;
 use function array_slice;
 use function count;
+use function is_int;
 use function sort;
 
 /**
@@ -72,6 +73,11 @@ final class ArrayDiffKeyReturnTypeProvider implements FunctionReturnTypeProvider
 
             foreach ($other->properties as $key => $other_property) {
                 if (!isset($properties[$key])) {
+                    // the rest of a list may have this key
+                    if ($array->is_list && $array->fallback_params !== null && is_int($key) && $key >= 0) {
+                        $touched_keys[$key] = true;
+                    }
+
                     continue;
                 }
 

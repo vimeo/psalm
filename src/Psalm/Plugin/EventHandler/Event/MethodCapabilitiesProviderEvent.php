@@ -13,7 +13,7 @@ use Psalm\StatementsSource;
  * @psalm-immutable
  * @api
  */
-final class MethodCapabilitiesProviderEvent
+final readonly class MethodCapabilitiesProviderEvent
 {
     /**
      * @param lowercase-string $method_name_lowercase
@@ -21,13 +21,13 @@ final class MethodCapabilitiesProviderEvent
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly StatementsSource $source,
-        private readonly string $fq_classlike_name,
-        private readonly string $method_name_lowercase,
-        private readonly string $called_fq_classlike_name,
-        private readonly PhpParser\Node\Expr\MethodCall $stmt,
-        private readonly Context $context,
-        private readonly CodeLocation $code_location,
+        private StatementsSource $source,
+        private string $fq_classlike_name,
+        private string $method_name_lowercase,
+        private string $called_fq_classlike_name,
+        private PhpParser\Node\Expr\MethodCall $stmt,
+        private Context $context,
+        private CodeLocation $code_location,
     ) {
     }
 

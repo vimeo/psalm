@@ -9,9 +9,12 @@ use Amp\Parallel\Worker\TaskFailureThrowable;
 use Closure;
 use Psalm\Config;
 use Psalm\Exception\ConfigException;
+use Psalm\Internal\Cli\OverlayExitGuard;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\FileChangedDuringRunException;
 use Psalm\Internal\Fork\TaskCrashedException;
+use Psalm\Internal\VersionUtils;
+use Psalm\Plugin\Shepherd;
 use ReflectionClass;
 use RuntimeException;
 use Symfony\Component\Filesystem\Path;
@@ -20,6 +23,8 @@ use Throwable;
 use function array_column;
 use function array_map;
 use function array_reverse;
+use function array_slice;
+use function assert;
 use function count;
 use function date;
 use function defined;
@@ -81,7 +86,7 @@ use const STDERR;
  * @psalm-type Frame = array{file: ?string, line: int, call: string}
  * @psalm-type Exception = array{class: string, message: string, file: string, line: int, frames: list<Frame>}
  */
-final class CrashReport
+final readonly class CrashReport
 {
     private const PSALM_ISSUES = 'https://github.com/vimeo/psalm/issues/new';
 
@@ -98,27 +103,24 @@ final class CrashReport
         'Read-only file system' => 'Psalm can not write to a read-only file system: check the cache directory',
     ];
 
-    private readonly CrashContext $context;
+    private CrashContext $context;
 
     /** @var non-empty-list<Exception> the exception that was thrown first, then the ones it wraps */
-    private readonly array $chain;
+    private array $chain;
 
-    /** @var ?Package */
-    private readonly ?array $plugin_package;
-
-    /** Whether the plugin is only guessed from the frames of the trace */
-    private readonly bool $plugin_guessed;
+    /** @var ?Package only guessed from the frames of the trace when the context has no handler */
+    private ?array $plugin_package;
 
     /** The crash on a file that Analyzer and Pool report, with a report for the console */
-    private readonly ?TaskCrashedException $task_crash;
+    private ?TaskCrashedException $task_crash;
 
     /**
      * @param list<Package> $packages
      */
     public function __construct(
-        private readonly Throwable $throwable,
-        private readonly ?Config $config,
-        private readonly array $packages,
+        private Throwable $throwable,
+        private ?Config $config,
+        private array $packages,
     ) {
         $this->context = CrashContext::of($throwable);
         $this->chain = self::describeChain($throwable);
@@ -130,18 +132,16 @@ final class CrashReport
 
         $this->task_crash = $task_crash;
 
-        if ($this->context->handler !== null && str_starts_with($this->context->handler, 'Psalm\\Internal\\')) {
-            // a hook of Psalm itself (the taint handlers of Config::initializePlugins()) threw: no plugin did
-            $this->context->hook = $this->context->handler = null;
-        }
-
-        $handler_file = $this->context->handler === null ? null : self::getClassFile($this->context->handler);
-        if ($this->context->handler !== null) {
-            $this->plugin_package = $handler_file === null ? null : $this->findPackage($handler_file, false);
-            $this->plugin_guessed = false;
-        } else {
+        $handler = $this->context->handler;
+        if ($handler === null) {
             $this->plugin_package = $this->guessPluginPackage();
-            $this->plugin_guessed = $this->plugin_package !== null;
+        } elseif ($handler === Shepherd::class || str_starts_with($handler, 'Psalm\\Internal\\')) {
+            // a hook that Config::initializePlugins() registers threw: no plugin did, even one around it in the trace
+            $this->context->hook = $this->context->handler = null;
+            $this->plugin_package = null;
+        } else {
+            $handler_file = self::getClassFile($handler);
+            $this->plugin_package = $handler_file === null ? null : $this->findPackage($handler_file, false);
         }
     }
 
@@ -214,18 +214,24 @@ final class CrashReport
     public function getReportLine(): string
     {
         $package = $this->plugin_package;
-        if ($package === null && $this->context->handler !== null) {
-            return 'Report it to the authors of the plugin';
+        if ($package === null) {
+            if ($this->context->handler !== null) {
+                return 'Report it to the authors of the plugin';
+            }
+
+            try {
+                $url = $this->getPsalmIssueUrl();
+            } catch (Throwable) {
+                $url = self::PSALM_ISSUES;
+            }
+
+            return 'Report the bug to Psalm: ' . $url;
         }
 
         try {
-            $url = $package === null ? $this->getPsalmIssueUrl() : $this->getPluginIssueUrl($package);
+            $url = $this->getPluginIssueUrl($package);
         } catch (Throwable) {
-            $url = $package === null ? self::PSALM_ISSUES : self::getTracker($package);
-        }
-
-        if ($package === null) {
-            return 'Report the bug to Psalm: ' . $url;
+            $url = self::getTracker($package);
         }
 
         return $url === null ? 'Report it to the authors of the plugin' : 'Report it to the plugin: ' . $url;
@@ -248,7 +254,9 @@ final class CrashReport
     {
         $repository = self::findGithubRepository($package['issues'] ?? $package['source']);
 
-        return $repository === null ? self::getTracker($package) : $this->getIssueUrl($repository, $package);
+        return $repository === null
+            ? $package['issues'] ?? $package['source']
+            : $this->getIssueUrl($repository, $package);
     }
 
     /**
@@ -260,7 +268,7 @@ final class CrashReport
         $crashed = $package === null
             ? 'Psalm crashed.' . "\n\n" . '- Plugins: ' . $this->describePlugins() . "\n"
             : 'Psalm crashed in the plugin.' . "\n\n"
-                . '- Plugin: ' . $package['name'] . ' ' . ($package['version'] ?? '') . "\n"
+                . '- Plugin: ' . self::describePackage($package) . "\n"
                 . ($this->context->hook === null
                     ? '- Hook: unknown, guessed from the trace' . "\n"
                     : '- Hook: ' . $this->context->hook . ', ' . (string) $this->context->handler . "\n");
@@ -270,7 +278,7 @@ final class CrashReport
             fn(int $max_frames, int $max_length): array => [
                 'title' => $this->getIssueTitle(),
                 'body' => $crashed
-                    . '- Psalm: ' . (defined('PSALM_VERSION') ? self::getPsalmVersion() : 'unknown')
+                    . '- Psalm: ' . self::getPsalmVersion()
                     . ', PHP ' . PHP_VERSION . ', ' . self::describeOs() . "\n"
                     . ($context === null ? '' : '- Context: ' . $context . "\n")
                     . "\n```\n" . $this->renderChain(false, $max_length) . PHP_EOL . $this->renderFrames($max_frames)
@@ -315,7 +323,7 @@ final class CrashReport
     private function getIssueTitle(): string
     {
         $message = (string) preg_replace(
-            ['# for command with CLI args ".*$#s', '# in \S+:\d+$#', '#^PHP Error: #'],
+            ['# in \S+:\d+$#', '#^PHP Error: #'],
             '',
             $this->chain[0]['message'],
         );
@@ -332,11 +340,7 @@ final class CrashReport
     private function renderFrames(int $max_frames): string
     {
         $lines = [];
-        foreach ($this->chain[count($this->chain) - 1]['frames'] as $i => $frame) {
-            if ($i >= $max_frames) {
-                break;
-            }
-
+        foreach (array_slice($this->chain[count($this->chain) - 1]['frames'], 0, $max_frames) as $i => $frame) {
             $lines[] = self::renderFrame($i, $frame);
         }
 
@@ -360,7 +364,7 @@ final class CrashReport
     {
         return $url !== null
             && preg_match('~^(?:https?://|git@)github\.com[/:]([\w.-]+/[\w.-]+?)(?:\.git)?(?:[/?#]|$)~', $url, $matches)
-                ? $matches[1] ?? null
+                ? $matches[1]
                 : null;
     }
 
@@ -413,6 +417,8 @@ final class CrashReport
         $directory = is_string($setting) && $setting !== ''
             ? $setting
             : ($config !== null && $config->cache_directory !== null && $config->global_cache_directory !== null
+                // overlay analysis leaves the cache as it is
+                && !OverlayExitGuard::isInstalled()
                 ? $config->global_cache_directory
                 : sys_get_temp_dir());
 
@@ -440,12 +446,12 @@ final class CrashReport
             $this->getHeadline(),
             ...($context === null ? [] : [$context]),
             '',
-            'Psalm: ' . (defined('PSALM_VERSION') ? self::getPsalmVersion() : 'unknown'),
+            'Psalm: ' . self::getPsalmVersion(),
             'PHP: ' . PHP_VERSION,
             'Extensions: ' . self::describeExtensions(),
             'OS: ' . self::describeOs(),
             'Command: ' . $command_line,
-            'Config: ' . ($this->config?->source_filename ?? 'none'),
+            'Config: ' . ($this->config->source_filename ?? 'none'),
             'Config attributes: ' . $this->describeConfigAttributes(),
             'Plugins: ' . $this->describePlugins(),
             'Phase: ' . ($this->context->activity ?? ($this->context->line === null ? 'unknown' : 'analysing')),
@@ -561,8 +567,8 @@ final class CrashReport
         $packages_by_class = [];
         foreach ($this->packages as $package) {
             if ($package['plugin_class'] !== null) {
-                $packages_by_class[strtolower(ltrim($package['plugin_class'], '\\'))] = $package['name']
-                    . ($package['version'] === null ? '' : ' ' . $package['version']);
+                $packages_by_class[strtolower(ltrim($package['plugin_class'], '\\'))]
+                    = self::describePackage($package);
             }
         }
 
@@ -594,7 +600,7 @@ final class CrashReport
                 ? 'Uncaught ' . $this->throwable->__toString()
                 : substr($message, $end_of_first_line + strlen(PHP_EOL)))
             . PHP_EOL
-            . '(Psalm ' . (defined('PSALM_VERSION') ? self::getPsalmVersion() : '(unknown version)')
+            . '(Psalm ' . self::getPsalmVersion()
             . ' crashed due to an uncaught Throwable)';
     }
 
@@ -621,17 +627,9 @@ final class CrashReport
         $headline = 'Psalm crashed'
             . ($file_path !== null && $this->context->line === null ? ' on ' . $this->shortenFileName($file_path) : '');
 
-        $package = $this->plugin_package === null
-            ? null
-            : $this->plugin_package['name']
-                . ($this->plugin_package['version'] === null ? '' : ' ' . $this->plugin_package['version']);
-
-        if ($this->plugin_guessed) {
-            return $headline . ', probably in plugin ' . (string) $package;
-        }
-
+        $package = $this->plugin_package === null ? null : self::describePackage($this->plugin_package);
         if ($this->context->handler === null || $this->context->hook === null) {
-            return $headline;
+            return $headline . ($package === null ? '' : ', probably in plugin ' . $package);
         }
 
         $last_separator = strrpos($this->context->hook, '\\');
@@ -641,6 +639,15 @@ final class CrashReport
             . ' (' . $hook . ', ' . $this->context->handler . ')';
     }
 
+    /**
+     * @param Package $package
+     * @psalm-pure
+     */
+    private static function describePackage(array $package): string
+    {
+        return $package['name'] . ($package['version'] === null ? '' : ' ' . $package['version']);
+    }
+
     private function shortenFileName(string $file_path): string
     {
         return $this->config?->shortenFileName($file_path) ?? $file_path;
@@ -648,7 +655,6 @@ final class CrashReport
 
     /**
      * Each exception of the chain: its class and message, where it was thrown and, for the report file, its frames.
-     * The message leaves out the command line that ErrorHandler appends: the report file has it on its own line.
      *
      * @psalm-capabilities read-props
      */
@@ -656,9 +662,8 @@ final class CrashReport
     {
         $rendered = [];
         foreach ($this->chain as $exception) {
-            $message = (string) preg_replace('# for command with CLI args ".*$#s', '', $exception['message']);
             $lines = [
-                $exception['class'] . ': ' . self::cut($message, $max_length),
+                $exception['class'] . ': ' . self::cut($exception['message'], $max_length),
                 '  at ' . $exception['file'] . ':' . $exception['line'],
             ];
             foreach ($with_frames ? $exception['frames'] : [] as $i => $frame) {
@@ -725,6 +730,8 @@ final class CrashReport
     }
 
     /**
+     * The messages leave out the command line that ErrorHandler appends: the report file has it on its own line.
+     *
      * @return non-empty-list<Exception>
      */
     private static function describeChain(Throwable $throwable): array
@@ -736,54 +743,42 @@ final class CrashReport
                 continue;
             }
 
-            if ($e instanceof TaskFailureThrowable) {
-                $frames = [];
-                foreach ($e->getOriginalTrace() as $frame) {
-                    $frames[] = self::describeFrame($frame);
-                    $class = $frame['class'] ?? null;
-                    if (is_string($class)
-                        && ($frame['function'] ?? null) === 'run'
-                        && is_subclass_of($class, Task::class)
-                    ) {
-                        // the rest is the task runner of amphp and the stack of the parent at the time of the fork
-                        break;
-                    }
-                }
-
-                $chain[] = [
-                    'class' => $e->getOriginalClassName(),
-                    'message' => $e->getOriginalMessage(),
-                    'file' => $e->getOriginalFile(),
-                    'line' => $e->getOriginalLine(),
-                    'frames' => $frames,
-                ];
-                continue;
-            }
+            $from_worker = $e instanceof TaskFailureThrowable;
+            [$class, $message, $file, $line, $trace] = $from_worker
+                ? [
+                    $e->getOriginalClassName(),
+                    $e->getOriginalMessage(),
+                    $e->getOriginalFile(),
+                    $e->getOriginalLine(),
+                    $e->getOriginalTrace(),
+                ]
+                : [$e::class, $e->getMessage(), $e->getFile(), $e->getLine(), $e->getTrace()];
 
             $frames = [];
-            foreach ($e->getTrace() as $frame) {
+            foreach ($trace as $frame) {
                 $frames[] = self::describeFrame($frame);
+                $frame_class = $frame['class'] ?? null;
+                if ($from_worker
+                    && is_string($frame_class)
+                    && ($frame['function'] ?? null) === 'run'
+                    && is_subclass_of($frame_class, Task::class)
+                ) {
+                    // the rest is the task runner of amphp and the stack of the parent at the time of the fork
+                    break;
+                }
             }
 
             $chain[] = [
-                'class' => $e::class,
-                'message' => $e->getMessage(),
-                'file' => $e->getFile(),
-                'line' => $e->getLine(),
+                'class' => $class,
+                'message' => (string) preg_replace('# for command with CLI args ".*$#s', '', $message),
+                'file' => $file,
+                'line' => $line,
                 'frames' => $frames,
             ];
         }
 
-        if ($chain === []) {
-            // a TaskCrashedException with nothing to unwrap
-            $chain[] = [
-                'class' => $throwable::class,
-                'message' => $throwable->getMessage(),
-                'file' => $throwable->getFile(),
-                'line' => $throwable->getLine(),
-                'frames' => [],
-            ];
-        }
+        // a TaskCrashedException always wraps another exception
+        assert($chain !== []);
 
         return $chain;
     }
@@ -824,10 +819,9 @@ final class CrashReport
 
     private static function isInDirectory(string $file, string $directory): bool
     {
-        $file = Path::canonicalize($file);
         $real_directory = realpath($directory);
         foreach ([$directory, $real_directory === false ? $directory : $real_directory] as $candidate) {
-            if (str_starts_with($file, rtrim(Path::canonicalize($candidate), '/') . '/')) {
+            if (Path::isBasePath($candidate, $file)) {
                 return true;
             }
         }
@@ -846,12 +840,10 @@ final class CrashReport
     }
 
     /**
-     * A commit is recognizable by its first 7 characters, e.g. dev-master@8f422cf
-     *
-     * @psalm-pure
+     * The constant is not defined yet when Psalm crashes early
      */
     private static function getPsalmVersion(): string
     {
-        return (string) preg_replace('/@([0-9a-f]{7})[0-9a-f]{33}$/', '@$1', PSALM_VERSION);
+        return defined('PSALM_VERSION') ? VersionUtils::getShortPsalmVersion() : 'unknown';
     }
 }

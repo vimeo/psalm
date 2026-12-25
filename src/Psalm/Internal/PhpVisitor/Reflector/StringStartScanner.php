@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\PhpVisitor\Reflector;
 
-use PhpParser\Node;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ArrayDimFetch;
 use PhpParser\Node\Expr\Array_;
+use PhpParser\Node\Expr\Assign;
 use PhpParser\Node\Expr\BinaryOp\Concat;
 use PhpParser\Node\Expr\CallLike;
 use PhpParser\Node\Expr\ClassConstFetch;
@@ -25,20 +25,27 @@ use PhpParser\Node\Param;
 use PhpParser\Node\Scalar\InterpolatedString;
 use PhpParser\Node\Scalar\MagicConst;
 use PhpParser\Node\Scalar\String_;
+use PhpParser\Node\Stmt;
 use PhpParser\Node\Stmt\ClassLike;
+use PhpParser\Node\Stmt\ClassMethod;
+use PhpParser\Node\Stmt\Class_;
+use PhpParser\Node\Stmt\Expression;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\Node\Stmt\Return_;
 use PhpParser\Node\Stmt\Trait_;
 use Psalm\Aliases;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\SimpleNameResolver;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
+use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionStorage;
 use ReflectionProperty;
 
-use function array_values;
 use function count;
 use function explode;
 use function implode;
@@ -46,6 +53,7 @@ use function in_array;
 use function is_string;
 use function min;
 use function spl_object_id;
+use function str_starts_with;
 use function strlen;
 use function strpos;
 use function strtolower;
@@ -61,8 +69,8 @@ use function substr;
  *
  * A start is a list of parts: `L` and a literal, `C` and a class constant (`Class::NAME`), `R` and a property of
  * `$this`, `N` and the offset of an argument of the constructor, `F` and a method called on `$this`, `self` or
- * `static`, then `M` where something the scan doesn't know follows. The magic constants the scan knows the value of in
- * a method (see getMagicConstants()) are literals.
+ * `static`, then `M` where something the scan doesn't know follows. That of a named argument begins with `A` and its
+ * name. The magic constants the scan knows the value of in a method (see getMagicConstants()) are literals.
  *
  * @internal
  */
@@ -77,6 +85,9 @@ final class StringStartScanner
 
     /** What the scan doesn't know */
     private const MORE = 'M';
+
+    /** Before the name of a named argument, the first part of its start */
+    private const NAME = 'A';
 
     /** A `new` whose arguments the scan can't tell the parameters of */
     private const UNKNOWN_CALL = '?';
@@ -121,7 +132,7 @@ final class StringStartScanner
 
         foreach ($class->getMethods() as $method) {
             $body = $nodes->getBody($method);
-            $return_start = self::getReturnStart($aliases, $self, $method->stmts ?? [], $body);
+            $return_start = self::getReturnStart($aliases, $self, $method, $body);
             if ($return_start !== null) {
                 $encoded['m:' . $method->name->toLowerString()] = $return_start;
             }
@@ -198,12 +209,18 @@ final class StringStartScanner
      */
     public static function scanFunction(Function_ $function, FunctionStorage $storage, Aliases $aliases): void
     {
-        $return_start = self::getReturnStart(
-            $aliases,
-            '',
-            $function->stmts,
-            StringStartVisitor::collect($function->stmts, [$function])->getBody($function),
-        );
+        $stmts = $function->stmts;
+        $last_stmt = $stmts === [] ? null : $stmts[count($stmts) - 1];
+
+        // the nodes of the body are only needed for a function that ends in a return
+        $return_start = $last_stmt instanceof Return_ && $last_stmt->expr !== null
+            ? self::getReturnStart(
+                $aliases,
+                '',
+                $function,
+                StringStartVisitor::collect($stmts, [$function])->getBody($function),
+            )
+            : null;
 
         // a start of nothing known is the same as none recorded
         $storage->return_string_start = $return_start === null
@@ -213,12 +230,29 @@ final class StringStartScanner
     }
 
     /**
+     * Records what a call written outside classes gives the constructor it runs, as for those of a class
+     */
+    public static function scanCall(CallLike $call, FileStorage $storage, Aliases $aliases): void
+    {
+        $target = self::getConstructedClass($aliases, '', null, $call);
+        if ($target === null) {
+            return;
+        }
+
+        $key = 'new:' . $target;
+        $arguments = self::getNewArguments($aliases, '', $call);
+        $storage->string_starts[$key] = isset($storage->string_starts[$key])
+            ? $storage->string_starts[$key] . self::START_SEPARATOR . $arguments
+            : $arguments;
+    }
+
+    /**
      * The start of what the method returns (of the items of the list it returns), null if the scan didn't record it
      */
     public static function getMethodStart(Codebase $codebase, string $class, string $method): ?string
     {
         $storage = self::getStorage($codebase, $class);
-        $encoded = $storage?->string_starts['m:' . strtolower($method)] ?? null;
+        $encoded = $storage->string_starts['m:' . strtolower($method)] ?? null;
         if ($storage === null || $encoded === null) {
             return null;
         }
@@ -257,7 +291,7 @@ final class StringStartScanner
         }
 
         $storage = self::getStorage($codebase, $class);
-        $encoded = $storage?->string_starts['a:' . strtolower($method) . ':' . $offset] ?? null;
+        $encoded = $storage->string_starts['a:' . strtolower($method) . ':' . $offset] ?? null;
 
         return $storage === null || $encoded === null
             ? null
@@ -270,7 +304,7 @@ final class StringStartScanner
     public static function getPropertyStart(Codebase $codebase, string $class, string $property): ?string
     {
         $storage = self::getStorage($codebase, $class);
-        $encoded = $storage?->string_starts['p:' . $property] ?? null;
+        $encoded = $storage->string_starts['p:' . $property] ?? null;
         if ($storage === null || $encoded === null) {
             return null;
         }
@@ -303,8 +337,7 @@ final class StringStartScanner
     }
 
     /**
-     * What the arguments the constructor of the class is given by the `new` of the classes scanned start with, null if
-     * no `new` calls it
+     * What the arguments the constructor of the class is given in the code scanned start with, null if nothing calls it
      */
     private static function getConstructorArgumentStart(Codebase $codebase, string $class, int $offset): ?string
     {
@@ -321,6 +354,7 @@ final class StringStartScanner
         self::$resolving[$resolving_id] = true;
         try {
             $default = $storage->string_starts['d:' . $offset] ?? '';
+            $param = $storage->methods['__construct']->params[$offset] ?? null;
             $common = null;
             foreach (self::getNews($codebase, $storage->name) as [$self, $call]) {
                 if ($call === self::UNKNOWN_CALL) {
@@ -328,9 +362,9 @@ final class StringStartScanner
                 }
 
                 // an argument is resolved in the class giving it, the default in the class created
-                $arguments = $call === '' ? [] : explode(self::ARGUMENT_SEPARATOR, $call);
-                $start = isset($arguments[$offset])
-                    ? self::resolve($codebase, $self, $arguments[$offset])
+                $argument = self::getNewArgument($call, $offset, $param?->name);
+                $start = $argument !== null
+                    ? self::resolve($codebase, $self, $argument)
                     : self::resolve($codebase, $storage->name, $default);
                 $common = $common === null ? $start : self::getCommonStart($common, $start);
             }
@@ -342,23 +376,77 @@ final class StringStartScanner
     }
 
     /**
-     * The `new` of the class in the classes scanned: the class making each, and the starts of its arguments (see
-     * getNewArguments())
+     * The start of the argument a `new` gives to the parameter (see getNewArguments()), null when it gets its default
+     *
+     * @psalm-pure
+     */
+    private static function getNewArgument(string $call, int $offset, ?string $param_name): ?string
+    {
+        foreach ($call === '' ? [] : explode(self::ARGUMENT_SEPARATOR, $call) as $index => $argument) {
+            if (!str_starts_with($argument, self::NAME)) {
+                if ($index === $offset) {
+                    return $argument;
+                }
+
+                continue;
+            }
+
+            [$name, $start] = explode(self::PART_SEPARATOR, $argument, 2) + [1 => self::MORE];
+            if ($name === self::NAME . $param_name) {
+                return $start;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The calls of the constructor the class declares or inherits in the code scanned: the class making each (none
+     * outside classes), and the starts of its arguments (see getNewArguments())
      *
      * @return list<array{string, string}>
      */
     private static function getNews(Codebase $codebase, string $class): array
     {
         if ($codebase->constructor_argument_starts === null) {
-            $news = [];
-            foreach (ClassLikeStorageProvider::getAll() as $storage) {
-                foreach ($storage->string_starts as $key => $calls) {
-                    if (strpos($key, 'new:') !== 0) {
-                        continue;
-                    }
+            $classes = ClassLikeStorageProvider::getAll();
+            $given = [];
+            foreach ($classes as $storage) {
+                foreach (ClassAnalyzer::getWithUsedTraits($codebase, $storage) as $source) {
+                    foreach ($source->string_starts as $key => $calls) {
+                        if (strpos($key, 'new:') !== 0) {
+                            continue;
+                        }
 
-                    foreach (explode(self::START_SEPARATOR, $calls) as $call) {
-                        $news[substr($key, 4)][] = [$storage->name, $call];
+                        $name = substr($key, 4);
+                        $target = match (true) {
+                            $name !== 'self' && $name !== 'parent' => $source === $storage ? $name : null,
+                            $storage->is_trait => null,
+                            $name === 'self' => $storage->name,
+                            default => $storage->parent_class,
+                        };
+                        if ($target !== null) {
+                            $given[] = [$target, $source->name, $calls];
+                        }
+                    }
+                }
+            }
+
+            foreach (FileStorageProvider::getAll() as $file_storage) {
+                foreach ($file_storage->string_starts as $key => $calls) {
+                    $given[] = [substr($key, 4), '', $calls];
+                }
+            }
+
+            $news = [];
+            foreach ($given as [$target, $self, $calls]) {
+                $target = $codebase->classlikes->getUnAliasedNameLc($target);
+                $constructor = $classes[$target]->declaring_method_ids['__construct'] ?? null;
+                $declaring_class = strtolower($constructor->fq_class_name ?? $target);
+                foreach (explode(self::START_SEPARATOR, $calls) as $call) {
+                    $news[$target][] = [$self, $call];
+                    if ($declaring_class !== $target) {
+                        $news[$declaring_class][] = [$self, $call];
                     }
                 }
             }
@@ -387,16 +475,14 @@ final class StringStartScanner
      * The starts of what a function-like ending in a return returns, separated by START_SEPARATOR: those of all its
      * returns (`return "lock_$id";`), or the items of the list it returns from a variable that it only sets to literal
      * lists and assigns items of (`$keys[] = "lock_$id"; ... return $keys;`), null if neither
-     *
-     * @param array<array-key, Node\Stmt> $stmts
      */
     private static function getReturnStart(
         Aliases $aliases,
         string $self,
-        array $stmts,
+        ClassMethod|Function_ $function_like,
         StringStartBody $body,
     ): ?string {
-        $stmts = array_values($stmts);
+        $stmts = $function_like->stmts ?? [];
         $return = $stmts === [] ? null : $stmts[count($stmts) - 1];
         if (!$return instanceof Return_ || $return->expr === null) {
             return null;
@@ -450,6 +536,16 @@ final class StringStartScanner
             }
         }
 
+        // a parameter holds the items the caller gives it, unless the function first sets it to a literal list
+        foreach ($function_like->params as $param) {
+            if ($param->var instanceof Variable
+                && $param->var->name === $name
+                && !self::isFirstSetToAList($stmts, $body, $name)
+            ) {
+                return null;
+            }
+        }
+
         // the variable used in any other way may get anything
         foreach ($body->variables as $variable) {
             if ($variable->name === $name && !isset($known[spl_object_id($variable)])) {
@@ -458,6 +554,35 @@ final class StringStartScanner
         }
 
         return $starts === [] ? null : implode(self::START_SEPARATOR, $starts);
+    }
+
+    /**
+     * Whether the first use of the variable is a statement setting it to a literal list
+     *
+     * @param list<Stmt> $stmts
+     * @psalm-capabilities read-props
+     */
+    private static function isFirstSetToAList(array $stmts, StringStartBody $body, string $name): bool
+    {
+        foreach ($body->variables as $variable) {
+            if ($variable->name !== $name) {
+                continue;
+            }
+
+            foreach ($stmts as $stmt) {
+                if ($stmt instanceof Expression
+                    && $stmt->expr instanceof Assign
+                    && $stmt->expr->var === $variable
+                    && $stmt->expr->expr instanceof Array_
+                ) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return false;
     }
 
     /**
@@ -485,11 +610,8 @@ final class StringStartScanner
         $arguments = [];
         $news = [];
         foreach ($nodes->calls as $call) {
-            if ($call instanceof New_ && $call->class instanceof Name) {
-                $is_self = in_array($call->class->toLowerString(), ['self', 'static'], true);
-                $target = strtolower(
-                    $is_self ? $self : ClassLikeAnalyzer::getFQCLNFromNameObject($call->class, $aliases),
-                );
+            $target = self::getConstructedClass($aliases, $self, $class, $call);
+            if ($target !== null) {
                 $news[$target][] = self::getNewArguments($aliases, $self, $call);
                 continue;
             }
@@ -505,7 +627,7 @@ final class StringStartScanner
                 continue;
             }
 
-            foreach (array_values($method->params) as $offset => $param) {
+            foreach ($method->params as $offset => $param) {
                 $argument = self::getArgument($call->getArgs(), $offset, $param);
                 if ($argument === false) {
                     unset($private[$name]);
@@ -531,6 +653,56 @@ final class StringStartScanner
         }
 
         return $encoded;
+    }
+
+    /**
+     * The class (lowercase) whose constructor the call runs: a `new`, that of a class without a constructor of its own
+     * included, or `parent::__construct()`. In a trait, `self` and `parent` stay as they are (see
+     * getNews()). Null if it runs none, or if the scan can't tell.
+     *
+     * @param ?ClassLike $within the class the call is written in
+     * @psalm-capabilities read-props
+     */
+    private static function getConstructedClass(
+        Aliases $aliases,
+        string $self,
+        ?ClassLike $within,
+        CallLike $call,
+    ): ?string {
+        $class = null;
+        if ($call instanceof New_) {
+            $class = $call->class instanceof Class_ && $call->class->getMethod('__construct') === null
+                ? $call->class->extends
+                : $call->class;
+        } elseif ($call instanceof StaticCall
+            && $call->name instanceof Identifier
+            && $call->name->toLowerString() === '__construct'
+        ) {
+            $class = $call->class;
+        }
+
+        if (!$class instanceof Name) {
+            return null;
+        }
+
+        $name = $class->toLowerString();
+        if ($name === 'self' || $name === 'static') {
+            return match (true) {
+                $within === null => null,
+                $within instanceof Trait_ => 'self',
+                default => strtolower($self),
+            };
+        }
+
+        if ($name === 'parent') {
+            if ($within instanceof Trait_) {
+                return $name;
+            }
+
+            $class = $within instanceof Class_ ? $within->extends : null;
+        }
+
+        return $class === null ? null : strtolower(ClassLikeAnalyzer::getFQCLNFromNameObject($class, $aliases));
     }
 
     /**
@@ -584,10 +756,10 @@ final class StringStartScanner
     }
 
     /**
-     * The starts of the arguments of the `new`, separated by ARGUMENT_SEPARATOR, or UNKNOWN_CALL when the scan can't
-     * tell which parameters they are given to
+     * The starts of the arguments of the `new` or of the call of the constructor, separated by ARGUMENT_SEPARATOR, or
+     * UNKNOWN_CALL when the scan can't tell which parameters they are given to
      */
-    private static function getNewArguments(Aliases $aliases, string $self, New_ $call): string
+    private static function getNewArguments(Aliases $aliases, string $self, CallLike $call): string
     {
         if ($call->isPartialFunctionApplication()) {
             return self::UNKNOWN_CALL;
@@ -595,11 +767,16 @@ final class StringStartScanner
 
         $arguments = [];
         foreach ($call->getArgs() as $arg) {
-            if ($arg->unpack || $arg->name !== null) {
+            if ($arg->unpack) {
                 return self::UNKNOWN_CALL;
             }
 
-            $arguments[] = implode(self::PART_SEPARATOR, self::getStart($aliases, $self, $arg->value));
+            $start = self::getStart($aliases, $self, $arg->value);
+            if ($arg->name !== null) {
+                $start = [self::NAME . $arg->name->toString(), ...$start];
+            }
+
+            $arguments[] = implode(self::PART_SEPARATOR, $start);
         }
 
         return implode(self::ARGUMENT_SEPARATOR, $arguments);
@@ -609,6 +786,7 @@ final class StringStartScanner
      * The properties only the class can set: private or readonly
      *
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getKnownProperties(ClassLike $class): array
     {
@@ -621,7 +799,7 @@ final class StringStartScanner
             }
         }
 
-        foreach ($class->getMethod('__construct')?->params ?? [] as $param) {
+        foreach ($class->getMethod('__construct')->params ?? [] as $param) {
             if (($param->isPrivate() || $param->isReadonly())
                 && $param->var instanceof Variable
                 && is_string($param->var->name)
@@ -634,9 +812,11 @@ final class StringStartScanner
     }
 
     /**
+     * The name of the property of `$this` the expression fetches, if it does
+     *
      * @psalm-mutation-free
      */
-    private static function getOwnPropertyName(Expr $expr): ?string
+    public static function getOwnPropertyName(Expr $expr): ?string
     {
         if ($expr instanceof PropertyFetch
             && $expr->var instanceof Variable
@@ -656,6 +836,7 @@ final class StringStartScanner
      * in the methods, which have names of their own, nor those of the default values of the parameters.
      *
      * @return array<int, string>
+     * @psalm-capabilities read-props
      */
     private static function getMagicConstants(
         ClassLike $class,
@@ -671,8 +852,9 @@ final class StringStartScanner
                     $constant instanceof MagicConst\Namespace_ => $aliases->namespace ?? '',
                     !$is_named => null,
                     $constant instanceof MagicConst\Class_ => $self,
-                    $constant instanceof MagicConst\Function_ => $method->name->toString(),
-                    $constant instanceof MagicConst\Method => $self . '::' . $method->name->toString(),
+                    $constant instanceof MagicConst\Function_ => SimpleNameResolver::getWrittenMethodName($method),
+                    $constant instanceof MagicConst\Method
+                        => $self . '::' . SimpleNameResolver::getWrittenMethodName($method),
                     default => null,
                 };
                 if ($value !== null) {

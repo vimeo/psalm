@@ -6,18 +6,25 @@ namespace Psalm\Tests\Internal;
 
 use FilesystemIterator;
 use PHPUnit\Framework\Attributes\Depends;
+use Psalm\Config;
 use Psalm\Tests\TestCase;
 use RegexIterator;
 use Symfony\Component\Process\Process;
 
+use function Psalm\Internal\Stubs\getExtensionChanges;
+use function array_diff;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_keys;
+use function array_unique;
+use function array_values;
 use function dirname;
 use function file_put_contents;
 use function hash_file;
 use function is_file;
 use function ksort;
+use function preg_match;
+use function str_replace;
 use function substr;
 use function sys_get_temp_dir;
 use function tempnam;
@@ -182,6 +189,37 @@ final class CallMapTest extends TestCase
         }
     }
 
+    public function testExtensionsOfTheCallMapsAreSupported(): void
+    {
+        $config = Config::loadFromXML(dirname(__DIR__, 2), '<?xml version="1.0"?><psalm></psalm>');
+        $supported = [
+            ...array_keys($config->php_extensions),
+            ...$config->php_extensions_supported_by_psalm_callmaps,
+        ];
+
+        foreach ([70, 71, 72, 73, 74, 80, 81, 82, 83, 84, 85, 86] as $version) {
+            /** @var array<string, string> $extensions */
+            $extensions = require self::DICTIONARY_PATH . '/autogen/CallMapExtensions_' . $version . '.php';
+            // Composer names the `Zend OPcache` extension `ext-zend-opcache`
+            $composer_names = str_replace(' ', '-', array_values(array_unique($extensions)));
+
+            self::assertSame([], array_values(array_diff($composer_names, $supported)), (string) $version);
+        }
+    }
+
+    public function testExtensionChangesMatchTheReflectedExtensions(): void
+    {
+        require_once dirname(__DIR__, 2) . '/bin/stubs/gen_callmap_utils.php';
+
+        $extensions = [];
+        foreach ([70, 71, 72, 73, 74, 80, 81, 82, 83, 84, 85, 86] as $version) {
+            /** @var array<string, string> */
+            $extensions[$version] = require self::DICTIONARY_PATH . '/autogen/CallMapExtensions_' . $version . '.php';
+        }
+
+        self::assertSame(getExtensionChanges($extensions), require self::DICTIONARY_PATH . '/CallMapExtensions.php');
+    }
+
     public function testDsLegacyInterfaceOverridesArePreserved(): void
     {
         foreach ([70, 71, 72, 73, 74, 80, 81, 82, 83, 84, 85, 86] as $version) {
@@ -243,7 +281,13 @@ final class CallMapTest extends TestCase
         $expected = [];
         foreach ($callMaps as $file => $callMap) {
             foreach ($callMap as $key => $_) {
-                if (!isset($oldest[$key])) {
+                // a constructor the oldest callmap lists under its PHP 4 name (`finfo::finfo`) predates the callmaps
+                $old_style_constructor = preg_match('/^([^:]+)::__construct$/', $key, $matches) === 1
+                    ? $matches[1] . '::' . $matches[1]
+                    : null;
+                if (!isset($oldest[$key])
+                    && ($old_style_constructor === null || !isset($oldest[$old_style_constructor]))
+                ) {
                     $expected[$key] ??= (int) substr($file, 8, 2);
                 }
             }
@@ -281,9 +325,15 @@ final class CallMapTest extends TestCase
     #[Depends('testLoadCallMaps')]
     public function testTypesAreParsable(array $callMaps): void
     {
+        // the callmaps mostly repeat each other's types
+        $parsed = [];
         foreach ($callMaps as $callMap) {
             foreach ($callMap as $function => $signature) {
                 foreach (array_diff_key($signature, [-2 => true]) as $type) {
+                    if (isset($parsed[$type])) {
+                        continue;
+                    }
+                    $parsed[$type] = true;
                     self::assertStringIsParsableType($type, "Function " . $function . " in main CallMap contains invalid type declaration " . $type);
                 }
             }

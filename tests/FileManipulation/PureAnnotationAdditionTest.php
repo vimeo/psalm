@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\FileManipulation;
 
 use Override;
+use Psalm\Tests\TestConfig;
 
 final class PureAnnotationAdditionTest extends FileManipulationTestCase
 {
@@ -673,6 +674,45 @@ final class PureAnnotationAdditionTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingPureAnnotation'],
                 'safe_types' => true,
             ],
+            'dontAddPureAnnotationSuppressedByTheConfig' => [
+                'input' => '<?php
+                    function foo(string $s): string {
+                        return $s;
+                    }',
+                'output' => '<?php
+                    function foo(string $s): string {
+                        return $s;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPureAnnotation'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('MissingPureAnnotation', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
+            ],
+            'dontAddPureAnnotationSuppressedInTheDocblock' => [
+                'input' => '<?php
+                    /**
+                     * @psalm-suppress MissingPureAnnotation
+                     */
+                    function foo(string $s): string {
+                        return $s;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @psalm-suppress MissingPureAnnotation
+                     */
+                    function foo(string $s): string {
+                        return $s;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPureAnnotation'],
+                'safe_types' => true,
+            ],
             'addPureAnnotationToFunctionCreatingArrowFunction' => [
                 'input' => '<?php
                     /**
@@ -691,6 +731,67 @@ final class PureAnnotationAdditionTest extends FileManipulationTestCase
                         return fn(int $i): string => $f($i);
                     }',
                 'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPureAnnotation'],
+                'safe_types' => true,
+            ],
+            'addWildcardPurityToTheTypeOnly' => [
+                'input' => '<?php
+                    /**
+                     * @param Closure $Closure the Closure to call
+                     */
+                    function foo(Closure $Closure): void {
+                        $Closure();
+                    }
+
+                    /**
+                     * @param $f the closure to call
+                     */
+                    function bar(Closure $f): void {
+                        $f();
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param Closure[_] $Closure the Closure to call
+                     *
+                     * @psalm-capabilities read-props
+                     */
+                    function foo(Closure $Closure): void {
+                        $Closure();
+                    }
+
+                    /**
+                     * @param Closure[_] $f the closure to call
+                     *
+                     * @psalm-capabilities read-props
+                     */
+                    function bar(Closure $f): void {
+                        $f();
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingPureAnnotation'],
+                'safe_types' => true,
+            ],
+            'addPureAnnotationNextToAnUnknownOne' => [
+                'input' => '<?php
+                    /**
+                     * @param Closure(): int $f
+                     * @psalm-foo
+                     */
+                    function foo(Closure $f): int {
+                        return $f();
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param Closure[_](): int $f
+                     *
+                     * @psalm-foo
+                     *
+                     * @psalm-pure
+                     */
+                    function foo(Closure $f): int {
+                        return $f();
+                    }',
+                'php_version' => '8.0',
                 'issues_to_fix' => ['MissingPureAnnotation'],
                 'safe_types' => true,
             ],
