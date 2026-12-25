@@ -34,7 +34,6 @@ use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyOf;
-use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
@@ -1612,26 +1611,6 @@ final class UnionTypeComparator
                 $matching_input_keys[$input_type_part->getKey()] = true;
 
                 continue;
-            }
-
-            // a union of shapes is held in one array type, of which one shape may fit
-            if ($input_type_part instanceof TKeyedArray
-                && count($input_type_part->getDisjointMembers()) > 1
-            ) {
-                foreach ($input_type_part->getDisjointMembers() as $member) {
-                    if (self::canBeContainedBy(
-                        $codebase,
-                        new Union([$member]),
-                        $container_type,
-                        $ignore_null,
-                        $ignore_false,
-                        coerced_parts_match: $coerced_parts_match,
-                    )) {
-                        $matching_input_keys[$input_type_part->getKey()] = true;
-
-                        continue 2;
-                    }
-                }
             }
 
             if ($coerced_parts_match && $input_type_part instanceof TIterable) {
