@@ -2800,6 +2800,41 @@ final class ArgTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'unionOfShapesOneOfWhichFitsIsAPossiblyInvalidArgument' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int} $point */
+                    function takes(array $point): void {}
+
+                    /** @param array{a: int, b: int}|array{z: int} $shape */
+                    function f(array $shape): void {
+                        takes($shape);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31',
+            ],
+            'unionOfShapesOneOfWhichFitsIsAPossiblyInvalidPropertyAssignmentValue' => [
+                'code' => '<?php
+                    final class P {
+                        /** @var array{a: int, b: int} */
+                        public array $point = ["a" => 1, "b" => 2];
+                    }
+
+                    /** @param array{a: int, b: int}|array{z: int} $shape */
+                    function f(P $p, array $shape): void {
+                        $p->point = $shape;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:37',
+            ],
+            'unionOfShapesNoneOfWhichFitsIsAnInvalidArgument' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int} $point */
+                    function takes(array $point): void {}
+
+                    /** @param array{x: int}|array{z: int} $shape */
+                    function f(array $shape): void {
+                        takes($shape);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31',
+            ],
             'unsealedShapeReturnedAsAnUnsealedShapeWithAnOptionalKeyOfAnotherType' => [
                 'code' => '<?php
                     /**
