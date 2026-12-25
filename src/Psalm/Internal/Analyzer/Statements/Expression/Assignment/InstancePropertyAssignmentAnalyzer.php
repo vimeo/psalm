@@ -1819,6 +1819,11 @@ final class InstancePropertyAssignmentAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
 
+            // what a condition said of the property no longer holds
+            if ($var_id !== null) {
+                $context->vars_in_scope[$var_id] = Type::getMixed();
+            }
+
             return [];
         }
 

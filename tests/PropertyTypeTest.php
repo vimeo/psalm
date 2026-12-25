@@ -6034,6 +6034,20 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedPropertyFetch', 'MixedArgument', 'MixedAssignment', 'MixedPropertyAssignment'],
             ],
+            'propertyOfAMixedValueAssignedAfterAConditionOnItIsNoLongerWhatTheConditionSaid' => [
+                'code' => '<?php
+                    /** @param mixed $response */
+                    function f($response, bool $b): void {
+                        if ($response->error === false && $b) {
+                            $response->error = "text";
+                            if ($response->error === "text") {
+                                echo "set";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedPropertyFetch', 'MixedPropertyAssignment'],
+            ],
             'propertyOfACapturedVariablePassedByReferenceByAClosureIsForgottenAfterTheCall' => [
                 'code' => '<?php
                     final class Queue {
@@ -18576,6 +18590,18 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'MixedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - f() of type mixed cannot be assigned to',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'propertyOfAMixedValueAssignedAfterAConditionOnItIsMixed' => [
+                'code' => '<?php
+                    /** @param mixed $response */
+                    function f($response, bool $b): void {
+                        if ($response->error === false && $b) {
+                            $response->error = "text";
+                            echo strlen($response->error);
+                        }
+                    }',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41',
+                'error_levels' => ['MixedPropertyFetch', 'MixedPropertyAssignment'],
             ],
             'arrayOffsetObjectOfPropertyAssignmentIsNamed' => [
                 'code' => '<?php
