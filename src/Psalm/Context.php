@@ -407,6 +407,15 @@ final class Context
     public array $negated_phantom_files = [];
 
     /**
+     * The files the code before this point included in this scope and in the same block: the variables they set are
+     * still there, while a branch, a loop or a try may forget them
+     *
+     * @internal
+     * @var array<string, true>
+     */
+    public array $included_files = [];
+
+    /**
      * A list of clauses in Conjunctive Normal Form
      *
      * @var list<Clause>
@@ -675,6 +684,8 @@ final class Context
     public function __clone()
     {
         Perf\Collector::work('context.clones');
+
+        $this->included_files = [];
 
         if ($this->references_in_scope) {
             $this->vars_in_scope = self::copyVarsInScope($this->vars_in_scope);

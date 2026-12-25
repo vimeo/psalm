@@ -16,7 +16,10 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
+use Psalm\Plugin\EventHandler\BeforeFileAnalysisInterface;
 use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
+use Psalm\Plugin\EventHandler\Event\BeforeFileAnalysisEvent;
+use Psalm\PluginRegistrationSocket;
 use Psalm\Storage\ClassLikeStorage;
 use ReflectionProperty;
 
@@ -24,6 +27,7 @@ use function addslashes;
 use function array_combine;
 use function array_keys;
 use function array_map;
+use function basename;
 use function define;
 use function dirname;
 use function getcwd;
@@ -127,6 +131,74 @@ final class IncludeTest extends TestCase
             $file_analyzer = new FileAnalyzer($this->project_analyzer, $file_path, $config->shortenFileName($file_path));
             $file_analyzer->analyze();
         }
+    }
+
+    /**
+     * @param list<string> $analyzed_files the file, then those it includes, as often as they are analyzed
+     */
+    #[DataProvider('providerFilesIncludingEachOther')]
+    public function testFileThatOnlyDeclaresIsIncludedOnce(string $code, string $values, array $analyzed_files): void
+    {
+        $hook = new class implements BeforeFileAnalysisInterface {
+            /** @var list<string> */
+            public static array $analyzed_files = [];
+
+            #[Override]
+            public static function beforeAnalyzeFile(BeforeFileAnalysisEvent $event): void
+            {
+                self::$analyzed_files[] = basename($event->getStatementsSource()->getFilePath());
+            }
+        };
+        $hook::$analyzed_files = [];
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($hook::class);
+
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR;
+
+        foreach (['a', 'b', 'c', 'd'] as $name) {
+            $this->addFile($dir . $name . '.php', str_replace('{name}', $name, $code));
+        }
+
+        $this->addFile($dir . 'values.php', $values);
+
+        $this->assertSame([], $this->analyzeFilesInOrder(['a.php']));
+        $this->assertSame($analyzed_files, $hook::$analyzed_files);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerFilesIncludingEachOther(): iterable
+    {
+        $includes = '
+            require_once "a.php";
+            require_once "b.php";
+            require_once "c.php";
+            require_once "d.php";
+        ';
+        $function = ' function {name}(): void {} ';
+        $files = ['a.php', 'b.php', 'c.php', 'd.php'];
+
+        yield 'use' => ['<?php use Foo\Bar;' . $includes . $function, '<?php', $files];
+        yield 'groupUse' => ['<?php use Foo\{Bar, Baz};' . $includes . $function, '<?php', $files];
+        yield 'strictTypes' => ['<?php declare(strict_types=1);' . $includes . $function, '<?php', $files];
+        yield 'comment' => ['<?php' . $includes . $function . '// the end', '<?php', $files];
+        yield 'namespace' => ['<?php namespace Foo;' . $includes . $function, '<?php', $files];
+        yield 'fileDocblock' => ['<?php /** @license MIT */ use Foo\Bar;' . $includes . $function, '<?php', $files];
+
+        yield 'includedFileWithOtherCode' => [
+            '<?php use Foo\Bar;' . $includes . 'require_once "values.php";' . $function,
+            '<?php $x = 5;',
+            ['a.php', 'b.php', 'c.php', 'd.php', 'values.php', 'values.php', 'values.php', 'values.php'],
+        ];
+
+        yield 'includesInFunctions' => [
+            '<?php use Foo\Bar; function {name}(): void {' . $includes . '}',
+            '<?php',
+            $files,
+        ];
     }
 
     /**
@@ -632,6 +704,151 @@ final class IncludeTest extends TestCase
                 'files_to_check' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php',
+                ],
+            ],
+            'variablesOfAFileIncludedThroughAnotherOneInEachFunction' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php' => '<?php
+                        function first(): int {
+                            require("settings.php");
+                            return $x;
+                        }
+
+                        function second(): int {
+                            require("settings.php");
+                            return $x;
+                        }
+
+                        function branches(bool $b): int {
+                            if ($b) {
+                                require_once("settings.php");
+                            } else {
+                                require_once("settings.php");
+                            }
+
+                            return $x;
+                        }
+
+                        function afterABranch(bool $b): int {
+                            if ($b) {
+                                require_once("settings.php");
+                            }
+
+                            require_once("settings.php");
+
+                            return $x;
+                        }',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'settings.php' => '<?php
+                        declare(strict_types=1);
+                        require_once("values.php");',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'values.php' => '<?php
+                        $x = 5;',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
+                ],
+            ],
+            'variablesOfAFileIncludedThroughAnotherOneInALoop' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php' => '<?php
+                        /** @param list<int> $list */
+                        function inForeach(array $list): void {
+                            foreach ($list as $_) {
+                                require_once("settings.php");
+                                echo $x;
+                            }
+                        }
+
+                        function inWhile(int $n): void {
+                            $previous = 0;
+                            while ($n-- > 0) {
+                                require_once("settings.php");
+                                echo $x + $previous;
+                                $previous = $x;
+                            }
+                        }
+
+                        function inDo(int $n): void {
+                            do {
+                                require_once("settings.php");
+                                echo $x;
+                                $n--;
+                            } while ($n > 0);
+                        }',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'settings.php' => '<?php
+                        declare(strict_types=1);
+                        require_once("values.php");',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'values.php' => '<?php
+                        $x = 5;',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
+                ],
+            ],
+            'variablesOfAFileIncludedThroughAnotherOneAgainAfterATry' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php' => '<?php
+                        function f(): int {
+                            try {
+                                require_once("settings.php");
+                            } catch (Exception $e) {
+                            }
+
+                            require_once("settings.php");
+
+                            return $x;
+                        }',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'settings.php' => '<?php
+                        declare(strict_types=1);
+                        require_once("values.php");',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'values.php' => '<?php
+                        $x = 5;',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
+                ],
+            ],
+            'plainRequireSetsTheVariablesAgain' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php' => '<?php
+                        function f(): int {
+                            require("settings.php");
+                            $x = "a";
+                            echo $x;
+                            require("settings.php");
+
+                            return $x;
+                        }',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'settings.php' => '<?php
+                        declare(strict_types=1);
+                        require("values.php");',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'values.php' => '<?php
+                        $x = 5;',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
+                ],
+            ],
+            'docblockOfAUseTypesTheVariablesOfEachIncluder' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php' => '<?php
+                        function first(): string {
+                            require("template.php");
+                            return $title;
+                        }
+
+                        function second(): string {
+                            require("template.php");
+                            return $title;
+                        }',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'template.php' => '<?php
+                        /** @var string $title */
+                        use Foo\Bar;
+
+                        function render(): void {}',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
                 ],
             ],
             'variadicArgs' => [

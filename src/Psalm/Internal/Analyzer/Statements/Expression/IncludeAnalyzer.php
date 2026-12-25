@@ -166,8 +166,14 @@ final class IncludeAnalyzer
         // the included code runs in the process of the code including it
         $cli_only = CliOutput::isInCliOnlyCode($statements_analyzer, $context);
 
+        $included_file_storage = $codebase->file_storage_provider->get($path_to_file);
+
         if ($statements_analyzer->hasAlreadyRequiredFilePath($path_to_file)
-            && (!$codebase->file_storage_provider->get($path_to_file)->has_extra_statements
+            && (!$included_file_storage->has_extra_statements
+                // the variables the files it includes set are still in this scope
+                || ($included_file_storage->only_declares_and_includes
+                    && $is_include_once
+                    && isset($context->included_files[$path_to_file]))
                 || ($config->respect_include_once
                     && $is_include_once
                     // its top-level code analyzed as command-line code may run outside of it from here
@@ -177,6 +183,7 @@ final class IncludeAnalyzer
         }
 
         $file_analyzer->addRequiredFilePath($path_to_file, $cli_only);
+        $context->included_files[$path_to_file] = true;
 
         self::analyzeIncludedCode($statements_analyzer, $stmt, $path_to_file, $context, $cli_only);
     }
