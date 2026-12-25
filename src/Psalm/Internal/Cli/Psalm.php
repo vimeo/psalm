@@ -47,6 +47,7 @@ use ReflectionClass;
 use RuntimeException;
 use Symfony\Component\Filesystem\Path;
 use Throwable;
+use UnexpectedValueException;
 
 use function array_filter;
 use function array_key_exists;
@@ -486,12 +487,21 @@ final class Psalm
             $report_file_paths = [$report_file_paths];
         }
 
-        $file_report_options = ProjectAnalyzer::getFileReportOptions(
-            $report_file_paths,
-            isset($options['report-show-info'])
-                ? $options['report-show-info'] !== 'false' && $options['report-show-info'] !== '0'
-                : true,
-        );
+        try {
+            $file_report_options = ProjectAnalyzer::getFileReportOptions(
+                $report_file_paths,
+                isset($options['report-show-info'])
+                    ? $options['report-show-info'] !== 'false' && $options['report-show-info'] !== '0'
+                    : true,
+            );
+        } catch (UnexpectedValueException $e) {
+            fwrite(
+                STDERR,
+                $e->getMessage() . '. Available extensions: ' . implode(', ', array_keys(Report::getMapping()))
+                    . PHP_EOL,
+            );
+            exit(1);
+        }
 
         $project_analyzer = ProjectBootstrap::createProjectAnalyzer(
             $options,
