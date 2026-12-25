@@ -2266,6 +2266,28 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'domXPathQueryOfAnExpressionWithoutTheNamespaceAxisReturnsNoNamespaceNodes' => [
+                'code' => '<?php
+                    final class Path extends DOMXPath {}
+
+                    function texts(DOMXPath $xpath, Path $path, string $any, bool $flag): void {
+                        foreach ($xpath->query("//a") as $node) {
+                            echo $node->textContent;
+                        }
+
+                        $nodes = $xpath->query($flag ? "//a" : "//b");
+                        $ofASubclass = $path->query("//a");
+                        $namespaces = $xpath->query("//namespace::*");
+                        $unknown = $xpath->query($any);
+                        /** @psalm-check-type-exact $nodes = DOMNodeList<DOMNode>|false */
+                        /** @psalm-check-type-exact $ofASubclass = DOMNodeList<DOMNode>|false */
+                        /** @psalm-check-type-exact $namespaces = DOMNodeList<DOMNameSpaceNode|DOMNode>|false */
+                        /** @psalm-check-type-exact $unknown = DOMNodeList<DOMNameSpaceNode|DOMNode>|false */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'filterVarIntWithFloatLiteralsOutsideTheRangeOfAnInt' => [
                 'code' => '<?php
                     $big = filter_var(1e30, FILTER_VALIDATE_INT);
