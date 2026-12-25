@@ -57,6 +57,7 @@ use function array_search;
 use function array_slice;
 use function array_sum;
 use function array_values;
+use function basename;
 use function chdir;
 use function count;
 use function defined;
@@ -150,8 +151,9 @@ final class Psalm
         'find-references-to:',
         'help',
         'ignore-baseline',
-        'init',
+        'init::', // takes no value, declared to reject one instead of ignoring it
         'init-ci',
+        'force',
         'memory-limit:',
         'min-type-coverage:',
         'monochrome',
@@ -265,6 +267,19 @@ final class Psalm
         ]);
 
         CliUtils::rejectSeveralConfigs($options);
+
+        if (is_string($options['i'] ?? null)) {
+            fwrite(
+                STDERR,
+                '--init takes no value: use psalm --init [source_dir] [--error-level=LEVEL]' . PHP_EOL,
+            );
+            exit(1);
+        }
+
+        if (isset($options['force']) && !isset($options['i'])) {
+            fwrite(STDERR, '--force needs --init' . PHP_EOL);
+            exit(1);
+        }
 
         if (array_key_exists('h', $options)) {
             echo self::getHelpText();
@@ -952,10 +967,20 @@ final class Psalm
      *
      * @param list<string> $operands the source directory and the level, both optional
      */
-    private static function generateConfig(string $current_dir, array $operands, string $vendor_dir): ?string
-    {
-        if (file_exists($current_dir . DIRECTORY_SEPARATOR . 'psalm.xml')) {
-            fwrite(STDERR, 'A config file already exists in the current directory' . PHP_EOL);
+    private static function generateConfig(
+        string $current_dir,
+        array $operands,
+        string $vendor_dir,
+        array $options,
+    ): ?string {
+        $existing_config = self::getExistingConfig($current_dir);
+
+        if ($existing_config !== null && !isset($options['force'])) {
+            fwrite(
+                STDERR,
+                basename($existing_config) . ' already exists in the current directory: add --force to replace it'
+                    . PHP_EOL,
+            );
             exit(1);
         }
 
@@ -966,30 +991,55 @@ final class Psalm
 
         $init_source_dir = $operands[0] ?? null;
 
-        if (isset($operands[1])) {
-            if (!preg_match('/^[1-8]$/', $operands[1])) {
-                fwrite(STDERR, 'Config strictness must be a number between 1 and 8 inclusive' . PHP_EOL);
+        if (isset($operands[1], $options['error-level'])) {
+            fwrite(STDERR, 'Give the level of --init once: as its second argument or with --error-level' . PHP_EOL);
+            exit(1);
+        }
+
+        $level = $operands[1] ?? $options['error-level'] ?? null;
+
+        if ($level !== null) {
+            if (!is_string($level) || !preg_match('/^[1-8]\z/', $level)) {
+                fwrite(
+                    STDERR,
+                    (isset($operands[1]) ? 'Config strictness must be a number between 1 and 8 inclusive'
+                        : '--error-level expects a number from 1 to 8') . PHP_EOL,
+                );
                 exit(1);
             }
 
-            $init_level = (int) $operands[1];
+            $init_level = (int) $level;
 
-            self::writeConfig($current_dir, $init_source_dir, $init_level, $vendor_dir);
+            $config_name = self::writeConfig($current_dir, $init_source_dir, $init_level, $vendor_dir);
 
-            echo 'Created psalm.xml with errorLevel ' . $init_level . ' (1 is the strictest, 8 the most lenient)'
-                . PHP_EOL . self::getInitLevelNote($init_level) . 'Run Psalm again to analyze the project' . PHP_EOL;
+            echo 'Created ' . $config_name . ' with errorLevel ' . $init_level
+                . ' (1 is the strictest, 8 the most lenient)' . PHP_EOL
+                . self::getInitLevelNote($init_level) . 'Run Psalm again to analyze the project' . PHP_EOL;
             exit(0);
         }
 
         return $init_source_dir;
     }
 
+    /**
+     * The config of the directory itself, not one of its parents
+     */
+    private static function getExistingConfig(string $current_dir): ?string
+    {
+        $path = Config::locateConfigFile($current_dir);
+
+        return $path !== null && dirname($path) === realpath($current_dir) ? $path : null;
+    }
+
+    /**
+     * @return string the name of the file: that of the config it replaces, or else psalm.xml
+     */
     private static function writeConfig(
         string $current_dir,
         ?string $source_dir,
         int $level,
         string $vendor_dir,
-    ): void {
+    ): string {
         try {
             $contents = Creator::getContents($current_dir, $source_dir, $level, $vendor_dir);
         } catch (ConfigCreationException $e) {
@@ -997,10 +1047,15 @@ final class Psalm
             exit(1);
         }
 
-        if (@file_put_contents($current_dir . DIRECTORY_SEPARATOR . 'psalm.xml', $contents) === false) {
-            fwrite(STDERR, 'Could not write to psalm.xml' . PHP_EOL);
+        $path = self::getExistingConfig($current_dir) ?? $current_dir . DIRECTORY_SEPARATOR . 'psalm.xml';
+        $name = basename($path);
+
+        if (@file_put_contents($path, $contents) === false) {
+            fwrite(STDERR, 'Could not write to ' . $name . PHP_EOL);
             exit(1);
         }
+
+        return $name;
     }
 
     private static function generateCiConfig(string $current_dir): void
@@ -1205,9 +1260,9 @@ final class Psalm
             );
         }
 
-        self::writeConfig($current_dir, $init_source_dir, $init_level, $vendor_dir);
+        $config_name = self::writeConfig($current_dir, $init_source_dir, $init_level, $vendor_dir);
 
-        echo 'Created psalm.xml with errorLevel ' . $init_level
+        echo 'Created ' . $config_name . ' with errorLevel ' . $init_level
             . ($issues_by_file !== [] ? ' (picked from the issues found' : ' (no issues found')
             . '; 1 is the strictest, 8 the most lenient)' . "\n"
             . self::getInitLevelNote($init_level)
@@ -1472,6 +1527,7 @@ final class Psalm
                 $current_dir,
                 CliUtils::getOperands($args, self::SHORT_OPTIONS, self::LONG_OPTIONS),
                 $vendor_dir,
+                $options,
             );
 
             try {
@@ -1883,9 +1939,14 @@ final class Psalm
             -v, --version
                 Display the Psalm version
 
-            -i, --init [source_dir=src] [level=3]
-                Create a psalm config file in the current directory that points to [source_dir]
-                at the required level, from 1, most strict, to 8, most permissive.
+            -i, --init [source_dir] [level]
+                Create a psalm config file in the current directory that points to [source_dir], by default
+                src or the autoload directories of composer.json, at the required level, from 1, most strict,
+                to 8, most permissive. --error-level=LEVEL sets the level without a [source_dir].
+                Without a level, Psalm analyses the project and picks one from the issues it finds.
+
+            --force
+                With --init, replace the config file of the current directory.
 
             --init-ci
                 Create a GitHub Actions workflow file at .github/workflows/psalm.yml.

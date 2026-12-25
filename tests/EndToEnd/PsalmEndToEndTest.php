@@ -27,6 +27,7 @@ use function file_put_contents;
 use function fwrite;
 use function getenv;
 use function getmypid;
+use function glob;
 use function in_array;
 use function json_decode;
 use function json_encode;
@@ -622,6 +623,125 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         yield 'flags' => [['--no-cache', '-m', 'src', '3']];
         yield 'an option with a value' => [['src', '3', '--threads=1']];
         yield 'a value after a space' => [['-r', '.', 'src', '3']];
+        yield 'the level as an option' => [['--error-level=3']];
+        yield 'the level as an option, with a source directory' => [['src', '--error-level', '3']];
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideInvalidInitArguments')]
+    public function testInitRejectsInvalidArguments(array $args, string $message): void
+    {
+        $process = self::newProcess([PHP_BINARY, $this->psalm, ...$args], self::$tmpDir, self::agentEnvVarsToUnset());
+        $process->run();
+
+        $this->assertSame(1, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertStringContainsString($message . PHP_EOL, $process->getErrorOutput());
+        $this->assertFileDoesNotExist(self::$tmpDir . '/psalm.xml');
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string}>
+     * @psalm-pure
+     */
+    public static function provideInvalidInitArguments(): iterable
+    {
+        $level = '--error-level expects a number from 1 to 8';
+
+        yield 'a value' => [
+            ['--init=3'],
+            '--init takes no value: use psalm --init [source_dir] [--error-level=LEVEL]',
+        ];
+        yield 'an error level out of range' => [['--init', '--error-level=9'], $level];
+        yield 'two error levels' => [['--init', '--error-level=1', '--error-level=2'], $level];
+        yield 'an argument out of range' => [
+            ['--init', 'src', '9'],
+            'Config strictness must be a number between 1 and 8 inclusive',
+        ];
+        yield 'the level as an argument and an option' => [
+            ['--init', 'src', '3', '--error-level=3'],
+            'Give the level of --init once: as its second argument or with --error-level',
+        ];
+        yield 'force without init' => [['--force'], '--force needs --init'];
+    }
+
+    #[DataProvider('provideConfigNames')]
+    public function testInitReplacesAConfigOnlyWithForce(string $name): void
+    {
+        $config = self::$tmpDir . '/' . $name;
+        file_put_contents($config, 'old');
+
+        try {
+            $command = [PHP_BINARY, $this->psalm, '--init', '--error-level=3'];
+            $refused = self::newProcess($command, self::$tmpDir, self::agentEnvVarsToUnset());
+            $refused->run();
+            $after_refused = file_get_contents($config);
+
+            $forced = self::newProcess([...$command, '--force'], self::$tmpDir, self::agentEnvVarsToUnset());
+            $forced->run();
+            $after_forced = (string) file_get_contents($config);
+            $configs = glob(self::$tmpDir . '/psalm*xml*');
+        } finally {
+            unlink($config);
+        }
+
+        $this->assertSame(1, $refused->getExitCode());
+        $this->assertStringContainsString(
+            $name . ' already exists in the current directory: add --force to replace it' . PHP_EOL,
+            $refused->getErrorOutput(),
+        );
+        $this->assertSame('old', $after_refused);
+
+        $this->assertSame(0, $forced->getExitCode(), $forced->getErrorOutput());
+        $this->assertStringContainsString('Created ' . $name . ' with errorLevel 3', $forced->getOutput());
+        $this->assertStringContainsString('errorLevel="3"', $after_forced);
+        $this->assertSame([$config], $configs);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideConfigNames(): iterable
+    {
+        yield 'psalm.xml' => ['psalm.xml'];
+        yield 'psalm.xml.dist' => ['psalm.xml.dist'];
+        yield 'psalm.dist.xml' => ['psalm.dist.xml'];
+    }
+
+    public function testInitPicksTheLevelWhenItReplacesAConfig(): void
+    {
+        file_put_contents(self::$tmpDir . '/psalm.xml', 'old');
+
+        $output = $this->runPsalm(['--init', '--force'], self::$tmpDir, false, false)['STDOUT'];
+
+        $this->assertStringContainsString('(picked from the issues found', $output);
+        $this->assertStringContainsString('<projectFiles>', (string) file_get_contents(self::$tmpDir . '/psalm.xml'));
+    }
+
+    public function testInitIgnoresTheConfigOfAParentDirectory(): void
+    {
+        $project_dir = self::$tmpDir . '/src/project';
+        mkdir($project_dir . '/src', 0777, true);
+        mkdir($project_dir . '/vendor');
+        file_put_contents($project_dir . '/composer.json', '{}');
+        file_put_contents(
+            $project_dir . '/vendor/autoload.php',
+            '<?php return require ' . var_export(self::$tmpDir . '/vendor/autoload.php', true) . ';',
+        );
+        file_put_contents(self::$tmpDir . '/psalm.xml', 'parent');
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--init', '--error-level=3'],
+            $project_dir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertFileExists($project_dir . '/psalm.xml');
+        $this->assertSame('parent', file_get_contents(self::$tmpDir . '/psalm.xml'));
     }
 
     public function testInitCiReportsADirectoryItCannotCreate(): void

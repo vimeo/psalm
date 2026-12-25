@@ -14,6 +14,12 @@ Generate a config file:
 
 Psalm will scan your project and figure out an appropriate [error level](error_levels.md) for your codebase.
 
+```bash
+./vendor/bin/psalm --init --error-level=3      # sets the level instead of scanning the project
+./vendor/bin/psalm --init lib --error-level=3  # analyses lib/
+./vendor/bin/psalm --init --force              # replaces the existing config file
+```
+
 Then run Psalm:
 
 ```bash
