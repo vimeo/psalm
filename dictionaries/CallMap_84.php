@@ -6147,7 +6147,7 @@ return array (
     -1 => 'bool',
     'from' => 'string',
     'to' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'cos' => 
   array (
@@ -15869,7 +15869,7 @@ return array (
   array (
     -1 => 'Directory|false',
     'directory' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'directory::close' => 
   array (
@@ -28544,7 +28544,7 @@ return array (
     -1 => 'array<array-key, mixed>|false',
     'filename' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'file_exists' => 
   array (
@@ -28567,7 +28567,7 @@ return array (
     'filename' => 'string',
     'data' => 'array<array-key, float|int|stringable-object|string>|float|int|stringable-object|resource|string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'fileatime' => 
   array (
@@ -28993,7 +28993,7 @@ return array (
     'finfo' => 'finfo',
     'string' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'finfo_close' => 
   array (
@@ -29006,7 +29006,7 @@ return array (
     'finfo' => 'finfo',
     'filename' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'finfo_open' => 
   array (
@@ -62081,7 +62081,7 @@ return array (
   array (
     0 => 'false|resource',
     'directory' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'openlog' => 
@@ -71873,7 +71873,7 @@ return array (
     -1 => 'false|int',
     'filename' => 'string',
     'use_include_path=' => 'bool',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'readgzfile' => 
   array (
@@ -80302,7 +80302,7 @@ return array (
     -1 => 'bool',
     'from' => 'string',
     'to' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'rename_function' => 
   array (
@@ -80476,7 +80476,7 @@ return array (
   array (
     -1 => 'bool',
     'directory' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'round' => 
   array (
@@ -81787,7 +81787,7 @@ return array (
     -1 => 'array<array-key, mixed>|false',
     'directory' => 'string',
     'sorting_order=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'sdo_das_changesummary::beginlogging' => 
   array (
@@ -92991,7 +92991,7 @@ return array (
     '&w error_code=' => 'int',
     '&w error_message=' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'stream_socket_shutdown' => 
@@ -108788,7 +108788,7 @@ return array (
   array (
     -1 => 'bool',
     'filename' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'unpack' => 
   array (
