@@ -11,11 +11,38 @@ namespace StubPseudoMethod;
  * @method static string staticByInstance()
  * @method static string notPublic()
  * @method string secret()
+ * @method static non-empty-string inherited()
+ * @method static non-empty-string notInStub()
  */
 class DB extends Facade
 {
+    public static function notInStub(): string
+    {
+        return 'a';
+    }
 }
 
 class ChildDB extends DB
 {
+}
+
+trait Greets
+{
+    public function greet(): int
+    {
+        return 1;
+    }
+}
+
+class GreetingDB extends DB
+{
+    use Greets {
+        greet as hello;
+    }
+
+    /** @return numeric-string */
+    public static function inherited(): string
+    {
+        return '1';
+    }
 }
