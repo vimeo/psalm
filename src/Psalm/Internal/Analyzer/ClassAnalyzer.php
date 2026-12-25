@@ -3182,8 +3182,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     /**
      * Replaces the arrays whose type is too long to suggest by a list or an array of their values, or by `array` if
      * that is too long as well
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function shortenBigArrays(Union $type, Codebase $codebase): Union
     {
@@ -3210,8 +3208,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
     /**
      * Null if its type is too long to suggest
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getArrayOfItsValues(
         TArray|TKeyedArray $array,
