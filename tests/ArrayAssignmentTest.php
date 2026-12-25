@@ -1821,6 +1821,48 @@ final class ArrayAssignmentTest extends TestCase
                     '$x===' => 'array{B::class: 2}',
                 ],
             ],
+            'ignoredFalseOfAWrittenKeyIsNotInTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $times
+                     * @return array<int|string, int>
+                     */
+                    function f(array $times, string $s): array {
+                        $times[strtotime($s)] = 1;
+                        uksort($times, fn($a, $b): int => 0);
+
+                        return $times;
+                    }
+
+                    $files = [];
+                    $files[file_get_contents("a")] = 1;
+
+                    $nested = [];
+                    $nested[file_get_contents("a")]["x"] = 1;
+
+                    $shape = ["a" => 1];
+                    $shape[strtotime("b")] = 2;',
+                'assertions' => [
+                    '$files===' => 'non-empty-array<string, 1>',
+                    '$nested===' => 'non-empty-array<string, array{x: 1}>',
+                    '$shape===' => 'array{a: 1, ...<int, 2>}',
+                ],
+            ],
+            'ignoredFalseOfAKeyOfAnArrayLiteralIsNotInTheArray' => [
+                'code' => '<?php
+                    /** @return array<string, string> */
+                    function f(string $s): array {
+                        return [
+                            file_get_contents($s) => "a",
+                            preg_replace("/a/", "b", $s) => "b",
+                        ];
+                    }
+
+                    $files = [file_get_contents("a") => 1];',
+                'assertions' => [
+                    '$files===' => 'non-empty-array<string, 1>',
+                ],
+            ],
             'appendAfterUnsetOfTheLastItemOfAListSkipsItsKey' => [
                 'code' => '<?php
                     $days = ["friday", "saturday", "monday"];
