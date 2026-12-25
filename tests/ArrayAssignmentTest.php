@@ -9740,6 +9740,58 @@ final class ArrayAssignmentTest extends TestCase
                     '$rows===' => 'non-empty-array<string, array{age: int, email: string, name: string}>',
                 ],
             ],
+            'nestedWritesUnderAComputedKeyOfAShapeKeepItsOtherKeys' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @var string $key
+                     * @var bool $flag
+                     */
+                    $rows = ["total" => ["n" => 0]];
+                    $rows[$key]["a"] = 1;
+                    $rows[$key]["b"] = 2;
+                    $x = isset($rows["x"]);
+
+                    $branches = ["total" => ["n" => 0]];
+                    if ($flag) {
+                        $branches[$key]["a"] = 1;
+                    } else {
+                        $branches[$key]["a"] = 3;
+                    }
+                    $branches[$key]["b"] = 2;
+
+                    /** @var array{total: array{n: int}} $known */
+                    $known = ["total" => ["n" => 0]];
+                    if (isset($known[$key])) {
+                        $known[$key]["a"] = 1;
+                        $known[$key]["b"] = 2;
+                    }
+                PHP,
+                'assertions' => [
+                    '$rows===' => 'array{total: array{a?: 1, b?: 2, n: 0}, ...<string, array{a: 1, b: 2, n: 0}>}',
+                    '$branches===' => 'array{total: array{a?: 1|3, b?: 2, n: 0}, ...<string, array{a: 1|3, b: 2, n: 0}>}',
+                    '$known===' => 'array{total: array{a?: 1, b?: 2, n: int}}',
+                ],
+            ],
+            'writeUnderACheckedComputedKeyOfAListInALoopKeepsTheList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<string> $params
+                     * @param array<string, int> $names
+                     * @param array<string, string> $bounds
+                     * @return non-empty-list<string>
+                     */
+                    function bind(array $params, array $names, array $bounds): array {
+                        foreach (array_keys($names) as $i => $name) {
+                            $bound = $bounds[$name] ?? null;
+                            if ($bound !== null && isset($params[$i])) {
+                                $params[$i] = $bound;
+                            }
+                        }
+                        /** @psalm-check-type-exact $params = non-empty-list<string> */;
+                        return $params;
+                    }',
+            ],
             'writeAfterATryToTheItemWrittenInItKeepsTheWrittenKeyDefined' => [
                 'code' => <<<'PHP'
                     <?php

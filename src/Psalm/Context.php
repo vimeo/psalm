@@ -637,11 +637,12 @@ final class Context
 
     /**
      * The type an array had before the first write under a computed key, by the written item (`$a[$k]`), with the id
-     * of the type the last such write gave the array, the variable id of the array and $parent_remove_vars then. A
-     * later write under the key combines with it while isItemOfItsLastWrite() and the array keeps that type.
+     * of the type the last such write gave the array, the variable id of the array, $parent_remove_vars then and
+     * whether the array had the key before the first write, null where branches that may lack the item meet. A later
+     * write under the key combines with it while isItemOfItsLastWrite() and the array keeps that type.
      *
      * @internal
-     * @var array<string, array{Union, string, string, array<string, int>}>
+     * @var array<string, array{Union, string, string, array<string, int>, ?bool}>
      */
     public array $arrays_before_item_writes = [];
 

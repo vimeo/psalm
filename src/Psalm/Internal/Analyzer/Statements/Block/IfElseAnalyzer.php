@@ -817,12 +817,14 @@ final class IfElseAnalyzer
     ): void {
         $array_var_ids = [];
         $arrays_before = [];
+        $keys_existed = [];
 
         foreach ($end_contexts as $i => $end_context) {
             $arrays_before[$i] = [];
+            $keys_existed[$i] = [];
 
             foreach ($end_context->arrays_before_item_writes as $item_var_id => $item_write) {
-                [$array_before, $array_type_id, $array_var_id] = $item_write;
+                [$array_before, $array_type_id, $array_var_id, , $key_existed] = $item_write;
 
                 if (isset($end_context->vars_in_scope[$array_var_id])
                     && $end_context->vars_in_scope[$array_var_id]->getId() === $array_type_id
@@ -830,6 +832,7 @@ final class IfElseAnalyzer
                 ) {
                     $array_var_ids[$item_var_id] = $array_var_id;
                     $arrays_before[$i][$item_var_id] = $array_before;
+                    $keys_existed[$i][$item_var_id] = $key_existed;
                 }
             }
         }
@@ -838,6 +841,7 @@ final class IfElseAnalyzer
 
         foreach ($array_var_ids as $item_var_id => $array_var_id) {
             $merged_array_before = null;
+            $key_existed = true;
 
             foreach ($end_contexts as $i => $end_context) {
                 $array_before = $arrays_before[$i][$item_var_id]
@@ -850,6 +854,9 @@ final class IfElseAnalyzer
                 }
 
                 $merged_array_before = Type::combineUnionTypes($merged_array_before, $array_before, $codebase);
+                $key_existed = $key_existed && ($keys_existed[$i][$item_var_id]
+                    ?? (isset($end_context->vars_in_scope[$item_var_id])
+                        && !$end_context->vars_in_scope[$item_var_id]->possibly_undefined));
             }
 
             $array_type = self::getArrayHeldAsItem($context->vars_in_scope, $array_var_id, $array_var_ids, $codebase);
@@ -860,6 +867,11 @@ final class IfElseAnalyzer
                     $array_type->getId(),
                     $array_var_id,
                     $context->parent_remove_vars,
+                    // an item a branch may not have only exists again by a check, as in a later pass of a loop
+                    isset($context->vars_in_scope[$item_var_id])
+                        && !$context->vars_in_scope[$item_var_id]->possibly_undefined
+                        ? $key_existed
+                        : null,
                 ];
             }
         }

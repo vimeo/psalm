@@ -1251,7 +1251,7 @@ final class TryAnalyzer
         }
 
         foreach ($try_end_context->arrays_before_item_writes as $item_var_id => $item_write) {
-            [$array_before, $array_type_id, $array_var_id] = $item_write;
+            [$array_before, $array_type_id, $array_var_id, , $key_existed] = $item_write;
 
             $array_before_try = IfElseAnalyzer::getArrayHeldAsItem(
                 $old_context->vars_in_scope,
@@ -1288,6 +1288,11 @@ final class TryAnalyzer
                 $catch_context->vars_in_scope[$array_var_id]->getId(),
                 $array_var_id,
                 $catch_context->parent_remove_vars,
+                $key_existed === null
+                    ? null
+                    : $key_existed
+                        && isset($old_context->vars_in_scope[$item_var_id])
+                        && !$old_context->vars_in_scope[$item_var_id]->possibly_undefined,
             ];
         }
     }
