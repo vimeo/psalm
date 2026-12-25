@@ -3088,6 +3088,58 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
+     * A class-string of a class is not contained by a class-string of an interface the class may not implement
+     */
+    private static function allowsClassStringInterfaceEquality(
+        Codebase $codebase,
+        Atomic $type_1_atomic,
+        Atomic $type_2_atomic,
+    ): bool {
+        if (!$type_1_atomic instanceof TClassString || !$type_2_atomic instanceof TClassString) {
+            return false;
+        }
+
+        $is_class = $type_1_atomic->as_type instanceof TNamedObject
+            && $codebase->classExists($type_1_atomic->as_type->value);
+        $is_interface = $type_2_atomic->as_type instanceof TNamedObject
+            && $codebase->interfaceExists($type_2_atomic->as_type->value);
+
+        return !($is_class && $is_interface);
+    }
+
+    private static function intersectObjectsOrClassStrings(
+        Atomic $type_1_atomic,
+        Atomic $type_2_atomic,
+        Codebase $codebase,
+    ): ?Atomic {
+        return self::intersectNamedObjects($type_1_atomic, $type_2_atomic, $codebase)
+            ?? self::intersectClassStrings($type_1_atomic, $type_2_atomic, $codebase);
+    }
+
+    /**
+     * The intersection of the classes of two class-strings, as a class-string of it
+     */
+    private static function intersectClassStrings(
+        Atomic $type_1_atomic,
+        Atomic $type_2_atomic,
+        Codebase $codebase,
+    ): ?TClassString {
+        if (!$type_1_atomic instanceof TClassString
+            || !$type_2_atomic instanceof TClassString
+            || $type_1_atomic->as_type === null
+            || $type_2_atomic->as_type === null
+        ) {
+            return null;
+        }
+
+        $class_intersection = self::intersectNamedObjects($type_1_atomic->as_type, $type_2_atomic->as_type, $codebase);
+
+        return $class_intersection === null
+            ? null
+            : $type_1_atomic->setAs($class_intersection->value, $class_intersection);
+    }
+
+    /**
      * The intersection of objects neither of which contains the other: an interface and a class that can implement
      * it, or a subclass, which narrows the class part of an intersection and keeps the interfaces already known
      */
@@ -3776,7 +3828,7 @@ final class AssertionReconciler extends Reconciler
             $codebase,
             $resolved_type_1_atomic,
             $type_2_atomic,
-            $type_1_atomic instanceof TClassString && $type_2_atomic instanceof TClassString,
+            self::allowsClassStringInterfaceEquality($codebase, $type_1_atomic, $type_2_atomic),
             false,
             $atomic_comparison_results,
         );
@@ -3798,7 +3850,7 @@ final class AssertionReconciler extends Reconciler
             );
         }
 
-        $object_intersection = self::intersectNamedObjects($type_1_atomic, $type_2_atomic, $codebase);
+        $object_intersection = self::intersectObjectsOrClassStrings($type_1_atomic, $type_2_atomic, $codebase);
         if ($object_intersection !== null) {
             return $object_intersection;
         }

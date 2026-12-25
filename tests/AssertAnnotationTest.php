@@ -1732,6 +1732,32 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => ['ClassMustBeFinal'],
                 'php_version' => '8.1',
             ],
+            'assertClassStringOfInterfaceNarrowsUnrelatedClass' => [
+                'code' => '<?php
+                    interface HasName {
+                        public static function name(): string;
+                    }
+
+                    class A {}
+
+                    /** @psalm-assert-if-true class-string<HasName> $c */
+                    function hasName(string $c): bool {
+                        return is_a($c, HasName::class, true);
+                    }
+
+                    /** @param class-string<A> $c */
+                    function asserted(string $c): string {
+                        if (hasName($c)) {
+                            $name = $c::name();
+                            /** @psalm-check-type-exact $c = class-string<HasName&A> */
+                            return $name;
+                        }
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.1',
+            ],
             'assertObjectShapeOnObject' => [
                 'code' => '<?php
                     /** @psalm-assert object{a: int} $obj */
