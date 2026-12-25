@@ -4350,6 +4350,39 @@ final class ClassTemplateExtendsTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'propertyOfAParentReadOrWrittenOnAChildWithoutTypeArgumentsTakesTheTemplatesOfTheChild' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    abstract class Items {
+                        /** @var array<TKey, TValue> */
+                        public array $data = [];
+                    }
+
+                    /**
+                     * @template TItem
+                     * @extends Items<string, TItem>
+                     */
+                    abstract class Collection extends Items {}
+
+                    /** @extends Items<string, DateTime> */
+                    abstract class Dates extends Items {}
+
+                    function readAndWrite(Collection $collection, Dates $dates): void {
+                        $data = $collection->data;
+                        /** @psalm-check-type-exact $data = array<string, mixed> */;
+
+                        $collection->data = ["a" => new DateTime()];
+
+                        $dateData = $dates->data;
+                        /** @psalm-check-type-exact $dateData = array<string, DateTime> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'composedParentArgumentBindsInheritedProperty' => [
                 'code' => '<?php
                     /** @template T */
@@ -9503,6 +9536,27 @@ final class ClassTemplateExtendsTest extends TestCase
                         public function f(Graph $graph): void {}
                     }',
                 'error_message' => 'InvalidTemplateParam',
+            ],
+            'propertyOfAParentWrittenOnAChildGivenTypeArgumentsIsStillChecked' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    abstract class Items {
+                        /** @var array<TKey, TValue> */
+                        public array $data = [];
+                    }
+
+                    /** @extends Items<string, DateTime> */
+                    abstract class Dates extends Items {}
+
+                    function write(Dates $dates): void {
+                        $dates->data = ["a" => 1];
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:40',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'templateOfTheClassWrittenInsideAnArgumentOfATemplateBoundedByAnotherTemplateIsStillChecked' => [
                 'code' => '<?php

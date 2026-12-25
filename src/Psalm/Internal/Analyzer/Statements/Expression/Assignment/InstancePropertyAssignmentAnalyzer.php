@@ -3035,7 +3035,15 @@ final class InstancePropertyAssignmentAnalyzer
             }
         }
 
-        return $lhs_type_part instanceof TGenericObject ? $lhs_type_part : null;
+        if ($lhs_type_part instanceof TGenericObject) {
+            return $lhs_type_part;
+        }
+
+        // an object without type arguments takes its class's templates, which the property type is given in terms of
+        $template_types = $statements_analyzer->codebase->classlike_storage_provider->get($fq_class_name)
+            ->getClassTemplateTypes();
+
+        return $template_types !== [] ? new TGenericObject($lhs_type_part->value, $template_types) : null;
     }
 
     /**
