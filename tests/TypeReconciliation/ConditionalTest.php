@@ -11234,6 +11234,145 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'ifBodyKnowsAVarAssignedInATernaryOfANegatedAndCondition' => [
+                'code' => '<?php
+                    function get(): ?string { return rand(0, 1) ? "a" : null; }
+                    function run(bool $w, bool $x, bool $y): void {
+                        $tag = null;
+                        if (!($w && ($x ? ($tag = get()) !== null : false) && $y)) {
+                            /** @psalm-check-type-exact $tag = null|string */
+                            echo $tag === null ? "skipped" : $tag;
+                        }
+                    }',
+            ],
+            'ifBodyKnowsAVarAssignedInAMatchOfANegatedAndCondition' => [
+                'code' => '<?php
+                    function get(): ?string { return rand(0, 1) ? "a" : null; }
+                    function run(bool $w, bool $x, bool $y): void {
+                        $tag = null;
+                        if (!($w && match ($x) { true => ($tag = get()) !== null, false => false } && $y)) {
+                            /** @psalm-check-type-exact $tag = null|string */
+                            echo $tag === null ? "skipped" : $tag;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'ifBodyKnowsAVarAssignedInACoalesceOfANegatedAndCondition' => [
+                'code' => '<?php
+                    function get(): ?string { return rand(0, 1) ? "a" : null; }
+                    function run(bool $w, bool $y): void {
+                        $tag = null;
+                        if (!($w && (get() ?? ($tag = get())) !== null && $y)) {
+                            /** @psalm-check-type-exact $tag = null|string */
+                            echo $tag === null ? "skipped" : $tag;
+                        }
+                    }',
+            ],
+            'ifBodyKnowsAVarDefinedByTheLeftOfANegatedAndCondition' => [
+                'code' => '<?php
+                    function takesString(string $s): void { echo $s; }
+                    function run(?string $tag, bool $y): void {
+                        if (!(($has = $tag !== null) && $y)) {
+                            if ($has) {
+                                takesString($tag);
+                            }
+                        }
+                    }',
+            ],
+            'ifBodyKnowsAVarDefinedInANegatedLowPrecedenceAndCondition' => [
+                'code' => '<?php
+                    function get(): ?string { return rand(0, 1) ? "a" : null; }
+                    function run(bool $y): void {
+                        if (!(($tag = get()) !== null and $y)) {
+                            /** @psalm-check-type-exact $tag = null|string */
+                            echo $tag === null ? "none" : $tag;
+                        }
+                    }',
+            ],
+            'ifBodyKnowsAVarDefinedByReferenceInANegatedAndCondition' => [
+                'code' => '<?php
+                    function run(string $s, bool $y): int {
+                        if (!(preg_match("/a/", $s, $matches) && $y)) {
+                            return count($matches);
+                        }
+                        return 0;
+                    }',
+            ],
+            'ifBodyKnowsAnItemWrittenInANegatedAndCondition' => [
+                'code' => '<?php
+                    function run(bool $c): int {
+                        $row = [];
+                        if (!(($row["id"] = rand(1, 100)) > 5 && $c)) {
+                            return $row["id"];
+                        }
+                        return 1;
+                    }',
+            ],
+            'ifBodyKnowsAVarAssignedInANegatedAndComparedWithTrue' => [
+                'code' => '<?php
+                    function get(): ?string { return rand(0, 1) ? "a" : null; }
+                    function run(bool $w, bool $x, bool $y): void {
+                        $tag = null;
+                        if ((!($w && ($x ? ($tag = get()) !== null : false) && $y)) === true) {
+                            /** @psalm-check-type-exact $tag = null|string */
+                            echo $tag === null ? "skipped" : $tag;
+                        }
+                    }',
+            ],
+            'ternaryIfKnowsAVarDefinedInANegatedAndCondition' => [
+                'code' => '<?php
+                    function run(string $s, bool $y): int {
+                        return !(preg_match("/a/", $s, $matches) && $y) ? count($matches) : 0;
+                    }',
+            ],
+            'elseifBodyKnowsAVarDefinedInANegatedAndCondition' => [
+                'code' => '<?php
+                    function run(string $s, bool $x, bool $y): int {
+                        if ($x) {
+                            return 1;
+                        } elseif (!(preg_match("/a/", $s, $matches) && $y)) {
+                            return count($matches);
+                        }
+                        return 0;
+                    }',
+            ],
+            'codeAfterAnIfThatLeavesKnowsAVarAssignedInATernaryOfANegatedAndCondition' => [
+                'code' => '<?php
+                    function get(): ?string { return rand(0, 1) ? "a" : null; }
+                    function run(bool $w, bool $x, bool $y): void {
+                        $tag = null;
+                        if (!($w && ($x ? ($tag = get()) !== null : false) && $y)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $tag = string */
+                        echo $tag;
+                    }',
+            ],
+            'codeAfterAnIfThatLeavesKnowsAVarAssignedInATernaryOfItsConditionMayHaveBeen' => [
+                'code' => '<?php
+                    function get(): ?string { return rand(0, 1) ? "a" : null; }
+                    function run(bool $w, bool $x, bool $y): void {
+                        $tag = null;
+                        if ($w && ($x ? ($tag = get()) !== null : false) && $y) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $tag = null|string */
+                        echo $tag === null ? "skipped" : $tag;
+                    }',
+            ],
+            'codeAfterAnAndKnowsWhatItsLeftAssigned' => [
+                'code' => '<?php
+                    function takesString(string $s): void { echo $s; }
+                    function run(?string $tag, bool $y): void {
+                        $both = ($has = $tag !== null) && $y;
+                        if ($has) {
+                            takesString($tag);
+                        }
+                        echo $both ? "both" : "not both";
+                    }',
+            ],
             'ifBodyKnowsAVarReassignedInNegatedAndConditionMayBeWrittenByReference' => [
                 'code' => '<?php
                     function next_id(int $id): int { return $id + 1; }
@@ -15425,7 +15564,90 @@ final class ConditionalTest extends TestCase
                         }
                         return 0;
                     }',
-                'error_message' => 'UndefinedVariable',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'ifBodyOfNegatedAndForgetsWhatItsLeftTestedOfAVarItsRightReassigns' => [
+                'code' => '<?php
+                    function get(): ?string { return rand(0, 1) ? "a" : null; }
+                    function takesString(string $s): void { echo $s; }
+                    function run(?string $tag): void {
+                        if (!(($has = $tag !== null) && ($tag = get()) !== null)) {
+                            if ($has) {
+                                takesString($tag);
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ifBodyOfNegatedAndForgetsWhatItsLeftTestedOfAVarATernaryMayReassign' => [
+                'code' => '<?php
+                    function get(): ?string { return rand(0, 1) ? "a" : null; }
+                    function takesString(string $s): void { echo $s; }
+                    function run(?string $tag, bool $x): void {
+                        if (!(($has = $tag !== null) && ($x ? ($tag = get()) !== null : false))) {
+                            if ($has) {
+                                takesString($tag);
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ifBodyOfNegatedAndDoesNotKnowTheFunctionItChecked' => [
+                'code' => '<?php
+                    function run(bool $y): void {
+                        if (!(function_exists("missing_function") && $y)) {
+                            missing_function();
+                        }
+                    }',
+                'error_message' => 'UndefinedFunction',
+            ],
+            'ifBodyOfNegatedAndDoesNotKnowTheFunctionsADynamicCheckMayFind' => [
+                'code' => '<?php
+                    function run(string $name, bool $y): void {
+                        if (!(function_exists($name) && $y)) {
+                            missing_function();
+                        }
+                    }',
+                'error_message' => 'UndefinedFunction',
+            ],
+            'ifBodyOfNegatedAndDoesNotKnowTheConstantItChecked' => [
+                'code' => '<?php
+                    function run(bool $y): void {
+                        if (!(defined("MISSING_CONSTANT") && $y)) {
+                            var_dump(MISSING_CONSTANT);
+                        }
+                    }',
+                'error_message' => 'UndefinedConstant',
+            ],
+            'ifBodyOfNegatedAndDoesNotKnowTheInterfaceItChecked' => [
+                'code' => '<?php
+                    function run(bool $y): void {
+                        if (!(interface_exists("MissingInterface") && $y)) {
+                            echo MissingInterface::class;
+                        }
+                    }',
+                'error_message' => 'UndefinedClass',
+            ],
+            'ifBodyOfNegatedAndDoesNotKnowTheFileItChecked' => [
+                'code' => '<?php
+                    function run(bool $y): void {
+                        if (!(!file_exists("missing_file.php") && $y)) {
+                            require "missing_file.php";
+                        }
+                    }',
+                'error_message' => 'MissingFile',
+            ],
+            'mixedVarTestedByAConditionThatMayAssignAnotherVarIsReported' => [
+                'code' => '<?php
+                    function run(array $row): void {
+                        $file = $row["file"];
+                        $n = null;
+                        if (!$file || ($row === [] ? ($n = rand(0, 1)) === 0 : false)) {
+                            return;
+                        }
+                        echo $n === null ? "skipped" : $n;
+                    }',
+                'error_message' => 'MixedAssignment',
             ],
             'elseOfNegatedOrDoesNotKnowVarAssignedInCondition' => [
                 'code' => '<?php

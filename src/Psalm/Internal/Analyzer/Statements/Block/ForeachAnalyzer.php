@@ -67,6 +67,7 @@ use Psalm\Issue\MixedAssignment;
 use Psalm\Issue\MixedMethodCall;
 use Psalm\Issue\MixedPropertyFetch;
 use Psalm\Issue\NoValue;
+use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\NullIterator;
 use Psalm\Issue\ParadoxicalCondition;
 use Psalm\Issue\PossibleRawObjectIteration;
@@ -158,6 +159,7 @@ final class ForeachAnalyzer
         MixedPropertyFetch::class => true,
         UnanalyzedCode::class => true,
         NoValue::class => true,
+        NoValueGivenDocblockType::class => true,
         ParadoxicalCondition::class => true,
         RedundantCondition::class => true,
         TypeDoesNotContainType::class => true,
@@ -1069,7 +1071,7 @@ final class ForeachAnalyzer
         }
 
         $context->vars_in_scope[$array_var_id] = $array_type->setTypes($atomic_types);
-        $context->removeDescendents($array_var_id, $array_type, null, $statements_analyzer);
+        $context->removeDescendents($array_var_id, $array_type, null, $statements_analyzer, false);
     }
 
     /**
@@ -1990,7 +1992,7 @@ final class ForeachAnalyzer
             }
         }
 
-        if ($raw_object_types) {
+        if ($raw_object_types !== []) {
             $message = 'Possibly undesired iteration over regular object ' . reset($raw_object_types);
             $location = new CodeLocation($statements_analyzer, $expr);
 
@@ -2089,14 +2091,14 @@ final class ForeachAnalyzer
                     if ($iterator_value_type && !$iterator_value_type->isMixed()) {
                         $value_type = Type::combineUnionTypes(
                             $value_type,
-                            self::removeNullOfTheEnd($iterator_value_type, $type_params[1] ?? null),
+                            self::removeNullOfTheEnd($iterator_value_type, $type_params[1] ?? null, $codebase),
                         );
                     }
 
                     if ($iterator_key_type && !$iterator_key_type->isMixed()) {
                         $key_type = Type::combineUnionTypes(
                             $key_type,
-                            self::removeNullOfTheEnd($iterator_key_type, $type_params[0] ?? null),
+                            self::removeNullOfTheEnd($iterator_key_type, $type_params[0] ?? null, $codebase),
                         );
                     }
                 } elseif (self::classLikeIs($codebase, $context, $iterator_atomic_type->value, 'Iterator')) {
@@ -2123,14 +2125,14 @@ final class ForeachAnalyzer
                     if ($iterator_value_type && !$iterator_value_type->isMixed()) {
                         $value_type = Type::combineUnionTypes(
                             $value_type,
-                            self::removeNullOfTheEnd($iterator_value_type, $template_value_type),
+                            self::removeNullOfTheEnd($iterator_value_type, $template_value_type, $codebase),
                         );
                     }
 
                     if ($iterator_key_type && !$iterator_key_type->isMixed()) {
                         $key_type = Type::combineUnionTypes(
                             $key_type,
-                            self::removeNullOfTheEnd($iterator_key_type, $template_key_type),
+                            self::removeNullOfTheEnd($iterator_key_type, $template_key_type, $codebase),
                         );
                     }
                 } else {
@@ -2157,10 +2159,15 @@ final class ForeachAnalyzer
      * current() and key() return null past the end of the iterator, which a foreach never reaches
      *
      * @param ?Union $template_type the type the iterator is declared with, null if there is none
-     * @psalm-pure
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function removeNullOfTheEnd(Union $type, ?Union $template_type): Union
+    private static function removeNullOfTheEnd(Union $type, ?Union $template_type, Codebase $codebase): Union
     {
+        if ($template_type !== null) {
+            // the type variables of an object built in this function stand for what was put into it
+            $template_type = TypeVariableResolver::resolveTopLevel($template_type, $codebase);
+        }
+
         if ($template_type === null
             || $template_type->isMixed()
             || $template_type->isNullable()

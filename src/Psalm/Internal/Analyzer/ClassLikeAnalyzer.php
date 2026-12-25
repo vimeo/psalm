@@ -470,6 +470,33 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Reports a class, interface or trait internal to other code that $user_name extends, implements or uses
+     *
+     * @param array<string> $suppressed_issues
+     */
+    protected static function checkInternalInheritance(
+        ClassLikeStorage $inherited_storage,
+        string $inherited_name,
+        string $user_name,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        if (NamespaceAnalyzer::isWithinAny($user_name, $inherited_storage->internal)) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new InternalClass(
+                $inherited_name . ' is internal to ' . InternalClass::listToPhrase($inherited_storage->internal)
+                    . ' but called from ' . $user_name,
+                $code_location,
+                $inherited_name,
+            ),
+            $suppressed_issues,
+        );
+    }
+
+    /**
      * Reports a static member of the trait $fq_class_name accessed on the trait, and returns whether it is one
      */
     public static function checkTraitMemberAccess(
@@ -500,6 +527,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
      * Whether the storage was built from this declaration. The scanner skips a declaration under a guard it knows
      * to be false (`if (interface_exists(...))` for a missing interface) and takes the class from another one, e.g.
      * in the `else`.
+     *
+     * @psalm-capabilities read-props
      */
     public static function isStorageDeclaration(
         ClassLikeStorage $storage,
@@ -933,6 +962,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
     /**
      * Gets the fully-qualified class name from a Name object
+     *
+     * @psalm-capabilities read-props
      */
     public static function getFQCLNFromNameObject(
         PhpParser\Node\Name $class_name,
@@ -1298,7 +1329,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if (!$mixins) {
+        if ($mixins === []) {
             return;
         }
 

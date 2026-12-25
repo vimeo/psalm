@@ -48,6 +48,14 @@ final class MutableUnion implements TypeNode
     public bool $from_docblock = false;
 
     /**
+     * Whether a condition that says nothing of the kind of the value narrowed a type that originated in a docblock, or
+     * an operation gave a kind of value that depends on such a type
+     *
+     * On never, whether only a docblock says that the conditions leave no value
+     */
+    public bool $kind_from_docblock = false;
+
+    /**
      * Whether the type originated from integer calculation
      */
     public bool $from_calculation = false;
@@ -367,6 +375,7 @@ final class MutableUnion implements TypeNode
     public function setFromDocblock(bool $fromDocblock = true): self
     {
         $this->from_docblock = $fromDocblock;
+        $this->kind_from_docblock = false;
 
         (new FromDocblockSetter($fromDocblock))->traverseArray($this->types);
 
@@ -389,14 +398,6 @@ final class MutableUnion implements TypeNode
     {
         if ($this->hasMixed() && !$this->isEmptyMixed()) {
             return $this;
-        }
-
-        if ($new_type && $new_type->ignore_nullable_issues) {
-            $this->ignore_nullable_issues = true;
-        }
-
-        if ($new_type && $new_type->ignore_falsable_issues) {
-            $this->ignore_falsable_issues = true;
         }
 
         foreach ($old_type->getAtomicTypes() as $old_type_part) {
@@ -424,6 +425,14 @@ final class MutableUnion implements TypeNode
         }
 
         if ($new_type) {
+            // like in Type::combineUnionTypes(), a null or false that only one of the types ignores is still reported
+            $this->ignore_nullable_issues = $this->ignore_nullable_issues
+                ? $new_type->ignore_nullable_issues || !$new_type->isNullable()
+                : $new_type->ignore_nullable_issues && !$this->isNullable();
+            $this->ignore_falsable_issues = $this->ignore_falsable_issues
+                ? $new_type->ignore_falsable_issues || !$new_type->isFalsable()
+                : $new_type->ignore_falsable_issues && !$this->isFalsable();
+
             foreach ($new_type->getAtomicTypes() as $key => $new_type_part) {
                 if (!isset($this->types[$key])
                     || ($new_type_part instanceof Scalar

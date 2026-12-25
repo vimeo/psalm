@@ -14,8 +14,8 @@ use Psalm\Internal\Provider\StatementsProvider;
 use function array_map;
 use function count;
 use function get_class;
+use function str_contains;
 use function str_repeat;
-use function strpos;
 use function substr;
 use function var_export;
 
@@ -34,7 +34,7 @@ final class FileDiffTest extends TestCase
         array $diff_map_offsets,
         array $deletion_ranges,
     ): void {
-        if (strpos($this->getTestName(), 'SKIPPED-') !== false) {
+        if (str_contains($this->getTestName(), 'SKIPPED-')) {
             $this->markTestSkipped();
         }
 
@@ -176,7 +176,7 @@ final class FileDiffTest extends TestCase
         array $diff_map_offsets,
         array $_deletion_ranges,
     ): void {
-        if (strpos($this->getTestName(), 'SKIPPED-') !== false) {
+        if (str_contains($this->getTestName(), 'SKIPPED-')) {
             $this->markTestSkipped();
         }
 

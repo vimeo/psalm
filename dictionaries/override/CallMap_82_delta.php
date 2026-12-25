@@ -104,6 +104,21 @@ return array (
         'skip=' => 'int',
       ),
     ),
+    'dba_fetch\'1' => 
+    array (
+      'old' => 
+      array (
+        0 => 'false|string',
+        'key' => 'array<array-key, mixed>|string',
+        'skip' => 'resource',
+      ),
+      'new' => 
+      array (
+        0 => 'false|string',
+        'key' => 'array<array-key, mixed>|string',
+        'dba' => 'resource',
+      ),
+    ),
     'dba_open' => 
     array (
       'old' => 

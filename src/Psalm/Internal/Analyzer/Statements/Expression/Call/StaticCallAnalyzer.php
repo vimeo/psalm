@@ -52,6 +52,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
+use function array_any;
 use function assert;
 use function count;
 use function in_array;
@@ -84,13 +85,13 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         $args = $stmt->getArgs();
 
-        foreach ($args as $arg) {
-            if ($arg->unpack || $arg->name !== null) {
-                return;
-            }
+        if (array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)) {
+            return;
         }
 
-        if (isset($args[2])) {
+        $args = ArgumentsAnalyzer::getCallMapArgs('closure::bind', $args);
+
+        if (isset($args[0], $args[1], $args[2])) {
             ClosureAnalyzer::bindToCall(
                 $statements_analyzer,
                 $context,
@@ -322,7 +323,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
             $class_state->afterLink($stmt_type)->markOn($stmt);
 
-            if ($stmt_type && !$stmt_type->isNullable()) {
+            if ($stmt_type && (!$stmt_type->isNullable() || $stmt_type->ignore_nullable_issues)) {
                 $statements_analyzer->node_data->setType(
                     $stmt,
                     Type::combineUnionTypes($stmt_type, Type::getNull()),
@@ -440,7 +441,9 @@ final class StaticCallAnalyzer extends CallAnalyzer
             if ($lhs_type_part instanceof TTemplateParamClass) {
                 $bound_classes = $lhs_type_part->getBoundClasses(
                     $template_type_map[$lhs_type_part->param_name][$lhs_type_part->defining_class] ?? null,
-                );
+                ) ?? ($lhs_type_part->getEffectiveUnionBound() !== null
+                    ? $lhs_type_part->getBoundNamedObjects()
+                    : null);
 
                 if ($bound_classes === null) {
                     $expanded[] = $lhs_type_part;
@@ -488,7 +491,9 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
             foreach ($bounds as $bound) {
                 // what the call returns of the object stays linked to the template; a class-string is no object of it
-                $expanded[] = $bound instanceof TNamedObject ? $bound->addIntersectionType($lhs_type_part) : $bound;
+                $expanded[] = $bound instanceof TNamedObject
+                    ? $bound->addIntersectionType($lhs_type_part->replaceAs(new Union([$bound])))
+                    : $bound;
             }
         }
 
@@ -632,7 +637,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $union_receiver_assertions?->endCall($context, $statements_analyzer->codebase);
 
         self::setCommonAssertions(
-            $statements_analyzer->node_data,
+            $statements_analyzer,
             $stmt,
             $targets_if_true_assertions,
             $targets_if_false_assertions,

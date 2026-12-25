@@ -18,6 +18,7 @@ use Psalm\Internal\PhpVisitor\NodeCleanerVisitor;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\DocblockTypeContradiction;
 use Psalm\Issue\NoValue;
+use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\ParadoxicalCondition;
 use Psalm\Issue\RedundantCast;
 use Psalm\Issue\RedundantCastGivenDocblockType;
@@ -213,16 +214,6 @@ final class UnionReceiverAssertions
     {
         $this->receiver_context = null;
         $this->receiver_asserted_var_ids = [];
-        $this->startReceiverBound();
-    }
-
-    /**
-     * Starts the call on one of the types of the union that bounds a template receiver
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    public function startReceiverBound(): void
-    {
         $this->is_new_receiver = true;
     }
 
@@ -359,6 +350,7 @@ final class UnionReceiverAssertions
             RedundantFunctionCall::class,
             RedundantFunctionCallGivenDocblockType::class => 'redundant-function-call',
             NoValue::class,
+            NoValueGivenDocblockType::class,
             ParadoxicalCondition::class,
             RedundantFlag::class,
             RedundantIdentityWithTrue::class,
@@ -516,7 +508,7 @@ final class UnionReceiverAssertions
         }
 
         // a call is only redundant if what each receiver type asserts is
-        if (!$asserted_var_ids) {
+        if ($asserted_var_ids === []) {
             foreach ($this->redundant_condition_issues as $redundant_condition_issue) {
                 IssueBuffer::bubbleUp($redundant_condition_issue);
             }

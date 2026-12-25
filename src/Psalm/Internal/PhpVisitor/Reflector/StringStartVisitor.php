@@ -33,7 +33,7 @@ final class StringStartVisitor extends NodeVisitorAbstract
     /** @var array<string, true> The values of the strings, lowercase */
     public array $strings = [];
 
-    /** @var list<CallLike> */
+    /** @var list<CallLike> Those of a class declared in the nodes aren't here: it is scanned on its own */
     public array $calls = [];
 
     /** @var array<int, StringStartBody> By the spl_object_id() of the function-likes */
@@ -48,6 +48,9 @@ final class StringStartVisitor extends NodeVisitorAbstract
 
     /** How many closures, functions and classes declared in the statement of the body being traversed are open */
     private int $nested = 0;
+
+    /** How many classes declared in the nodes are open */
+    private int $nested_classes = 0;
 
     /**
      * @param array<Node> $nodes
@@ -88,7 +91,11 @@ final class StringStartVisitor extends NodeVisitorAbstract
         if ($node instanceof String_) {
             $this->strings[strtolower($node->value)] = true;
         } elseif ($node instanceof CallLike) {
-            $this->calls[] = $node;
+            if ($this->nested_classes === 0) {
+                $this->calls[] = $node;
+            }
+        } elseif ($node instanceof ClassLike) {
+            $this->nested_classes++;
         }
 
         $body = $this->body;
@@ -126,6 +133,10 @@ final class StringStartVisitor extends NodeVisitorAbstract
     #[Override]
     public function leaveNode(Node $node): null
     {
+        if ($node instanceof ClassLike) {
+            $this->nested_classes--;
+        }
+
         if ($this->body === null) {
             return null;
         }

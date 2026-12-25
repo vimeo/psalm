@@ -8,7 +8,7 @@ namespace Psalm\Internal\Overlay;
  * @psalm-immutable
  * @internal
  */
-final class Request
+final readonly class Request
 {
     /**
      * @param array<string, string> $overlays absolute path of the original file => contents that replace it
@@ -16,10 +16,10 @@ final class Request
      * @param Strategy::*|null $forced_strategy
      */
     public function __construct(
-        public readonly array $overlays,
-        public readonly bool $whole_project = false,
-        public readonly ?int $timeout_ms = null,
-        public readonly ?string $forced_strategy = null,
+        public array $overlays,
+        public bool $whole_project = false,
+        public ?int $timeout_ms = null,
+        public ?string $forced_strategy = null,
     ) {
     }
 
