@@ -5572,6 +5572,29 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callResultOfAMethodReturningStaticIsWidenedToTheDeclaredType' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Items {
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return static<R>
+                         */
+                        abstract public function map(callable $callback): static;
+                    }
+
+                    /**
+                     * @param Items<int> $numbers
+                     * @return Items<string>
+                     */
+                    function names(Items $numbers): Items {
+                        return $numbers->map(fn(int $number): string => "item.$number");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callResultTakesTheTypeOfPropertiesAndParameters' => [
                 'code' => '<?php
                     /** @template T */
@@ -9064,6 +9087,29 @@ final class TypeVariableTest extends TestCase
                     . 'somefile.php:27:32 - The inferred type \'Collection<lowercase-string&non-falsy-string>\' does not match',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'callResultOfAMethodReturningStaticOfAnotherTypeThanTheDeclaredOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Items {
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return static<R>
+                         */
+                        abstract public function map(callable $callback): static;
+                    }
+
+                    /**
+                     * @param Items<int> $numbers
+                     * @return Items<int>
+                     */
+                    function names(Items $numbers): Items {
+                        return $numbers->map(fn(int $number): string => "item.$number");
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:32',
+                'error_levels' => ['InvalidReturnType'],
+                'php_version' => '8.0',
             ],
             'callResultOfAnotherTypeThanTheParameter' => [
                 'code' => '<?php
