@@ -270,7 +270,7 @@ namespace {
         /**
          * @param int $timeout_ms
          *
-         * @return void
+         * @return int
          */
         public function poll($timeout_ms)
         {
@@ -320,6 +320,84 @@ namespace {
          * @return int
          */
         public function flush($timeout_ms)
+        {
+        }
+
+        /**
+         * @param int $timeout_ms
+         *
+         * @return int
+         */
+        public function getControllerId($timeout_ms)
+        {
+        }
+
+        /**
+         * @param \RdKafka\TopicPartition[] $topic_partitions
+         *
+         * @return \RdKafka\TopicPartition[]
+         */
+        public function pausePartitions($topic_partitions)
+        {
+        }
+
+        /**
+         * @param \RdKafka\TopicPartition[] $topic_partitions
+         *
+         * @return \RdKafka\TopicPartition[]
+         */
+        public function resumePartitions($topic_partitions)
+        {
+        }
+
+        /**
+         * @param bool $all_topics
+         * @param \RdKafka\Topic|null $only_topic
+         * @param int $timeout_ms
+         *
+         * @return \RdKafka\Metadata
+         * @deprecated use getMetadata()
+         */
+        public function metadata($all_topics, $only_topic, $timeout_ms)
+        {
+        }
+
+        /**
+         * @return int
+         * @deprecated use getOutQLen()
+         */
+        public function outqLen()
+        {
+        }
+
+        /**
+         * @param int $logger
+         *
+         * @return void
+         * @deprecated
+         */
+        public function setLogger($logger)
+        {
+        }
+
+        /**
+         * @param string $token_value
+         * @param int|float|string $lifetime_ms
+         * @param string $principal_name
+         * @param array $extensions
+         *
+         * @return void
+         */
+        public function oauthbearerSetToken($token_value, $lifetime_ms, $principal_name, $extensions = [])
+        {
+        }
+
+        /**
+         * @param string $error
+         *
+         * @return void
+         */
+        public function oauthbearerSetTokenFailure($error)
         {
         }
     }
@@ -417,6 +495,15 @@ namespace RdKafka {
          * @return void
          */
         public function setLogCb(callable $callback)
+        {
+        }
+
+        /**
+         * @param callable $callback
+         *
+         * @return void
+         */
+        public function setOauthbearerTokenRefreshCb($callback)
         {
         }
     }
@@ -522,7 +609,7 @@ namespace RdKafka {
          * @param int $timeout_ms
          * @param callable $callback
          *
-         * @return void
+         * @return int
          */
         public function consumeCallback($partition, $timeout_ms, callable $callback)
         {
@@ -553,6 +640,26 @@ namespace RdKafka {
         }
 
         /**
+         * @param TopicPartition[] $topic_partitions
+         *
+         * @return void
+         * @throws Exception
+         */
+        public function incrementalAssign($topic_partitions)
+        {
+        }
+
+        /**
+         * @param TopicPartition[] $topic_partitions
+         *
+         * @return void
+         * @throws Exception
+         */
+        public function incrementalUnassign($topic_partitions)
+        {
+        }
+
+        /**
          * @param null|Message|TopicPartition[] $message_or_offsets
          *
          * @return void
@@ -563,7 +670,7 @@ namespace RdKafka {
         }
 
         /**
-         * @param string $message_or_offsets
+         * @param null|Message|TopicPartition[] $message_or_offsets
          *
          * @return void
          * @throws Exception
@@ -701,6 +808,45 @@ namespace RdKafka {
         public function resumePartitions($topic_partitions)
         {
         }
+
+        /**
+         * @param int $timeout_ms
+         *
+         * @return int
+         */
+        public function poll($timeout_ms)
+        {
+        }
+
+        /**
+         * @param int $timeout_ms
+         *
+         * @return int
+         */
+        public function getControllerId($timeout_ms)
+        {
+        }
+
+        /**
+         * @param string $token_value
+         * @param int $lifetime_ms
+         * @param string $principal_name
+         * @param array $extensions
+         *
+         * @return void
+         */
+        public function oauthbearerSetToken($token_value, $lifetime_ms, $principal_name, $extensions = [])
+        {
+        }
+
+        /**
+         * @param string $error
+         *
+         * @return void
+         */
+        public function oauthbearerSetTokenFailure($error)
+        {
+        }
     }
 
     class KafkaConsumerTopic extends Topic
@@ -722,9 +868,9 @@ namespace RdKafka {
          * @param string $message
          * @param int $code
          * @param string $errorString
-         * @param boolean $isFatal
-         * @param boolean $isRetriable
-         * @param boolean $transactionRequiresAbort
+         * @param bool $isFatal
+         * @param bool $isRetriable
+         * @param bool $transactionRequiresAbort
          */
         public function __construct($message, $code, $errorString, $isFatal, $isRetriable, $transactionRequiresAbort)
         {
@@ -732,28 +878,28 @@ namespace RdKafka {
         }
 
         /**
-         * @returns string
+         * @return string
          */
         public function getErrorString()
         {
         }
 
         /**
-         * @returns boolean
+         * @return bool
          */
         public function isFatal()
         {
         }
 
         /**
-         * @returns boolean
+         * @return bool
          */
         public function isRetriable()
         {
         }
 
         /**
-         * @returns boolean
+         * @return bool
          */
         public function transactionRequiresAbort()
         {
@@ -918,27 +1064,37 @@ namespace RdKafka {
         /**
          * @param int $partition
          * @param int $msgflags
-         * @param string $payload
-         * @param string $key
+         * @param string|null $payload
+         * @param string|null $key
+         * @param string|null $msg_opaque
          *
          * @return void
          * @throws Exception
          */
-        public function produce($partition, $msgflags, $payload, $key = null)
+        public function produce($partition, $msgflags, $payload = null, $key = null, $msg_opaque = null)
         {
         }
 
         /**
          * @param int $partition
          * @param int $msgflags
-         * @param string $payload
+         * @param string|null $payload
          * @param string|null $key
          * @param array|null $headers
-         * @param int $timestamp_ms
+         * @param int|null $timestamp_ms
+         * @param string|null $msg_opaque
          *
          * @throws Exception
          */
-        public function producev($partition, $msgflags, $payload, $key = null, $headers = null, $timestamp_ms = null)
+        public function producev(
+            $partition,
+            $msgflags,
+            $payload = null,
+            $key = null,
+            $headers = null,
+            $timestamp_ms = null,
+            $msg_opaque = null
+        )
         {
         }
     }
@@ -950,7 +1106,7 @@ namespace RdKafka {
         }
 
         /**
-         * @param string $timeout_ms
+         * @param int $timeout_ms
          *
          * @return Message|null
          */
@@ -1036,7 +1192,7 @@ namespace RdKafka {
         /**
          * @param int $offset
          *
-         * @return void
+         * @return TopicPartition
          */
         public function setOffset($offset)
         {
@@ -1045,7 +1201,7 @@ namespace RdKafka {
         /**
          * @param int $partition
          *
-         * @return void
+         * @return TopicPartition
          */
         public function setPartition($partition)
         {
@@ -1054,9 +1210,16 @@ namespace RdKafka {
         /**
          * @param string $topic_name
          *
-         * @return void
+         * @return TopicPartition
          */
         public function setTopic($topic_name)
+        {
+        }
+
+        /**
+         * @return int|null
+         */
+        public function getErr()
         {
         }
     }
@@ -1105,14 +1268,14 @@ namespace RdKafka\Metadata {
         }
 
         /**
-         * @return mixed
+         * @return int
          */
         public function key()
         {
         }
 
         /**
-         * @return boolean
+         * @return bool
          */
         public function valid()
         {
@@ -1143,28 +1306,28 @@ namespace RdKafka\Metadata {
         }
 
         /**
-         * @return mixed
+         * @return int
          */
         public function getErr()
         {
         }
 
         /**
-         * @return mixed
+         * @return int
          */
         public function getLeader()
         {
         }
 
         /**
-         * @return mixed
+         * @return Collection
          */
         public function getReplicas()
         {
         }
 
         /**
-         * @return mixed
+         * @return Collection
          */
         public function getIsrs()
         {
@@ -1188,7 +1351,7 @@ namespace RdKafka\Metadata {
         }
 
         /**
-         * @return mixed
+         * @return int
          */
         public function getErr()
         {
