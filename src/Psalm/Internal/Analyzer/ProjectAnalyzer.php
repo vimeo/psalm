@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer;
 
 use InvalidArgumentException;
+use PhpParser\Node;
 use PhpParser\Node\Stmt;
 use PhpParser\Node\Stmt\Namespace_;
+use PhpParser\NodeFinder;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
@@ -820,6 +822,11 @@ final class ProjectAnalyzer
                 );
             }
         }
+
+        // what else moves is known only now
+        foreach ($this->codebase->classes_to_move as $source => $destination) {
+            $this->requireNothingElseMovesWith($source, $destination);
+        }
     }
 
     private function expandWildcards(): void
@@ -931,6 +938,71 @@ final class ProjectAnalyzer
         $destination_class_storage->populated = true;
 
         $this->codebase->class_transforms[strtolower($source)] = $destination;
+    }
+
+    /**
+     * A class is moved by renaming the namespace its file declares, which moves everything declared there
+     *
+     * @param string $source the lower-cased name
+     * @throws RefactorException when something would move that no refactoring moves to the same namespace
+     */
+    private function requireNothingElseMovesWith(string $source, string $destination): void
+    {
+        $storage = $this->codebase->classlike_storage_provider->get($source);
+        $source_ns = implode('\\', explode('\\', $storage->name, -1));
+        $destination_ns = implode('\\', explode('\\', $destination, -1));
+
+        if ($storage->location === null || strtolower($source_ns) === strtolower($destination_ns)) {
+            return;
+        }
+
+        $stmts = $this->codebase->getStatementsForFile($storage->location->file_path);
+
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof Namespace_
+                && $stmt->name?->getStartFilePos() === $storage->namespace_name_location?->raw_file_start
+            ) {
+                $stmts = $stmt->stmts;
+                break;
+            }
+        }
+
+        $prefix = $source_ns === '' ? '' : $source_ns . '\\';
+        $declarations = (new NodeFinder())->find(
+            $stmts,
+            static fn(Node $node): bool => $node instanceof Stmt\ClassLike
+                || $node instanceof Stmt\Function_
+                || $node instanceof Stmt\Const_,
+        );
+
+        foreach ($declarations as $declaration) {
+            $name = match (true) {
+                $declaration instanceof Stmt\ClassLike => $declaration->name?->name,
+                $declaration instanceof Stmt\Function_ => $declaration->name->name . '()',
+                $declaration instanceof Stmt\Const_ && isset($declaration->consts[0])
+                    => $declaration->consts[0]->name->name,
+                default => null,
+            };
+
+            // an anonymous class has no name to change
+            if ($name === null) {
+                continue;
+            }
+
+            $name = $prefix . $name;
+            $new_name = $declaration instanceof Stmt\ClassLike
+                ? $this->codebase->classes_to_move[strtolower($name)] ?? null
+                : null;
+
+            if ($new_name !== null && implode('\\', explode('\\', $new_name, -1)) === $destination_ns) {
+                continue;
+            }
+
+            throw new RefactorException(
+                'Cannot rename ' . $storage->name . ' into ' . $destination . ': ' . $name
+                    . ' is declared next to it and would move too',
+            );
+        }
     }
 
     /**
