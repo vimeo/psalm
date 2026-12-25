@@ -400,6 +400,45 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '7.4',
         ];
 
+        yield 'objectCreatedUnderClassExistsAndUsedAfterIt' => [
+            'code' => '<?php
+                final class Connection {
+                    private PDO $pdo;
+
+                    public function __construct(string $dsn) {
+                        if (class_exists("Pdo\\\\Sqlite")) {
+                            $this->pdo = new \Pdo\Sqlite($dsn);
+                        } else {
+                            $this->pdo = new PDO($dsn);
+                        }
+
+                        $this->pdo->exec("PRAGMA foreign_keys = ON");
+                    }
+                }
+
+                function connect(string $dsn): PDO {
+                    $pdo = class_exists(\Pdo\Sqlite::class) ? new \Pdo\Sqlite($dsn) : new PDO($dsn);
+                    $pdo->exec("PRAGMA foreign_keys = ON");
+                    $copy = clone $pdo;
+                    $copy::getAvailableDrivers();
+
+                    return $copy;
+                }
+
+                function iterate(): void {
+                    $list = class_exists(\Dom\HTMLDocument::class)
+                        ? \Dom\HTMLDocument::createFromString("<p>")->childNodes
+                        : [];
+
+                    foreach ($list as $_node) {
+                        echo "node";
+                    }
+                }',
+            'assertions' => [],
+            'ignored_issues' => ['MissingExtensionRequirement'],
+            'php_version' => '8.1',
+        ];
+
         yield 'callMapFunctionAvailableFromItsVersion' => [
             'code' => '<?php
                 $x = fdiv(1.0, 2.0);
