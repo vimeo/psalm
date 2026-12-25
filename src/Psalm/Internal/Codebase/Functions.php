@@ -153,7 +153,10 @@ final class Functions
             return $root_file_storage->functions[$function_id];
         }
 
-        $declaring_file_path = $root_file_storage->declaring_function_ids[$function_id] ?? null;
+        // the root file may not know what a file it includes through a path only analysis tells declares
+        $declaring_file_path = $root_file_storage->declaring_function_ids[$function_id]
+            ?? $checked_file_storage->declaring_function_ids[$function_id]
+            ?? null;
 
         // PHP skips a polyfill in an included file, but only when the analysed version has the function
         if ($this->reflection->hasFunction($function_id)
@@ -380,7 +383,10 @@ final class Functions
 
         $file_storage = $this->file_storage_provider->get($statements_analyzer->getRootFilePath());
 
-        if (isset($file_storage->declaring_function_ids[$function_id])) {
+        if (isset($file_storage->declaring_function_ids[$function_id])
+            || isset($this->file_storage_provider->get($statements_analyzer->getFilePath())
+                ->declaring_function_ids[$function_id])
+        ) {
             if (InternalCallMapHandler::inCallMap($function_id)) {
                 // findStorage() gives it to the files that include a polyfill
                 $this->reflection->registerFunction($function_id);
