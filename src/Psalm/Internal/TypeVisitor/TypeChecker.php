@@ -296,10 +296,6 @@ final class TypeChecker extends TypeVisitor
             $this->checkKeyOrValueOfAlias($type);
         } elseif ($type instanceof TTypeAlias && $type->type_params !== []) {
             $this->checkTypeAliasParams($type);
-            $this->markChecked($type);
-
-            // its type arguments are checked in the type it expands to
-            return self::DONT_TRAVERSE_CHILDREN;
         }
 
         $this->markChecked($type);
