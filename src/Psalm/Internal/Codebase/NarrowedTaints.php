@@ -84,14 +84,15 @@ final class NarrowedTaints
     }
 
     /**
-     * Forgets what checks said of the properties of $object_id: one of them, not known which, is written
+     * Forgets what checks said of the items and properties in scope: one of them may be written, not known which, as
+     * under an unknown name
      *
      * @psalm-capabilities read-props|write-props
      */
-    public static function forgetProperties(Context $context, string $object_id): void
+    public static function forgetAll(Context $context): void
     {
         foreach ($context->vars_in_scope as $var_id => $type) {
-            if ($type->narrowed_taints !== 0 && str_starts_with($var_id, $object_id . '->')) {
+            if ($type->narrowed_taints !== 0) {
                 $context->vars_in_scope[$var_id] = $type->setProperties(['narrowed_taints' => 0]);
             }
         }

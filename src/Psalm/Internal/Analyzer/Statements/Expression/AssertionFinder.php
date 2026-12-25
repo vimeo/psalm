@@ -5067,10 +5067,12 @@ final class AssertionFinder
             return [];
         }
 
-        if ($source instanceof StatementsAnalyzer
-            && self::isFunctionCallToOneOf($expr, $source, ['filter_var', 'strpbrk'], 2)
-        ) {
-            return self::isFunctionCallToOneOf($expr, $source, ['strpbrk'])
+        $function_id = $expr instanceof PhpParser\Node\Expr\FuncCall
+            ? self::getCalledFunctionId($expr, $source)
+            : null;
+
+        if ($source instanceof StatementsAnalyzer && ($function_id === 'filter_var' || $function_id === 'strpbrk')) {
+            return $function_id === 'strpbrk'
                 ? self::getStrpbrkAssertions($expr->getArgs(), $source, $this_class_name, true)
                 : self::getValidatedValueAssertions($expr->getArgs(), $source, $this_class_name, true);
         }
