@@ -10,6 +10,7 @@ use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Identifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\TaintKind;
 
 use function in_array;
 use function str_starts_with;
@@ -53,15 +54,42 @@ final class ServerVariableTaints
     ];
 
     /**
+     * The entries that start with a `/` for the requests a browser makes, and so can't choose the scheme of a URL. They
+     * can start with `//`, which chooses its host.
+     */
+    private const PATH_KEYS = ['REQUEST_URI', 'PHP_SELF', 'PATH_INFO', 'ORIG_PATH_INFO'];
+
+    /**
      * @psalm-pure
      */
     public static function isUserControlled(string $key): bool
+    {
+        $key = self::withoutRedirectPrefix($key);
+
+        return str_starts_with($key, 'HTTP_') || in_array($key, self::USER_CONTROLLED_KEYS, true);
+    }
+
+    /**
+     * The taints the entry can't carry as long as it stays whole (see TaintShadows): `substr($_SERVER['PATH_INFO'], 1)`
+     * can start with `javascript:`
+     *
+     * @psalm-pure
+     */
+    public static function getTaintsRemovedWhileWhole(string $key): int
+    {
+        return in_array(self::withoutRedirectPrefix($key), self::PATH_KEYS, true) ? TaintKind::INPUT_URL_SCHEME : 0;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function withoutRedirectPrefix(string $key): string
     {
         while ($key !== 'REDIRECT_URL' && str_starts_with($key, 'REDIRECT_')) {
             $key = substr($key, 9);
         }
 
-        return str_starts_with($key, 'HTTP_') || in_array($key, self::USER_CONTROLLED_KEYS, true);
+        return $key;
     }
 
     /**
