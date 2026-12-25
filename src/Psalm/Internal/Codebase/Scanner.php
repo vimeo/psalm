@@ -824,18 +824,8 @@ final class Scanner
                     $reflected_class = new ReflectionClass($fq_classlike_name);
                     $this->reflection->registerClass($reflected_class);
                     $this->reflected_classlikes_lc[$fq_classlike_name_lc] = true;
-                } elseif ($this->fileExistsForClassLike($classlikes, $fq_classlike_name)) {
-                    $requested_name_lc = $fq_classlike_name_lc;
-
-                    // a name the autoloader finds a file for is declared there, whatever a class_alias() gives it
-                    if (!isset($this->classlike_files[$fq_classlike_name_lc])) {
-                        $fq_classlike_name_lc = $classlikes->getUnAliasedNameLc($fq_classlike_name_lc);
-                    }
-
-                    // even though we've checked this above, calling the method invalidates it
-                    if (isset($this->classlike_files[$fq_classlike_name_lc])) {
-                        $this->queueFileOfClassLike($fq_classlike_name_lc, $requested_name_lc);
-                    }
+                } elseif (($found_name_lc = $this->findFileOfClassLike($classlikes, $fq_classlike_name)) !== null) {
+                    $this->queueFileOfClassLike($found_name_lc, $fq_classlike_name_lc);
                 } elseif (($file_path = $this->getUnscannedProjectFileOfPreviousRun($fq_classlike_name_lc)) !== null) {
                     // a run scanning part of the project finds a class-like no autoloader finds in the file of the
                     // previous run, and looks for it again once that file is scanned
@@ -1248,13 +1238,16 @@ final class Scanner
     }
 
     /**
-     * Checks whether a class exists, and if it does then records what file it's in
-     * for later checking
+     * Records the file of a class-like. The class-like exists only once the scan of the file declares it: the file
+     * may not parse in the analysed PHP version.
+     *
+     * @return lowercase-string|null the name the file is recorded under: the real one for an alias the autoloader
+     *     loaded. Null without a file.
      */
-    private function fileExistsForClassLike(ClassLikes $classlikes, string $fq_class_name): bool
+    private function findFileOfClassLike(ClassLikes $classlikes, string $fq_class_name): ?string
     {
         if ($fq_class_name === 'self') {
-            return false;
+            return null;
         }
 
         $fq_class_name_lc = strtolower($fq_class_name);
@@ -1266,7 +1259,7 @@ final class Scanner
 
             $this->setClassLikeFilePath($fq_class_name_lc, self::getRealPath($composer_file_path));
 
-            return true;
+            return $fq_class_name_lc;
         }
 
         $provided_file_path = $this->config->eventDispatcher->dispatchClassFilePath($fq_class_name);
@@ -1276,7 +1269,7 @@ final class Scanner
 
             $this->setClassLikeFilePath($fq_class_name_lc, self::getRealPath($provided_file_path));
 
-            return true;
+            return $fq_class_name_lc;
         }
 
         $reflected_class = ErrorHandler::runWithExceptionsSuppressed(
@@ -1303,33 +1296,26 @@ final class Scanner
         );
 
         if (null === $reflected_class) {
-            return false;
+            return null;
         }
 
         $file_path = (string)$reflected_class->getFileName();
 
-        // if the file was autoloaded but exists in evaled code only, return false
+        // if the file was autoloaded but exists in evaled code only, there is no file to scan
         if (!file_exists($file_path)) {
-            return false;
+            return null;
         }
 
         $new_fq_class_name = $reflected_class->getName();
+        $new_fq_class_name_lc = strtolower($new_fq_class_name);
 
-        if (strtolower($new_fq_class_name) !== $fq_class_name_lc) {
+        if ($new_fq_class_name_lc !== $fq_class_name_lc) {
             $classlikes->addClassAlias($new_fq_class_name, $fq_class_name);
         }
 
-        $fq_class_name = $new_fq_class_name;
+        $this->setClassLikeFilePath($new_fq_class_name_lc, $file_path);
 
-        if ($reflected_class->isInterface()) {
-            $classlikes->addFullyQualifiedInterfaceName($fq_class_name, $file_path);
-        } elseif ($reflected_class->isTrait()) {
-            $classlikes->addFullyQualifiedTraitName($fq_class_name, $file_path);
-        } else {
-            $classlikes->addFullyQualifiedClassName($fq_class_name, $file_path);
-        }
-
-        return true;
+        return $new_fq_class_name_lc;
     }
 
     /** realpath() gives false for a file in a phar */
