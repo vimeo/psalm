@@ -1462,7 +1462,7 @@ final class ArrayAnalyzer
                         }
                     }
 
-                    if (!$array_key_types) {
+                    if ($array_key_types === []) {
                         continue;
                     }
 
@@ -1493,7 +1493,7 @@ final class ArrayAnalyzer
                         }
                     }
 
-                    if (!$int_key_types) {
+                    if ($int_key_types === []) {
                         continue;
                     }
 

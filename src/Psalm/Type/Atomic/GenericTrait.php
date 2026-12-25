@@ -68,7 +68,7 @@ trait GenericTrait
     ): string {
         $s = '';
 
-        if ($purity_args) {
+        if ($purity_args !== []) {
             $args = [];
 
             foreach ($purity_args as $purity_arg) {
@@ -78,7 +78,7 @@ trait GenericTrait
             $s .= '[' . implode(', ', $args) . ']';
         }
 
-        if ($type_params) {
+        if ($type_params !== []) {
             $params = [];
 
             foreach ($type_params as $i => $type_param) {

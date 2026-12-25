@@ -80,7 +80,7 @@ final class GuardedClasses
         array $classes,
         PhpParser\Node\Expr $expr,
     ): array {
-        return $classes ? array_diff_key($classes, self::checkedIn($statements_analyzer, $expr)) : [];
+        return $classes !== [] ? array_diff_key($classes, self::checkedIn($statements_analyzer, $expr)) : [];
     }
 
     /**

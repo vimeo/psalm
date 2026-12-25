@@ -398,6 +398,6 @@ final class AtomicParts
             }
         }
 
-        return $array_keys ? TypeCombiner::combine($array_keys) : null;
+        return $array_keys !== [] ? TypeCombiner::combine($array_keys) : null;
     }
 }

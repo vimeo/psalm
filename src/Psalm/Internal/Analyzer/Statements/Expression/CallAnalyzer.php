@@ -98,13 +98,16 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function array_any;
+use function array_column;
 use function array_count_values;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
+use function array_intersect_key;
 use function array_key_first;
 use function array_keys;
 use function array_map;
+use function array_merge;
 use function array_pop;
 use function array_shift;
 use function array_unique;
@@ -394,7 +397,7 @@ abstract class CallAnalyzer
             $function_storage,
         );
 
-        if (!$param_property_mutations) {
+        if ($param_property_mutations === []) {
             return;
         }
 
@@ -852,7 +855,7 @@ abstract class CallAnalyzer
             );
         }
 
-        if ($intersection_method_ids) {
+        if ($intersection_method_ids !== []) {
             $method_params = self::widenIntersectionParams(
                 $codebase,
                 $statements_analyzer,
@@ -1915,8 +1918,14 @@ abstract class CallAnalyzer
         $if_true_assertions = self::getCommonAssertions($targets_if_true_assertions);
         $if_false_assertions = self::getCommonAssertions($targets_if_false_assertions);
 
-        $node_data->setIfTrueAssertions($stmt, $if_true_assertions);
-        $node_data->setIfFalseAssertions($stmt, $if_false_assertions);
+        $node_data->setIfTrueAssertions($stmt, [
+            ...$if_true_assertions,
+            ...self::getUnionAssertions($targets_if_true_assertions, $if_true_assertions),
+        ]);
+        $node_data->setIfFalseAssertions($stmt, [
+            ...$if_false_assertions,
+            ...self::getUnionAssertions($targets_if_false_assertions, $if_false_assertions),
+        ]);
         $node_data->setAssertionsOfSomeTargets(
             $stmt,
             self::getAssertionsOfSomeTargets($if_true_assertions, $targets_if_true_assertions),
@@ -1949,6 +1958,48 @@ abstract class CallAnalyzer
         }
 
         return $assertions_of_some_targets;
+    }
+
+    /**
+     * For each variable every target asserts a type of in its own way, one assertion of any of those types. The rules
+     * are equality ones, as a call having had this result doesn't make the same call on another receiver redundant.
+     *
+     * @param non-empty-list<array<int, Possibilities>> $targets_assertions
+     * @param list<Possibilities> $common_assertions
+     * @return list<Possibilities>
+     * @psalm-capabilities read-props
+     */
+    private static function getUnionAssertions(array $targets_assertions, array $common_assertions): array
+    {
+        $targets_rules = [];
+
+        foreach ($targets_assertions as $assertions) {
+            $target_rules = [];
+
+            foreach (self::getAssertionsOfSomeTargets($common_assertions, [$assertions]) as $possibilities) {
+                $rules = [];
+
+                foreach ($possibilities->rule as $rule) {
+                    if (!$rule instanceof IsType || self::isOfUnknownType($rule)) {
+                        continue 2;
+                    }
+
+                    $rules[] = new IsIdentical($rule->type);
+                }
+
+                $target_rules[$possibilities->var_id] = $rules;
+            }
+
+            $targets_rules[] = $target_rules;
+        }
+
+        $union_assertions = [];
+
+        foreach (array_intersect_key(...$targets_rules) as $var_id => $_) {
+            $union_assertions[] = new Possibilities($var_id, array_merge(...array_column($targets_rules, $var_id)));
+        }
+
+        return $union_assertions;
     }
 
     /**
@@ -2560,7 +2611,7 @@ abstract class CallAnalyzer
                 $assertions = self::removeThisAssertions($assertions);
             }
 
-            if (!$assertions) {
+            if ($assertions === []) {
                 continue;
             }
 
@@ -2851,7 +2902,7 @@ abstract class CallAnalyzer
             }
         }
 
-        if ($type_assertions) {
+        if ($type_assertions !== []) {
             $template_type_map = [];
             $changed_var_ids = [];
 
@@ -3163,7 +3214,7 @@ abstract class CallAnalyzer
                         static fn($lower_bound): bool => (bool)$lower_bound->equality_bound_classlike,
                     );
 
-                    if (!$bounds_with_equality) {
+                    if ($bounds_with_equality === []) {
                         continue;
                     }
 

@@ -228,6 +228,6 @@ enum NullsafeChainState
             }
         }
 
-        return $value_types ? new Union($value_types) : null;
+        return $value_types !== [] ? new Union($value_types) : null;
     }
 }

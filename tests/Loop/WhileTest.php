@@ -1211,6 +1211,223 @@ final class WhileTest extends TestCase
                     }
                     PHP,
             ],
+            'whileTrueReturnReadsWhatThePreviousIterationLeft' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function r(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): ?string {
+                        $x = null;
+                        $z = null;
+                        while (true) {
+                            if (r()) {
+                                /** @psalm-check-type-exact $z = 'a'|null */;
+                                return $z;
+                            }
+                            if (r()) {
+                                $x = 'a';
+                                continue;
+                            }
+                            $z = $x;
+                        }
+                    }
+                    PHP,
+            ],
+            'whileTrueBreakLeavesWhatThePreviousIterationLeft' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function r(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): ?string {
+                        $x = null;
+                        $z = null;
+                        while (true) {
+                            if (r()) {
+                                break;
+                            }
+                            if (r()) {
+                                $x = 'a';
+                                continue;
+                            }
+                            $z = $x;
+                        }
+                        /** @psalm-check-type-exact $z = 'a'|null */;
+                        return $z;
+                    }
+                    PHP,
+            ],
+            'whileTrueBreakLeavesAnArrayOfWhatThePreviousIterationLeft' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function r(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): void {
+                        $x = null;
+                        $z = [];
+                        while (true) {
+                            if (r()) {
+                                break;
+                            }
+                            if (r()) {
+                                $z = ['k' => $x];
+                                continue;
+                            }
+                            $x = 'a';
+                        }
+                        /** @psalm-check-type-exact $z = array{k?: 'a'|null} */;
+                    }
+                    PHP,
+            ],
+            'whileEchoReadsWhatThePreviousIterationLeft' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function r(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): void {
+                        $x = null;
+                        $z = null;
+                        while (r()) {
+                            /** @psalm-check-type-exact $z = 'a'|null */;
+                            echo $z ?? 'none';
+                            if (r()) {
+                                $x = 'a';
+                                continue;
+                            }
+                            $z = $x;
+                        }
+                    }
+                    PHP,
+            ],
+            'whileValueOfACoalesceAssignmentIsWhatThePreviousIterationLeft' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function r(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): void {
+                        $x = null;
+                        $z = null;
+                        while (r()) {
+                            $n = ($z ??= 'b');
+                            /** @psalm-check-type-exact $n = 'a'|'b' */;
+                            if (r()) {
+                                $x = 'a';
+                                continue;
+                            }
+                            $z = $x;
+                        }
+                    }
+                    PHP,
+            ],
+            'whileReturnReadsAnAssignmentOfWhatThePreviousIterationLeft' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function r(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): string {
+                        $x = null;
+                        $z = null;
+                        while (true) {
+                            $n = ($z = $z ?? 'b');
+                            if (r()) {
+                                /** @psalm-check-type-exact $n = 'a'|'b' */;
+                                return $n;
+                            }
+                            if (r()) {
+                                $x = 'a';
+                                continue;
+                            }
+                            $z = $x;
+                        }
+                    }
+                    PHP,
+            ],
+            'whileCompactReadsWhatThePreviousIterationLeft' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function r(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): void {
+                        $x = null;
+                        $z = null;
+                        while (r()) {
+                            $n = compact('z');
+                            /** @psalm-check-type-exact $n = array{z: 'a'|null} */;
+                            if (r()) {
+                                $x = 'a';
+                                continue;
+                            }
+                            $z = $x;
+                        }
+                    }
+                    PHP,
+            ],
+            'nestedWhileTrueReturnReadsWhatThePreviousIterationLeft' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function r(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): ?string {
+                        while (true) {
+                            $x = null;
+                            $z = null;
+                            while (true) {
+                                if (r()) {
+                                    /** @psalm-check-type-exact $z = 'a'|null */;
+                                    return $z;
+                                }
+                                if (r()) {
+                                    $x = 'a';
+                                    continue;
+                                }
+                                $z = $x;
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'continueOfTheLoopAroundItLeavesWhatThePreviousIterationLeft' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function r(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): void {
+                        $z = null;
+                        while (r()) {
+                            $x = null;
+                            $z = null;
+                            while (true) {
+                                if (r()) {
+                                    continue 2;
+                                }
+                                if (r()) {
+                                    $x = 'a';
+                                    continue;
+                                }
+                                $z = $x;
+                            }
+                        }
+                        /** @psalm-check-type-exact $z = 'a'|null */;
+                    }
+                    PHP,
+            ],
             'whileChainThroughArrayLiteralsIsAnalysedUntilItReachesTheFirst' => [
                 'code' => <<<'PHP'
                     <?php

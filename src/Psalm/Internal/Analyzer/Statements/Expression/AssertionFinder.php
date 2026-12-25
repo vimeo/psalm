@@ -317,7 +317,7 @@ final class AssertionFinder
             );
         }
 
-        return $if_types ? [$if_types] : [];
+        return $if_types !== [] ? [$if_types] : [];
     }
 
     /**
@@ -395,7 +395,7 @@ final class AssertionFinder
         } elseif ($conditional instanceof PhpParser\Node\Expr\NullsafePropertyFetch) {
             $if_types = self::getNullsafeAssertions($conditional, new Truthy(), $this_class_name, $source);
 
-            if ($if_types) {
+            if ($if_types !== []) {
                 return [$if_types];
             }
         }
@@ -416,7 +416,7 @@ final class AssertionFinder
         }
 
         $string_length_assertions = self::getStringLengthAssertions($conditional, $this_class_name, $source);
-        if ($string_length_assertions) {
+        if ($string_length_assertions !== []) {
             return $string_length_assertions;
         }
 
@@ -461,7 +461,7 @@ final class AssertionFinder
 
             //we may throw a RedundantNullsafeMethodCall here in the future if $var_name is never null
 
-            return $if_types ? [$if_types] : [];
+            return $if_types !== [] ? [$if_types] : [];
         }
 
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Greater
@@ -516,11 +516,11 @@ final class AssertionFinder
         ) {
             $custom_assertions = self::processCustomAssertion($conditional, $this_class_name, $source);
 
-            if ($custom_assertions) {
+            if ($custom_assertions !== []) {
                 return $custom_assertions;
             }
 
-            return $if_types ? [$if_types] : [];
+            return $if_types !== [] ? [$if_types] : [];
         }
 
         if ($conditional instanceof PhpParser\Node\Expr\Empty_) {
@@ -543,7 +543,7 @@ final class AssertionFinder
                 }
             }
 
-            return $if_types ? [$if_types] : [];
+            return $if_types !== [] ? [$if_types] : [];
         }
 
         if ($conditional instanceof PhpParser\Node\Expr\Isset_) {
@@ -684,7 +684,7 @@ final class AssertionFinder
             }
         }
 
-        return $if_types ? [$if_types] : [];
+        return $if_types !== [] ? [$if_types] : [];
     }
 
     /**
@@ -1110,7 +1110,7 @@ final class AssertionFinder
             }
         }
 
-        return $if_types ? [$if_types] : [];
+        return $if_types !== [] ? [$if_types] : [];
     }
 
     /**
@@ -1239,7 +1239,7 @@ final class AssertionFinder
             $message = ($from_docblock ? 'Docblock-defined type ' : '')
                 . $var_type->getId() . ' can never be ' . $value_name;
         } else {
-            $from_docblock = self::isMismatchGivenByDocblock($var_type, $value_type);
+            $from_docblock = self::isComparisonGivenByDocblock($var_type, $value_type);
             $message = $var_type->getId() . ' does not contain ' . $value_name;
         }
 
@@ -1428,7 +1428,7 @@ final class AssertionFinder
 
         $if_types += self::getGuardAssertions($args, $function_id, $source, $codebase, $first_var_type);
 
-        return $if_types ? [$if_types] : [];
+        return $if_types !== [] ? [$if_types] : [];
     }
 
     /**
@@ -1782,7 +1782,7 @@ final class AssertionFinder
         $dupe_key = $type_id . ' ' . $expected_id;
 
         $redundant = $always_holds !== $negate;
-        $from_docblock = $first_var_type->from_docblock;
+        $from_docblock = self::isComparisonGivenByDocblock($first_var_type, $expected_type);
 
         if ($redundant) {
             $message = $type_id . ($always_holds ? ' always contains ' : ' can never contain ') . $expected_id;
@@ -3781,7 +3781,7 @@ final class AssertionFinder
             );
         }
 
-        return $if_types ? [$if_types] : [];
+        return $if_types !== [] ? [$if_types] : [];
     }
 
     /**
@@ -3991,7 +3991,7 @@ final class AssertionFinder
         if (count($notif_types) === 1) {
             $if_types = count($notif_types[0]) === 1 ? Algebra::negateTypes($notif_types[0]) : [];
 
-            return $if_types ? [$if_types] : [];
+            return $if_types !== [] ? [$if_types] : [];
         }
 
         if (count($notif_types) !== 2) {
@@ -4128,7 +4128,7 @@ final class AssertionFinder
         $always_truthy = $var_type !== null && $var_type->isAlwaysTruthy();
 
         if ($negated) {
-            if (!$alternatives) {
+            if ($alternatives === []) {
                 return $always_truthy ? [$var_name => [[new Truthy()]]] : [];
             }
 
@@ -4149,7 +4149,7 @@ final class AssertionFinder
             return [$var_name => $clauses];
         }
 
-        if (!$alternatives) {
+        if ($alternatives === []) {
             return [$var_name => [[$always_truthy
                 ? new Falsy()
                 : new IsType(new TArray([Type::getArrayKey(), Type::getMixed()]))]]];
@@ -4616,7 +4616,7 @@ final class AssertionFinder
             }
         }
 
-        return $if_types ? [$if_types] : [];
+        return $if_types !== [] ? [$if_types] : [];
     }
 
     /**
@@ -4708,7 +4708,7 @@ final class AssertionFinder
             );
         }
 
-        return $if_types ? [$if_types] : [];
+        return $if_types !== [] ? [$if_types] : [];
     }
 
     /**
@@ -5384,7 +5384,7 @@ final class AssertionFinder
             }
         }
 
-        return $if_types ? [$if_types] : $non_empty_haystack;
+        return $if_types !== [] ? [$if_types] : $non_empty_haystack;
     }
 
     /**
@@ -5474,7 +5474,7 @@ final class AssertionFinder
         // the negations of separate assertions are checked one by one: each has to be possible
         return $needle_can_be_any_value && count($assertions) === count($value_type->getAtomicTypes())
             ? $assertions
-            : [new InArray($value_type, $haystack, $held_types ? new Union($held_types) : null)];
+            : [new InArray($value_type, $haystack, $held_types !== [] ? new Union($held_types) : null)];
     }
 
     /**
@@ -5760,7 +5760,7 @@ final class AssertionFinder
                     $key_types[] = $literal_assertion->type;
                 }
 
-                if ($key_types) {
+                if ($key_types !== []) {
                     $array_arg = $args[1];
                     $if_types[$first_var_name] = [[new InArray(
                         new Union($key_types),
@@ -5828,7 +5828,7 @@ final class AssertionFinder
             $if_types[$template_key_var_name] = [[$template_key_assertion]];
         }
 
-        return $if_types ? [$if_types] : [];
+        return $if_types !== [] ? [$if_types] : [];
     }
 
     /**
@@ -5875,7 +5875,7 @@ final class AssertionFinder
                 }
             }
 
-            return $if_types ? [$if_types] : [];
+            return $if_types !== [] ? [$if_types] : [];
         }
 
         return self::getIntBoundComparisonAssertions($conditional, $source, $this_class_name);
@@ -5930,7 +5930,7 @@ final class AssertionFinder
             ];
         }
 
-        return $if_types ? [$if_types] : [];
+        return $if_types !== [] ? [$if_types] : [];
     }
 
     /**
@@ -6149,7 +6149,7 @@ final class AssertionFinder
 
         $instanceof_assertions = self::getInstanceOfAssertions($conditional, $this_class_name, $source);
 
-        if ($instanceof_assertions) {
+        if ($instanceof_assertions !== []) {
             $var_name = ExpressionIdentifier::getExtendedVarId(
                 $conditional->expr,
                 $this_class_name,
@@ -6191,7 +6191,7 @@ final class AssertionFinder
                             $instanceof_type,
                             self::withoutTypeArguments($var_type),
                         )) {
-                            $from_docblock = self::isMismatchGivenByDocblock($var_type, $instanceof_type);
+                            $from_docblock = self::isComparisonGivenByDocblock($var_type, $instanceof_type);
 
                             IssueBuffer::maybeAdd(
                                 ConditionIssueFactory::create(
@@ -6248,7 +6248,7 @@ final class AssertionFinder
             }
         }
 
-        return $if_types ? [$if_types] : [];
+        return $if_types !== [] ? [$if_types] : [];
     }
 
     /**
@@ -6314,8 +6314,8 @@ final class AssertionFinder
         $other_type_id = $other_type->getId();
         $code_location = new CodeLocation($source, $conditional);
         $dupe_key = $var_type_id . ' ' . $other_type_id;
-        $from_docblock = self::isMismatchGivenByDocblock($var_type, $other_type)
-            || self::isMismatchGivenByDocblock($other_type, $var_type);
+        $from_docblock = self::isComparisonGivenByDocblock($var_type, $other_type)
+            || self::isComparisonGivenByDocblock($other_type, $var_type);
         $redundant = $conditional instanceof NotEqual || $conditional instanceof NotIdentical;
 
         if ($redundant) {
@@ -6334,11 +6334,11 @@ final class AssertionFinder
     }
 
     /**
-     * Whether only the docblock of a type says that it never contains the other one
+     * Whether only the docblock of a type says that it always or never contains the other one
      *
      * @psalm-pure
      */
-    private static function isMismatchGivenByDocblock(Union $type, Union $other_type): bool
+    private static function isComparisonGivenByDocblock(Union $type, Union $other_type): bool
     {
         // that a value is not empty is no news where a condition checked it, whatever its docblock says
         return $type->from_docblock || ($type->kind_from_docblock && !$other_type->isAlwaysFalsy());

@@ -30,7 +30,7 @@ final class MbStrtolowerReturnTypeProvider implements FunctionReturnTypeProvider
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
     {
         $call_args = $event->getCallArgs();
-        if (!$call_args) {
+        if ($call_args === []) {
             return null;
         }
 

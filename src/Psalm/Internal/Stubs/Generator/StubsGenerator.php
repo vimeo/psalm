@@ -411,7 +411,7 @@ final class StubsGenerator
             return null;
         }
 
-        if (!$nodes) {
+        if ($nodes === []) {
             return null;
         }
 

@@ -3625,7 +3625,7 @@ final class Config
 
         $stub_files = array_merge($core_generic_files, $this->preloaded_stub_files);
 
-        if (!$stub_files) {
+        if ($stub_files === []) {
             return;
         }
 
@@ -3647,7 +3647,7 @@ final class Config
         foreach ($stub_files as $file_path) {
             $is_user_stub = isset($this->preloaded_stub_files[$file_path]);
             $file_path = self::normalizeStubPath($file_path);
-            $codebase->scanner->addStubFileToDeepScan($file_path);
+            $codebase->scanner->addStubFileToDeepScan($file_path, !$is_user_stub);
             if ($is_user_stub) {
                 $user_stub_paths[] = $file_path;
             }
@@ -3832,7 +3832,7 @@ final class Config
         foreach ($stub_files as $original_path) {
             $is_user_stub = isset($this->stub_files[$original_path]);
             $file_path = self::normalizeStubPath($original_path);
-            $codebase->scanner->addStubFileToDeepScan($file_path);
+            $codebase->scanner->addStubFileToDeepScan($file_path, !$is_user_stub);
             if (isset($extension_stubs[$original_path])) {
                 $this->extension_stub_paths[$file_path] = $extension_stubs[$original_path];
             }

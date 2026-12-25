@@ -168,7 +168,7 @@ final class ReturnTypeCollector
         }
 
         // `return; yield;` makes a generator that yields nothing
-        $unknown_type = $yield_types ? Type::getMixed() : Type::getNever();
+        $unknown_type = $yield_types !== [] ? Type::getMixed() : Type::getNever();
 
         return new Union([
             new TGenericObject(
@@ -177,7 +177,7 @@ final class ReturnTypeCollector
                     $key_type ?? $unknown_type,
                     $value_type ?? $unknown_type,
                     Type::getMixed(),
-                    $return_types ? Type::combineUnionTypeArray($return_types, null) : Type::getNever(),
+                    $return_types !== [] ? Type::combineUnionTypeArray($return_types, null) : Type::getNever(),
                 ],
             ),
         ]);

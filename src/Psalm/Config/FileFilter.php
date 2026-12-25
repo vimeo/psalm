@@ -563,7 +563,7 @@ class FileFilter
         int $min_length,
         int $max_length,
     ): bool {
-        if (!$directories) {
+        if ($directories === []) {
             return false;
         }
 

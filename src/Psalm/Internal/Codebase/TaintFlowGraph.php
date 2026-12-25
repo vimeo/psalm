@@ -3859,9 +3859,9 @@ final class TaintFlowGraph extends DataFlowGraph
             $searched_receivers[$send_id] = [];
 
             while (true) {
-                if ($empty_stack_queue) {
+                if ($empty_stack_queue !== []) {
                     [$id, $stack] = array_pop($empty_stack_queue);
-                } elseif ($queue) {
+                } elseif ($queue !== []) {
                     [$id, $stack] = array_pop($queue);
                 } else {
                     break;
