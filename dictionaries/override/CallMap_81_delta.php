@@ -6224,7 +6224,7 @@ return array (
       'new' => 
       array (
         0 => 'false|null|string',
-        'document' => 'DOMDocument',
+        'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
       ),
     ),
   ),
