@@ -1037,8 +1037,6 @@ function array_product(array $array) {}
  * encode quotes unless told not to, but for 515
  * @psalm-taint-escape ($filter is 513|515|522 ? 'html' : null)
  * @psalm-taint-escape ($filter is 515 ? 'has_quotes' : null)
- *
- * 515 encodes the control characters too, 522 keeps them
  * @psalm-taint-escape ($filter is 515 ? 'header' : null)
  * @psalm-taint-escape ($filter is 513|522 ? ($options is 0 ? 'has_quotes' : null) : null)
  *
@@ -1170,10 +1168,7 @@ function rawurldecode(string $string) : string {}
  * @psalm-taint-escape header
  * @psalm-taint-escape html_attribute
  * @psalm-taint-escape url_scheme
- *
- * `key=value` pairs whose `/`, `:`, `@`, `?`, `#` and `\` are encoded can't choose a host or a directory
  * @psalm-taint-escape ssrf
- * @psalm-taint-escape file
  * @psalm-flow ($data) -(serialization)-> return
  * @psalm-flow ($numeric_prefix, $arg_separator) -> return
  */
