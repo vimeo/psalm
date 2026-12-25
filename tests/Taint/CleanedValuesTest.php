@@ -285,5 +285,38 @@ final class CleanedValuesTest extends TestCase
                 }
             }
         '];
+
+        yield 'checks with errors suppressed' => ['<?php
+            function aroundTheCheck(): void {
+                $a = (string) $_GET["a"];
+                if (@preg_match("/^[0-9]+$/D", $a)) {
+                    echo $a;
+                }
+            }
+            function aroundTheValue(): void {
+                $a = (string) $_GET["a"];
+                if (is_numeric(@$a)) {
+                    echo $a;
+                }
+            }
+            function aroundAnItem(): void {
+                if (!@preg_match("/^[0-9]+$/D", @$_GET["a"])) {
+                    return;
+                }
+                echo $_GET["a"];
+            }
+            function ofAnotherValue(): void {
+                $a = (string) $_GET["a"];
+                if (@is_numeric(trim($a))) {
+                    echo $a; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function negated(): void {
+                $a = (string) $_GET["a"];
+                if (!@is_numeric($a)) {
+                    echo $a; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+        '];
     }
 }

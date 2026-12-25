@@ -3618,6 +3618,24 @@ final class IssetTest extends TestCase
                         return $port;
                     }',
             ],
+            'errorSuppressAroundACheckedAssignment' => [
+                'code' => '<?php
+                    if (!@$file = fopen("a", "r")) {
+                        exit;
+                    }',
+                'assertions' => ['$file===' => 'resource'],
+            ],
+            'errorSuppressAroundACheckAndItsArgument' => [
+                'code' => '<?php
+                    /** @var array<string, int|string> $_a */
+                    $_a = [];
+                    $b = $_a["b"] ?? 1;
+                    $c = $_a["c"] ?? 1;
+                    if (!@is_string($b) || !is_int(@$c)) {
+                        exit;
+                    }',
+                'assertions' => ['$b===' => 'string', '$c===' => 'int'],
+            ],
             'accessAfterArrayExistsVariable' => [
                 'code' => '<?php
                     abstract class P {
