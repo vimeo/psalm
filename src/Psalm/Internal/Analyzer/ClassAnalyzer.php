@@ -2051,7 +2051,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     )
                     : $property_type;
 
-                $class_context->vars_in_scope['$this->' . $property_name] = $fleshed_out_type;
+                // the tag only changes the type of the declared property, not whether it is initialized or can change
+                $declared_type = $class_context->vars_in_scope['$this->' . $property_name];
+                $class_context->vars_in_scope['$this->' . $property_name] = $fleshed_out_type->setProperties([
+                    'initialized' => $declared_type->initialized,
+                    'from_property' => $declared_type->from_property,
+                    'has_mutations' => $declared_type->has_mutations,
+                ]);
             }
         }
     }
