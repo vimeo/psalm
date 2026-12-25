@@ -146,6 +146,7 @@ use function array_filter;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
+use function array_merge_recursive;
 use function array_push;
 use function array_unshift;
 use function array_values;
@@ -270,16 +271,17 @@ final class AssertionFinder
             $source,
         );
 
-        $call_assertions = $inside_conditional
-            && ($conditional->expr instanceof PhpParser\Node\Expr\FuncCall
+        $is_call = ($conditional->expr instanceof PhpParser\Node\Expr\FuncCall
                 || $conditional->expr instanceof PhpParser\Node\Expr\MethodCall
                 || $conditional->expr instanceof PhpParser\Node\Expr\StaticCall)
-            && !$conditional->expr->isFirstClassCallable()
-                ? self::getConditionalCallAssertions($conditional->expr, $this_class_name, $source)
-                : null;
+            && !$conditional->expr->isFirstClassCallable();
 
-        // only the first assertions are nested, and those that negate `@psalm-assert-if-false` ones only hold
-        // where it is the only tag
+        $call_assertions = $inside_conditional && $is_call
+            ? self::getConditionalCallAssertions($conditional->expr, $this_class_name, $source)
+            : null;
+
+        // where nothing is asserted if true, the negation of an `@psalm-assert-if-false` tag only holds where it is
+        // the only one
         if ($call_assertions !== null
             && ($call_assertions[0] !== [] || !$call_assertions[3] || count($call_assertions[1]) !== 1)
         ) {
@@ -300,7 +302,13 @@ final class AssertionFinder
 
         if ($var_name) {
             if ($candidate_if_types) {
-                $if_types[$var_name] = [[new NestedAssertions($candidate_if_types[0])]];
+                // all of a call's hold, but not all of another expression's: a comparison with the result of a call
+                // negates each of its `@psalm-assert-if-false` tags separately
+                $nested_types = $is_call ? array_merge_recursive(...$candidate_if_types) : $candidate_if_types[0];
+
+                $if_types[$var_name] = [[new NestedAssertions(
+                    self::withoutAssertionsOnOverwritten($nested_types, $var_name),
+                )]];
             } else {
                 $if_types[$var_name] = [[new Truthy()]];
             }
@@ -318,6 +326,39 @@ final class AssertionFinder
         }
 
         return $if_types !== [] ? [$if_types] : [];
+    }
+
+    /**
+     * Leaves out what was asserted of the previous value of the assigned variable, also in a chained assignment
+     *
+     * @param array<string, list<list<Assertion>>> $types
+     * @return array<string, list<list<Assertion>>>
+     * @psalm-pure
+     */
+    private static function withoutAssertionsOnOverwritten(array $types, string $assigned_var_id): array
+    {
+        $kept = $types;
+
+        foreach ($types as $var_id => $anded_types) {
+            $changed = FormulaGenerator::isChangedByAnyAssigned($var_id, [$assigned_var_id => true]);
+            $nested = $anded_types[0][0] ?? null;
+
+            // what a repeated assignment to the same variable nests is about other variables
+            if ($nested instanceof NestedAssertions && (!$changed || $var_id === $assigned_var_id)) {
+                $kept[$var_id] = [[new NestedAssertions(
+                    self::withoutAssertionsOnOverwritten($nested->assertions, $assigned_var_id),
+                )]];
+            } elseif ($changed) {
+                unset($kept[$var_id]);
+            }
+        }
+
+        // what is left must not be negated alone, as it doesn't tell what made the call return false
+        if (count($kept) < count($types)) {
+            $kept[$assigned_var_id] = [[new Any()]];
+        }
+
+        return $kept;
     }
 
     /**

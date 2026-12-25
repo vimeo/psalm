@@ -1992,6 +1992,148 @@ final class AssertAnnotationTest extends TestCase
                         return strlen($s);
                     }',
             ],
+            'callAssignedInAConditionAppliesEveryAssertIfTrueOfDifferentVariables' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true int $a
+                     * @psalm-assert-if-true string $b
+                     */
+                    function areValid(mixed $a, mixed $b): bool {
+                        return is_int($a) && is_string($b);
+                    }
+
+                    final class Range {
+                        /**
+                         * @psalm-assert-if-true int $from
+                         * @psalm-assert-if-true int $to
+                         */
+                        public function isComplete(?int $from, ?int $to): bool {
+                            return $from !== null && $to !== null;
+                        }
+
+                        /**
+                         * @psalm-assert-if-true int $from
+                         * @psalm-assert-if-true int $to
+                         */
+                        public static function areComplete(?int $from, ?int $to): bool {
+                            return $from !== null && $to !== null;
+                        }
+                    }
+
+                    function ofFunction(mixed $x, mixed $y): void {
+                        if ($ok = areValid($x, $y)) {
+                            /** @psalm-check-type-exact $x = int */;
+                            /** @psalm-check-type-exact $y = string */;
+                        } else {
+                            /** @psalm-check-type-exact $x = mixed */;
+                            /** @psalm-check-type-exact $y = mixed */;
+                        }
+                    }
+
+                    function ofMethod(Range $range, ?int $x, ?int $y): void {
+                        if ($ok = $range->isComplete($x, $y)) {
+                            /** @psalm-check-type-exact $x = int */;
+                            /** @psalm-check-type-exact $y = int */;
+                        } else {
+                            /** @psalm-check-type-exact $x = int|null */;
+                            /** @psalm-check-type-exact $y = int|null */;
+                        }
+                    }
+
+                    function ofStaticMethod(?int $x, ?int $y): void {
+                        if (!($ok = Range::areComplete($x, $y))) {
+                            /** @psalm-check-type-exact $x = int|null */;
+                            /** @psalm-check-type-exact $y = int|null */;
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $x = int */;
+                        /** @psalm-check-type-exact $y = int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callAssignedInAConditionAppliesSeveralAssertIfTrueOfOneVariable' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true int $x
+                     * @psalm-assert-if-true positive-int $x
+                     */
+                    function isPositive(mixed $x): bool {
+                        return is_int($x) && $x > 0;
+                    }
+
+                    function f(mixed $x): void {
+                        if ($ok = isPositive($x)) {
+                            /** @psalm-check-type-exact $x = int<1, max> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertIfTrueOfAVariableTheConditionOverwritesSaysNothingOfTheNewValue' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?int $value = null;
+
+                        /**
+                         * @psalm-assert-if-true int $value
+                         * @psalm-assert-if-true int $other
+                         */
+                        public function next(?int $value, ?int $other): ?Node {
+                            return $value !== null && $other !== null ? $this : null;
+                        }
+                    }
+
+                    function ofProperty(Node $node, ?int $y): void {
+                        if ($node = $node->next($node->value, $y)) {
+                            $value = $node->value;
+                            /** @psalm-check-type-exact $value = int|null */;
+                            /** @psalm-check-type-exact $y = int */;
+                        } else {
+                            /** @psalm-check-type-exact $y = int|null */;
+                        }
+                    }
+
+                    function chained(Node $node, ?int $y): void {
+                        if ($other = $node = $node->next($node->value, $y)) {
+                            $value = $node->value;
+                            /** @psalm-check-type-exact $value = int|null */;
+                            /** @psalm-check-type-exact $y = int */;
+                        } else {
+                            /** @psalm-check-type-exact $y = int|null */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'comparisonAssignedInAConditionDoesNotApplyEveryNegatedAssertIfFalse' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-false null $a
+                     * @psalm-assert-if-false null $b
+                     */
+                    function either(?int $a, ?int $b): bool {
+                        return $a !== null || $b !== null;
+                    }
+
+                    function f(?int $x, ?int $y): void {
+                        if ($ok = (either($x, $y) !== false)) {
+                            /** @psalm-check-type-exact $y = int|null */;
+                        }
+                    }',
+            ],
+            'repeatedAssignmentInAConditionKeepsItsAssertions' => [
+                'code' => '<?php
+                    function f(?string $x): void {
+                        if ($ok = $ok = is_string($x)) {
+                            /** @psalm-check-type-exact $x = string */;
+                        }
+                    }',
+            ],
             'assertIfFalseOfAVariableTheConditionOverwritesSaysNothingOfTheNewValue' => [
                 'code' => '<?php
                     /**
