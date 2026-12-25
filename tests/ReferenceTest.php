@@ -261,11 +261,44 @@ final class ReferenceTest extends TestCase
                     '$arr===' => 'array<string, int>',
                 ],
             ],
+            'itemOfAMissingVariableGivenByReferenceCreatesTheArray' => [
+                'code' => '<?php
+                    function set(?string &$e): void {
+                        $e = "x";
+                    }
+
+                    function passed(): array {
+                        set($errors["a"]["b"]);
+
+                        return $errors;
+                    }
+
+                    function matched(string $s): array {
+                        preg_match("/a/", $s, $m["first"]);
+
+                        return $m;
+                    }
+
+                    function bound(): array {
+                        $r = &$z["k"];
+                        $r = 5;
+
+                        return $z;
+                    }
+
+                    set($top["k"]);
+                    set($appended[]);
+                    $bound = &$globalBound["k"];',
+                'assertions' => [
+                    '$top===' => 'array{k: null|string}',
+                    '$appended===' => 'list{null|string}',
+                    '$globalBound===' => 'array{k: null}',
+                ],
+            ],
             'arrayCreatedByAnItemPassedByReferenceInAnIfIsReadInACoalesce' => [
                 'code' => '<?php
                     function f(string $s): string {
                         if (rand(0, 1)) {
-                            /** @psalm-suppress UndefinedVariable, MixedArrayAccess */
                             preg_match("/(.*)/", $s, $out["m"]);
                         }
                         return $out["m"][1] ?? "";
@@ -4646,6 +4679,39 @@ final class ReferenceTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'itemOfAMissingVariableGivenByValueIsUndefined' => [
+                'code' => '<?php
+                    function show(?string $e): void {
+                        echo (string) $e;
+                    }
+
+                    function f(): void {
+                        show($errors["a"]);
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30',
+            ],
+            'missingVariableInTheKeyOfAnItemGivenByReferenceIsUndefined' => [
+                'code' => '<?php
+                    function set(?string &$e): void {
+                        $e = "x";
+                    }
+
+                    function f(): void {
+                        set($errors[$key]);
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37',
+            ],
+            'missingObjectOfAPropertyItemGivenByReferenceIsUndefined' => [
+                'code' => '<?php
+                    function set(?string &$e): void {
+                        $e = "x";
+                    }
+
+                    function f(): void {
+                        set($o->errors["a"]);
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
+            ],
             'itemOfAnObjectWithAPseudoOffsetSetPassedByReference' => [
                 'code' => '<?php
                     /** @method void offsetSet(int $key, list<int> $value) */
@@ -4999,12 +5065,11 @@ final class ReferenceTest extends TestCase
                 'code' => '<?php
                     function f(string $s): void {
                         if (rand(0, 1)) {
-                            /** @psalm-suppress UndefinedVariable, MixedArrayAccess */
                             preg_match("/(.*)/", $s, $out["m"]);
                         }
                         echo $out["m"][1];
                     }',
-                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:6',
             ],
             'itemOfAnArrayObjectAssignedIsChecked' => [
                 'code' => '<?php
