@@ -27562,7 +27562,7 @@ return array (
     0 => 'false|list<string>',
     'filename' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'file_exists' => 
@@ -27587,7 +27587,7 @@ return array (
     'filename' => 'string',
     'data' => 'array<array-key, float|int|stringable-object|string>|float|int|stringable-object|resource|string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'fileatime' => 
@@ -71855,7 +71855,7 @@ return array (
     0 => 'false|int',
     'filename' => 'string',
     'flags=' => 'bool',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'readgzfile' => 
