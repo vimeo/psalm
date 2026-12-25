@@ -332,7 +332,7 @@ final class Refactor
             exit(1);
         }
 
-        if (!$to_refactor) {
+        if ($to_refactor === []) {
             fwrite(STDERR, 'No --move or --rename arguments supplied' . PHP_EOL);
             exit(1);
         }

@@ -97,15 +97,20 @@ use Psalm\Type\Reconciler;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
+use function array_column;
 use function array_count_values;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
+use function array_intersect_key;
 use function array_key_first;
 use function array_keys;
 use function array_map;
+use function array_merge;
 use function array_pop;
+use function array_reverse;
 use function array_shift;
 use function array_unique;
 use function array_values;
@@ -394,7 +399,7 @@ abstract class CallAnalyzer
             $function_storage,
         );
 
-        if (!$param_property_mutations) {
+        if ($param_property_mutations === []) {
             return;
         }
 
@@ -852,7 +857,7 @@ abstract class CallAnalyzer
             );
         }
 
-        if ($intersection_method_ids) {
+        if ($intersection_method_ids !== []) {
             $method_params = self::widenIntersectionParams(
                 $codebase,
                 $statements_analyzer,
@@ -1900,11 +1905,14 @@ abstract class CallAnalyzer
      * @param list<array<int, Possibilities>> $targets_if_false_assertions
      */
     public static function setCommonAssertions(
-        NodeDataProvider $node_data,
+        StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $stmt,
         array $targets_if_true_assertions,
         array $targets_if_false_assertions,
     ): void {
+        $node_data = $statements_analyzer->node_data;
+        $codebase = $statements_analyzer->codebase;
+
         if (!$targets_if_true_assertions || !$targets_if_false_assertions) {
             // an earlier analysis of the call may have had several targets
             $node_data->setAssertionsOfSomeTargets($stmt, [], []);
@@ -1915,8 +1923,14 @@ abstract class CallAnalyzer
         $if_true_assertions = self::getCommonAssertions($targets_if_true_assertions);
         $if_false_assertions = self::getCommonAssertions($targets_if_false_assertions);
 
-        $node_data->setIfTrueAssertions($stmt, $if_true_assertions);
-        $node_data->setIfFalseAssertions($stmt, $if_false_assertions);
+        $node_data->setIfTrueAssertions($stmt, [
+            ...$if_true_assertions,
+            ...self::getUnionAssertions($targets_if_true_assertions, $if_true_assertions, $codebase),
+        ]);
+        $node_data->setIfFalseAssertions($stmt, [
+            ...$if_false_assertions,
+            ...self::getUnionAssertions($targets_if_false_assertions, $if_false_assertions, $codebase),
+        ]);
         $node_data->setAssertionsOfSomeTargets(
             $stmt,
             self::getAssertionsOfSomeTargets($if_true_assertions, $targets_if_true_assertions),
@@ -1949,6 +1963,124 @@ abstract class CallAnalyzer
         }
 
         return $assertions_of_some_targets;
+    }
+
+    /**
+     * For each variable every target asserts a type of in its own way, one assertion of any of those types. The rules
+     * are equality ones, as a call having had this result doesn't make the same call on another receiver redundant.
+     *
+     * @param non-empty-list<array<int, Possibilities>> $targets_assertions
+     * @param list<Possibilities> $common_assertions
+     * @return list<Possibilities>
+     */
+    private static function getUnionAssertions(
+        array $targets_assertions,
+        array $common_assertions,
+        Codebase $codebase,
+    ): array {
+        $targets_rules = [];
+
+        foreach ($targets_assertions as $assertions) {
+            $clauses = [];
+
+            foreach (self::getAssertionsOfSomeTargets($common_assertions, [$assertions]) as $possibilities) {
+                $rules = [];
+
+                foreach ($possibilities->rule as $rule) {
+                    if (!$rule instanceof IsType || self::isOfUnknownType($rule)) {
+                        continue 2;
+                    }
+
+                    $rules[] = new IsIdentical($rule->type);
+                }
+
+                $clauses[$possibilities->var_id][] = $rules;
+            }
+
+            $target_rules = [];
+
+            foreach ($clauses as $var_id => $var_clauses) {
+                $target_rules[$var_id] = self::narrowestClause($var_clauses, $codebase);
+            }
+
+            $targets_rules[] = $target_rules;
+        }
+
+        $union_assertions = [];
+
+        foreach (array_intersect_key(...$targets_rules) as $var_id => $_) {
+            $union_assertions[] = new Possibilities($var_id, array_merge(...array_column($targets_rules, $var_id)));
+        }
+
+        return $union_assertions;
+    }
+
+    /**
+     * The one clause of a target that asserts several of a variable, as separate clauses can't be united with those
+     * of the other targets: the narrowest of them, else the intersection of object types, else the last one. Other
+     * types aren't intersected, as intersectUnionTypes() leaves out a pair of atomic types whose intersection it
+     * can't express, in unions and in type arguments, excluding values every tag allows.
+     *
+     * @param non-empty-list<list<IsIdentical>> $clauses
+     * @return list<IsIdentical>
+     */
+    private static function narrowestClause(array $clauses, Codebase $codebase): array
+    {
+        $last = $clauses[count($clauses) - 1];
+
+        if (count($clauses) === 1) {
+            return $last;
+        }
+
+        $types = [];
+
+        foreach ($clauses as $rules) {
+            $atomic_types = array_map(static fn(IsIdentical $rule): Atomic => $rule->type, $rules);
+
+            if ($atomic_types === []) {
+                return $last;
+            }
+
+            // class constants and the like compare to nothing until resolved
+            $types[] = TypeExpander::expandUnion($codebase, new Union($atomic_types), null, null, null);
+        }
+
+        // any clause holds on its own, so a wrong answer only costs precision; the last one is tried first
+        foreach (array_reverse($types, true) as $offset => $type) {
+            if (array_all($types, static function (Union $other) use ($codebase, $type): bool {
+                $comparison = new TypeComparisonResult();
+
+                // a value converted to be accepted, `int` to `float` or `Stringable` to `string`, is not contained
+                return UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    $type,
+                    $other,
+                    union_comparison_result: $comparison,
+                    allow_float_int_equality: false,
+                ) && $comparison->to_string_cast !== true;
+            })) {
+                return $clauses[$offset];
+            }
+        }
+
+        $intersection = null;
+
+        foreach ($types as $type) {
+            if (!$type->isSingleAtomic() || $type->getSingleAtomic()::class !== TNamedObject::class) {
+                return $last;
+            }
+
+            $intersection = Type::intersectUnionTypes($intersection, $type, $codebase);
+
+            if ($intersection === null) {
+                return $last;
+            }
+        }
+
+        return array_values(array_map(
+            static fn(Atomic $type): IsIdentical => new IsIdentical($type),
+            $intersection->getAtomicTypes(),
+        ));
     }
 
     /**
@@ -2560,7 +2692,7 @@ abstract class CallAnalyzer
                 $assertions = self::removeThisAssertions($assertions);
             }
 
-            if (!$assertions) {
+            if ($assertions === []) {
                 continue;
             }
 
@@ -2851,7 +2983,7 @@ abstract class CallAnalyzer
             }
         }
 
-        if ($type_assertions) {
+        if ($type_assertions !== []) {
             $template_type_map = [];
             $changed_var_ids = [];
 
@@ -3163,7 +3295,7 @@ abstract class CallAnalyzer
                         static fn($lower_bound): bool => (bool)$lower_bound->equality_bound_classlike,
                     );
 
-                    if (!$bounds_with_equality) {
+                    if ($bounds_with_equality === []) {
                         continue;
                     }
 

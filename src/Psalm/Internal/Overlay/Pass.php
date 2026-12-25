@@ -92,7 +92,7 @@ final class Pass
         foreach ($signatures as $path => $signature) {
             $differences = StorageFingerprint::getDifferences($signature[0], $signature[1]);
 
-            if (!$differences) {
+            if ($differences === []) {
                 continue;
             }
 

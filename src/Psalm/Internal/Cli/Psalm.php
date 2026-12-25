@@ -1193,7 +1193,7 @@ final class Psalm
     ): never {
         $issues_by_file = IssueBuffer::getIssuesData();
 
-        if (!$issues_by_file) {
+        if ($issues_by_file === []) {
             $init_level = 1;
         } else {
             $codebase = $project_analyzer->getCodebase();
@@ -1208,7 +1208,7 @@ final class Psalm
         self::writeConfig($current_dir, $init_source_dir, $init_level, $vendor_dir);
 
         echo 'Created psalm.xml with errorLevel ' . $init_level
-            . ($issues_by_file ? ' (picked from the issues found' : ' (no issues found')
+            . ($issues_by_file !== [] ? ' (picked from the issues found' : ' (no issues found')
             . '; 1 is the strictest, 8 the most lenient)' . "\n"
             . self::getInitLevelNote($init_level)
             . 'Run Psalm again to analyze the project' . "\n";

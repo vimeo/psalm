@@ -1148,7 +1148,7 @@ final class TypeParser
             }
         }
 
-        if (!$generic_params) {
+        if ($generic_params === []) {
             throw new TypeParseTreeException('No generic params provided for type');
         }
 
@@ -1888,7 +1888,7 @@ final class TypeParser
             $atomic_types[] = new TNull($from_docblock);
         }
 
-        if (!$atomic_types) {
+        if ($atomic_types === []) {
             throw new TypeParseTreeException(
                 'No atomic types found',
             );
@@ -3465,7 +3465,7 @@ final class TypeParser
         }
 
         if ($type === 'object') {
-            return $constant_keys
+            return $constant_keys !== []
                 ? new TShapeWithConstantKeys($properties, $constant_keys, [], 'object', false, null, $from_docblock)
                 : new TObjectWithProperties($properties, [], [], $from_docblock);
         }
@@ -3496,7 +3496,7 @@ final class TypeParser
             return new TArray([Type::getNever($from_docblock), Type::getNever($from_docblock)], $from_docblock);
         }
 
-        if (!$properties) {
+        if ($properties === []) {
             $is_list = $type === 'list';
         }
 
@@ -3528,7 +3528,7 @@ final class TypeParser
             }
         }
 
-        if (!$properties) {
+        if ($properties === []) {
             $fallback_params ??= [
                 $is_list ? Type::getListKey($from_docblock) : Type::getArrayKey($from_docblock),
                 Type::getMixed(false, $from_docblock),
@@ -3545,7 +3545,7 @@ final class TypeParser
                 : new TArray($fallback_params, $from_docblock);
         }
 
-        if ($constant_keys) {
+        if ($constant_keys !== []) {
             return new TShapeWithConstantKeys(
                 $properties,
                 $constant_keys,
@@ -3598,7 +3598,7 @@ final class TypeParser
     ): TObjectWithProperties {
         $narrowed_from = $first->narrowed_from + $second->narrowed_from;
 
-        if ($narrowed_from) {
+        if ($narrowed_from !== []) {
             $first_declared = $first->narrowed_from + $first->properties;
             $second_declared = $second->narrowed_from + $second->properties;
             $declared = self::mergeProperties($first_declared, $second_declared, $codebase);

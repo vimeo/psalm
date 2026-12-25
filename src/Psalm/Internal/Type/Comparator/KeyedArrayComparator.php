@@ -219,7 +219,7 @@ final class KeyedArrayComparator
         }
 
         if ($container_fallback_params === null) {
-            if ($input_properties) {
+            if ($input_properties !== []) {
                 if (!$atomic_comparison_result) {
                     return false;
                 }
@@ -701,7 +701,7 @@ final class KeyedArrayComparator
                 }
             }
             $with_key = $input_shape->setProperties($with_properties);
-            if ($properties) {
+            if ($properties !== []) {
                 $parts = [$with_key, $input_shape->setProperties($properties)];
             } elseif ($container_holds_empty) {
                 // the arrays without the key are empty

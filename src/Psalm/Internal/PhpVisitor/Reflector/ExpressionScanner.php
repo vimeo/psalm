@@ -733,7 +733,7 @@ final class ExpressionScanner
                     || self::isParamOrCapture($storage, $var->name))
             ) {
                 $var_name = $var->name;
-                $property = $path ? [implode('->', $path), $passes_property] : null;
+                $property = $path !== [] ? [implode('->', $path), $passes_property] : null;
             } else {
                 continue;
             }

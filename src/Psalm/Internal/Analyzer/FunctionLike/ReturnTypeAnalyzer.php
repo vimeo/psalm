@@ -435,7 +435,7 @@ final class ReturnTypeAnalyzer
             )
             : null;
 
-        if (!$inferred_return_type_parts) {
+        if ($inferred_return_type_parts === []) {
             $did_explicitly_return = true;
         }
 
@@ -494,7 +494,7 @@ final class ReturnTypeAnalyzer
         }
         $inferred_return_type_parts = array_values($inferred_return_type_parts);
 
-        $inferred_return_type = $inferred_return_type_parts
+        $inferred_return_type = $inferred_return_type_parts !== []
             ? Type::combineUnionTypeArray($inferred_return_type_parts, $codebase)
             : Type::getVoid();
 

@@ -1141,7 +1141,7 @@ final class ReturnAnalyzer
                 }
             }
 
-            if ($generator_types) {
+            if ($generator_types !== []) {
                 $has_generator = true;
                 $return_types = [...$return_types, ...$generator_types];
             } else {

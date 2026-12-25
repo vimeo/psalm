@@ -212,14 +212,14 @@ class FileAnalyzer extends SourceAnalyzer
 
         // if there are any leftover statements, evaluate them,
         // in turn causing the classes/interfaces be evaluated
-        if ($leftover_stmts) {
+        if ($leftover_stmts !== []) {
             $this->analyzeTopLevelStatements($this, $leftover_stmts);
         }
 
         if ($this->parent_file_paths && !$this->analysis_stopped && $this->end_is_unreachable) {
             $returned_types = self::getReturnedTypes($stmts, $this->node_data);
 
-            if ($returned_types) {
+            if ($returned_types !== []) {
                 $this->return_type = Type::combineUnionTypeArray($returned_types, $codebase);
             }
         }
