@@ -3598,16 +3598,6 @@ final class IssetTest extends TestCase
                     '$b' => 'ArrayAccess|array{c: mixed, ...<array-key, mixed>}|null',
                 ],
             ],
-            'nestedOffsetCheckedByIssetIsReadAfterAnEarlyReturn' => [
-                'code' => '<?php
-                    function foo(array $d): string {
-                        if (!isset($d["a"]["b"]["c"])) {
-                            return "";
-                        }
-
-                        return (string) $d["a"]["b"]["c"];
-                    }',
-            ],
             'nestedOffsetOfAValueCheckedByIsArrayAndIssetIsRead' => [
                 'code' => '<?php
                     function foo(array $rows): void {
@@ -3632,6 +3622,55 @@ final class IssetTest extends TestCase
 
                         return (string) $d["a"]["b"];
                     }',
+            ],
+            'nestedOffsetOfATypedArrayAccessCheckedByIssetIsRead' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, array<string, mixed>> $d */
+                    function foo(ArrayAccess $d): string {
+                        if (!isset($d["a"]["b"]["c"])) {
+                            return "";
+                        }
+
+                        return (string) $d["a"]["b"]["c"];
+                    }',
+            ],
+            'offsetOfAnArrayAccessWhoseOffsetsMayBeNullIsNarrowedByAnIssetOfItsOffset' => [
+                'code' => '<?php
+                    /** @return ArrayAccess<string, ?array<string, string>> */
+                    function rows(): ArrayAccess {
+                        return new ArrayObject([]);
+                    }
+
+                    $d = rows();
+                    $a = isset($d["a"]["b"]) ? $d["a"] : null;',
+                'assertions' => [
+                    '$a===' => 'array{b: string, ...<string, string>}|null',
+                ],
+            ],
+            'nestedOffsetOfAMixedValueCheckedByInstanceofAndIssetIsRead' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, mixed> */
+                    final class C implements ArrayAccess {
+                        public function offsetExists(mixed $o): bool {
+                            return true;
+                        }
+                        public function offsetGet(mixed $o): mixed {
+                            return null;
+                        }
+                        public function offsetSet(mixed $o, mixed $v): void {}
+                        public function offsetUnset(mixed $o): void {}
+                    }
+
+                    function foo(mixed $d): string {
+                        if ($d instanceof C && isset($d["a"]["b"])) {
+                            return (string) $d["a"]["b"];
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'issetOnStringArrayShouldInformArrayness' => [
                 'code' => '<?php

@@ -442,18 +442,18 @@ class Reconciler
             );
 
             // an offset of what may be an ArrayAccess, on the way to an offset an assertion is about, holds what
-            // offsetGet() returns: something that offset can be read from, which the assertion makes of mixed. Of a
-            // mixed variable, every offset is a mixed access
+            // offsetGet() returns: something that offset can be read from, which the assertion narrows. Of a mixed
+            // variable, every offset is a mixed access
             $is_offset_of_object_on_the_way = $result_type === null
                 && $has_object_array_access
                 && !$did_type_exist
                 && $object_offset_type !== null
-                && $object_offset_type->isMixed()
+                && !self::dependsOnTheOffset($object_offset_type)
                 && self::isOnTheWayToAnAssertedOffset($key, $new_types)
-                && !self::mayBeMixed($existing_types[explode('[', $key, 2)[0]] ?? null);
+                && !self::mayBeMixed($codebase, $existing_types[explode('[', $key, 2)[0]] ?? null);
 
             if ($is_offset_of_object_on_the_way) {
-                $result_type = Type::getMixed();
+                $result_type = $object_offset_type;
             }
 
             // a sealed shape has no key it doesn't list (the first pass of a loop doesn't have all keys yet)
@@ -1229,14 +1229,7 @@ class Reconciler
                     && $object_offset_type !== null
                     && !$result_type->possibly_undefined
                     && !$result_type->hasMixed()
-                    // a template of offsetGet() itself takes its type from the offset of each read
-                    && !array_any(
-                        $object_offset_type->getTemplateTypes(),
-                        static fn(TTemplateParam $template): bool => str_ends_with(
-                            $template->defining_class,
-                            '::offsetget',
-                        ),
-                    )
+                    && !self::dependsOnTheOffset($object_offset_type)
                 ) {
                     $existing_types[$key] = Type::combineUnionTypes($result_type, $object_offset_type, $codebase);
                 } else {
@@ -1443,18 +1436,36 @@ class Reconciler
     }
 
     /**
-     * Whether the value is mixed, or was until an isset() made an ArrayAccess of it
+     * Whether the value is mixed, or was until an isset() made a builtin interface (ArrayAccess) of it: a mixed value
+     * narrowed to a class by another check, such as instanceof, is of that class
      *
-     * @psalm-pure
+     * @psalm-mutation-free
      */
-    private static function mayBeMixed(?Union $type): bool
+    private static function mayBeMixed(Codebase $codebase, ?Union $type): bool
     {
         return $type === null
             || $type->hasMixed()
             || array_any(
                 $type->getAtomicTypes(),
-                static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject && $atomic->from_mixed,
+                static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject
+                    && $atomic->from_mixed
+                    && $codebase->classlike_storage_provider->has($atomic->value)
+                    && ($storage = $codebase->classlike_storage_provider->get($atomic->value))->is_interface
+                    && !$storage->user_defined,
             );
+    }
+
+    /**
+     * Whether a template of offsetGet() itself is in the type, which takes its type from the offset of each read
+     *
+     * @psalm-pure
+     */
+    private static function dependsOnTheOffset(Union $offset_type): bool
+    {
+        return array_any(
+            $offset_type->getTemplateTypes(),
+            static fn(TTemplateParam $template): bool => str_ends_with($template->defining_class, '::offsetget'),
+        );
     }
 
     /**
