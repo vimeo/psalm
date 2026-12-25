@@ -952,13 +952,10 @@ namespace {
          */
         public $bucket;
 
-        /** @readonly */
         public string $data;
 
-        /** @readonly */
         public int $datalen;
 
-        /** @readonly */
         public int $dataLength;
     }
 
