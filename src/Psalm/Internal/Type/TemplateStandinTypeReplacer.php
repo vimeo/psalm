@@ -207,7 +207,7 @@ final class TemplateStandinTypeReplacer
      * apart when `Box` is invariant, as it pins the template, and when another atom takes part of the argument
      *
      * @param array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources
-     * @param array<string, array<string, list<array{Atomic, TemplateBound, int}>>> $repeated_bounds the bounds the atoms
+     * @param array<string, array<string, list<array{Atomic, TemplateBound, int, list<Atomic>}>>> $repeated_bounds the bounds the atoms
      *     found again, with their depth
      */
     private static function keepBoundsBesideContainers(
@@ -275,7 +275,7 @@ final class TemplateStandinTypeReplacer
      * choose between them.
      *
      * @param array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources
-     * @param array<string, array<string, list<array{Atomic, TemplateBound, int}>>> $repeated_bounds the bounds the
+     * @param array<string, array<string, list<array{Atomic, TemplateBound, int, list<Atomic>}>>> $repeated_bounds the bounds the
      *     alternatives found again, with their depth
      */
     private static function markBoundsWithDeeperAlternative(
@@ -386,11 +386,14 @@ final class TemplateStandinTypeReplacer
      * the equality bound is redundant: a wider template type is still accepted via the covariant branch.
      *
      * @param array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources
+     * @param array<string, array<string, list<array{Atomic, TemplateBound, int, list<Atomic>}>>> $repeated_bounds the
+     *     covariant bounds an earlier inference of the same arguments found already count too
      */
     private static function dropEqualityBoundsSubsumedByCovariantBounds(
         Codebase $codebase,
         TemplateResult $template_result,
         array $bound_sources,
+        array $repeated_bounds,
     ): void {
         foreach ($bound_sources as $template_name => $sources_by_class) {
             foreach ($sources_by_class as $defining_class => $sources_by_offset) {
@@ -410,6 +413,15 @@ final class TemplateStandinTypeReplacer
                         $covariant_sources[$bound->arg_offset . ':' . $bound->type->getId()][] = [
                             $source_atomic,
                             $handled_atomics,
+                        ];
+                    }
+                }
+
+                foreach ($repeated_bounds[$template_name][$defining_class] ?? [] as [$source_atomic, $bound, , $handled]) {
+                    if ($bound->equality_bound_classlike === null) {
+                        $covariant_sources[$bound->arg_offset . ':' . $bound->type->getId()][] = [
+                            $source_atomic,
+                            $handled,
                         ];
                     }
                 }
@@ -620,7 +632,7 @@ final class TemplateStandinTypeReplacer
         /** @var array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources */
         $bound_sources = [];
 
-        /** @var array<string, array<string, list<array{Atomic, TemplateBound, int}>>> $repeated_bounds */
+        /** @var array<string, array<string, list<array{Atomic, TemplateBound, int, list<Atomic>}>>> $repeated_bounds */
         $repeated_bounds = [];
 
         foreach ($original_atomic_types as $key => $atomic_type) {
@@ -708,6 +720,7 @@ final class TemplateStandinTypeReplacer
                         $bound,
                         // as setDepthOfBoundsAddedSince() does for the new bounds
                         $bound_counts !== null ? $depth : $bound->appearance_depth,
+                        $handled_atomics,
                     ];
                 }
             }
@@ -719,7 +732,7 @@ final class TemplateStandinTypeReplacer
 
         self::markBoundsWithDeeperAlternative($template_result, $bound_sources, $repeated_bounds);
 
-        self::dropEqualityBoundsSubsumedByCovariantBounds($codebase, $template_result, $bound_sources);
+        self::dropEqualityBoundsSubsumedByCovariantBounds($codebase, $template_result, $bound_sources, $repeated_bounds);
 
         // the result keeps the parent nodes: this also runs on argument types, whose data flow must survive
         if ($replace) {
