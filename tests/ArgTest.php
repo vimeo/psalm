@@ -3062,6 +3062,60 @@ final class ArgTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'intForANativeStringDocumentedNumericStringIsAScalarMismatch' => [
+                'code' => '<?php
+                    /** @param numeric-string $number */
+                    function numeric(string $number): void { echo $number; }
+
+                    numeric(16);',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29 - Argument 1 of '
+                    . 'numeric expects numeric-string, but 16 provided',
+            ],
+            'floatForANativeStringDocumentedNumericStringIsAScalarMismatch' => [
+                'code' => '<?php
+                    /** @param numeric-string $number */
+                    function numeric(string $number): void { echo $number; }
+
+                    numeric(1.5);',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'boolForANativeStringDocumentedNumericStringIsInvalid' => [
+                'code' => '<?php
+                    /** @param numeric-string $number */
+                    function numeric(string $number): void { echo $number; }
+
+                    numeric(true);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+            ],
+            'intForANativeStringDocumentedNumericStringWithStrictTypesIsInvalid' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    /** @param numeric-string $number */
+                    function numeric(string $number): void { echo $number; }
+
+                    numeric(16);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
+            ],
+            'intForADocumentedNumericStringWithoutANativeTypeIsInvalid' => [
+                'code' => '<?php
+                    /** @param numeric-string $number */
+                    function numeric($number): void { echo $number; }
+
+                    numeric(16);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+            ],
+            'intOrStringForANativeStringDocumentedNumericStringIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /** @param numeric-string $number */
+                    function numeric(string $number): void { echo $number; }
+
+                    /** @param int|string $value */
+                    function f($value): void {
+                        numeric($value);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
             'templateOfFalseDoesNotMakeAValuePossiblyValidForABoolParameter' => [
                 'code' => '<?php
                     final class Foo {}

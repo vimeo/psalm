@@ -70,7 +70,9 @@ use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -1979,6 +1981,14 @@ final class ArgumentAnalyzer
             );
         }
 
+        if (!$type_match_found
+            && !$context->strict_types
+            && $signature_param_type !== null
+            && self::castsToANumericString($input_type, $param_type, $signature_param_type())
+        ) {
+            $union_comparison_results->scalar_type_match_found = true;
+        }
+
         $mismatch_reporter = new ArgumentTypeMismatchReporter(
             $statements_analyzer,
             $input_type,
@@ -2027,6 +2037,40 @@ final class ArgumentAnalyzer
                 $unpacked_array,
             );
         }
+    }
+
+    /**
+     * Whether PHP casts the argument to a numeric string: an int or a float given to a native `string` parameter that
+     * the docblock narrows to `numeric-string`. It is then a scalar mismatch, as it is for `non-empty-string`, which
+     * TypeHintResolver::markNativeParts() marks as native
+     *
+     * @psalm-pure
+     */
+    private static function castsToANumericString(Union $input_type, Union $param_type, Union $signature_type): bool
+    {
+        $signature_atomic_types = $signature_type->getAtomicTypes();
+        unset($signature_atomic_types['null']);
+
+        if (count($signature_atomic_types) !== 1 || !isset($signature_atomic_types['string'])) {
+            return false;
+        }
+
+        foreach ($param_type->getAtomicTypes() as $param_atomic_type) {
+            if (!$param_atomic_type instanceof TNumericString && !$param_atomic_type instanceof TNull) {
+                return false;
+            }
+        }
+
+        foreach ($input_type->getAtomicTypes() as $input_atomic_type) {
+            if (!$input_atomic_type instanceof TInt
+                && !$input_atomic_type instanceof TFloat
+                && !$input_atomic_type instanceof TNumericString
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
