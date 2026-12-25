@@ -1705,7 +1705,69 @@ final class TemplateInferredTypeReplacer
                 ->traverse($branch_type);
         }
 
+        if ($branch_type === $conditional->if_type) {
+            self::bindTemplatesOnlyTheConditionNames(
+                $codebase,
+                $conditional,
+                $refined_template_result,
+                $candidate_type,
+            );
+        }
+
         return self::replace($branch_type, $refined_template_result, $codebase);
+    }
+
+    /**
+     * In the branch where `$id is class-string<T>` holds, a `T` no argument binds is what the value matches it with:
+     * `Mailer` for `Mailer::class`
+     */
+    private static function bindTemplatesOnlyTheConditionNames(
+        Codebase $codebase,
+        TConditional $conditional,
+        TemplateResult $template_result,
+        Union $candidate_type,
+    ): void {
+        $template_collector = new TemplateTypeCollector();
+        $template_collector->traverse($conditional->conditional_type);
+
+        $unbound_template_types = [];
+
+        foreach ($template_collector->getTemplateTypes() as $template) {
+            // a template no argument binds has the bound never
+            if (array_all(
+                $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? [],
+                static fn(TemplateBound $bound): bool => $bound->type->isNever(),
+            )) {
+                $unbound_template_types[$template->param_name][$template->defining_class] = $template->as;
+            }
+        }
+
+        if ($unbound_template_types === []) {
+            return;
+        }
+
+        $condition_result = new TemplateResult($unbound_template_types, []);
+
+        TemplateStandinTypeReplacer::replace(
+            $conditional->conditional_type,
+            $condition_result,
+            $codebase,
+            null,
+            $candidate_type,
+        );
+
+        foreach ($unbound_template_types as $template_name => $templates_by_class) {
+            foreach ($templates_by_class as $defining_class => $_) {
+                $bounds = $condition_result->lower_bounds[$template_name][$defining_class] ?? [];
+
+                // a string that may be any class name leaves the template unbound
+                if ($bounds !== []
+                    && !array_any($bounds, static fn(TemplateBound $bound): bool => $bound->type->hasTemplate())
+                ) {
+                    $template_result->lower_bounds[$template_name][$defining_class] = $bounds;
+                }
+            }
+        }
     }
 
     /**
