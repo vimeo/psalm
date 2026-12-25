@@ -304,7 +304,7 @@ final class KeyedArrayComparator
                 $codebase,
                 $input_type_part,
                 $container_type_part,
-                compare_items: false,
+                for_coercion: true,
             )
         ) {
             $atomic_comparison_result->type_coerced = false;
