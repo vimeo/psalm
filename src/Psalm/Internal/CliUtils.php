@@ -351,6 +351,11 @@ final class CliUtils
 
         $current_dir = $cwd;
 
+        if (isset($options['r']) && is_array($options['r'])) {
+            fwrite(STDERR, 'Only one --root can be given' . PHP_EOL);
+            exit(1);
+        }
+
         if (isset($options['r']) && is_string($options['r'])) {
             $root_path = realpath($options['r']);
 
@@ -798,7 +803,7 @@ final class CliUtils
             $input_is_f_paths = true;
         } else {
             $input_paths = self::getRawCliArguments();
-            if (!$input_paths) {
+            if ($input_paths === []) {
                 return null;
             }
             $input_is_f_paths = false;
@@ -908,7 +913,7 @@ final class CliUtils
             $paths_to_check[] = $path_to_check;
         }
 
-        if (!$paths_to_check) {
+        if ($paths_to_check === []) {
             $paths_to_check = null;
         }
 
@@ -1456,13 +1461,13 @@ final class CliUtils
             static fn(string $ext): bool => !extension_loaded($ext),
         );
 
-        if ($missing_extensions) {
+        if ($missing_extensions !== []) {
             $issues[] = 'Psalm requires the following PHP extensions to be installed: '
                         . implode(', ', $missing_extensions)
                         . '.';
         }
 
-        if ($issues) {
+        if ($issues !== []) {
             fwrite(
                 STDERR,
                 'Psalm has detected issues in your platform:' . PHP_EOL . PHP_EOL

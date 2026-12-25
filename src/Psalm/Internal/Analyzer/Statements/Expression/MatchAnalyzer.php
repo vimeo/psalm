@@ -302,7 +302,7 @@ final class MatchAnalyzer
         );
 
         // if the if has an || in the conditional, we cannot easily reason about it
-        if ($reconcilable_types) {
+        if ($reconcilable_types !== []) {
             $changed_var_ids = [];
 
             [$vars_in_scope_reconciled, $_] = Reconciler::reconcileKeyedTypes(

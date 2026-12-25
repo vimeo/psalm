@@ -43,7 +43,7 @@ final class GetParentClassReturnTypeProvider implements FunctionReturnTypeProvid
         }
 
         $parent_classes = $codebase->classlike_storage_provider->get($context->self)->parent_classes;
-        if (!$parent_classes) {
+        if ($parent_classes === []) {
             return null;
         }
 

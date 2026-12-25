@@ -114,7 +114,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         if ($function_call_type && $function_call_type->isNull()) {
             array_shift($call_args);
 
-            if (!$call_args) {
+            if ($call_args === []) {
                 return Type::getNever();
             }
 
@@ -201,7 +201,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                     $function_call_type,
                 );
 
-                if ($mapping_function_ids) {
+                if ($mapping_function_ids !== []) {
                     $mapping_return_type = self::getReturnTypeFromMappingIds(
                         $statements_source,
                         $mapping_function_ids,
@@ -351,7 +351,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 ->setPossiblyUndefined($row_possibly_undefined);
         }
 
-        if (!$zipped_types) {
+        if ($zipped_types === []) {
             return Type::getEmptyArray();
         }
 

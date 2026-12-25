@@ -3636,7 +3636,7 @@ final class Config
 
         $stub_files = array_merge($core_generic_files, $this->preloaded_stub_files);
 
-        if (!$stub_files) {
+        if ($stub_files === []) {
             return;
         }
 

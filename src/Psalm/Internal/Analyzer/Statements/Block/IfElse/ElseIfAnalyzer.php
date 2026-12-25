@@ -232,7 +232,7 @@ final class ElseIfAnalyzer
         $newly_reconciled_var_ids = [];
 
         // if the elseif has an || in the conditional, we cannot easily reason about it
-        if ($reconcilable_elseif_types) {
+        if ($reconcilable_elseif_types !== []) {
             $types_before = $elseif_context->vars_in_scope;
 
             [$elseif_context->vars_in_scope, $elseif_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
@@ -339,7 +339,7 @@ final class ElseIfAnalyzer
                     $statements_analyzer,
                 );
 
-                $if_scope->reasonable_clauses = $elseif_exit_clauses
+                $if_scope->reasonable_clauses = $elseif_exit_clauses !== []
                     ? Algebra::combineOredClauses(
                         $if_scope->reasonable_clauses,
                         $elseif_exit_clauses,
@@ -401,7 +401,7 @@ final class ElseIfAnalyzer
         $changed_var_ids = array_diff_assoc($else_context->parent_remove_vars, $parent_remove_vars);
 
         // what the earlier conditions being false narrowed and the condition left as it was stays narrowed
-        if ($changed_var_ids) {
+        if ($changed_var_ids !== []) {
             foreach ($post_condition_context->vars_in_scope as $var_id => $type) {
                 if (isset($changed_var_ids[$var_id]) || BranchWrites::isItemOfAny($var_id, $changed_var_ids)) {
                     $else_context->vars_in_scope[$var_id] = $type;

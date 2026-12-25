@@ -360,7 +360,7 @@ final class Analyzer
             }
         }
 
-        if ($changed_files) {
+        if ($changed_files !== []) {
             throw new FileChangedDuringRunException(
                 count($changed_files) === 1
                     ? $changed_files[0] . ' changed while Psalm was running. Run Psalm again.'
@@ -1628,7 +1628,7 @@ final class Analyzer
 
         $file_manipulations = FileManipulationBuffer::getManipulationsForFile($file_path);
 
-        if (!$file_manipulations) {
+        if ($file_manipulations === []) {
             return;
         }
 
