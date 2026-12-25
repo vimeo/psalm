@@ -992,7 +992,9 @@ final class TKeyedArray extends Atomic
             $items = $input_type instanceof TArray ? $input_type->type_params : null;
         }
 
-        return $items === null || $items[1]->isNever() ? null : [ArrayAnalyzer::getReadKeyType($items[0]), $items[1]];
+        return $items === null || ($input_type instanceof self && $items[1]->isNever())
+            ? null
+            : [ArrayAnalyzer::getReadKeyType($items[0]), $items[1]];
     }
 
     /**

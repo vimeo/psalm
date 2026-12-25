@@ -1305,6 +1305,34 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'emptyArrayPassedToListParamLeavesTemplateOpenLikeArrayParam' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class ListColl {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+                    }
+
+                    /** @template T of object */
+                    final class ObjectColl {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+                    }
+
+                    /** @return ListColl<int> */
+                    function a(): ListColl {
+                        return new ListColl([]);
+                    }
+
+                    $list = new ListColl([]);
+                    $object = new ObjectColl([]);',
+                'assertions' => [
+                    '$list' => 'ListColl<never>',
+                    '$object' => 'ObjectColl<never>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'templateIntersection' => [
                 'code' => '<?php
                     interface EntityInterface
