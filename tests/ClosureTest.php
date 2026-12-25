@@ -10384,6 +10384,20 @@ final class ClosureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'FirstClassCallable:NamedFunction:SignatureNotTakingExcessArguments' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param callable(string, string, string, string): string $cb */
+                    function takes4(callable $cb): void {}
+
+                    function f(): void {
+                        takes4(strtr(...));
+                    }
+                    PHP,
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'returnByReferenceNonVariableInClosure' => [
                 'code' => '<?php
                     function &(): int {
