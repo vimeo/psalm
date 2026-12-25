@@ -3865,6 +3865,14 @@ final class RedundantConditionTest extends TestCase
                         }
 
                         return $m[1];
+                    }
+
+                    function g(string $s): string {
+                        if (preg_match("/^(a*)?(b*)?$/", $s, $m) && isset($m[1]) && isset($m[2]) && $m[2] !== "") {
+                            return $m[1];
+                        }
+
+                        return "";
                     }',
             ],
             'issetOfAnArrayOffsetOfAnArrayAccessObject' => [
