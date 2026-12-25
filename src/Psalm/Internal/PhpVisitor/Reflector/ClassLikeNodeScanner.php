@@ -172,6 +172,7 @@ final class ClassLikeNodeScanner
 
         $is_classlike_overridden = false;
         $is_overriding_stub = false;
+        $is_replacing_reflection = false;
         $is_stub_file = $this->codebase->register_stub_files
             && $this->codebase->scanner->isStubFile($this->file_path);
         $doc_comment = $node->getDocComment();
@@ -276,8 +277,17 @@ final class ClassLikeNodeScanner
                     $storage = $this->storage = $duplicate_storage;
                     $this->codebase->classlike_storage_provider->makeNew($fq_classlike_name_lc);
                     $storage->populated = false;
-                    $storage->class_implements = []; // we do this because reflection reports
-                    $storage->parent_interfaces = [];
+
+                    // A stub keeps what it doesn't restate of the class. But reflection describes the class of the
+                    // running PHP version, with the inherited interfaces among its own: a bundled stub, written for the
+                    // analysed version, replaces that.
+                    if (!$duplicate_storage->location
+                        && (!$is_stub_file || $this->codebase->scanner->isBundledStubFile($this->file_path))
+                    ) {
+                        $is_replacing_reflection = true;
+                        $storage->class_implements = [];
+                        $storage->parent_interfaces = [];
+                    }
 
                     $this->repopulateDescendants($storage);
                 }
@@ -325,10 +335,11 @@ final class ClassLikeNodeScanner
         $storage->aliases = $this->aliases;
 
         if ($node instanceof PhpParser\Node\Stmt\Class_) {
-            $storage->abstract = $node->isAbstract();
-            $storage->final = $node->isFinal();
+            $storage->abstract = $node->isAbstract() || ($storage->abstract && !$is_replacing_reflection);
+            $storage->final = $node->isFinal() || ($storage->final && !$is_replacing_reflection);
+            $storage->final_from_docblock = $storage->final_from_docblock && !$node->isFinal();
             $storage->anonymous = $node->name === null;
-            $storage->readonly = $node->isReadonly();
+            $storage->readonly = $node->isReadonly() || $storage->readonly;
 
             $this->codebase->classlikes->addFullyQualifiedClassName($fq_classlike_name, $this->file_path);
 
@@ -586,8 +597,8 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            $storage->sealed_properties = $docblock_info->sealed_properties;
-            $storage->sealed_methods = $docblock_info->sealed_methods;
+            $storage->sealed_properties = $docblock_info->sealed_properties ?? $storage->sealed_properties;
+            $storage->sealed_methods = $docblock_info->sealed_methods ?? $storage->sealed_methods;
 
             if ($docblock_info->inheritors) {
                 try {
@@ -701,8 +712,8 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            $storage->deprecated = $docblock_info->deprecated;
-            $storage->named_arguments = $docblock_info->named_arguments;
+            $storage->deprecated = $docblock_info->deprecated || $storage->deprecated;
+            $storage->named_arguments = $docblock_info->named_arguments ?? $storage->named_arguments;
 
             if (count($docblock_info->psalm_internal) !== 0) {
                 $storage->internal = $docblock_info->psalm_internal;
@@ -715,9 +726,8 @@ final class ClassLikeNodeScanner
                 $storage->final_from_docblock = true;
             }
 
-            $storage->preserve_constructor_signature = $docblock_info->consistent_constructor;
-
-            if ($storage->preserve_constructor_signature) {
+            if ($docblock_info->consistent_constructor) {
+                $storage->preserve_constructor_signature = true;
                 $has_constructor = false;
 
                 foreach ($node->stmts as $stmt) {
@@ -734,7 +744,8 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            $storage->enforce_template_inheritance = $docblock_info->consistent_templates;
+            $storage->enforce_template_inheritance = $docblock_info->consistent_templates
+                || $storage->enforce_template_inheritance;
 
             foreach ($docblock_info->mixins as $mixin) {
                 try {
@@ -809,11 +820,12 @@ final class ClassLikeNodeScanner
             } else {
                 $storage->capabilities = $docblock_info->capabilities & $storage->capabilities;
             }
-            $storage->has_mutations_annotation = $docblock_info->has_mutations_annotation;
+            $storage->has_mutations_annotation = $docblock_info->has_mutations_annotation
+                || $storage->has_mutations_annotation;
             // `@psalm-capabilities pure` and `@psalm-capabilities read-props` are specialized like
             // the `@psalm-pure` and `@psalm-mutation-free` they spell
-            $storage->taint_specialize = $docblock_info->taint_specialize;
-            $storage->cli_only = $docblock_info->cli_only;
+            $storage->taint_specialize = $docblock_info->taint_specialize || $storage->taint_specialize;
+            $storage->cli_only = $docblock_info->cli_only || $storage->cli_only;
 
             if ($docblock_info->cli_only_instances) {
                 if ($node instanceof PhpParser\Node\Stmt\Class_) {
@@ -825,14 +837,17 @@ final class ClassLikeNodeScanner
                     );
                 }
             }
-            $storage->taint_property_bag = $docblock_info->taint_property_bag;
-            $storage->specialize_instance = $docblock_info->taint_specialize
+            $storage->taint_property_bag = $docblock_info->taint_property_bag ?? $storage->taint_property_bag;
+            $storage->specialize_instance = $storage->specialize_instance
+                || $docblock_info->taint_specialize
                 || ($docblock_info->has_mutations_annotation
                     && $deferred_capabilities === []
                     && Capabilities::allowsAnyOf(Capabilities::MUTATION_FREE, $docblock_info->capabilities));
 
-            $storage->override_property_visibility = $docblock_info->override_property_visibility;
-            $storage->override_method_visibility = $docblock_info->override_method_visibility;
+            $storage->override_property_visibility = $docblock_info->override_property_visibility
+                || $storage->override_property_visibility;
+            $storage->override_method_visibility = $docblock_info->override_method_visibility
+                || $storage->override_method_visibility;
 
             $storage->suppressed_issues = $docblock_info->suppressed_issues;
             $storage->docblock_suppressed_issues = $docblock_info->suppressed_issues;
@@ -841,7 +856,7 @@ final class ClassLikeNodeScanner
                 $storage->description = $docblock_info->description;
             }
 
-            $storage->public_api = $docblock_info->public_api;
+            $storage->public_api = $docblock_info->public_api || $storage->public_api;
         }
 
         foreach ($node->stmts as $node_stmt) {
@@ -1407,7 +1422,7 @@ final class ClassLikeNodeScanner
             );
         }
 
-        $classlike_storage->type_aliases = $converted_aliases;
+        $classlike_storage->type_aliases = $converted_aliases + $classlike_storage->type_aliases;
 
         return $classlike_storage;
     }
