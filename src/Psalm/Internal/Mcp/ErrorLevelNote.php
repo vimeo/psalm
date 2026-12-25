@@ -27,13 +27,11 @@ final class ErrorLevelNote
         return "\n\n" . 'errorLevel is ' . $level . ' in psalm.xml, not 1: '
             . ($info_count > 0
                 ? 'the ' . $info_count . ' INFO issue' . ($info_count === 1 ? ' is a bug' : 's are bugs')
-                    . ' and possible vulnerabilities as much as an error, that this level only downgrades.'
+                    . ' that this level only downgrades.'
                 : 'the stricter levels report more issues, which this level downgrades to INFO or hides.')
-            . ' Fix the INFO issues of the files you change like errors. When your task is done, tell the user the'
-            . ' level and how many INFO issues are left, and offer to bring the project to errorLevel 1. When the'
-            . ' request is about Psalm, a cleanup or strictness, or the user agrees: once the whole project passes,'
-            . ' lower errorLevel by one, without asking again, and fix what the new level reports, until errorLevel is'
-            . ' 1. Mixed issues are only reported at levels 1 and 2, and the taint analysis can\'t follow a call on a'
-            . ' mixed value.';
+            . ' Fix those of the files you change like errors. When your task is done, tell the user the level and the'
+            . ' INFO count, and offer to bring the project to errorLevel 1. If the user agrees, or the request is about'
+            . ' a cleanup, strictness or Psalm itself, not a narrow task: lower errorLevel by one each time the whole'
+            . ' project passes, without asking again, until errorLevel is 1.';
     }
 }

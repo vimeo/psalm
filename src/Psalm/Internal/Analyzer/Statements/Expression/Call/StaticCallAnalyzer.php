@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticMethod\AtomicStatic
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
+use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -51,6 +52,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
+use function array_any;
 use function assert;
 use function count;
 use function in_array;
@@ -63,6 +65,43 @@ use function strtolower;
  */
 final class StaticCallAnalyzer extends CallAnalyzer
 {
+    /**
+     * `Closure::bind(function () { ... }, $object, $scope)` runs the closure in another scope
+     */
+    private static function bindClosureArgument(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticCall $stmt,
+        Context $context,
+    ): void {
+        if (!$stmt->class instanceof PhpParser\Node\Name
+            || !$stmt->name instanceof PhpParser\Node\Identifier
+            || strtolower($stmt->name->name) !== 'bind'
+            || $stmt->isFirstClassCallable()
+            || strtolower(ClassLikeAnalyzer::getFQCLNFromNameObject($stmt->class, $statements_analyzer->getAliases()))
+                !== 'closure'
+        ) {
+            return;
+        }
+
+        $args = $stmt->getArgs();
+
+        if (array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)) {
+            return;
+        }
+
+        $args = ArgumentsAnalyzer::getCallMapArgs('closure::bind', $args);
+
+        if (isset($args[0], $args[1], $args[2])) {
+            ClosureAnalyzer::bindToCall(
+                $statements_analyzer,
+                $context,
+                $args[0]->value,
+                $args[1]->value,
+                $args[2]->value,
+            );
+        }
+    }
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\StaticCall $stmt,
@@ -74,6 +113,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
         if (self::analyzeParentPropertyHookCall($statements_analyzer, $stmt, $context)) {
             return true;
         }
+
+        self::bindClosureArgument($statements_analyzer, $stmt, $context);
 
         $lhs_type = null;
 
@@ -282,7 +323,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
             $class_state->afterLink($stmt_type)->markOn($stmt);
 
-            if ($stmt_type && !$stmt_type->isNullable()) {
+            if ($stmt_type && (!$stmt_type->isNullable() || $stmt_type->ignore_nullable_issues)) {
                 $statements_analyzer->node_data->setType(
                     $stmt,
                     Type::combineUnionTypes($stmt_type, Type::getNull()),
@@ -400,7 +441,9 @@ final class StaticCallAnalyzer extends CallAnalyzer
             if ($lhs_type_part instanceof TTemplateParamClass) {
                 $bound_classes = $lhs_type_part->getBoundClasses(
                     $template_type_map[$lhs_type_part->param_name][$lhs_type_part->defining_class] ?? null,
-                );
+                ) ?? ($lhs_type_part->getEffectiveUnionBound() !== null
+                    ? $lhs_type_part->getBoundNamedObjects()
+                    : null);
 
                 if ($bound_classes === null) {
                     $expanded[] = $lhs_type_part;
@@ -448,7 +491,9 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
             foreach ($bounds as $bound) {
                 // what the call returns of the object stays linked to the template; a class-string is no object of it
-                $expanded[] = $bound instanceof TNamedObject ? $bound->addIntersectionType($lhs_type_part) : $bound;
+                $expanded[] = $bound instanceof TNamedObject
+                    ? $bound->addIntersectionType($lhs_type_part->replaceAs(new Union([$bound])))
+                    : $bound;
             }
         }
 
@@ -771,6 +816,14 @@ final class StaticCallAnalyzer extends CallAnalyzer
             return false;
         }
 
+        PropertyAccessAnalyzer::handleRename(
+            $statements_analyzer,
+            $property_fetch,
+            $codebase->properties->getDeclaringClassForProperty($property_id, $is_get, $statements_analyzer)
+                ?? $parent_fq_class_name,
+            $property_fetch->name->name,
+        );
+
         $property_type = $codebase->properties->getPropertyType(
             $property_id,
             !$is_get,
@@ -1047,6 +1100,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $args,
                 $node_location,
                 $return_type_candidate,
+                $context,
             );
 
             $return_type_candidate = FunctionCallReturnTypeFetcher::taintDeclaredEffects(

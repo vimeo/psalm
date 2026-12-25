@@ -10,6 +10,7 @@ use PhpParser\Node\Expr\Closure;
 use PhpParser\Node\FunctionLike;
 use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\Node\Stmt\Function_;
+use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
@@ -20,6 +21,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InterfaceAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\MethodComparator;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\SourceAnalyzer;
@@ -39,6 +41,8 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Internal\TypeVisitor\ConditionTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
@@ -156,6 +160,80 @@ final class ReturnTypeAnalyzer
                     )
                 ) {
                     return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether PHP accepts $type (null for none) as the native return type of the method, given those of the methods
+     * it overrides, in every class having it, and of its overrides
+     */
+    private static function canDeclareNativeType(Codebase $codebase, MethodStorage $storage, ?Union $type): bool
+    {
+        if ($storage->defining_fqcln === null || $storage->cased_name === null) {
+            return true;
+        }
+
+        $method_name = strtolower($storage->cased_name);
+        $method_id = strtolower($storage->defining_fqcln) . '::' . $method_name;
+        $defining_class_storage = $codebase->classlike_storage_provider->get($storage->defining_fqcln);
+
+        // the same run may give an override any type that the current one allows, `int` or `string` for `int|string`,
+        // so $type has to allow them all
+        $contains_current_type = $type === null
+            || $storage->signature_return_type === null
+            || MethodComparator::isSignatureReturnTypeContainedBy(
+                $codebase,
+                $defining_class_storage,
+                $storage,
+                $defining_class_storage,
+                $defining_class_storage,
+                $storage,
+                $type,
+                $storage->signature_return_type,
+                $defining_class_storage->name,
+            );
+
+        foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
+            $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
+
+            if ($declaring_method_id === null) {
+                continue;
+            }
+
+            $has_method = strtolower((string) $declaring_method_id) === $method_id;
+
+            foreach ($class_storage->overridden_method_ids[$method_name] ?? [] as $overridden_method_id) {
+                if ($has_method) {
+                    if (!MethodComparator::canDeclareReturnType(
+                        $codebase,
+                        $class_storage,
+                        $defining_class_storage,
+                        $storage,
+                        $type,
+                        $overridden_method_id,
+                    )) {
+                        return false;
+                    }
+                } elseif ($type !== null && strtolower((string) $overridden_method_id) === $method_id) {
+                    $override_storage = $codebase->methods->getStorage($declaring_method_id);
+
+                    if (!$contains_current_type || !MethodComparator::isSignatureReturnTypeContainedBy(
+                        $codebase,
+                        $defining_class_storage,
+                        $storage,
+                        $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name),
+                        $class_storage,
+                        $override_storage,
+                        $type,
+                        $override_storage->signature_return_type,
+                        $class_storage->name,
+                    )) {
+                        return false;
+                    }
                 }
             }
         }
@@ -357,7 +435,7 @@ final class ReturnTypeAnalyzer
             )
             : null;
 
-        if (!$inferred_return_type_parts) {
+        if ($inferred_return_type_parts === []) {
             $did_explicitly_return = true;
         }
 
@@ -416,7 +494,7 @@ final class ReturnTypeAnalyzer
         }
         $inferred_return_type_parts = array_values($inferred_return_type_parts);
 
-        $inferred_return_type = $inferred_return_type_parts
+        $inferred_return_type = $inferred_return_type_parts !== []
             ? Type::combineUnionTypeArray($inferred_return_type_parts, $codebase)
             : Type::getVoid();
 
@@ -463,17 +541,12 @@ final class ReturnTypeAnalyzer
             return;
         }
 
-        $write_return_type = static function (
+        // Psalter can be given a path with ignored files, and a method may come from an ignored trait
+        $write_return_type = static fn(
             Union $type,
             bool $docblock_only = false,
-        ) use (
-            $function,
-            $project_analyzer,
-            $source,
-            $unsafe_return_type,
-            $function_like_storage,
-        ): void {
-            self::addOrUpdateReturnType(
+        ): bool => $codebase->config->mustBeIgnored($source->getFilePath())
+            || self::addOrUpdateReturnType(
                 $function,
                 $project_analyzer,
                 $type,
@@ -481,7 +554,6 @@ final class ReturnTypeAnalyzer
                 $docblock_only || self::isDocblockOnlyFix($project_analyzer, $unsafe_return_type, $type),
                 $function_like_storage,
             );
-        };
 
         if (!$return_type) {
             if ($function instanceof Closure || $function instanceof ArrowFunction) {
@@ -522,12 +594,12 @@ final class ReturnTypeAnalyzer
                     return;
                 }
 
-                $write_return_type(
+                if ($write_return_type(
                     $inferred_return_type,
                     $compatible_method_ids !== [] || !$did_explicitly_return,
-                );
-
-                return;
+                )) {
+                    return;
+                }
             }
 
             IssueBuffer::maybeAdd(
@@ -603,16 +675,8 @@ final class ReturnTypeAnalyzer
 
             if ($codebase->shouldFixIssueType('InvalidReturnType', $source->getFilePath(), $suppressed_issues)
                 && self::containsOverrideReturnTypes($codebase, $function_like_storage, Type::getVoid())
+                && $write_return_type(Type::getVoid(), $compatible_method_ids !== [])
             ) {
-                self::addOrUpdateReturnType(
-                    $function,
-                    $project_analyzer,
-                    Type::getVoid(),
-                    $source,
-                    $compatible_method_ids
-                        || self::isDocblockOnlyFix($project_analyzer, $unsafe_return_type, $inferred_return_type),
-                );
-
                 return;
             }
 
@@ -688,13 +752,12 @@ final class ReturnTypeAnalyzer
                 && !self::isOverridable($codebase, $function_like_storage, $static_fq_class_name ?? $fq_class_name)
             ) {
                 if ($codebase->shouldFixIssueType('InvalidReturnType', $source->getFilePath(), $suppressed_issues)
+                    && $write_return_type(Type::getNever())
                 ) {
-                    $write_return_type(Type::getNever());
-
                     return;
                 }
 
-                if (IssueBuffer::accepts(
+                IssueBuffer::maybeAdd(
                     new InvalidReturnType(
                         'The declared return type \''
                         . $declared_return_type->getId()
@@ -704,9 +767,9 @@ final class ReturnTypeAnalyzer
                     ),
                     $suppressed_issues,
                     true,
-                )) {
-                    return;
-                }
+                );
+
+                return;
             }
 
             // the purity of the generator a generator function-like returns is the declared one:
@@ -786,9 +849,8 @@ final class ReturnTypeAnalyzer
                             $suppressed_issues,
                         )
                         && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
+                        && $write_return_type($inferred_return_type)
                     ) {
-                        $write_return_type($inferred_return_type);
-
                         return;
                     }
 
@@ -887,9 +949,8 @@ final class ReturnTypeAnalyzer
                     )
                     && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
                     && !$inferred_return_type->isNull()
+                    && $write_return_type($inferred_return_type)
                 ) {
-                    $write_return_type($inferred_return_type);
-
                     return;
                 }
 
@@ -922,9 +983,8 @@ final class ReturnTypeAnalyzer
                         $suppressed_issues,
                     )
                     && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
+                    && $write_return_type($inferred_return_type)
                 ) {
-                    $write_return_type($inferred_return_type);
-
                     return;
                 }
 
@@ -1398,6 +1458,7 @@ final class ReturnTypeAnalyzer
      *
      * @param Closure|Function_|ClassMethod|ArrowFunction $function
      * @param string[] $compatible_method_ids
+     * @psalm-capabilities read-props
      */
     private static function checksForLessSpecificType(
         Codebase $codebase,
@@ -1432,6 +1493,7 @@ final class ReturnTypeAnalyzer
 
     /**
      * @param Closure|Function_|ClassMethod|ArrowFunction $function
+     * @return bool false if PHP would not load the class with the type, which is not written then
      */
     private static function addOrUpdateReturnType(
         FunctionLike $function,
@@ -1441,21 +1503,15 @@ final class ReturnTypeAnalyzer
         bool $docblock_only = false,
         ?FunctionLikeStorage $function_like_storage = null,
         ?Union $signature_return_type = null,
-    ): void {
+    ): bool {
         $codebase = $project_analyzer->getCodebase();
         $inferred_return_type = TemplateInferredTypeReplacer::getWritableType($inferred_return_type, $codebase);
 
         if ($inferred_return_type === null) {
-            return;
+            return true;
         }
 
         $signature_return_type ??= $function_like_storage?->signature_return_type;
-
-        $manipulator = FunctionDocblockManipulator::getForFunction(
-            $project_analyzer,
-            $source->getFilePath(),
-            $function,
-        );
 
         $is_final = true;
         $fqcln = $source->getFQCLN();
@@ -1490,7 +1546,25 @@ final class ReturnTypeAnalyzer
             ) {
                 $php_type = '';
             }
+
+            if ($function_like_storage instanceof MethodStorage
+                && $php_type !== null
+                && ($php_type !== '' || $signature_return_type !== null)
+                && !self::canDeclareNativeType(
+                    $codebase,
+                    $function_like_storage,
+                    $php_type === '' ? null : self::getNativeType($codebase, $inferred_return_type, $fqcln),
+                )
+            ) {
+                return false;
+            }
         }
+
+        $manipulator = FunctionDocblockManipulator::getForFunction(
+            $project_analyzer,
+            $source->getFilePath(),
+            $function,
+        );
 
         $manipulator->setReturnType(
             $php_type,
@@ -1513,6 +1587,21 @@ final class ReturnTypeAnalyzer
                 $fqcln,
                 $codebase->analysis_php_version_id,
             ),
+        );
+
+        return true;
+    }
+
+    /**
+     * The native type written for $type, which may be wider: `array` for a `list<int>`
+     */
+    public static function getNativeType(Codebase $codebase, Union $type, ?string $fqcln): Union
+    {
+        $php_type = (string) $type->toPhpString(null, [], $fqcln, $codebase->analysis_php_version_id);
+
+        return TypeParser::parseTokens(
+            TypeTokenizer::getFullyQualifiedTokens($php_type, new Aliases()),
+            $codebase->analysis_php_version_id,
         );
     }
 
@@ -1643,6 +1732,8 @@ final class ReturnTypeAnalyzer
      * A method no other can override, as private ones: final, or of a final class (enums included), and not declared
      * in a trait, whose methods each class using it may override. A class `@final` only in its docblock may still be
      * extended.
+     *
+     * @psalm-capabilities read-props
      */
     private static function cannotBeOverridden(
         Codebase $codebase,

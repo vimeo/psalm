@@ -209,7 +209,6 @@
       <code><![CDATA[$cased_method_id]]></code>
       <code><![CDATA[$cased_method_id]]></code>
       <code><![CDATA[$context->self]]></code>
-      <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$context_self]]></code>
       <code><![CDATA[$hash]]></code>
       <code><![CDATA[$namespace]]></code>
@@ -486,7 +485,6 @@
       <code><![CDATA[explode('::', $cased_method_id)[1]]]></code>
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$container_class]]></code>
       <code><![CDATA[!$var_id]]></code>
       <code><![CDATA[$cased_method_id]]></code>
       <code><![CDATA[$cased_method_id]]></code>
@@ -527,7 +525,6 @@
       <code><![CDATA[$method_name]]></code>
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$container_class]]></code>
       <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$var_id]]></code>
     </RiskyTruthyFalsyComparison>
@@ -979,11 +976,6 @@
       <code><![CDATA[self::$file_manipulations]]></code>
       <code><![CDATA[self::$file_manipulations]]></code>
     </ImpureStaticProperty>
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$var_end]]></code>
-      <code><![CDATA[$var_start]]></code>
-      <code><![CDATA[strrpos($comment_text, "\n", $var_start - strlen($comment_text))]]></code>
-    </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/FileManipulation/FunctionDocblockManipulator.php">
     <ImpureStaticProperty>
@@ -1172,11 +1164,6 @@
       <code><![CDATA[self::$storage]]></code>
     </ImpureStaticProperty>
   </file>
-  <file src="src/Psalm/Internal/Provider/DynamicFunctionStorageProvider.php">
-    <ImpureStaticProperty>
-      <code><![CDATA[self::$handlers]]></code>
-    </ImpureStaticProperty>
-  </file>
   <file src="src/Psalm/Internal/Provider/FileProvider.php">
     <ImpureStaticProperty>
       <code><![CDATA[self::$open_files]]></code>
@@ -1259,69 +1246,16 @@
       <code><![CDATA[self::$storage]]></code>
     </ImpureStaticProperty>
   </file>
-  <file src="src/Psalm/Internal/Provider/FunctionExistenceProvider.php">
-    <ImpureStaticProperty>
-      <code><![CDATA[self::$handlers]]></code>
-      <code><![CDATA[self::$handlers]]></code>
-    </ImpureStaticProperty>
-  </file>
-  <file src="src/Psalm/Internal/Provider/FunctionParamsProvider.php">
-    <ImpureStaticProperty>
-      <code><![CDATA[self::$handlers]]></code>
-    </ImpureStaticProperty>
-  </file>
-  <file src="src/Psalm/Internal/Provider/FunctionReturnTypeProvider.php">
-    <ImpureStaticProperty>
-      <code><![CDATA[self::$handlers]]></code>
-    </ImpureStaticProperty>
-  </file>
-  <file src="src/Psalm/Internal/Provider/MethodExistenceProvider.php">
-    <ImpureStaticProperty>
-      <code><![CDATA[self::$handlers]]></code>
-      <code><![CDATA[self::$handlers]]></code>
-    </ImpureStaticProperty>
-  </file>
-  <file src="src/Psalm/Internal/Provider/MethodParamsProvider.php">
-    <ImpureStaticProperty>
-      <code><![CDATA[self::$handlers]]></code>
-    </ImpureStaticProperty>
-  </file>
   <file src="src/Psalm/Internal/Provider/MethodReturnTypeProvider.php">
-    <ImpureStaticProperty>
-      <code><![CDATA[self::$handlers]]></code>
-    </ImpureStaticProperty>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$called_method_name]]></code>
     </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/Provider/MethodVisibilityProvider.php">
-    <ImpureStaticProperty>
-      <code><![CDATA[self::$handlers]]></code>
-      <code><![CDATA[self::$handlers]]></code>
-    </ImpureStaticProperty>
-  </file>
-  <file src="src/Psalm/Internal/Provider/PropertyExistenceProvider.php">
-    <ImpureStaticProperty>
-      <code><![CDATA[self::$handlers]]></code>
-      <code><![CDATA[self::$handlers]]></code>
-    </ImpureStaticProperty>
-  </file>
-  <file src="src/Psalm/Internal/Provider/PropertyTypeProvider.php">
-    <ImpureStaticProperty>
-      <code><![CDATA[self::$handlers]]></code>
-    </ImpureStaticProperty>
   </file>
   <file src="src/Psalm/Internal/Provider/PropertyTypeProvider/DomDocumentPropertyTypeProvider.php">
     <ImpureStaticProperty>
       <code><![CDATA[self::$cache]]></code>
       <code><![CDATA[self::$cache]]></code>
       <code><![CDATA[self::$cache]]></code>
-    </ImpureStaticProperty>
-  </file>
-  <file src="src/Psalm/Internal/Provider/PropertyVisibilityProvider.php">
-    <ImpureStaticProperty>
-      <code><![CDATA[self::$handlers]]></code>
-      <code><![CDATA[self::$handlers]]></code>
     </ImpureStaticProperty>
   </file>
   <file src="src/Psalm/Internal/Provider/Providers.php">
@@ -1334,7 +1268,6 @@
   </file>
   <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/ArrayFilterReturnTypeProvider.php">
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$callable_extended_var_id]]></code>
       <code><![CDATA[$statements_source->getTemplateTypeMap()]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -1358,9 +1291,6 @@
       <code><![CDATA[$data_info]]></code>
       <code><![CDATA[$type_info]]></code>
     </PossiblyUndefinedIntArrayOffset>
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$first_line_padding]]></code>
-    </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Scanner/ParsedDocblock.php">
     <ImpureStaticProperty>
@@ -1437,7 +1367,6 @@
       <code><![CDATA[$key]]></code>
       <code><![CDATA[$key]]></code>
       <code><![CDATA[$key]]></code>
-      <code><![CDATA[$key]]></code>
       <code><![CDATA[strpos($key, '[')]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -1451,7 +1380,6 @@
       <code><![CDATA[$existing_var_type]]></code>
     </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$key]]></code>
       <code><![CDATA[$key]]></code>
       <code><![CDATA[$key]]></code>
     </RiskyTruthyFalsyComparison>
@@ -2225,9 +2153,6 @@
     </ImplicitToStringCast>
   </file>
   <file src="src/Psalm/Type/Atomic/TKeyedArray.php">
-    <ImmutableDependency>
-      <code><![CDATA[#[Override]]]></code>
-    </ImmutableDependency>
     <ImpureMethodCall>
       <code><![CDATA[TemplateInferredTypeReplacer::replace(
                 $property,

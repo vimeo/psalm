@@ -1815,7 +1815,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                  * @param string $issue_name
                  * @return string
                  */
-                static fn($issue_name): string => '<' . $issue_name . ' errorLevel="suppress" />' . "\n",
+                static fn(string $issue_name): string => '<' . $issue_name . ' errorLevel="suppress" />' . "\n",
                 IssueHandler::getAllIssueTypes(),
             ),
         );
@@ -3363,6 +3363,64 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 null,
             ],
         ];
+    }
+
+    /**
+     * What an override passes to the method it overrides is not followed in a file the taint analysis ignores: what the
+     * method sets still taints the property of the subclasses
+     */
+    public function testTaintsOfAPropertyPastAnOverrideInAnIgnoredFile(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <taintAnalysis>
+                        <ignoreFiles>
+                            <directory name="src/Psalm/Report" />
+                        </ignoreFiles>
+                    </taintAnalysis>
+                    <issueHandlers>
+                        <PossiblyInvalidCast errorLevel="suppress" />
+                    </issueHandlers>
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->trackTaintedInputs();
+
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $override_path = $src . 'Psalm' . DIRECTORY_SEPARATOR . 'Report' . DIRECTORY_SEPARATOR . 'FileStorage.php';
+        $this->addFile($override_path, '<?php
+            class FileStorage extends ArrayStorage {
+                public function setId(string $id): void {
+                    parent::setId($id);
+                }
+            }');
+        $file_path = $src . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            class ArrayStorage {
+                protected string $id = "";
+                public function setId(string $id): void {
+                    $this->id = $id;
+                }
+            }
+            class LockedStorage extends FileStorage {
+                public function show(): void {
+                    echo $this->id;
+                }
+            }
+            function start(ArrayStorage $storage): void {
+                $storage->setId((string) $_GET["id"]);
+            }');
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('TaintedHtml - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:21');
+
+        $this->analyzeFile($file_path, new Context());
     }
 
     #[DataProvider('providerCustomTaintsOfTheConfig')]

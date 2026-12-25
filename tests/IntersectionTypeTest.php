@@ -59,6 +59,107 @@ final class IntersectionTypeTest extends TestCase
                     '$generic===' => 'G<int>&B|null',
                 ],
             ],
+            'intersectionsOfTheSameTypesInAnotherOrderAreOneTypeOfAUnion' => [
+                'code' => '<?php
+                    interface Data {}
+                    interface A {}
+                    interface B {}
+
+                    /** @return A&Data */
+                    function aData(): Data {
+                        throw new Exception();
+                    }
+
+                    /** @return Data&A */
+                    function dataA(): Data {
+                        throw new Exception();
+                    }
+
+                    /** @return Data&A&B */
+                    function dataAB(): Data {
+                        throw new Exception();
+                    }
+
+                    /** @return Data&B&A */
+                    function dataBA(): Data {
+                        throw new Exception();
+                    }
+
+                    /** @return Data&B */
+                    function dataB(): Data {
+                        throw new Exception();
+                    }
+
+                    $two = rand(0, 1) ? aData() : dataA();
+                    $three = rand(0, 1) ? dataAB() : dataBA();
+                    $other = rand(0, 1) ? dataA() : dataB();',
+                'assertions' => [
+                    '$two===' => 'A&Data',
+                    '$three===' => 'Data&A&B',
+                    '$other===' => 'Data&A|Data&B',
+                ],
+            ],
+            'unionNarrowedToAnInterfaceHoldsTheIntersectionOnce' => [
+                'code' => '<?php
+                    interface Data {}
+                    interface A {}
+
+                    /** @return Data|Data&A */
+                    function dataOrA(): Data {
+                        throw new Exception();
+                    }
+
+                    function data(): Data {
+                        throw new Exception();
+                    }
+
+                    $d = dataOrA();
+                    $narrowed = $d instanceof A ? $d : null;
+
+                    $e = data();
+                    $x = (bool) rand(0, 1);
+                    $inLoop = null;
+                    while ($e instanceof A && $x) {
+                        $inLoop = $e;
+                        $x = (bool) rand(0, 1);
+                    }',
+                'assertions' => [
+                    '$narrowed===' => 'A&Data|null',
+                    '$inLoop===' => 'A&Data|null',
+                ],
+            ],
+            'staticNarrowedToAnInterfaceInALoopIsStillStatic' => [
+                'code' => '<?php
+                    interface ManyToMany {}
+
+                    abstract class Mapping {
+                        final public function __construct() {}
+
+                        /** @param array<string, string|null> $a */
+                        public static function fromArray(array $a): static
+                        {
+                            $mapping = new static();
+
+                            foreach ($a as $key => $value) {
+                                if ($key === "joinTable") {
+                                    assert($mapping instanceof ManyToMany);
+
+                                    if ($value === null) {
+                                        continue;
+                                    }
+
+                                    if (!$mapping instanceof OwningSide) {
+                                        throw new Exception();
+                                    }
+                                }
+                            }
+
+                            return $mapping;
+                        }
+                    }
+
+                    final class OwningSide extends Mapping implements ManyToMany {}',
+            ],
             'objectShapesOfAnIntersectionAreMerged' => [
                 'code' => '<?php
                     class Card {}
@@ -1635,6 +1736,50 @@ final class IntersectionTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'parameterAnotherIntersectionMemberMakesOptionalOrLacksMayBeLeftOut' => [
+                'code' => '<?php
+                    interface Foo {
+                        public function handle(string $a): string;
+                    }
+                    interface Bar {
+                        public function handle(string $a, string $b): string;
+                    }
+                    interface Baz {
+                        public function handle(string $a, string $b = "", string $c = ""): string;
+                    }
+                    interface Qux {
+                        public function handle(string $a, string $b, string $c): string;
+                    }
+                    interface Spread {
+                        public function handle(string ...$parts): string;
+                    }
+
+                    /** @param Bar&Foo $both */
+                    function lacking($both): string {
+                        return $both->handle("x") . $both->handle("x", "y");
+                    }
+
+                    /** @param Qux&Baz $both */
+                    function optional($both): string {
+                        return $both->handle("x") . $both->handle("x", "y");
+                    }
+
+                    /** @param Qux&Spread $both */
+                    function variadic($both): string {
+                        return $both->handle("x");
+                    }
+
+                    function narrowed(Foo|Bar $handler): string {
+                        if ($handler instanceof Foo) {
+                            return $handler->handle("foo");
+                        }
+
+                        return $handler->handle("fiz", "bar");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayArgumentOfAMethodDeclaredByEveryIntersectionMemberFitsAnyDeclaration' => [
                 'code' => '<?php
                     interface StringKeys {
@@ -1871,6 +2016,33 @@ final class IntersectionTypeTest extends TestCase
                         takesBoth(f($x));
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:35 - Argument 1 of takesBoth expects class-string<Foo&A&B>, but class-string<Foo&A>|class-string<Foo&B> provided',
+            ],
+            'staticIntersectedWithAnInterfaceIsNotTheIntersectionOfAnySubclass' => [
+                'code' => '<?php
+                    interface HasName {}
+
+                    class Model
+                    {
+                        final public function __construct() {}
+
+                        /** @return HasName&Model */
+                        public static function shared(): Model
+                        {
+                            throw new Exception();
+                        }
+
+                        public function orShared(bool $b): static
+                        {
+                            if (!$this instanceof HasName) {
+                                throw new Exception();
+                            }
+
+                            return $b ? $this : self::shared();
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'objectShapesOfAnIntersectionGivingAPropertyIncompatibleTypes' => [
                 'code' => '<?php
@@ -2488,6 +2660,21 @@ final class IntersectionTypeTest extends TestCase
                         $consumer->consume(1.5);
                     }',
                 'error_message' => 'Argument 1 of StringConsumer::consume expects string, but float(1.5) provided',
+            ],
+            'parameterEveryIntersectionMemberRequiresIsReportedMissing' => [
+                'code' => '<?php
+                    interface Bar {
+                        public function handle(string $a, string $b): string;
+                    }
+                    interface Qux {
+                        public function handle(string $a, string $b, string $c = ""): string;
+                    }
+
+                    /** @param Bar&Qux $both */
+                    function handle($both): string {
+                        return $both->handle("x");
+                    }',
+                'error_message' => 'TooFewArguments',
             ],
             'objectFittingNoDeclarationOfAnIntersectionMethodIsReported' => [
                 'code' => '<?php

@@ -114,6 +114,7 @@ use UnexpectedValueException;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
+use function array_find_key;
 use function array_keys;
 use function array_map;
 use function array_slice;
@@ -128,7 +129,9 @@ use function is_string;
 use function ltrim;
 use function max;
 use function preg_match;
+use function preg_split;
 use function sort;
+use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
@@ -140,6 +143,7 @@ use function substr;
 
 use const ARRAY_FILTER_USE_KEY;
 use const PHP_INT_MAX;
+use const PREG_SPLIT_NO_EMPTY;
 
 /**
  * @internal
@@ -307,6 +311,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      * @var array<string, list<PhpParser\Node\Expr>>|null
      */
     private ?array $foreach_values = null;
+
+    /**
+     * The variables the body passes by reference to a call, as its analysis finds them
+     *
+     * @var array<string, true>
+     */
+    private array $vars_passed_by_reference = [];
 
     /**
      * The docblock types of the parameters as written, or their native types, lazily computed.
@@ -887,7 +898,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
             }
 
-            if ($asserted_types) {
+            if ($asserted_types !== []) {
                 /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
                 $this->checkOutputTypeTemplates(
                     (new Union($asserted_types))->setFromDocblock(),
@@ -1410,7 +1421,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $this->has_unanalyzed_code,
         );
 
-        if (!$inferred_return_types) {
+        if ($inferred_return_types === []) {
             return true;
         }
 
@@ -1721,12 +1732,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         );
                     }
 
-                    // `self`, `static` and `parent` stay right when a class is renamed
+                    // `self`, a template or a type alias stays right when the class it stands for is renamed
                     if ($codebase->alter_code
                         && !preg_match(
                             '/(?<![\w\\\\])(?:self|static|parent)(?![\w\\\\])/i',
                             $throw_location->getSelectedText(),
                         )
+                        && $this->namesClass($throw_location->getSelectedText(), $expected_exception)
                     ) {
                         $codebase->classlikes->handleDocblockTypeInMigration(
                             $codebase,
@@ -1753,6 +1765,23 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             'parent' => $context->parent ?? $class_name,
             default => $class_name,
         };
+    }
+
+    /**
+     * Whether a docblock type written in this file has the name of the class, qualified or imported
+     *
+     * @psalm-capabilities read-props
+     */
+    private function namesClass(string $docblock_type, string $fq_class_name): bool
+    {
+        $aliases = $this->getAliases();
+        $names = preg_split('/[^\w\\\\]+/', $docblock_type, -1, PREG_SPLIT_NO_EMPTY);
+
+        return $names !== false && array_any(
+            $names,
+            static fn(string $name): bool
+                => strtolower(Type::getFQCLNFromString($name, $aliases)) === strtolower($fq_class_name),
+        );
     }
 
     /**
@@ -2086,6 +2115,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         foreach ($class_storage->declaring_method_ids as $method_name_lc => $declaring_method_id) {
             if ($method_name_lc === $trait_method_id->method_name
                 || strtolower((string) $declaring_method_id) !== strtolower((string) $trait_method_id)
+                || !self::hasMethodOfItsOwn($class_storage, $method_name_lc)
             ) {
                 continue;
             }
@@ -2880,7 +2910,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     ): FunctionLikeStorage {
         if ($storage instanceof MethodStorage
             || $context->calling_method_id === null
-            || strpos($context->calling_method_id, '::') === false
+            || !str_contains($context->calling_method_id, '::')
         ) {
             return $storage;
         }
@@ -3063,6 +3093,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $graph->addStackTraceSink($sink, $arguments);
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function typeAllowsNull(
         PhpParser\Node\ComplexType|PhpParser\Node\Identifier|PhpParser\Node\Name $type,
     ): bool {
@@ -3388,7 +3421,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                 if ($inherits_docblock_type && $signature_type) {
                     $checked_types = array_diff_key($param_type->getAtomicTypes(), $signature_type->getAtomicTypes());
-                    $checked_type = $checked_types ? new Union($checked_types) : null;
+                    $checked_type = $checked_types !== [] ? new Union($checked_types) : null;
                 }
 
                 if ($function_param->type_location && !$inherited_type) {
@@ -3662,10 +3695,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         Context $context,
     ): void {
         foreach ($this->function->params as $param) {
-            $this->migrateNativeType($codebase, $param->type, $context);
+            $codebase->classlikes->handleNativeTypeInMigration($codebase, $this, $param->type, $context);
         }
 
-        $this->migrateNativeType($codebase, $this->function->returnType, $context);
+        $codebase->classlikes->handleNativeTypeInMigration($codebase, $this, $this->function->returnType, $context);
 
         $codebase->classlikes->handleTemplatesInMigration(
             $codebase,
@@ -3731,38 +3764,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         );
     }
 
-    private function migrateNativeType(
-        Codebase $codebase,
-        PhpParser\Node\ComplexType|PhpParser\Node\Identifier|PhpParser\Node\Name|null $type,
-        Context $context,
-    ): void {
-        if ($type instanceof PhpParser\Node\NullableType) {
-            $this->migrateNativeType($codebase, $type->type, $context);
-        } elseif ($type instanceof PhpParser\Node\UnionType || $type instanceof PhpParser\Node\IntersectionType) {
-            foreach ($type->types as $inner_type) {
-                $this->migrateNativeType($codebase, $inner_type, $context);
-            }
-        } elseif ($type instanceof PhpParser\Node\Name && $type->toLowerString() !== 'static') {
-            $resolved_name = ClassLikeAnalyzer::getFQCLNFromNameObject($type, $this->getAliases());
-
-            if ($resolved_name === 'self' && $context->self) {
-                $resolved_name = $context->self;
-            } elseif ($resolved_name === 'parent') {
-                $resolved_name = $this->getParentFQCLN() ?? $resolved_name;
-            }
-
-            $codebase->classlikes->handleClassLikeReferenceInMigration(
-                $codebase,
-                $this,
-                $type,
-                $resolved_name,
-                $context,
-                false,
-                true,
-            );
-        }
-    }
-
     /**
      * @param array<PhpParser\Node\Stmt> $function_stmts
      */
@@ -3805,12 +3806,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             return;
         }
 
-        $manipulator = FunctionDocblockManipulator::getForFunction(
-            $project_analyzer,
-            $this->source->getFilePath(),
-            $this->function,
-        );
-
         $is_final = true;
         $fqcln = $this->source->getFQCLN();
 
@@ -3823,15 +3818,38 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             && $codebase->analysis_php_version_id >= 7_00_00
             && ($codebase->allow_backwards_incompatible_changes || $is_final);
 
+        $php_type = $allow_native_type
+            ? $inferred_return_type->toPhpString(
+                $this->source->getNamespace(),
+                $this->source->getAliasedClassesFlipped(),
+                $fqcln,
+                $codebase->analysis_php_version_id,
+            )
+            : null;
+
+        // `static` is not written as the type of a param
+        if ($this instanceof MethodAnalyzer
+            && $php_type !== null
+            && $php_type !== 'static'
+            && !self::canDeclareNativeParamType(
+                $codebase,
+                $this->getMethodId(),
+                $param_name,
+                ReturnTypeAnalyzer::getNativeType($codebase, $inferred_return_type, $fqcln),
+            )
+        ) {
+            return;
+        }
+
+        $manipulator = FunctionDocblockManipulator::getForFunction(
+            $project_analyzer,
+            $this->source->getFilePath(),
+            $this->function,
+        );
+
         $manipulator->setParamType(
             $param_name,
-            $allow_native_type
-                ? $inferred_return_type->toPhpString(
-                    $this->source->getNamespace(),
-                    $this->source->getAliasedClassesFlipped(),
-                    $this->source->getFQCLN(),
-                    $project_analyzer->getCodebase()->analysis_php_version_id,
-                ) : null,
+            $php_type,
             $inferred_return_type->toNamespacedString(
                 $this->source->getNamespace(),
                 $this->source->getAliasedClassesFlipped(),
@@ -3847,6 +3865,58 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $inferred_return_type->canBeFullyExpressedInPhp($codebase->analysis_php_version_id),
             $is_all_arguments_type,
         );
+    }
+
+    /**
+     * Whether PHP accepts $type as the native type of the param, given those of the methods that the method overrides,
+     * in every class having it, and of its overrides. A param and the one it overrides never both get a type in the
+     * same run: the overridden one has none yet, which only `mixed` satisfies.
+     */
+    private static function canDeclareNativeParamType(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        string $param_name,
+        Union $type,
+    ): bool {
+        $method_name = $method_id->method_name;
+        $method_id_lc = strtolower((string) $method_id);
+        $offset = array_find_key(
+            $codebase->methods->getStorage($method_id)->params,
+            static fn(FunctionLikeParameter $param): bool => $param->name === $param_name,
+        );
+
+        if ($offset === null) {
+            return true;
+        }
+
+        foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
+            $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
+
+            if ($declaring_method_id === null) {
+                continue;
+            }
+
+            $has_method = strtolower((string) $declaring_method_id) === $method_id_lc;
+
+            foreach ($class_storage->overridden_method_ids[$method_name] ?? [] as $overridden_method_id) {
+                // an abstract class overrides the interface method it has with itself
+                if ($has_method !== (strtolower((string) $overridden_method_id) === $method_id_lc)
+                    && !MethodComparator::canDeclareParamType(
+                        $codebase,
+                        $class_storage,
+                        $overridden_method_id,
+                        $declaring_method_id,
+                        $method_id,
+                        $offset,
+                        $type,
+                    )
+                ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -4122,6 +4192,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         return $leaving_stmts;
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function containsPosition(PhpParser\Node $node, int $position): bool
     {
         return $node->getStartFilePos() <= $position && $node->getEndFilePos() >= $position;
@@ -4139,6 +4212,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         return null;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     public function getCorrectlyCasedMethodId(?string $context_self = null): string
     {
         if ($this->function instanceof ClassMethod) {
@@ -4163,14 +4239,25 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Whether the body may give the parameter another value than the argument: by assigning or
-     * unsetting it, iterating into it, or capturing it by reference.
+     * Whether the body may give the parameter another value than the argument: by assigning,
+     * incrementing or unsetting it, iterating into it, or capturing it by reference. A call taking it
+     * by reference counts once its analysis got to it.
      */
     public function isParamReassigned(string $param_name): bool
     {
         $this->findAssignments();
 
-        return isset($this->reassigned_params[$param_name]) || isset($this->foreach_values[$param_name]);
+        return isset($this->reassigned_params[$param_name])
+            || isset($this->foreach_values[$param_name])
+            || isset($this->vars_passed_by_reference[$param_name]);
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    public function markPassedByReference(string $var_name): void
+    {
+        $this->vars_passed_by_reference[$var_name] = true;
     }
 
     /**
@@ -4266,6 +4353,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 || $node instanceof PhpParser\Node\Expr\AssignOp
                 || $node instanceof PhpParser\Node\Stmt\Foreach_
                 || $node instanceof PhpParser\Node\Stmt\Unset_
+                || $node instanceof PhpParser\Node\Expr\PreInc
+                || $node instanceof PhpParser\Node\Expr\PreDec
+                || $node instanceof PhpParser\Node\Expr\PostInc
+                || $node instanceof PhpParser\Node\Expr\PostDec
                 || ($node instanceof PhpParser\Node\ClosureUse && $node->byRef),
         ) as $node) {
             if ($node instanceof PhpParser\Node\Stmt\Foreach_) {
@@ -4291,13 +4382,64 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             } elseif ($node instanceof PhpParser\Node\Expr\Assign
                 || $node instanceof PhpParser\Node\Expr\AssignRef
                 || $node instanceof PhpParser\Node\Expr\AssignOp
+                || $node instanceof PhpParser\Node\Expr\PreInc
+                || $node instanceof PhpParser\Node\Expr\PreDec
+                || $node instanceof PhpParser\Node\Expr\PostInc
+                || $node instanceof PhpParser\Node\Expr\PostDec
                 || $node instanceof PhpParser\Node\ClosureUse
             ) {
                 $targets[] = $node->var;
+
+                // writing the reference writes the variable it refers into, not the keys it names
+                if ($node instanceof PhpParser\Node\Expr\AssignRef) {
+                    $referenced = $node->expr;
+
+                    while ($referenced instanceof PhpParser\Node\Expr\ArrayDimFetch
+                        || $referenced instanceof PhpParser\Node\Expr\PropertyFetch
+                    ) {
+                        $referenced = $referenced->var;
+                    }
+
+                    $targets[] = $referenced;
+                }
             }
         }
 
-        foreach ($finder->findInstanceOf($targets, PhpParser\Node\Expr\Variable::class) as $variable) {
+        foreach ($targets as $target) {
+            $this->markWrittenVariables($target);
+        }
+    }
+
+    /**
+     * Writing into an offset or a property changes the variable they are of, not the ones naming them
+     * (`$a[$k] = 1` doesn't change `$k`)
+     */
+    private function markWrittenVariables(PhpParser\Node\Expr $target): void
+    {
+        while ($target instanceof PhpParser\Node\Expr\ArrayDimFetch
+            || $target instanceof PhpParser\Node\Expr\PropertyFetch
+        ) {
+            $target = $target->var;
+        }
+
+        if ($target instanceof PhpParser\Node\Expr\List_ || $target instanceof PhpParser\Node\Expr\Array_) {
+            foreach ($target->items as $item) {
+                if ($item !== null) {
+                    $this->markWrittenVariables($item->value);
+                }
+            }
+
+            return;
+        }
+
+        if ($target instanceof PhpParser\Node\Expr\Variable && is_string($target->name)) {
+            $this->reassigned_params[$target->name] = true;
+
+            return;
+        }
+
+        // `$$name = ...` or `$class::$property = ...`
+        foreach ((new NodeFinder())->findInstanceOf($target, PhpParser\Node\Expr\Variable::class) as $variable) {
             if (is_string($variable->name)) {
                 $this->reassigned_params[$variable->name] = true;
             }
@@ -4666,71 +4808,21 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
             }
 
-            if ($overridden_method_ids
-                && !$context->collect_initializations
-            ) {
-                foreach ($overridden_method_ids as $overridden_method_id) {
-                    $parent_method_storage = $codebase->methods->getStorage($overridden_method_id);
-
-                    $overridden_fq_class_name = $overridden_method_id->fq_class_name;
-
-                    $parent_storage = $classlike_storage_provider->get($overridden_fq_class_name);
-
-                    if ($this->function->name->name === '__construct'
-                        && !$parent_storage->preserve_constructor_signature
-                        && !$parent_method_storage->abstract
-                    ) {
-                        continue;
-                    }
-
-                    $implementer_visibility = $storage->visibility;
-
-                    $implementer_appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
-                    $implementer_declaring_method_id = $real_method_id;
-
-                    $declaring_class_storage = $appearing_class_storage;
-
-                    if ($implementer_appearing_method_id
-                        && $implementer_appearing_method_id !== $implementer_declaring_method_id
-                    ) {
-                        $appearing_fq_class_name = $implementer_appearing_method_id->fq_class_name;
-                        $appearing_method_name = $implementer_appearing_method_id->method_name;
-
-                        $declaring_fq_class_name = $implementer_declaring_method_id->fq_class_name;
-
-                        $appearing_class_storage = $classlike_storage_provider->get(
-                            $appearing_fq_class_name,
-                        );
-
-                        $declaring_class_storage = $classlike_storage_provider->get(
-                            $declaring_fq_class_name,
-                        );
-
-                        if (isset($appearing_class_storage->trait_visibility_map[$appearing_method_name])) {
-                            $implementer_visibility
-                                = $appearing_class_storage->trait_visibility_map[$appearing_method_name];
-                        }
-                    }
-
-                    // we've already checked this in the class checker
-                    if (!isset($appearing_class_storage->class_implements[strtolower($overridden_fq_class_name)])) {
-                        MethodComparator::compare(
-                            $codebase,
-                            count($overridden_method_ids) === 1 ? $this->function : null,
-                            $declaring_class_storage,
-                            $parent_storage,
-                            $storage,
-                            $parent_method_storage,
-                            $fq_class_name,
-                            $implementer_visibility,
-                            $codeLocation,
-                            $storage->suppressed_issues,
-                        );
-                    }
-                }
-            }
-
             if (!$context->collect_initializations) {
+                $this->compareWithOverriddenMethods(
+                    $codebase,
+                    $storage,
+                    $method_id,
+                    $real_method_id,
+                    $codeLocation,
+                    count($overridden_method_ids) === 1 ? $this->function : null,
+                );
+
+                // the body of a trait method is analysed once, under one of the names the class gives it
+                foreach (self::getOtherNamesOfTraitMethod($codebase, $method_id, $real_method_id) as $alias_id) {
+                    $this->compareWithOverriddenMethods($codebase, $storage, $alias_id, $real_method_id, $codeLocation);
+                }
+
                 $this->compareWithParentPseudoMethod(
                     $codebase,
                     $storage,
@@ -4894,6 +4986,152 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * The abstract constructor that binds every constructor below it, even when a parent implements it,
+     * unless an interface declares it first: ClassAnalyzer compares with that one
+     *
+     * @psalm-capabilities read-props
+     * @return array<string, MethodIdentifier>
+     */
+    private static function getFirstAbstractConstructor(Codebase $codebase, string $fq_class_name): array
+    {
+        $constructor_id = null;
+        $interfaces = [];
+
+        // the closest parent comes first
+        foreach ($codebase->classlike_storage_provider->get($fq_class_name)->parent_classes as $parent_class) {
+            if (!$codebase->classlike_storage_provider->has($parent_class)) {
+                continue;
+            }
+
+            $parent_storage = $codebase->classlike_storage_provider->get($parent_class);
+            $parent_constructor_id = $parent_storage->declaring_method_ids['__construct'] ?? null;
+
+            if ($parent_constructor_id !== null && $codebase->methods->getStorage($parent_constructor_id)->abstract) {
+                $constructor_id = $parent_constructor_id;
+                $interfaces = $parent_storage->class_implements;
+            }
+        }
+
+        if ($constructor_id === null) {
+            return [];
+        }
+
+        foreach ($interfaces as $interface) {
+            if ($codebase->classlike_storage_provider->has($interface)
+                && isset($codebase->classlike_storage_provider->get($interface)->methods['__construct'])
+            ) {
+                return [];
+            }
+        }
+
+        return [$constructor_id->fq_class_name => $constructor_id];
+    }
+
+    /**
+     * Compares the method, as the one the class has under the name of $method_id, with those of that name it overrides
+     *
+     * @param MethodIdentifier $real_method_id The method of the class or trait declaring it
+     */
+    private function compareWithOverriddenMethods(
+        Codebase $codebase,
+        MethodStorage $storage,
+        MethodIdentifier $method_id,
+        MethodIdentifier $real_method_id,
+        CodeLocation $code_location,
+        ?ClassMethod $stmt = null,
+    ): void {
+        $classlike_storage_provider = $codebase->classlike_storage_provider;
+        $overridden_method_ids = $codebase->methods->getOverriddenMethodIds($method_id);
+
+        if ($method_id->method_name === '__construct') {
+            $overridden_method_ids += self::getFirstAbstractConstructor($codebase, $method_id->fq_class_name);
+        }
+
+        foreach ($overridden_method_ids as $overridden_method_id) {
+            $parent_method_storage = $codebase->methods->getStorage($overridden_method_id);
+            $parent_storage = $classlike_storage_provider->get($overridden_method_id->fq_class_name);
+
+            if ($method_id->method_name === '__construct'
+                && !$parent_storage->preserve_constructor_signature
+                && !$parent_method_storage->abstract
+                && !$parent_method_storage->final
+            ) {
+                continue;
+            }
+
+            $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id) ?? $method_id;
+            $appearing_class_storage = $classlike_storage_provider->get($appearing_method_id->fq_class_name);
+
+            // we've already checked this in the class checker
+            if (isset($appearing_class_storage->class_implements[strtolower($overridden_method_id->fq_class_name)])) {
+                continue;
+            }
+
+            MethodComparator::compare(
+                $codebase,
+                $stmt,
+                $classlike_storage_provider->get($real_method_id->fq_class_name),
+                $parent_storage,
+                $storage,
+                $parent_method_storage,
+                $method_id->fq_class_name,
+                $appearing_class_storage->trait_visibility_map[$appearing_method_id->method_name]
+                    ?? $storage->visibility,
+                $code_location,
+                $storage->suppressed_issues,
+            );
+        }
+    }
+
+    /**
+     * The names, other than the one of $method_id, the class has the trait method $trait_method_id under and overrides
+     * a method with
+     *
+     * @return list<MethodIdentifier>
+     * @psalm-capabilities read-props
+     */
+    private static function getOtherNamesOfTraitMethod(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        MethodIdentifier $trait_method_id,
+    ): array {
+        if (!$codebase->classlike_storage_provider->get($trait_method_id->fq_class_name)->is_trait) {
+            return [];
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
+        $names = [];
+
+        foreach ($class_storage->overridden_method_ids as $method_name_lc => $_) {
+            $declaring_method_id = $class_storage->declaring_method_ids[$method_name_lc] ?? null;
+
+            if ($method_name_lc !== $method_id->method_name
+                && $declaring_method_id?->method_name === $trait_method_id->method_name
+                && strtolower($declaring_method_id->fq_class_name) === strtolower($trait_method_id->fq_class_name)
+                && self::hasMethodOfItsOwn($class_storage, $method_name_lc)
+            ) {
+                $names[] = new MethodIdentifier($class_storage->name, $method_name_lc);
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * Whether the class has the method by itself or from a trait it uses, not from its parent
+     *
+     * @param lowercase-string $method_name_lc
+     * @psalm-mutation-free
+     */
+    private static function hasMethodOfItsOwn(ClassLikeStorage $class_storage, string $method_name_lc): bool
+    {
+        $appearing_method_id = $class_storage->appearing_method_ids[$method_name_lc] ?? null;
+
+        return $appearing_method_id !== null
+            && strtolower($appearing_method_id->fq_class_name) === strtolower($class_storage->name);
+    }
+
+    /**
      * A public method of a class overrides the `@method` of that name its parent has, which describes what the
      * parent's `__call` or `__callStatic` takes and gives: it is compared with it as with a method the parent declares
      */
@@ -4948,6 +5186,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
     /**
      * @return array<int,CodeLocation>
+     * @psalm-capabilities read-props
      */
     private function detectUnusedParameters(
         StatementsAnalyzer $statements_analyzer,

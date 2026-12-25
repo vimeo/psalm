@@ -197,7 +197,7 @@ final class DoAnalyzer
             ),
         );
 
-        if ($negated_while_types) {
+        if ($negated_while_types !== []) {
             $changed_var_ids = [];
 
             [$inner_loop_context->vars_in_scope, $inner_loop_context->references_in_scope] =
@@ -620,6 +620,7 @@ final class DoAnalyzer
     /**
      * @param non-empty-list<PhpParser\Node> $nodes
      * @return array{int, int}
+     * @psalm-pure
      */
     private static function getBounds(array $nodes): array
     {

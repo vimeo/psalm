@@ -27,6 +27,7 @@ use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
+use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
@@ -86,16 +87,19 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_find_key;
 use function array_key_first;
 use function array_keys;
 use function array_merge;
 use function array_pop;
 use function array_push;
+use function array_unique;
 use function array_values;
 use function count;
 use function in_array;
 use function is_int;
 use function ltrim;
+use function max;
 use function reset;
 use function strtolower;
 
@@ -549,7 +553,7 @@ final class NewAnalyzer extends CallAnalyzer
         Context $context,
         string $fq_class_name,
     ): void {
-        if (!$codebase->find_unused_variables
+        if (!$codebase->reportsUselessCode()
             || $context->collect_initializations
             || $context->insideUse()
             || $context->inside_unset
@@ -799,7 +803,7 @@ final class NewAnalyzer extends CallAnalyzer
             null,
             self::resolveStaticPropertyAssertionClasses(
                 self::getAssertionsOnArgs(
-                    self::markUnknownClasses($method_storage->assertions, $template_result, $stmt),
+                    self::markUnknownClasses($method_storage->assertions, $template_result, $stmt, $method_storage),
                     $method_storage,
                     $args,
                     $statements_analyzer->node_data,
@@ -1174,7 +1178,7 @@ final class NewAnalyzer extends CallAnalyzer
         $statements_analyzer->taint_flow_graph->addNode($method_source);
 
         if ($method_storage && $method_storage->return_source_params !== []) {
-            self::taintUsingConstructorFlows($statements_analyzer, $stmt, $method_storage, $method_source);
+            self::taintUsingConstructorFlows($statements_analyzer, $stmt, $method_storage, $method_source, $context);
         }
 
         if ($method_storage) {
@@ -1258,6 +1262,17 @@ final class NewAnalyzer extends CallAnalyzer
             );
         }
 
+        $stmt_type = DatabaseTaints::taintCall(
+            $statements_analyzer,
+            $statements_analyzer->taint_flow_graph,
+            DatabaseTaints::getSpecs((string) ($declaring_method_id ?? $method_id), $method_storage),
+            $method_storage,
+            $stmt->getArgs(),
+            $code_location,
+            $stmt_type,
+            $context,
+        );
+
         // what the constructor's `@psalm-flow` annotations say it sets to the properties of the new object
         if ($method_storage) {
             $stmt_type = ReceiverPropertyTaints::taintConstruction(
@@ -1284,6 +1299,7 @@ final class NewAnalyzer extends CallAnalyzer
         PhpParser\Node\Expr\New_ $stmt,
         MethodStorage $method_storage,
         DataFlowNode $method_source,
+        Context $context,
     ): void {
         $graph = $statements_analyzer->taint_flow_graph;
 
@@ -1291,28 +1307,64 @@ final class NewAnalyzer extends CallAnalyzer
             return;
         }
 
-        foreach ($stmt->getArgs() as $argument_offset => $arg) {
-            $param_offset = ArgumentsAnalyzer::getParamOffsetOfArg($method_storage->params, $arg, $argument_offset);
-            $path_type = $param_offset !== null ? $method_storage->return_source_params[$param_offset] ?? null : null;
-            $arg_type = $statements_analyzer->node_data->getType($arg->value);
+        $args = $stmt->getArgs();
+        $first_unpacked_index = array_find_key($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack);
+        $has_several_path_types = count(array_unique($method_storage->return_source_params)) > 1;
 
-            if ($path_type === null || !$arg_type) {
-                continue;
+        foreach ($method_storage->return_source_params as $param_offset => $path_type) {
+            $flow_node = $method_source;
+
+            // two nodes have one path, and the same value may be given to parameters with other paths
+            if ($has_several_path_types) {
+                $flow_node = DataFlowNode::getForAssignment(
+                    '$' . $method_storage->params[$param_offset]->name,
+                    new CodeLocation($statements_analyzer, $stmt),
+                );
+                $graph->addNode($flow_node);
+                $graph->addPath($flow_node, $method_source, $path_type);
+                $path_type = '=';
             }
 
-            foreach ($arg_type->parent_nodes as $parent_node) {
-                $graph->addPath(
-                    $parent_node,
-                    $method_source,
-                    $path_type,
-                    $method_storage->added_taints,
-                    $method_storage->removed_taints,
-                    0,
-                    FunctionCallReturnTypeFetcher::getRestoredTaints(
-                        ($method_storage->defining_fqcln ?? '') . '::__construct',
-                        $stmt->getArgs(),
-                    ),
-                );
+            $arg_indices = FunctionCallReturnTypeFetcher::callableArgIndices(
+                $method_storage->params,
+                $args,
+                $param_offset,
+            );
+
+            foreach ($arg_indices as $arg_index) {
+                $arg = $args[$arg_index];
+                $arg_type = $statements_analyzer->node_data->getType($arg->value);
+
+                // how many parameters an argument unpacked before it fills isn't known
+                if ($arg_type && $arg_index === $first_unpacked_index) {
+                    $arg_type = ArgumentAnalyzer::getUnpackedArgumentElement(
+                        $statements_analyzer,
+                        $arg->value,
+                        $arg_type,
+                        $method_storage->params[$param_offset],
+                        max(0, $param_offset - $arg_index),
+                        $context,
+                    );
+                }
+
+                if (!$arg_type) {
+                    continue;
+                }
+
+                foreach ($arg_type->parent_nodes as $parent_node) {
+                    $graph->addPath(
+                        $parent_node,
+                        $flow_node,
+                        $path_type,
+                        $method_storage->added_taints,
+                        $method_storage->removed_taints,
+                        0,
+                        FunctionCallReturnTypeFetcher::getRestoredTaints(
+                            ($method_storage->defining_fqcln ?? '') . '::__construct',
+                            $args,
+                        ),
+                    );
+                }
             }
         }
     }
@@ -1322,6 +1374,7 @@ final class NewAnalyzer extends CallAnalyzer
      * null when none were.
      *
      * @return CapabilitySet|null
+     * @psalm-pure
      */
     public static function getCalleeCapabilities(PhpParser\Node $stmt): ?int
     {
@@ -1817,47 +1870,64 @@ final class NewAnalyzer extends CallAnalyzer
 
             $new_types[] = new Union([$constructed_type]);
 
-            $fq_class_name = $class_type instanceof TTemplateParamClass
-                ? $class_type->as_type?->value
-                : ($constructed_type instanceof TNamedObject ? $constructed_type->value : null);
+            $fq_class_names = [];
+
+            if ($class_type instanceof TTemplateParamClass) {
+                $bound_objects = $class_type->getBoundNamedObjects();
+                if ($bound_objects !== null) {
+                    foreach ($bound_objects as $bound_object) {
+                        $fq_class_names[] = $bound_object->value;
+                    }
+                }
+            } elseif ($constructed_type instanceof TNamedObject) {
+                $fq_class_names[] = $constructed_type->value;
+            }
 
             // no class extends these
             $can_extend = !$class_type instanceof TLiteralClassString
                 && !$class_type instanceof TAnonymousClassInstance;
 
-            if ($fq_class_name !== null) {
-                // marks the constructor as used
-                $codebase->methodExists(
-                    new MethodIdentifier($fq_class_name, '__construct'),
-                    $context->calling_method_id,
-                    $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null,
-                    $statements_analyzer,
-                    $statements_analyzer->getFilePath(),
-                );
+            if ($fq_class_names !== []) {
+                foreach ($fq_class_names as $fq_class_name) {
+                    // marks the constructor as used
+                    $codebase->methodExists(
+                        new MethodIdentifier($fq_class_name, '__construct'),
+                        $context->calling_method_id,
+                        $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null,
+                        $statements_analyzer,
+                        $statements_analyzer->getFilePath(),
+                    );
 
-                if ($can_extend) {
-                    self::checkDynamicInstantiationIsSafe(
+                    if ($can_extend) {
+                        self::checkDynamicInstantiationIsSafe(
+                            $statements_analyzer,
+                            $context,
+                            $stmt,
+                            $class_type,
+                            $fq_class_name,
+                            $unsafe_instantiation_reported,
+                        );
+                    }
+
+                    self::checkDynamicConstructorPurity(
                         $statements_analyzer,
                         $context,
                         $stmt,
-                        $class_type,
                         $fq_class_name,
-                        $unsafe_instantiation_reported,
+                        $can_extend,
                     );
                 }
+
+                continue;
             }
 
             self::checkDynamicConstructorPurity(
                 $statements_analyzer,
                 $context,
                 $stmt,
-                $fq_class_name,
+                null,
                 $can_extend,
             );
-
-            if ($fq_class_name !== null) {
-                continue;
-            }
 
             if ($class_type instanceof TString
                 && !$class_type instanceof TClassString
@@ -1875,7 +1945,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
         }
 
-        return $new_types ? Type::combineUnionTypeArray($new_types, $codebase) : null;
+        return $new_types !== [] ? Type::combineUnionTypeArray($new_types, $codebase) : null;
     }
 
     /**
@@ -2441,7 +2511,7 @@ final class NewAnalyzer extends CallAnalyzer
                     }
                 }
 
-                if ($equality_bounds) {
+                if ($equality_bounds !== []) {
                     $generic_param_type = TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
                         $equality_bounds,
                         $codebase,

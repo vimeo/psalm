@@ -303,7 +303,7 @@ final class ArrayAssignmentAnalyzer
 
         $key_values = self::getDimKeyValues($statements_analyzer, $current_dim);
 
-        if ($key_values) {
+        if ($key_values !== []) {
             $new_child_type = self::updateTypeWithKeyValues(
                 $codebase,
                 $root_type,
@@ -1052,7 +1052,7 @@ final class ArrayAssignmentAnalyzer
 
             if (count($key_values) === 1) {
                 $array_type = self::setItemOfKey($codebase, $array_type, $key_values[0], $item_type);
-            } elseif ($key_values) {
+            } elseif ($key_values !== []) {
                 $array_type = self::updateTypeWithKeyValues($codebase, $array_type, $item_type, $key_values);
             } else {
                 // the key the item is under, as an assignment to it has it
@@ -1115,7 +1115,7 @@ final class ArrayAssignmentAnalyzer
                         $graph->addPath(
                             $item_node,
                             $array_node,
-                            $key_values
+                            $key_values !== []
                                 ? 'arrayvalue-assignment-\'' . $key_values[0]->value . '\''
                                 : 'arrayvalue-assignment',
                         );
@@ -1215,13 +1215,7 @@ final class ArrayAssignmentAnalyzer
                     $holds_item = true;
                 }
 
-                $atomic_type = TKeyedArray::make(
-                    $properties,
-                    $atomic_type->class_strings,
-                    $fallback_params,
-                    $atomic_type->is_list,
-                    $atomic_type->from_docblock,
-                );
+                $atomic_type = $atomic_type->setIsCallable(false)->withItems($properties, $fallback_params);
             } elseif ($atomic_type instanceof TArray
                 && !$atomic_type->isEmptyArray()
                 && ($new_value_type = self::addToItem($atomic_type->type_params[1], $keys, $type, $codebase))
@@ -1247,7 +1241,7 @@ final class ArrayAssignmentAnalyzer
      */
     private static function addToItem(Union $item_type, array $keys, Union $type, Codebase $codebase): ?Union
     {
-        $new_item_type = $keys
+        $new_item_type = $keys !== []
             ? self::addToItemsUnderKeys($item_type, $keys, $type, $codebase)
             : Type::combineUnionTypes($item_type, $type, $codebase);
 
@@ -1277,7 +1271,7 @@ final class ArrayAssignmentAnalyzer
 
                 $properties = $atomic_type->properties;
                 $properties[$key] = $item_type;
-                $atomic_types[] = $atomic_type->setProperties($properties);
+                $atomic_types[] = $atomic_type->setIsCallable(false)->setProperties($properties);
             } elseif ($atomic_type instanceof TArray) {
                 $atomic_types[] = TKeyedArray::make(
                     [$key => $item_type],
@@ -1460,22 +1454,10 @@ final class ArrayAssignmentAnalyzer
         $properties = $type->properties;
         $properties[$key_value->value] = $value_type->setPossiblyUndefined(false);
 
-        $class_strings = $type->class_strings ?? [];
-
-        if ($key_value instanceof TLiteralClassString) {
-            $class_strings[$key_value->value] = true;
-        }
-
-        $is_list = $type->is_list
-            && $key_value instanceof TLiteralInt
-            && $key_value->value === count($type->properties);
-
-        $written = TKeyedArray::make(
+        $written = $type->withItems(
             $properties,
-            $class_strings ?: null,
             $type->fallback_params,
-            $is_list,
-            $type->from_docblock,
+            $key_value instanceof TLiteralClassString ? [$key_value->value => true] : [],
         );
 
         return $written instanceof TKeyedArray ? $written : $type;
@@ -1757,7 +1739,7 @@ final class ArrayAssignmentAnalyzer
                     $type->as,
                     $current_type,
                     $key_values,
-                    null,
+                    $write_below,
                     $in_loop,
                 ));
                 $has_matching_objectlike_property = true;
@@ -1779,6 +1761,11 @@ final class ArrayAssignmentAnalyzer
                 foreach ($key_values as $key_value) {
                     if (isset($properties[$key_value->value])) {
                         $has_matching_objectlike_property = true;
+
+                        // an object whose offset is written stays the one of the callable, any other write replaces it
+                        if (!$write_below || !$properties[$key_value->value]->isObjectType()) {
+                            $type = $type->setIsCallable(false);
+                        }
 
                         $properties[$key_value->value] = self::writeItemUnderOneOfTheKeys(
                             $codebase,
@@ -1869,10 +1856,36 @@ final class ArrayAssignmentAnalyzer
 
         $adds_offset = $has_unwritten_array || (!$has_matching_objectlike_property && !$has_matching_string);
 
-        if (!$adds_offset && !$had_null) {
-            return $child_stmt_type;
-        }
+        return $adds_offset || $had_null
+            ? self::addArrayOfTheWrittenOffsets(
+                $codebase,
+                $child_stmt_type,
+                $current_type,
+                $key_values,
+                $adds_offset,
+                $had_null,
+                $item_may_be_missing ? null : $write_below,
+            )
+            : $child_stmt_type;
+    }
 
+    /**
+     * The type with the written offsets in its arrays when they lack them, and an array of these offsets only when it
+     * had null
+     *
+     * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
+     * @param (Closure[_](Union): ?Union)|null $write_below as in updateTypeWithKeyValues()
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function addArrayOfTheWrittenOffsets(
+        Codebase $codebase,
+        Union $child_stmt_type,
+        Union $current_type,
+        array $key_values,
+        bool $adds_offset,
+        bool $had_null,
+        ?Closure $write_below,
+    ): Union {
         $properties = [];
         $classStrings = [];
         $offset_type = $current_type->setPossiblyUndefined(
@@ -1900,6 +1913,12 @@ final class ArrayAssignmentAnalyzer
         }
 
         if ($had_null) {
+            if ($write_below && count($properties) > 1) {
+                // $current_type holds what is under each of the keys, the array made of null only what is written
+                $written_type = ($write_below(Type::getNull()) ?? $current_type)->setPossiblyUndefined(true);
+                $properties = array_map(static fn(Union $_): Union => $written_type, $properties);
+            }
+
             // the other offsets of the array may be missing
             $child_stmt_type = Type::combineUnionTypes(
                 $child_stmt_type,
@@ -2423,7 +2442,7 @@ final class ArrayAssignmentAnalyzer
                         new CodeLocation($statements_analyzer, $expr->var),
                         $removed_taints,
                     );
-                } elseif ($key_values) {
+                } elseif ($key_values !== []) {
                     $value_graph->addPath(
                         $child_parent_node,
                         $parent_node,
@@ -2767,9 +2786,7 @@ final class ArrayAssignmentAnalyzer
                             $offset_type_part->defining_class => new Union([
                                 new TTemplateParam(
                                     $class_string_map->param_name,
-                                    $offset_type_part->as_type
-                                        ? new Union([$offset_type_part->as_type])
-                                        : Type::getObject(),
+                                    $offset_type_part->getTemplateParam()->as,
                                     'class-string-map',
                                 ),
                             ]),
@@ -3480,10 +3497,14 @@ final class ArrayAssignmentAnalyzer
                 $new_child_type->possibly_missing_offset = false;
                 $new_child_type = $new_child_type->freeze();
             }
-            if (self::writeMakesAnArrayOf($child_stmt_type)) {
-                $child_stmt_type = $new_child_type;
-                $statements_analyzer->node_data->setType($child_stmt, $new_child_type);
-            }
+            // an object that may be missing is replaced by an array where it is, as one that may be null, unless the
+            // key is an object, which an array doesn't take
+            $child_stmt_type = self::writeMakesAnArrayOf($child_stmt_type)
+                || ($items_may_be_missing[$i]
+                    && !($current_dim && $statements_analyzer->node_data->getType($current_dim)?->isObjectType()))
+                ? $new_child_type
+                : $child_stmt_type->setPossiblyUndefined(false);
+            $statements_analyzer->node_data->setType($child_stmt, $child_stmt_type);
 
             $current_type = $child_stmt_type;
             $current_dim = $child_stmt->dim;
@@ -3540,7 +3561,7 @@ final class ArrayAssignmentAnalyzer
             return Type::getNull();
         }
 
-        if (!$key_values) {
+        if ($key_values === []) {
             return $item_type;
         }
 
@@ -3592,7 +3613,7 @@ final class ArrayAssignmentAnalyzer
     ): Union {
         $key_values = self::getDimKeyValues($statements_analyzer, $current_dim);
 
-        if ($key_values) {
+        if ($key_values !== []) {
             return self::updateTypeWithKeyValues(
                 $codebase,
                 $child_stmt_type,
@@ -4216,6 +4237,50 @@ final class ArrayAssignmentAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * Taints the arrays holding the item $stmt with what is written into it by reference: returns what holds the
+     * outermost of them, and its type
+     *
+     * @return array{PhpParser\Node\Expr, Union}
+     */
+    public static function taintArraysHoldingItem(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Union $item_type,
+        Context $context,
+    ): array {
+        $expr = $stmt;
+
+        while ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $array_var_id = ExpressionIdentifier::getExtendedVarId(
+                $expr->var,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+            $array_type = ($array_var_id === null ? null : $context->vars_in_scope[$array_var_id] ?? null)
+                ?? $statements_analyzer->node_data->getType($expr->var)
+                ?? Type::getMixed();
+
+            self::taintArrayAssignment(
+                $statements_analyzer,
+                $expr,
+                $array_type,
+                $item_type,
+                $array_var_id,
+                self::getDimKeyValues($statements_analyzer, $expr->dim),
+            );
+
+            if ($array_var_id !== null && isset($context->vars_in_scope[$array_var_id])) {
+                $context->vars_in_scope[$array_var_id] = $array_type;
+            }
+
+            $item_type = $array_type;
+            $expr = $expr->var;
+        }
+
+        return [$expr, $item_type];
     }
 
     /**

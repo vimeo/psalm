@@ -8,6 +8,7 @@ use PhpParser;
 use PhpParser\NodeFinder;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\NodeTypeProvider;
+use Psalm\Type\Union;
 
 use function array_intersect_key;
 use function array_key_last;
@@ -31,6 +32,10 @@ final class ScopeAnalyzer
     public const ACTION_LEAVE_LOOP = 'LEAVE_LOOP';
     public const ACTION_NONE = 'NONE';
     public const ACTION_RETURN = 'RETURN';
+    /** a goto to a label before the statements, `JUMP_BACK:start` inside this class */
+    public const ACTION_JUMP_BACK = 'JUMP_BACK';
+    /** on a goto that jumps back: the offset of its label, see StatementsAnalyzer::markJumpsBack() */
+    public const LABEL_OFFSET_ATTRIBUTE = 'jumpsBackTo';
     /** an exit, which runs no finally; the caller gets ACTION_END */
     private const ACTION_EXIT = 'EXIT';
     /** with the name of the label, as `GOTO:end` */
@@ -73,6 +78,7 @@ final class ScopeAnalyzer
      *                          switches always match is not known, or is what an earlier analysis said (another pass
      *                          of a loop around them, another class using the trait)
      * @return list<string> the ACTION_* constants
+     * @psalm-capabilities read-props
      */
     public static function getControlActions(
         array $stmts,
@@ -89,6 +95,12 @@ final class ScopeAnalyzer
                 // the label may be right after the statements
                 if (!isset($actions[self::LABEL . substr($action, strlen(self::ACTION_GOTO))])) {
                     $actions[self::ACTION_NONE] = true;
+                }
+
+                unset($actions[$action]);
+            } elseif (str_starts_with($action, self::ACTION_JUMP_BACK . ':')) {
+                if (!isset($actions[self::LABEL . substr($action, strlen(self::ACTION_JUMP_BACK))])) {
+                    $actions[self::ACTION_JUMP_BACK] = true;
                 }
 
                 unset($actions[$action]);
@@ -134,10 +146,11 @@ final class ScopeAnalyzer
     /**
      * The ways out of the statements, with ACTION_NONE if their end is reached. A `break` or `continue` of one of the
      * $depth loops and switches around them is `BREAK:n` or `CONTINUE:n`, 0 being the outermost one. A goto is
-     * `GOTO:label`, and the labels are there too, as `LABEL:label`.
+     * `GOTO:label`, or `JUMP_BACK:label`, and the labels are there too, as `LABEL:label`.
      *
      * @param array<PhpParser\Node> $stmts
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getActions(
         array $stmts,
@@ -178,7 +191,10 @@ final class ScopeAnalyzer
                     => self::getSwitchActions($stmt, $nodes, $depth, $skip_impossible_else, $is_analysed),
                 $stmt instanceof PhpParser\Node\Stmt\Block
                     => self::getActions($stmt->stmts, $nodes, $depth, $skip_impossible_else, $is_analysed),
-                $stmt instanceof PhpParser\Node\Stmt\Goto_ => [self::ACTION_GOTO . ':' . $stmt->name->name => true],
+                $stmt instanceof PhpParser\Node\Stmt\Goto_ => [
+                    ($stmt->hasAttribute(self::LABEL_OFFSET_ATTRIBUTE) ? self::ACTION_JUMP_BACK : self::ACTION_GOTO)
+                        . ':' . $stmt->name->name => true,
+                ],
                 default => [self::ACTION_NONE => true],
             };
 
@@ -208,7 +224,7 @@ final class ScopeAnalyzer
 
         // a call of a function that always exits is an exit itself
         $exits = $stmt->expr instanceof PhpParser\Node\Expr\Throw_
-            || $nodes?->getType($stmt->expr)?->isNever();
+            || self::neverReturns($nodes?->getType($stmt->expr));
 
         return [$exits ? self::ACTION_END : self::ACTION_NONE => true];
     }
@@ -220,7 +236,7 @@ final class ScopeAnalyzer
     private static function getReturnActions(PhpParser\Node\Stmt\Return_ $stmt, ?NodeDataProvider $nodes): array
     {
         // don't consider a return if the expression never returns (e.g. a throw inside a short closure)
-        $exits = $stmt->expr && $nodes?->getType($stmt->expr)?->isNever();
+        $exits = $stmt->expr && self::neverReturns($nodes?->getType($stmt->expr));
 
         return [$exits ? self::ACTION_END : self::ACTION_RETURN => true];
     }
@@ -246,6 +262,7 @@ final class ScopeAnalyzer
 
     /**
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getIfActions(
         PhpParser\Node\Stmt\If_ $stmt,
@@ -275,6 +292,7 @@ final class ScopeAnalyzer
 
     /**
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getSwitchActions(
         PhpParser\Node\Stmt\Switch_ $stmt,
@@ -316,6 +334,7 @@ final class ScopeAnalyzer
 
     /**
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getLoopActions(
         PhpParser\Node\Stmt\Foreach_|PhpParser\Node\Stmt\For_|PhpParser\Node\Stmt\While_|PhpParser\Node\Stmt\Do_ $stmt,
@@ -375,6 +394,7 @@ final class ScopeAnalyzer
 
     /**
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getTryActions(
         PhpParser\Node\Stmt\TryCatch $stmt,
@@ -420,13 +440,23 @@ final class ScopeAnalyzer
             if ($stmt instanceof PhpParser\Node\Stmt\Expression
                 && ($stmt->expr instanceof PhpParser\Node\Expr\Exit_
                     || $stmt->expr instanceof PhpParser\Node\Expr\Throw_
-                    || $type_provider->getType($stmt->expr)?->isNever())
+                    || self::neverReturns($type_provider->getType($stmt->expr)))
             ) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * Whether an expression of the type never returns: PHP doesn't check what only a docblock says has no value
+     *
+     * @psalm-pure
+     */
+    public static function neverReturns(?Union $type): bool
+    {
+        return $type !== null && $type->isNever() && !$type->kind_from_docblock;
     }
 
     /**

@@ -650,7 +650,7 @@ final class AssignmentInConditionalTest extends TestCase
                     final class C {
                         public function m(): ?int {
                             global $g;
-                            /** @psalm-check-type-exact $g = 1|null */;
+                            /** @psalm-check-type-exact $g = int|null */;
                             return $g;
                         }
                     }',
@@ -829,7 +829,7 @@ final class AssignmentInConditionalTest extends TestCase
                         if ($a && ($v = fetch())) {
                             echo "found";
                         } else {
-                            /** @psalm-check-type-exact $v = null|stdClass|string */;
+                            /** @psalm-check-type-exact $v = \'\'|\'0\'|null|stdClass */;
                         }
                     }',
                 'assertions' => [],
@@ -850,7 +850,7 @@ final class AssignmentInConditionalTest extends TestCase
                         } elseif ($a && ($v = fetch())) {
                             /** @psalm-check-type-exact $v = non-falsy-string */;
                         } else {
-                            /** @psalm-check-type-exact $v = null|stdClass|string */;
+                            /** @psalm-check-type-exact $v = \'\'|\'0\'|null|stdClass */;
                         }
                     }',
                 'assertions' => [],

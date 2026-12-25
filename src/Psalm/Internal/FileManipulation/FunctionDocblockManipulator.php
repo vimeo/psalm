@@ -299,7 +299,7 @@ final class FunctionDocblockManipulator extends DocblockManipulator
             return null;
         }
 
-        if (!$parsed_docblock->tags && !$parsed_docblock->description) {
+        if (!$parsed_docblock->tags && $parsed_docblock->description === '') {
             return '';
         }
 
@@ -478,7 +478,7 @@ final class FunctionDocblockManipulator extends DocblockManipulator
      * @return array{offset: int, text: string, type: string, name: string, description: string}|null
      * @psalm-capabilities read-props
      */
-    public static function findParamTag(ParsedDocblock $parsed_docblock, string $tag, string $param_name): ?array
+    private static function findParamTag(ParsedDocblock $parsed_docblock, string $tag, string $param_name): ?array
     {
         $pattern = '/^([\s*]*(?:&\s*)?(?:\.\.\.\s*)?(?:&\s*)?\$' . $param_name . ')(?![\w\x80-\xff])(.*)$/s';
 

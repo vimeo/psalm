@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Codebase\VariableUseGraph;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Scope\IfConditionalScope;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\AssertionReconciler;
@@ -41,9 +42,11 @@ use Psalm\Type\Union;
 
 use function array_diff_key;
 use function array_fill_keys;
+use function array_filter;
 use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_unique;
 use function array_values;
@@ -213,7 +216,12 @@ final class IfElseAnalyzer
         // this has to go on a separate line because the phar compactor messes with precedence
         $scope_to_clone = $if_scope->post_leaving_if_context ?? $post_if_context;
         $else_context = clone $scope_to_clone;
-        $else_context->phantom_functions += GuardedClasses::functionsWhenResult($stmt->cond, false);
+        $else_context->phantom_functions += GuardedClasses::functionsWhenResult(
+            $statements_analyzer,
+            $stmt->cond,
+            false,
+        );
+        IfConditionalAnalyzer::narrowVarsWhereFalse($statements_analyzer, $if_conditional_scope, $else_context);
 
         // the else runs when every operand of an `||` was evaluated and falsy, so what they assigned is known there
         $else_rederived_var_ids = array_fill_keys(array_keys($reassigned_var_ids), 1);
@@ -307,6 +315,12 @@ final class IfElseAnalyzer
             $context->negated_phantom_files += $else_context->negated_phantom_files;
             $context->phantom_functions += $else_context->phantom_functions;
             $context->addConstantsOf($else_context);
+        } elseif ($stmt->else) {
+            $context->phantom_functions += self::getFunctionsCheckedByRemainingBranches(
+                $statements_analyzer,
+                $stmt,
+                $stmt->else,
+            );
         }
 
         if ($context->loop_scope) {
@@ -434,6 +448,10 @@ final class IfElseAnalyzer
                     }
                 }
             }
+        }
+
+        if ($statements_analyzer->taint_flow_graph) {
+            self::keepTaintsNarrowedInTheBranches($context, $if_scope);
         }
 
         self::keepWhatTheBranchesLeave(
@@ -667,6 +685,49 @@ final class IfElseAnalyzer
         }
 
         $context->vars_in_scope[$var_id] = $combined_type;
+    }
+
+    /**
+     * After `if (!preg_match('/^[a-z]+$/D', $x)) { $x = ''; }`, no branch leaves in `$x` what it held before the if
+     * with all its taints. As the check doesn't change the type, only the data flow of the branches tells it.
+     */
+    private static function keepTaintsNarrowedInTheBranches(Context $context, IfScope $if_scope): void
+    {
+        // those a branch changed, and those the condition tests: only narrowed, they are not redefined
+        $var_ids = $if_scope->possibly_redefined_vars + $if_scope->negated_types;
+
+        foreach ($var_ids as $var_id => $_) {
+            if (!isset($context->vars_in_scope[$var_id])) {
+                continue;
+            }
+
+            $parent_nodes = [];
+
+            foreach ($if_scope->end_contexts as $end_context) {
+                if (!isset($end_context->vars_in_scope[$var_id])) {
+                    continue 2;
+                }
+
+                $parent_nodes = DataFlowNode::combineParentNodes(
+                    $parent_nodes,
+                    $end_context->vars_in_scope[$var_id]->parent_nodes,
+                );
+            }
+
+            foreach ($parent_nodes as $parent_node) {
+                $narrowed_node_id = $parent_node->getNarrowedNodeId();
+
+                // every branch narrowed the value from before the if or replaced it
+                if ($narrowed_node_id !== null
+                    && !isset($parent_nodes[$narrowed_node_id])
+                    && isset($context->vars_in_scope[$var_id]->parent_nodes[$narrowed_node_id])
+                ) {
+                    $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]
+                        ->setParentNodes($parent_nodes);
+                    break;
+                }
+            }
+        }
     }
 
     /**
@@ -1062,7 +1123,7 @@ final class IfElseAnalyzer
         array $negated_clauses,
         array $pre_if_vars,
     ): void {
-        if (!$negated_clauses) {
+        if ($negated_clauses === []) {
             return;
         }
 
@@ -1103,7 +1164,7 @@ final class IfElseAnalyzer
             }
         }
 
-        if ($new_clauses) {
+        if ($new_clauses !== []) {
             $context->clauses = Algebra::simplifyCNF([...$context->clauses, ...$new_clauses]);
         }
     }
@@ -1308,7 +1369,7 @@ final class IfElseAnalyzer
 
         $context->phantom_classes = [
             ...$phantom_classes_before_cond,
-            ...GuardedClasses::unknownWhenResult($stmt->cond, false, $codebase),
+            ...GuardedClasses::unknownWhenResult($statements_analyzer, $stmt->cond, false),
         ];
 
         // the elseifs and the else run where the condition is false too
@@ -1446,5 +1507,55 @@ final class IfElseAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * The functions one of which is known to exist after the if: the else leaves, and so does each branch whose
+     * condition doesn't check any
+     *
+     * @return array<lowercase-string, true>
+     */
+    private static function getFunctionsCheckedByRemainingBranches(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\If_ $stmt,
+        PhpParser\Node\Stmt\Else_ $else,
+    ): array {
+        $branches = [$stmt, ...$stmt->elseifs];
+        $checked_functions = array_map(
+            static fn(PhpParser\Node\Stmt\If_|PhpParser\Node\Stmt\ElseIf_ $branch): array
+                => GuardedClasses::functionsWhenResult($statements_analyzer, $branch->cond, true),
+            $branches,
+        );
+
+        if (!array_filter($checked_functions) || !self::leaves($statements_analyzer, $else->stmts)) {
+            return [];
+        }
+
+        $functions = [];
+
+        foreach ($branches as $i => $branch) {
+            if (self::leaves($statements_analyzer, $branch->stmts)) {
+                continue;
+            }
+
+            if ($checked_functions[$i] === []) {
+                return [];
+            }
+
+            $functions += $checked_functions[$i];
+        }
+
+        return $functions;
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @psalm-capabilities read-props
+     */
+    private static function leaves(StatementsAnalyzer $statements_analyzer, array $stmts): bool
+    {
+        return ScopeAnalyzer::leavesScope(
+            ScopeAnalyzer::getControlActions($stmts, $statements_analyzer->node_data, []),
+        );
     }
 }

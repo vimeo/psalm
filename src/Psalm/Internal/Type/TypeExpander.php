@@ -1003,7 +1003,26 @@ final class TypeExpander
             }
         }
 
-        if ($return_type instanceof TClassString
+        if ($return_type instanceof TTemplateParamClass
+            && $return_type->union_bound !== null
+        ) {
+            $new_union_bound = $this->expand($return_type->union_bound);
+
+            if ($new_union_bound !== $return_type->union_bound) {
+                $return_type = new TTemplateParamClass(
+                    $return_type->param_name,
+                    $return_type->as,
+                    $return_type->as_type,
+                    $return_type->defining_class,
+                    $return_type->from_docblock,
+                    $return_type->is_interface,
+                    $return_type->is_enum,
+                    $return_type->template_bound,
+                    $return_type->narrowed_bounds,
+                    $new_union_bound,
+                );
+            }
+        } elseif ($return_type instanceof TClassString
             && $return_type->as_type
         ) {
             $new_as_type = $return_type->as_type;
@@ -1337,39 +1356,26 @@ final class TypeExpander
             }
         } elseif ($return_type instanceof TKeyedArray) {
             $properties = $return_type->properties;
-            $changed = false;
             foreach ($properties as $k => $property_type) {
-                $property_type = $this->expand($property_type);
-                if ($property_type !== $properties[$k]) {
-                    $changed = true;
-                    $properties[$k] = $property_type;
+                $expanded_type = $this->expand($property_type);
+                // an array written to is copied
+                if ($expanded_type !== $property_type) {
+                    $properties[$k] = $expanded_type;
                 }
             }
             $fallback_params = $return_type->fallback_params;
             if ($fallback_params) {
                 foreach ($fallback_params as $k => $property_type) {
-                    $property_type = $this->expand($property_type);
+                    $expanded_type = $this->expand($property_type);
                     if ($k === 0) {
-                        $property_type = ArrayAnalyzer::castArrayKeyType($property_type);
+                        $expanded_type = ArrayAnalyzer::castArrayKeyType($expanded_type);
                     }
-                    if ($property_type !== $fallback_params[$k]) {
-                        $changed = true;
-                        $fallback_params[$k] = $property_type;
+                    if ($expanded_type !== $property_type) {
+                        $fallback_params[$k] = $expanded_type;
                     }
                 }
             }
-            if ($changed) {
-                $expanded = TKeyedArray::make(
-                    $properties,
-                    $return_type->class_strings,
-                    $fallback_params,
-                    $return_type->is_list,
-                    $return_type->from_docblock,
-                );
-                $return_type = $expanded instanceof TKeyedArray
-                    ? $expanded->keepFlagsOf($return_type)
-                    : $expanded;
-            }
+            $return_type = $return_type->withItems($properties, $fallback_params);
         }
 
         if ($return_type instanceof TObjectWithProperties) {
@@ -1924,7 +1930,7 @@ final class TypeExpander
             $properties[$key] = $value;
         }
 
-        if (!$properties) {
+        if ($properties === []) {
             return $shape->type === 'object'
                 ? [new TObject($shape->from_docblock)]
                 : [new TArray(

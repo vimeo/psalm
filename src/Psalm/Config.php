@@ -286,6 +286,7 @@ final class Config
         'ImplementedParamTypeMismatch' => 'MoreSpecificImplementedParamType',
         'InvalidDocblockParamName' => 'InvalidDocblock',
         'InvalidLiteralArgument' => 'InvalidArgument',
+        'NoValueGivenDocblockType' => 'NoValue',
         'PossibleRawObjectIteration' => 'RawObjectIteration',
         'PossiblyFalseReference' => null,
         'PossiblyNullReference' => 'NullReference',
@@ -1821,12 +1822,11 @@ final class Config
     {
         if (isset($config_xml['findUnusedCode'])) {
             $config->find_unused_code = self::isTrue($config_xml['findUnusedCode']);
-            $config->find_unused_variables = $config->find_unused_code;
         }
 
-        if (isset($config_xml['findUnusedVariablesAndParams'])) {
-            $config->find_unused_variables = self::isTrue($config_xml['findUnusedVariablesAndParams']);
-        }
+        $config->find_unused_variables = isset($config_xml['findUnusedVariablesAndParams'])
+            ? self::isTrue($config_xml['findUnusedVariablesAndParams'])
+            : $config->find_unused_code;
 
         if (isset($config_xml['errorLevel'])) {
             $attribute_text = (int) $config_xml['errorLevel'];
@@ -1840,15 +1840,6 @@ final class Config
             $config->level = $attribute_text;
         } else {
             $config->level = 2;
-        }
-
-        // turn on unused variable detection in level 1
-        if (!isset($config_xml['findUnusedCode'])
-            && !isset($config_xml['findUnusedVariablesAndParams'])
-            && $config->level === 1
-            && $config->show_mixed_issues !== false
-        ) {
-            $config->find_unused_variables = true;
         }
     }
 
@@ -3628,13 +3619,13 @@ final class Config
             $core_generic_files[] = $versioned_classes_path;
         }
 
-        if (PHP_VERSION_ID < 8_05_00 && $codebase->analysis_php_version_id >= 8_01_00) {
+        if (PHP_VERSION_ID < 8_06_00 && $codebase->analysis_php_version_id >= 8_01_00) {
             $core_generic_files[] = dirname(__DIR__, 2) . '/stubs/PhpVersionedEnums.phpstub';
         }
 
         $stub_files = array_merge($core_generic_files, $this->preloaded_stub_files);
 
-        if (!$stub_files) {
+        if ($stub_files === []) {
             return;
         }
 
@@ -3656,7 +3647,7 @@ final class Config
         foreach ($stub_files as $file_path) {
             $is_user_stub = isset($this->preloaded_stub_files[$file_path]);
             $file_path = self::normalizeStubPath($file_path);
-            $codebase->scanner->addStubFileToDeepScan($file_path);
+            $codebase->scanner->addStubFileToDeepScan($file_path, !$is_user_stub);
             if ($is_user_stub) {
                 $user_stub_paths[] = $file_path;
             }
@@ -3841,7 +3832,7 @@ final class Config
         foreach ($stub_files as $original_path) {
             $is_user_stub = isset($this->stub_files[$original_path]);
             $file_path = self::normalizeStubPath($original_path);
-            $codebase->scanner->addStubFileToDeepScan($file_path);
+            $codebase->scanner->addStubFileToDeepScan($file_path, !$is_user_stub);
             if (isset($extension_stubs[$original_path])) {
                 $this->extension_stub_paths[$file_path] = $extension_stubs[$original_path];
             }

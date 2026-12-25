@@ -630,6 +630,147 @@ final class CastTest extends TestCase
                 '$a===' => 'array{a: int, b: string, ...<array-key, mixed>}',
             ],
         ];
+        yield 'arrayCastOfAnObjectHasAKeyForEachOfItsProperties' => [
+            'code' => <<<'PHP'
+                <?php
+                final class IssueData {
+                    public static int $count = 0;
+                    public int $a = 1;
+                    protected ?string $b = "two";
+                    private float $c = 3.0;
+                }
+
+                /**
+                 * @return array{a: int, "\0*\0b": string|null, "\0IssueData\0c": float}
+                 */
+                function f(): array {
+                    $a = (array) (new IssueData);
+                    /** @psalm-check-type-exact $a = array{a: int, "\0*\0b": string|null, "\0IssueData\0c": float} */
+
+                    return $a;
+                }
+                PHP,
+        ];
+        yield 'arrayCastOfAnObjectHasThePrivatePropertiesOfItsParentsAndTraits' => [
+            'code' => <<<'PHP'
+                <?php
+                trait T {
+                    private string $t = "";
+                    public int $u = 0;
+                }
+
+                class P {
+                    private int $x = 1;
+                    protected string $y = "";
+                }
+
+                final class C extends P {
+                    use T;
+
+                    private float $x = 1.0;
+
+                    public function __construct(public readonly bool $p) {}
+                }
+
+                function f(C $c, P $p): void {
+                    $a = (array) $c;
+                    /** @psalm-check-type-exact $a = array{"\0*\0y": string, "\0C\0t": string, "\0C\0x": float, "\0P\0x": int, p: bool, u: int} */
+                    $b = (array) $p;
+                    /** @psalm-check-type-exact $b = array{"\0*\0y": string, "\0P\0x": int, ...<array-key, mixed>} */
+                }
+                PHP,
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
+        yield 'arrayCastOfAnObjectOfAGenericClassEnumOrBuiltInClass' => [
+            'code' => <<<'PHP'
+                <?php
+                /** @template T */
+                abstract class Base {
+                    /** @param T $item */
+                    public function __construct(private $item) {}
+                }
+
+                /** @extends Base<int> */
+                final class IntBox extends Base {}
+
+                enum E: string {
+                    case A = "a";
+                }
+
+                /** @param ArrayObject<int, string> $o */
+                function f(IntBox $b, ArrayObject $o): void {
+                    $box = (array) $b;
+                    /** @psalm-check-type-exact $box = array{"\0Base\0item": int} */
+                    $case = (array) E::A;
+                    /** @psalm-check-type-exact $case = array{name: 'A', value: 'a'} */
+                    $array_object = (array) $o;
+                    /** @psalm-check-type-exact $array_object = array<array-key, mixed> */
+                }
+                PHP,
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
+        yield 'arrayCastOfAnExceptionHasThePropertiesOfTheBuiltInClassItExtends' => [
+            'code' => <<<'PHP'
+                <?php
+                final class AppException extends RuntimeException {
+                    private int $status = 500;
+                }
+
+                function f(AppException $e): void {
+                    $a = (array) $e;
+                    /** @psalm-check-type-exact $a = array{"\0*\0code": int, "\0*\0file": string, "\0*\0line": int, "\0*\0message": string, "\0AppException\0status": int, "\0Exception\0previous": Throwable|null, "\0Exception\0string": string, "\0Exception\0trace": array<array-key, mixed>, ...<array-key, mixed>} */
+                }
+                PHP,
+        ];
+        yield 'arrayCastOfAnObjectOfAClassAllowingDynamicPropertiesMayHaveOtherKeys' => [
+            'code' => <<<'PHP'
+                <?php
+                #[AllowDynamicProperties]
+                class Base {}
+
+                final class Taxonomy extends Base {
+                    public string $name = "";
+                }
+
+                function f(Taxonomy $t): void {
+                    $a = (array) $t;
+                    /** @psalm-check-type-exact $a = array{name: string, ...<array-key, mixed>} */
+                }
+                PHP,
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.2',
+        ];
+        yield 'arrayCastOfAnObjectHasNoKeyForItsVirtualProperties' => [
+            'code' => <<<'PHP'
+                <?php
+                final class Person {
+                    public string $first = "a";
+                    public string $backed = "b" { get => $this->backed . "?"; }
+                    public string $full { get => $this->first . "!"; }
+                }
+
+                interface HasName {
+                    public string $name { get; }
+                }
+
+                function f(Person $p, HasName $h): void {
+                    $a = (array) $p;
+                    /** @psalm-check-type-exact $a = array{backed: string, first: string} */
+                    $b = (array) $h;
+                    /** @psalm-check-type-exact $b = array<array-key, mixed> */
+                    $vars = get_object_vars($p);
+                    /** @psalm-check-type-exact $vars = array{backed: string, first: string, full: string} */
+                }
+                PHP,
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.4',
+        ];
         yield 'castIntRangeToString' => [
             'code' => '<?php
                 /** @var int<-5, 3> */
@@ -1088,13 +1229,13 @@ final class CastTest extends TestCase
         self::assertSame(
             [
                 'DocblockTypeContradiction 4:25',
-                'NoValue 5:30',
-                'NoValue 6:30',
-                'NoValue 7:30',
-                'NoValue 8:30',
-                'NoValue 9:30',
-                'NoValue 10:36',
-                'NoValue 11:52',
+                'NoValueGivenDocblockType 5:30',
+                'NoValueGivenDocblockType 6:30',
+                'NoValueGivenDocblockType 7:30',
+                'NoValueGivenDocblockType 8:30',
+                'NoValueGivenDocblockType 9:30',
+                'NoValueGivenDocblockType 10:36',
+                'NoValueGivenDocblockType 11:52',
             ],
             $issues,
         );
@@ -1246,13 +1387,13 @@ final class CastTest extends TestCase
         self::assertSame(
             [
                 'DocblockTypeContradiction 4:25',
-                'NoValue 5:30',
+                'NoValueGivenDocblockType 5:30',
                 'DocblockTypeContradiction 10:25',
-                'NoValue 11:30',
+                'NoValueGivenDocblockType 11:30',
                 'DocblockTypeContradiction 16:25',
-                'NoValue 17:30',
+                'NoValueGivenDocblockType 17:30',
                 'DocblockTypeContradiction 22:25',
-                'NoValue 23:37',
+                'NoValueGivenDocblockType 23:37',
             ],
             $issues,
         );
@@ -1381,8 +1522,8 @@ final class CastTest extends TestCase
                         throw new \\Error("Invalid argument $i");
                     }
                 }',
-            'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR
-                . 'somefile.php:5:42 - All possible types for this argument were invalidated',
+            'error_message' => 'NoValueGivenDocblockType - src' . DIRECTORY_SEPARATOR
+                . 'somefile.php:5:42 - The docblock types leave no possible value for this argument',
             'error_levels' => ['DocblockTypeContradiction'],
         ];
         yield 'objectOrFalseCastToIntIsPossiblyInvalid' => [

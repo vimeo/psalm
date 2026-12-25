@@ -49,7 +49,6 @@ use function is_int;
 use function is_string;
 use function max;
 use function strlen;
-use function strtolower;
 use function substr;
 
 /**
@@ -71,6 +70,8 @@ final class UnsetAnalyzer
 
     /**
      * Whether unset() fetches $stmt to remove something from it, so that its being null is not an error
+     *
+     * @psalm-capabilities read-props
      */
     public static function isOnTargetChain(Context $context, PhpParser\Node\Expr $stmt): bool
     {
@@ -81,6 +82,8 @@ final class UnsetAnalyzer
      * Whether unsetting writes the property the expression fetches: when it's the expression unset() removes, or
      * holds the array an element is removed from. An element of an object (an ArrayAccess) is removed by its
      * offsetUnset(), charged as that call, and the property keeps holding the same object
+     *
+     * @psalm-capabilities read-props
      */
     public static function writesFetchedProperty(Context $context, PhpParser\Node\Expr $stmt, ?Union $type): bool
     {
@@ -351,7 +354,11 @@ final class UnsetAnalyzer
 
         return $key instanceof PhpParser\Node\Expr\FuncCall
             && $key->name instanceof PhpParser\Node\Name
-            && strtolower($key->name->getLast()) === $function_id
+            && $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                $key->name,
+                $statements_analyzer,
+                [$function_id],
+            ) !== null
             && isset($key->args[0])
             && !isset($key->args[1])
             && $key->args[0] instanceof PhpParser\Node\Arg
@@ -783,16 +790,8 @@ final class UnsetAnalyzer
             }
         }
 
-        $new_shape = TKeyedArray::make(
-            $properties,
-            $shape->class_strings,
-            $fallback_params,
-            $shape->is_list,
-            $shape->from_docblock,
-        )->setNextKey($shape->next_key);
-
         // the item of a callable array is an object or a string, which unsetting through keeps
-        return $new_shape instanceof TKeyedArray ? $new_shape->keepFlagsOf($shape) : $new_shape;
+        return $shape->withItems($properties, $fallback_params);
     }
 
     /**

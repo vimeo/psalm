@@ -39,7 +39,7 @@ use function sys_get_temp_dir;
  *
  * @internal
  */
-final class SharedSession
+final readonly class SharedSession
 {
     /** The longest call or answer, in bytes */
     private const MAX_LENGTH = 16_000_000;
@@ -47,7 +47,7 @@ final class SharedSession
     /**
      * @psalm-mutation-free
      */
-    private function __construct(private readonly IpcServer $server)
+    private function __construct(private IpcServer $server)
     {
     }
 

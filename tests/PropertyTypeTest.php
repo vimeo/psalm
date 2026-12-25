@@ -2130,6 +2130,27 @@ final class PropertyTypeTest extends TestCase
                     '$k===' => '1',
                 ],
             ],
+            'keysOfTheObjectOfAPropertyWrittenFromItsValueAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class Node {
+                        public int $n = 0;
+                        /** @var array<int, int> */
+                        public array $list = [0];
+                        /** @var array<int, Node> */
+                        public array $nodes = [];
+                    }
+
+                    $node = new Node();
+                    $i = 0;
+                    $node->nodes[$i++]->list[0]++;
+
+                    $j = 0;
+                    $node->nodes[$j++]->nodes[$j++]->n += 1;',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$j===' => '2',
+                ],
+            ],
             'nameOfAnIncrementedStaticPropertyIsEvaluatedOnce' => [
                 'code' => '<?php
                     final class Counter {
@@ -3677,6 +3698,56 @@ final class PropertyTypeTest extends TestCase
 
                         public function __construct(H $h) {
                             $this->setH($h);
+                        }
+                    }',
+            ],
+            'propertyInitialisedThroughACallableArrayOfThisCalledInTheConstructor' => [
+                'code' => '<?php
+                    final class ViaCallUserFunc {
+                        private int $prop;
+
+                        public function __construct(int $prop) {
+                            call_user_func([$this, "init"], $prop);
+                        }
+
+                        private function init(int $prop): void {
+                            $this->prop = $prop;
+                        }
+
+                        public function get(): int {
+                            return $this->prop;
+                        }
+                    }
+
+                    final class ViaCallUserFuncArray {
+                        private int $prop;
+
+                        public function __construct(int $prop) {
+                            call_user_func_array([$this, "init"], func_get_args());
+                        }
+
+                        private function init(int $prop): void {
+                            $this->prop = $prop;
+                        }
+
+                        public function get(): int {
+                            return $this->prop;
+                        }
+                    }
+
+                    final class ViaArrayCall {
+                        private int $prop;
+
+                        public function __construct(int $prop) {
+                            [$this, "init"]($prop);
+                        }
+
+                        private function init(int $prop): void {
+                            $this->prop = $prop;
+                        }
+
+                        public function get(): int {
+                            return $this->prop;
                         }
                     }',
             ],
@@ -8061,6 +8132,30 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'unsetOfTheLastElementWithImportedFunctionsKeepsAPropertyAList' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function array_key_last as lastKey;
+                    use function count as size;
+
+                    final class Registry {
+                        /** @var list<int> */
+                        public array $types = [];
+
+                        public function removeLast(): void {
+                            if ($this->types) {
+                                unset($this->types[size($this->types) - 1]);
+                            }
+                        }
+
+                        public function removeLastKey(): void {
+                            if ($this->types) {
+                                unset($this->types[lastKey($this->types)]);
+                            }
+                        }
+                    }',
+            ],
             'unsetOfTheLastElementOfAListPropertyKeepsItAList' => [
                 'code' => '<?php
                     final class Registry {
@@ -11538,6 +11633,48 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'uninitializedPropertyWithANativeTypeIsNotNull' => [
+                'code' => '<?php
+                    final class A {
+                        public string $foo;
+
+                        /** @param ArrayAccess<string, string> $bag */
+                        public function __construct(ArrayAccess $bag) {
+                            echo strlen($this->foo);
+                            echo strlen(string: $this->foo);
+                            echo strlen(...[$this->foo]);
+                            echo $bag[$this->foo];
+                            $bag["x"] = $this->foo;
+                            $this->foo = "foo";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UninitializedProperty'],
+                'php_version' => '8.0',
+            ],
+            'uninitializedPropertyWithANativeTypeOfAParentOrATraitIsNotNull' => [
+                'code' => '<?php
+                    abstract class Base {
+                        protected string $foo;
+                    }
+
+                    trait HasBar {
+                        private string $bar;
+                    }
+
+                    final class A extends Base {
+                        use HasBar;
+
+                        public function __construct() {
+                            echo strlen($this->foo);
+                            echo strlen($this->bar);
+                            $this->foo = "foo";
+                            $this->bar = "bar";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UninitializedProperty'],
+            ],
             'memoizePropertyAfterSetting' => [
                 'code' => '<?php
                     class A {
@@ -12665,6 +12802,44 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'propertyNotInitialisedThroughACallableArrayOfAnotherObject' => [
+                'code' => '<?php
+                    final class A {
+                        private int $prop;
+
+                        public function __construct(self $other, int $prop) {
+                            call_user_func([$other, "init"], $prop);
+                        }
+
+                        private function init(int $prop): void {
+                            $this->prop = $prop;
+                        }
+
+                        public function get(): int {
+                            return $this->prop;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'propertyReadInTheArgumentsOfACallableArrayOfThisBeforeItsMethodInitialisesIt' => [
+                'code' => '<?php
+                    final class A {
+                        private int $prop;
+
+                        public function __construct() {
+                            call_user_func([$this, "init"], $this->prop);
+                        }
+
+                        private function init(int $prop): void {
+                            $this->prop = $prop;
+                        }
+
+                        public function get(): int {
+                            return $this->prop;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
             ],
             'initializationCheckInAMethodCalledAfterTheConstructor' => [
                 'code' => '<?php
@@ -15293,6 +15468,25 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
             ],
+            'unsetOfTheElementAFunctionNamedCountGivesLeavesAHoleInAListProperty' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /** @param list<int> $values */
+                    function count(array $values): int { return \count($values) > 3 ? 2 : 1; }
+
+                    final class Registry {
+                        /** @var list<int> */
+                        public array $types = [];
+
+                        public function remove(): void {
+                            if ($this->types) {
+                                unset($this->types[count($this->types) - 1]);
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion',
+            ],
             'unsetOfTheLastElementMayEmptyANonEmptyListProperty' => [
                 'code' => '<?php
                     final class Registry {
@@ -16779,6 +16973,68 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UninitializedProperty',
                 'error_levels' => ['MixedArgument'],
+            ],
+            'uninitializedPropertyInANamedArgumentMayBeNull' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $foo;
+
+                        public function __construct() {
+                            echo strlen(string: $this->foo);
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['UninitializedProperty'],
+                'php_version' => '8.0',
+            ],
+            'uninitializedPropertyInAnUnpackedListMayBeNull' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $foo;
+
+                        public function __construct() {
+                            echo strlen(...[$this->foo]);
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['UninitializedProperty'],
+                'php_version' => '8.0',
+            ],
+            'uninitializedPropertyAsAnOffsetOfAnObjectMayBeNull' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $foo;
+
+                        /** @param ArrayAccess<string, string> $bag */
+                        public function __construct(ArrayAccess $bag) {
+                            echo $bag[$this->foo];
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['UninitializedProperty'],
+                'php_version' => '8.0',
+            ],
+            'uninitializedPropertyWrittenToAnOffsetOfAnObjectMayBeNull' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $foo;
+
+                        /** @param ArrayAccess<string, string> $bag */
+                        public function __construct(ArrayAccess $bag) {
+                            $bag["x"] = $this->foo;
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['UninitializedProperty'],
+                'php_version' => '8.0',
             ],
             'uninitializedObjectProperty' => [
                 'code' => '<?php
@@ -18721,6 +18977,18 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'boolAssignedToAPropertyOfTrue' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var true */
+                        public bool $p = true;
+                    }
+
+                    function f(A $a, bool $b): void {
+                        $a->p = $b;
+                    }',
+                'error_message' => 'PropertyTypeCoercion',
             ],
             'possiblyFalseAssignedToAPropertyOfTrueOrInt' => [
                 'code' => '<?php

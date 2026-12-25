@@ -55,6 +55,7 @@ use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Codebase\TaintedCall;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\LanguageServer\PHPMarkdownContent;
 use Psalm\Internal\LanguageServer\PositionConverter;
 use Psalm\Internal\LanguageServer\Reference;
@@ -282,8 +283,8 @@ final class Codebase
     }
 
     /**
-     * The `new` of each class (lowercase) in the classes scanned: the class making it and the starts of its arguments,
-     * built once they all are (see StringStartScanner)
+     * The calls of the constructor of each class (lowercase) in the code scanned: the class making it (none outside
+     * classes) and the starts of its arguments, built once it all is (see StringStartScanner)
      *
      * @internal
      * @var array<string, list<array{string, string}>>|null
@@ -1441,6 +1442,17 @@ final class Codebase
     }
 
     /**
+     * Whether to report the code that does nothing: calls whose result is not used, unreachable statements,
+     * unnecessary `@var` annotations. Both unused code and unused variables include it.
+     *
+     * @psalm-mutation-free
+     */
+    public function reportsUselessCode(): bool
+    {
+        return $this->find_unused_variables || $this->find_unused_code !== null;
+    }
+
+    /**
      * Whether Psalter was asked to fix $issue (`--issues=...`, `all` included) and neither $suppressed_issues nor the
      * config's issue handlers suppress it: a plugin that declares its type with PluginFixableIssuesInterface adds its
      * file replacements for it only then.
@@ -1522,7 +1534,8 @@ final class Codebase
 
         Perf\Collector::stage('scan.populate');
 
-        if ($has_changes) {
+        // the deadline passed while scanning: what was scanned may name classes that weren't
+        if ($has_changes && !Deadline::hasStopped()) {
             $this->populateAfterScan($threads);
         }
 

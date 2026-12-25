@@ -23,6 +23,7 @@ use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
@@ -1136,9 +1137,11 @@ final class Populator
 
         $dependent_classlikes[$fq_classlike_name_lc] = true;
 
-        // a storage populated again still holds the `@method`s it inherited the last time
+        // a storage populated again still holds the `@method`s and method ids it inherited the last time
         self::removeInheritedPseudoMethods($storage);
+        self::removeInheritedMethodIds($storage);
         MethodSignatureInheritor::reset($storage);
+        self::removePseudoMethodsShadowedByStub($storage);
         $this->resolveAliasesOfTemplatedParents($storage);
         $this->populated_storages[$fq_classlike_name_lc] = $storage;
 
@@ -1218,14 +1221,15 @@ final class Populator
             }
         }
 
-        // once every parent is in, so that a method the interface declares or gets from one of them wins over the
-        // `@method` of another, which doesn't have that method
+        // once every parent is in: a method the interface declares wins over the `@method` of any of them, one it
+        // inherits only over the `@method` of a parent that doesn't have that method
         foreach ($parent_interface_storages as $parent_interface_storage) {
             self::inheritPseudoMethods(
                 $storage,
                 $parent_interface_storage,
-                static fn(string $method_name): bool => isset($storage->declaring_method_ids[$method_name])
-                    && !isset($parent_interface_storage->declaring_method_ids[$method_name]),
+                static fn(string $method_name): bool => isset($storage->methods[$method_name])
+                    || (isset($storage->declaring_method_ids[$method_name])
+                        && !isset($parent_interface_storage->declaring_method_ids[$method_name])),
             );
         }
 
@@ -1713,6 +1717,17 @@ final class Populator
         $this->inheritMethodsFromParent($storage, $trait_storage);
         $this->inheritPropertiesFromParent($storage, $trait_storage);
 
+        $constructor_id = $storage->declaring_method_ids['__construct'] ?? null;
+
+        // the class has the final constructor of the trait as if it declared it
+        if ($constructor_id !== null
+            && !isset($storage->methods['__construct'])
+            && $storage_provider->get($constructor_id->fq_class_name)
+                ->methods[$constructor_id->method_name]->final
+        ) {
+            $storage->preserve_constructor_signature = true;
+        }
+
         // the visibility a trait gives to the methods it uses from another one, unless the class changes it again,
         // declares the method itself or uses the one of another trait for it
         $trait_name_lc = strtolower($trait_storage->name);
@@ -1757,7 +1772,7 @@ final class Populator
 
     /**
      * @param array<string, array<string, Union>> $parent_extended_params
-     * @psalm-mutation-free
+     * @psalm-external-mutation-free
      */
     private static function extendType(
         Union $type,
@@ -1830,7 +1845,8 @@ final class Populator
             }
         }
 
-        return new Union($extended_types);
+        // two array shapes have the same key (`@extends Base<T|array{k: 1}>`)
+        return TypeCombiner::combine($extended_types);
     }
 
     private function populateDataFromParentClass(
@@ -2026,6 +2042,24 @@ final class Populator
         return $visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC;
     }
 
+    /**
+     * A stub may since have declared the method in a nearer ancestor than the one it was inherited from
+     */
+    private static function removeInheritedMethodIds(ClassLikeStorage $storage): void
+    {
+        foreach ($storage->inherited_method_sources as $method_name => $_) {
+            if (!isset($storage->methods[$method_name])) {
+                unset(
+                    $storage->declaring_method_ids[$method_name],
+                    $storage->appearing_method_ids[$method_name],
+                    $storage->inheritable_method_ids[$method_name],
+                );
+            }
+        }
+
+        $storage->inherited_method_sources = [];
+    }
+
     private static function removeInheritedPseudoMethods(ClassLikeStorage $storage): void
     {
         $fq_class_name_lc = strtolower($storage->name);
@@ -2044,6 +2078,48 @@ final class Populator
                 );
             }
         }
+    }
+
+    /**
+     * A stub refines the class it declares: a public method the stub declares replaces the `@method` of the same name
+     * that another declaration of the class has, like a method of the stub replaces the method of that declaration.
+     * The `@method` of the stub itself keeps winning over the method it declares alongside, as in any other class.
+     */
+    private static function removePseudoMethodsShadowedByStub(ClassLikeStorage $storage): void
+    {
+        foreach ($storage->pseudo_methods as $method_name => $pseudo_method) {
+            if (self::isShadowedByStubMethod($storage, $method_name, $pseudo_method)) {
+                unset($storage->pseudo_methods[$method_name], $storage->declaring_pseudo_method_ids[$method_name]);
+            }
+        }
+
+        foreach ($storage->pseudo_static_methods as $method_name => $pseudo_method) {
+            if (self::isShadowedByStubMethod($storage, $method_name, $pseudo_method)) {
+                unset(
+                    $storage->pseudo_static_methods[$method_name],
+                    $storage->declaring_pseudo_static_method_ids[$method_name],
+                );
+            }
+        }
+    }
+
+    /**
+     * Static and instance methods are not told apart: a public method of the class can't be reached through `__call`
+     * or `__callStatic`, whichever of them the `@method` says.
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isShadowedByStubMethod(
+        ClassLikeStorage $storage,
+        string $method_name,
+        MethodStorage $pseudo_method,
+    ): bool {
+        $method = $storage->methods[$method_name] ?? null;
+
+        return $method !== null
+            && $method->stubbed
+            && !$pseudo_method->stubbed
+            && $method->visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC;
     }
 
     /**
@@ -2772,7 +2848,11 @@ final class Populator
                         ?? $declaring_method_storage?->visibility;
 
                     if (($declaring_method_storage === null
-                            || $declaring_visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE)
+                            || $declaring_visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                            // a final constructor cannot be overridden even when it is private, unlike other methods
+                            || ($method_name_lc === '__construct'
+                                && $declaring_method_storage->final
+                                && !$declaring_method_storage->final_from_docblock))
                         && !(isset($storage->methods[$method_name_lc])
                             && self::isNativeMethodOfLaterVersion($declaring_class_storage, $declaring_method_id))
                     ) {
@@ -2794,6 +2874,13 @@ final class Populator
             foreach ($aliased_method_names as $aliased_method_name) {
                 if (isset($storage->declaring_method_ids[$aliased_method_name])) {
                     $implementing_method_id = $storage->declaring_method_ids[$aliased_method_name];
+
+                    // PHP gives an enum these methods, whatever its traits declare
+                    if ($storage->is_enum
+                        && in_array($implementing_method_id->fq_class_name, ['UnitEnum', 'BackedEnum'], true)
+                    ) {
+                        continue;
+                    }
 
                     $implementing_class_storage = $this->classlike_storage_provider->get(
                         $implementing_method_id->fq_class_name,

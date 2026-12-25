@@ -1184,23 +1184,23 @@ final class ReferenceTest extends TestCase
                     function f(int $i): void {
                         if ($i > 0) {
                             global $conf;
-                            /** @psalm-check-type-exact $conf = 5 */;
+                            /** @psalm-check-type-exact $conf = int */;
                         }
 
                         foreach ([$i] as $_) {
                             global $conf;
-                            /** @psalm-check-type-exact $conf = 5 */;
+                            /** @psalm-check-type-exact $conf = int */;
                         }
 
                         switch ($i) {
                             case 1:
                                 global $conf;
-                                /** @psalm-check-type-exact $conf = 5 */;
+                                /** @psalm-check-type-exact $conf = int */;
                         }
 
                         try {
                             global $conf;
-                            /** @psalm-check-type-exact $conf = 5 */;
+                            /** @psalm-check-type-exact $conf = int */;
                         } finally {
                         }
                     }
@@ -1209,7 +1209,7 @@ final class ReferenceTest extends TestCase
                         public function m(int $i): void {
                             if ($i > 0) {
                                 global $conf;
-                                /** @psalm-check-type-exact $conf = 5 */;
+                                /** @psalm-check-type-exact $conf = int */;
                             }
                         }
                     }
@@ -1217,9 +1217,71 @@ final class ReferenceTest extends TestCase
                     $g = function (int $i): void {
                         if ($i > 0) {
                             global $conf;
-                            /** @psalm-check-type-exact $conf = 5 */;
+                            /** @psalm-check-type-exact $conf = int */;
                         }
                     };',
+            ],
+            'globalMayHoldAnotherValueWhenTheFunctionIsCalled' => [
+                'code' => '<?php
+                    $debug = false;
+                    $count = 0;
+                    $config = ["debug" => false];
+
+                    function f(): string {
+                        global $debug, $count, $config;
+
+                        if ($debug) {
+                            return "debug";
+                        }
+
+                        if ($count > 3) {
+                            return "many";
+                        }
+
+                        return $config["debug"] ? "config" : "";
+                    }
+
+                    $debug = true;
+                    $count = 5;
+                    $config["debug"] = true;
+                    echo f();',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'itemOfAGlobalMayHoldAnotherValueWhenTheFunctionIsCalled' => [
+                'code' => '<?php
+                    $config = ["user" => null, "plugins" => [], "db" => ["port" => null], "name" => "a"];
+                    $rows = array_fill_keys(range(1, random_int(1, 9)), null);
+                    $list = [];
+                    foreach (range(1, random_int(1, 9)) as $_) {
+                        $list[] = null;
+                    }
+
+                    function f(): string {
+                        global $config, $rows, $list;
+                        /** @psalm-check-type-exact $config = array{user: mixed, plugins: mixed, db: array{port: mixed}, name: string} */;
+                        /** @psalm-check-type-exact $list = non-empty-list<mixed> */;
+
+                        if ($config["user"] !== null) {
+                            return "user";
+                        }
+
+                        if ($config["plugins"] !== []) {
+                            return "plugins";
+                        }
+
+                        if ($config["db"]["port"] !== null) {
+                            return "port";
+                        }
+
+                        return isset($rows[1]) ? "row" : "";
+                    }
+
+                    $config["user"] = "me";
+                    $config["plugins"][] = "p";
+                    $config["db"]["port"] = 3306;
+                    $rows[1] = "r";
+                    echo f();',
             ],
             'globalReplacesAReferenceBoundInABranch' => [
                 'code' => '<?php
@@ -1857,6 +1919,115 @@ final class ReferenceTest extends TestCase
 
                         return $tree;
                     }',
+            ],
+            'aReferenceWalkingDownAnArrayInAForeachMayHoldSomethingElseThanAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array{message: string, context: array<mixed>} $record
+                     * @param list<string> $keys
+                     */
+                    function remove(array $record, array $keys): array {
+                        $node = &$record;
+                        $last_key = end($keys);
+                        foreach ($keys as $key) {
+                            if (!is_array($node) || !isset($node[$key])) {
+                                break;
+                            }
+                            if ($last_key === $key) {
+                                unset($node[$key]);
+                                break;
+                            }
+                            $node = &$node[$key];
+                        }
+                        return $record;
+                    }',
+            ],
+            'aReferenceWalkingDownAnArrayInAWhileMayHoldSomethingElseThanAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array{message: string, context: array<mixed>} $record
+                     * @param list<string> $keys
+                     */
+                    function walk(array $record, array $keys): void {
+                        $node = &$record;
+                        while ($key = array_shift($keys)) {
+                            if (!is_array($node)) {
+                                break;
+                            }
+                            $node = &$node[$key];
+                        }
+                    }',
+            ],
+            'aReferenceWalkingDownAnArrayMayHoldSomethingElseThanAnArrayInATernary' => [
+                'code' => '<?php
+                    /**
+                     * @param array{message: string, context: array<mixed>} $record
+                     * @param list<string> $keys
+                     */
+                    function walk(array $record, array $keys): void {
+                        $node = &$record;
+                        foreach ($keys as $key) {
+                            echo is_array($node) ? "array" : "other";
+                            $node = &$node[$key];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'aReferenceUnsetInATryDoesNotShareWhatTheFinallyChecks' => [
+                'code' => '<?php
+                    function mayThrow(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(int|string|null $record): void {
+                        $node = &$record;
+                        try {
+                            unset($node);
+                            mayThrow();
+                        } finally {
+                            if (is_int($record)) {
+                                echo "int";
+                            }
+                            if (is_string($record)) {
+                                echo "string";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'aReferenceReboundInATryWithAFinallyKeepsWhatACatchChecks' => [
+                'code' => '<?php
+                    function mayThrow(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(int|string $record, ?int $other): int {
+                        $node = &$record;
+                        try {
+                            if (rand(0, 1)) {
+                                $node = &$other;
+                            }
+                            mayThrow();
+                        } catch (Exception $e) {
+                            if (is_int($record)) {
+                                return 0;
+                            }
+                            return strlen($record);
+                        } finally {
+                            echo "done";
+                        }
+                        return 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'referenceReboundInEveryBranchDoesNotWriteToTheVariableItWasBoundTo' => [
                 'code' => '<?php
@@ -4456,6 +4627,20 @@ final class ReferenceTest extends TestCase
                     . 'Variable $data is limited to values of type array<string, mixed> because it is passed by '
                     . 'reference, array<string, mixed>|string type found',
                 'error_levels' => ['MixedArrayAccess'],
+            ],
+            'aVariableWhoseReferenceIsUnsetInALoopStaysAnArray' => [
+                'code' => '<?php
+                    /** @param list<string> $keys */
+                    function walk(array $record, array $keys): void {
+                        foreach ($keys as $_) {
+                            $node = &$record;
+                            unset($node);
+                            if (!is_array($record)) {
+                                break;
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'referenceThatWasOneBeforeTheLoopIsReboundBeforeABreakAndWrittenToAfterIt' => [
                 'code' => '<?php

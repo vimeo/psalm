@@ -11,16 +11,16 @@ use Psalm\Issue\CodeIssue;
  * @psalm-immutable
  * @api
  */
-final class BeforeAddIssueEvent
+final readonly class BeforeAddIssueEvent
 {
     /**
      * @internal
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly CodeIssue $issue,
-        private readonly bool $fixable,
-        private readonly Codebase $codebase,
+        private CodeIssue $issue,
+        private bool $fixable,
+        private Codebase $codebase,
     ) {
     }
 

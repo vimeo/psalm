@@ -44,7 +44,7 @@ use const PREG_SPLIT_DELIM_CAPTURE;
  * @internal
  * @psalm-immutable
  */
-final class StringContext
+final readonly class StringContext
 {
     private const SQL_OUTSIDE = 0;
     private const SQL_SINGLE_QUOTED = 1;
@@ -117,14 +117,14 @@ final class StringContext
      * @psalm-mutation-free
      */
     private function __construct(
-        private readonly ?int $sql,
-        private readonly ?int $html,
-        private readonly string $tag = '',
-        private readonly string $attribute = '',
-        private readonly int $scheme = self::SCHEME_DECIDED,
-        private readonly bool $after_query = false,
+        private ?int $sql,
+        private ?int $html,
+        private string $tag = '',
+        private string $attribute = '',
+        private int $scheme = self::SCHEME_DECIDED,
+        private bool $after_query = false,
         /** the characters of the scheme started so far, lowercase */
-        private readonly string $scheme_start = '',
+        private string $scheme_start = '',
     ) {
     }
 

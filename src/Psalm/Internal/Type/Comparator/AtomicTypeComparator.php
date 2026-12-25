@@ -381,6 +381,20 @@ final class AtomicTypeComparator
             return false;
         }
 
+        if ($container_type_part instanceof TCallable
+            && $input_type_part instanceof TObjectWithProperties
+            && ($called_member = CallableTypeComparator::getCalledMember($codebase, $input_type_part)) !== null
+        ) {
+            return self::isContainedBy(
+                $codebase,
+                $called_member,
+                $container_type_part,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+                $atomic_comparison_result,
+            );
+        }
+
         if (($container_type_part instanceof TCallable
             && $input_type_part->isCallableType()
             )
@@ -551,13 +565,14 @@ final class AtomicTypeComparator
             return false;
         }
 
-        // an object with properties that is also an instance of a class is contained by that class
+        // an object with properties that is also an instance of a class is contained by that class, and by a callable
+        // object if it is also one
         if ($input_type_part instanceof TObjectWithProperties
             && $input_type_part->extra_types
-            && $container_type_part instanceof TNamedObject
+            && ($container_type_part instanceof TNamedObject || $container_type_part instanceof TCallableObject)
         ) {
             foreach ($input_type_part->extra_types as $extra_type) {
-                if ($extra_type instanceof TNamedObject
+                if (($extra_type instanceof TNamedObject || $extra_type instanceof TCallableObject)
                     && self::isContainedBy(
                         $codebase,
                         $extra_type,
@@ -1072,7 +1087,7 @@ final class AtomicTypeComparator
     /**
      * Whether a class, an enum or an interface extends or implements $parent
      */
-    private static function isChildOf(Codebase $codebase, string $child, string $parent): bool
+    public static function isChildOf(Codebase $codebase, string $child, string $parent): bool
     {
         // a class can exist without being scanned
         if (!$codebase->classOrInterfaceOrEnumExists($parent)
@@ -1560,6 +1575,19 @@ final class AtomicTypeComparator
         if ($template instanceof TTemplateParamClass && $other instanceof TTemplateParamClass) {
             $template = $template->getTemplateParam();
             $other = $other->getTemplateParam();
+        } elseif ($template instanceof TTemplateParamClass
+            && ($other instanceof TClassString || $other instanceof TLiteralClassString)
+        ) {
+            $bound_class_strings = ClassLikeStringComparator::expandUnionBound($template);
+
+            if ($bound_class_strings !== []) {
+                return UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $codebase,
+                    new Union($bound_class_strings),
+                    new Union([$other]),
+                    $allow_interface_equality,
+                );
+            }
         }
 
         if (!$template instanceof TTemplateParam) {
@@ -1694,6 +1722,53 @@ final class AtomicTypeComparator
     }
 
     /**
+     * Whether a class could be of every part of two intersections: the parts that no object is of both are unrelated
+     * types that can share a child
+     */
+    public static function mayShareAChild(Codebase $codebase, TNamedObject $first, TNamedObject $second): bool
+    {
+        $second_parts = [$second->setIntersectionTypes([]), ...array_values($second->extra_types)];
+
+        foreach ([$first->setIntersectionTypes([]), ...array_values($first->extra_types)] as $first_part) {
+            foreach ($second_parts as $second_part) {
+                if ($first_part instanceof TNamedObject
+                    && $second_part instanceof TNamedObject
+                    && !self::canBeIdentical($codebase, $first_part, $second_part, false)
+                    && (!AssertionReconciler::canBeIntersected($codebase, $first_part, $second_part)
+                        || self::isClosedToTheClass($codebase, $first_part, $second_part)
+                        || self::isClosedToTheClass($codebase, $second_part, $first_part)
+                        || !self::canUnrelatedObjectsShareAChild($codebase, $first_part, $second_part))
+                ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether PHP keeps $interface for its own classes and their children, and $class is not one of them
+     */
+    private static function isClosedToTheClass(Codebase $codebase, TNamedObject $interface, TNamedObject $class): bool
+    {
+        if (!$codebase->interfaceExists($interface->value) || !$codebase->classExists($class->value)) {
+            return false;
+        }
+
+        foreach (['DateTimeInterface', 'Throwable'] as $closed_interface) {
+            if ((strtolower($interface->value) === strtolower($closed_interface)
+                    || $codebase->interfaceExtends($interface->value, $closed_interface))
+                && !$codebase->classImplements($class->value, $closed_interface)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Whether a class could be both of two types neither of which extends the other, as `Producer<int>` and
      * `Consumer<string>`: one of them is an interface, the other one is not final, and the type arguments they give the
      * generic interfaces they both extend can be the same
@@ -1752,28 +1827,31 @@ final class AtomicTypeComparator
 
     /**
      * Whether a $callable (`callable`, `callable-object`) may be an $object: a child of its class, or an implementation
-     * of its interface, may declare __invoke()
+     * of its interface, may declare __invoke(), as may an object of a shape
      *
-     * @psalm-assert-if-true TNamedObject $object
+     * @psalm-assert-if-true TNamedObject|TObjectWithProperties $object
      * @psalm-capabilities read-props
      */
     public static function mayBeTheSameCallableObject(Codebase $codebase, Atomic $callable, Atomic $object): bool
     {
         return ($callable instanceof TCallableObject || $callable::class === TCallable::class)
-            && $object instanceof TNamedObject
-            && $codebase->classlike_storage_provider->has($object->value)
-            && !$codebase->classlike_storage_provider->get($object->value)->final;
+            && ($object instanceof TObjectWithProperties
+                || ($object instanceof TNamedObject
+                    && $codebase->classlike_storage_provider->has($object->value)
+                    && !$codebase->classlike_storage_provider->get($object->value)->final));
     }
 
     /**
-     * @psalm-capabilities read-props
+     * Whether an object of a shape may be an $object: a child of its class may declare the properties, and a final
+     * class may have them through __get()
      */
     private static function mayBeTheSameShapedObject(Codebase $codebase, Atomic $shape, Atomic $object): bool
     {
         return $shape instanceof TObjectWithProperties
             && $object instanceof TNamedObject
             && $codebase->classlike_storage_provider->has($object->value)
-            && !$codebase->classlike_storage_provider->get($object->value)->final;
+            && (!$codebase->classlike_storage_provider->get($object->value)->final
+                || AssertionReconciler::getShapedObject($codebase, $shape, $object) !== null);
     }
 
     /**
@@ -1814,7 +1892,7 @@ final class AtomicTypeComparator
      * A list has every key below the highest it has, so it can only be identical to a shape that allows all the
      * keys below the highest int key the shape requires (`array{0: int, 2: int}` is not a list).
      */
-    private static function listCanHaveTheRequiredKeysOf(
+    public static function listCanHaveTheRequiredKeysOf(
         Codebase $codebase,
         TKeyedArray $list,
         TKeyedArray $other,

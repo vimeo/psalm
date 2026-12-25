@@ -18,6 +18,7 @@ use Psalm\Internal\Codebase\Reflection;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\ClassReferencesMigrator;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
@@ -196,6 +197,10 @@ class FileAnalyzer extends SourceAnalyzer
 
         $leftover_stmts = $this->populateCheckers($stmts);
 
+        if ($codebase->class_transforms) {
+            ClassReferencesMigrator::migrate($codebase, $this, $stmts);
+        }
+
         // statements outside a namespace (a shebang line) come before it, so its return or exit doesn't affect them
         $this->context->has_returned = false;
 
@@ -207,14 +212,14 @@ class FileAnalyzer extends SourceAnalyzer
 
         // if there are any leftover statements, evaluate them,
         // in turn causing the classes/interfaces be evaluated
-        if ($leftover_stmts) {
+        if ($leftover_stmts !== []) {
             $this->analyzeTopLevelStatements($this, $leftover_stmts);
         }
 
         if ($this->parent_file_paths && !$this->analysis_stopped && $this->end_is_unreachable) {
             $returned_types = self::getReturnedTypes($stmts, $this->node_data);
 
-            if ($returned_types) {
+            if ($returned_types !== []) {
                 $this->return_type = Type::combineUnionTypeArray($returned_types, $codebase);
             }
         }
@@ -295,6 +300,7 @@ class FileAnalyzer extends SourceAnalyzer
      *
      * @param array<PhpParser\Node\Stmt> $stmts
      * @return list<Union>
+     * @psalm-capabilities read-props
      */
     private static function getReturnedTypes(array $stmts, NodeDataProvider $node_data): array
     {
@@ -471,7 +477,7 @@ class FileAnalyzer extends SourceAnalyzer
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Namespace_) {
                 (new NamespaceAnalyzer($stmt, $this))->collectAnalyzableInformation($analyze_namespace_statements);
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Use_ || $stmt instanceof PhpParser\Node\Stmt\GroupUse) {
-                $this->visitUse($stmt);
+                $this->visitUse($stmt, $stmts);
 
                 // the docblock before a `use` documents the file (`@var` of the variables it is included into)
                 if ($stmt->getDocComment() !== null) {
@@ -518,6 +524,7 @@ class FileAnalyzer extends SourceAnalyzer
      *
      * @param self|NamespaceAnalyzer $source what declares the class-like: the file, or one of its namespaces
      * @param bool $conditional whether the class-like is declared in a block, e.g. a branch of an `if`
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function addClassLikeAnalyzer(
         PhpParser\Node\Stmt\ClassLike $stmt,

@@ -67,8 +67,11 @@ use function count;
 use function end;
 use function explode;
 use function gettype;
+use function implode;
 use function in_array;
+use function preg_match;
 use function str_starts_with;
+use function strlen;
 use function strtolower;
 use function substr;
 
@@ -467,6 +470,33 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Reports a class, interface or trait internal to other code that $user_name extends, implements or uses
+     *
+     * @param array<string> $suppressed_issues
+     */
+    protected static function checkInternalInheritance(
+        ClassLikeStorage $inherited_storage,
+        string $inherited_name,
+        string $user_name,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        if (NamespaceAnalyzer::isWithinAny($user_name, $inherited_storage->internal)) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new InternalClass(
+                $inherited_name . ' is internal to ' . InternalClass::listToPhrase($inherited_storage->internal)
+                    . ' but called from ' . $user_name,
+                $code_location,
+                $inherited_name,
+            ),
+            $suppressed_issues,
+        );
+    }
+
+    /**
      * Reports a static member of the trait $fq_class_name accessed on the trait, and returns whether it is one
      */
     public static function checkTraitMemberAccess(
@@ -497,6 +527,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
      * Whether the storage was built from this declaration. The scanner skips a declaration under a guard it knows
      * to be false (`if (interface_exists(...))` for a missing interface) and takes the class from another one, e.g.
      * in the `else`.
+     *
+     * @psalm-capabilities read-props
      */
     public static function isStorageDeclaration(
         ClassLikeStorage $storage,
@@ -930,6 +962,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
     /**
      * Gets the fully-qualified class name from a Name object
+     *
+     * @psalm-capabilities read-props
      */
     public static function getFQCLNFromNameObject(
         PhpParser\Node\Name $class_name,
@@ -1295,7 +1329,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if (!$mixins) {
+        if ($mixins === []) {
             return;
         }
 
@@ -1392,6 +1426,113 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                     ),
                 ],
             );
+        }
+    }
+
+    /**
+     * Renames the class-like where it is declared, and its namespace
+     */
+    protected function migrateDeclaration(Codebase $codebase): void
+    {
+        if (!$codebase->alter_code || $this->class->name === null || !$codebase->classes_to_move) {
+            return;
+        }
+
+        $destination_class = $codebase->classes_to_move[strtolower($this->fq_class_name)] ?? null;
+
+        if ($destination_class !== null) {
+            $source_ns = implode('\\', explode('\\', $this->fq_class_name, -1));
+            $destination_ns = implode('\\', explode('\\', $destination_class, -1));
+
+            if (strtolower($source_ns) !== strtolower($destination_ns)) {
+                if ($this->storage->namespace_name_location) {
+                    $bounds = $this->storage->namespace_name_location->getSelectionBounds();
+
+                    FileManipulationBuffer::add(
+                        $this->getFilePath(),
+                        [$this->getNamespaceMoveManipulation($bounds, $destination_ns)],
+                    );
+                } elseif (!$source_ns) {
+                    $first_statement_pos = $this->getFileAnalyzer()->getFirstStatementOffset();
+
+                    if ($first_statement_pos === -1) {
+                        $first_statement_pos = (int) $this->class->getAttribute('startFilePos');
+                    }
+
+                    FileManipulationBuffer::add($this->getFilePath(), [
+                        new FileManipulation(
+                            $first_statement_pos,
+                            $first_statement_pos,
+                            'namespace ' . $destination_ns . ';' . "\n\n",
+                            true,
+                        ),
+                    ]);
+                }
+            }
+        }
+
+        $codebase->classlikes->handleClassLikeReferenceInMigration(
+            $codebase,
+            $this,
+            $this->class->name,
+            $this->fq_class_name,
+            null,
+        );
+    }
+
+    /**
+     * @param array{0: int, 1: int} $bounds
+     */
+    private function getNamespaceMoveManipulation(array $bounds, string $destination_ns): FileManipulation
+    {
+        if ($destination_ns === '') {
+            $file_path = $this->getFilePath();
+            $codebase = $this->getCodebase();
+
+            foreach ($codebase->getStatementsForFile($file_path) as $stmt) {
+                if (!$stmt instanceof PhpParser\Node\Stmt\Namespace_
+                    || !$stmt->name
+                    || $stmt->name->getStartFilePos() !== $bounds[0]
+                ) {
+                    continue;
+                }
+
+                // the global namespace has no "namespace X;" statement
+                if ($stmt->getAttribute('kind') === PhpParser\Node\Stmt\Namespace_::KIND_SEMICOLON
+                    && preg_match(
+                        '/\G(?:\s|\/\*.*?\*\/|(?:\/\/|#)[^\n]*\n)*;/s',
+                        $codebase->getFileContents($file_path),
+                        $semicolon,
+                        0,
+                        $bounds[1],
+                    ) === 1
+                    && isset($semicolon[0])
+                ) {
+                    return new FileManipulation(
+                        $stmt->getStartFilePos(),
+                        $bounds[1] + strlen($semicolon[0]),
+                        '',
+                    );
+                }
+            }
+        }
+
+        return new FileManipulation($bounds[0], $bounds[1], $destination_ns);
+    }
+
+    protected function renameProperty(Codebase $codebase, PhpParser\Node\PropertyItem $prop): void
+    {
+        $property_id = strtolower($this->fq_class_name) . '::$' . $prop->name->name;
+        $new_property_name = $codebase->properties_to_rename[$property_id] ?? null;
+
+        if ($new_property_name !== null) {
+            FileManipulationBuffer::add($this->getFilePath(), [
+                new FileManipulation(
+                    (int) $prop->name->getAttribute('startFilePos'),
+                    (int) $prop->name->getAttribute('endFilePos') + 1,
+                    '$' . $new_property_name,
+                ),
+            ]);
         }
     }
 

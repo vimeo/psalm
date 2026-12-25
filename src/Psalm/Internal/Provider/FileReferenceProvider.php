@@ -669,7 +669,7 @@ final class FileReferenceProvider
     {
         $deleted_files = $this->getDeletedReferencedFiles();
 
-        if ($deleted_files) {
+        if ($deleted_files !== []) {
             foreach ($deleted_files as $file) {
                 unset(self::$file_references[$file]);
             }

@@ -335,7 +335,20 @@ When `true`, Psalm infers property types from assignments seen in straightforwar
   findUnusedVariablesAndParams="[bool]"
 >
 ```
-When `true`, Psalm will attempt to find all unused variables, the equivalent of running with `--find-unused-variables`. If not given, it takes the value of `findUnusedCode` when that is set; otherwise it is `true` at `errorLevel="1"` (unless `reportMixedIssues="false"`) and `false` at the other levels.
+When `true`, Psalm will attempt to find all unused variables and parameters, the equivalent of running with `--find-unused-variables`. Defaults to the value of `findUnusedCode`.
+
+Set it to `false` to look for the other unused code only. `--find-unused-variables` and `--find-unused-code` on the command line still report them.
+
+```php
+<?php // findUnusedCode="true" findUnusedVariablesAndParams="false"
+
+function f(int $a): int {
+    $unused = 5; // no issue
+    return $a;
+}
+
+final class Unused {} // UnusedClass
+```
 
 #### findUnusedCode
 ```xml
@@ -343,7 +356,7 @@ When `true`, Psalm will attempt to find all unused variables, the equivalent of 
   findUnusedCode="[bool]"
 >
 ```
-When `true`, Psalm will attempt to find all unused code (including unused variables), the equivalent of running with `--find-unused-code`. Defaults to `true`.
+When `true`, Psalm will attempt to find all unused code (including unused variables, unless `findUnusedVariablesAndParams="false"`), the equivalent of running with `--find-unused-code`. Defaults to `true`.
 
 Unused-code detection is based on a graph of references between code elements, resolved by reachability from the program's entry points (the public API, top-level code, free functions, and code outside of the project directories). As a result, a class, method, property or constant that is referenced only by other unused code — including cycles of otherwise unreferenced code — is reported as unused. Suppressing an unused-code issue (e.g. `@psalm-suppress UnusedClass`) only silences the report for that symbol; it does not turn the symbol into an entry point, so code that only it references is still reported.
 
@@ -836,7 +849,8 @@ $d = getList();
 assert(count($d) < 500); // $d: list<int>
 ```
 
-`array_merge()` and `array_replace()` also return a shape of up to this many keys when they add no item under a new int key.
+`array_merge()` and `array_replace()` also return a shape of up to this many keys when they add no item under a new int key,
+and so does `array_fill()` with literal arguments.
 
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
 
@@ -1116,7 +1130,8 @@ Optional. If your codebase uses global variables that are accessed with the `glo
 </globals>
 ```
 
-In a function, `global` gives the variable this type, whatever the file scope assigned to it:
+In a function, `global` gives the variable this type, whatever the file scope assigned to it, unless an inline `@var` or a
+`@global` tag of the function gives another:
 ```php
 // <var name="x" type="int|null" />
 $x = null;

@@ -80,6 +80,8 @@ final class MethodCallPurityAnalyzer
      * Whether mutations of the receiver's own state are fine for the caller: the receiver is
      * pure-compatible or external-mutation-free, so nobody else can see it change. `$this` never
      * is, even where its type is reference-free: mutating it mutates the caller's own instance.
+     *
+     * @psalm-capabilities read-props
      */
     public static function receiverAllowsInternalMutations(
         StatementsAnalyzer $statements_analyzer,
@@ -114,6 +116,7 @@ final class MethodCallPurityAnalyzer
      * with $receiver_is_fresh.
      *
      * @return CapabilitySet
+     * @psalm-capabilities read-props
      */
     public static function getMethodCapabilities(
         StatementsAnalyzer $statements_analyzer,
@@ -420,6 +423,7 @@ final class MethodCallPurityAnalyzer
      *
      * @param CapabilitySet $method_capabilities
      * @return CapabilitySet
+     * @psalm-capabilities read-props
      */
     public static function getReceiverCallCapabilities(
         StatementsAnalyzer $statements_analyzer,
@@ -603,7 +607,7 @@ final class MethodCallPurityAnalyzer
             && $method_storage->isMutationFree()
             && $call_is_mutation_free
         ) {
-            if ($codebase->find_unused_variables
+            if ($codebase->reportsUselessCode()
                 && !$context->inside_conditional
                 && !$context->inside_general_use
                 && !$context->inside_throw
@@ -1428,7 +1432,7 @@ final class MethodCallPurityAnalyzer
             }
         }
 
-        return $kept_types ? new Union($kept_types) : $declared_type;
+        return $kept_types !== [] ? new Union($kept_types) : $declared_type;
     }
 
     /**
