@@ -358,20 +358,6 @@ final class IssetTest extends TestCase
             ],
         ];
 
-        yield 'issetOfAnArrayOffsetOfAVariableAssignedInTheCondition' => [
-            'code' => '<?php
-                    function g(string $s): string {
-                        if (preg_match("/^(a*)?(b*)?$/", $s, $m) && isset($m[1]) && isset($m[2]) && $m[2] !== "") {
-                            return $m[1];
-                        }
-
-                        return "";
-                    }',
-            'expected_issues' => [
-                'RedundantCondition 3:29: Type string for $m[1] is always isset',
-            ],
-        ];
-
         yield 'coalesceToNullComparedWithNullNarrowsTheCoalescedOffset' => [
             'code' => '<?php
                     final class Item {
@@ -1036,6 +1022,41 @@ final class IssetTest extends TestCase
                         public static function resetS(): void {
                             self::$s = [];
                         }
+                    }',
+            ],
+            'issetOfAnOffsetOfAVariableTheConditionAssignsIsNotRedundant' => [
+                'code' => '<?php
+                    /** @param array{k?: int} $x */
+                    function a(array $x): int {
+                        if (($a = $x) && isset($a["k"])) {
+                            return $a["k"];
+                        }
+                        return 0;
+                    }
+                    /** @param array{k?: int} $x */
+                    function b(array $x, bool $c): int {
+                        if ($c && isset($x["k"])) {
+                            return $x["k"];
+                        }
+                        return 0;
+                    }
+                    /** @param array{k?: int} $x */
+                    function c(array $x): int {
+                        if (($a = $x) && isset($a["k"]) && $a["k"] > 0) {
+                            return $a["k"];
+                        }
+                        return 0;
+                    }
+                    /** @param array{k?: int} $x */
+                    function d(array $x): int {
+                        return (($a = $x) && isset($a["k"])) ? $a["k"] : 0;
+                    }
+                    /** @param array{k?: int} $x */
+                    function e(array $x): int {
+                        while (($a = $x) && isset($a["k"])) {
+                            return $a["k"];
+                        }
+                        return 0;
                     }',
             ],
             'variableANullsafeCallIsMadeOnIsReadInIssetMode' => [ // #14999
