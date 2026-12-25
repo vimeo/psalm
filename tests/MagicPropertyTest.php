@@ -1816,6 +1816,27 @@ final class MagicPropertyTest extends TestCase
                         }
                     }',
             ],
+            'magicGetReturnForAPropertyOfAGenericParentIsCheckedAgainstItsTypeArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @property T $value
+                     */
+                    abstract class Base {}
+
+                    /** @extends Base<int> */
+                    final class IntBox extends Base {
+                        public function __get(string $name): mixed {
+                            if ($name === "value") {
+                                return 5;
+                            }
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'magicGetReturnForAPropertyNameAssignedToIsNotChecked' => [
                 'code' => '<?php
                     /**
@@ -3336,6 +3357,27 @@ final class MagicPropertyTest extends TestCase
                         }
                     }',
                 'error_message' => 'MagicReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:40 - The type \'false\' returned by Test::__get for $test does not match the type \'string\' its @property declares',
+            ],
+            'magicGetReturningAnotherTypeForAPropertyOfAGenericParentIsReported' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @property T $value
+                     */
+                    abstract class Base {}
+
+                    /** @extends Base<int> */
+                    final class IntBox extends Base {
+                        public function __get(string $name): mixed {
+                            if ($name === "value") {
+                                return "s";
+                            }
+                            return null;
+                        }
+                    }',
+                'error_message' => 'The type \'\'s\'\' returned by IntBox::__get for $value does not match the type \'int\' its @property declares',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'magicGetReturningAnotherTypeForANameUsedAsAnOffsetIsReported' => [
                 'code' => '<?php
