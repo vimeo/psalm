@@ -832,6 +832,39 @@ abstract class CallAnalyzer
     }
 
     /**
+     * The type once a property whose name isn't known is unset: each property the shapes of objects of a class that
+     * takes any property list may be gone
+     *
+     * @psalm-mutation-free
+     */
+    public static function makeCreationShapePropertiesOptional(Codebase $codebase, Union $object_type): Union
+    {
+        $atomic_types = [];
+        $changed = false;
+
+        foreach ($object_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TObjectWithProperties && self::isCreationShape($codebase, $atomic, null)) {
+                $properties = $atomic->properties;
+
+                foreach ($properties as $name => $property_type) {
+                    if (!$property_type->possibly_undefined
+                        && self::isCreationShape($codebase, $atomic, (string) $name)
+                    ) {
+                        $properties[$name] = $property_type->setPossiblyUndefined(true);
+                        $changed = true;
+                    }
+                }
+
+                $atomic = $atomic->setProperties($properties);
+            }
+
+            $atomic_types[] = $atomic;
+        }
+
+        return $changed ? $object_type->setTypes($atomic_types) : $object_type;
+    }
+
+    /**
      * Once the object $var_id names changed, the shapes of the objects that hold it record its new type: `$o->child`
      * is a property of `$o`
      *

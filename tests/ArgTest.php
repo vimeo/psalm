@@ -4288,6 +4288,18 @@ final class ArgTest extends TestCase
                     takesObject($o);',
                 'error_message' => 'ArgumentTypeCoercion',
             ],
+            'unsetPropertyOfAStdClassByAnUnknownNameMayBeAnyOfItsShape' => [
+                'code' => '<?php
+                    /** @param object{foo: string} $_o */
+                    function takesObject(object $_o): void {}
+
+                    function f(string $name): void {
+                        $o = (object) ["foo" => "a"];
+                        unset($o->{$name});
+                        takesObject($o);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:37 - Argument 1 of takesObject expects object{foo:string}, but object{foo?:\'a\'}&stdClass provided',
+            ],
             'stdClassWithAnAssignedPropertyOfAnotherTypeIsNotObjectWithProperties' => [
                 'code' => '<?php
                     /** @param object{foo: string} $_o */
