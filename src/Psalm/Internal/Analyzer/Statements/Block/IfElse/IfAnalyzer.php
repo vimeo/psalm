@@ -982,8 +982,8 @@ final class IfAnalyzer
 
         $mixed = $types['mixed'];
 
-        // a mixed the statement narrowed to an empty or a non-empty one may not cover what the branches checked for
-        if ($mixed::class !== $atomic_types_before['mixed']::class) {
+        // an empty or a non-empty mixed may not cover what the branches checked for, unless the item was only that
+        if ($mixed::class !== $atomic_types_before['mixed']::class || count($atomic_types_before) > 1) {
             foreach (array_diff_key($atomic_types, $types) as $key => $atomic) {
                 if ($mixed instanceof TEmptyMixed && !$atomic->isFalsy()) {
                     $types[$key] = $atomic;
