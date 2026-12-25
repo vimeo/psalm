@@ -937,6 +937,13 @@ final class ArrayAnalyzer
                     $key_type = $key_type_without_null->freeze();
                 }
 
+                // likewise for the false of file_get_contents()
+                if ($key_type->ignore_falsable_issues && $key_type->isFalsable() && !$key_type->isFalse()) {
+                    $key_type_without_false = $key_type->getBuilder();
+                    $key_type_without_false->removeType('false');
+                    $key_type = $key_type_without_false->freeze();
+                }
+
                 if ($key_type->isNull()) {
                     $key_type = Type::getString('');
                 }
