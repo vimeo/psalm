@@ -2175,6 +2175,8 @@ final class PreloaderList {
         \Symfony\Component\Console\Input\InputOption::class,
         \Symfony\Component\Console\Output\BufferedOutput::class,
         \Symfony\Component\Console\Style\SymfonyStyle::class,
+        \Symfony\Component\Filesystem\Exception\IOException::class,
+        \Symfony\Component\Filesystem\Filesystem::class,
         \Symfony\Component\Filesystem\Path::class,
         \Webmozart\Assert\Assert::class,
 
