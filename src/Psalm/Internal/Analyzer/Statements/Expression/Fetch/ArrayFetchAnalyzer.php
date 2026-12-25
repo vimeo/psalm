@@ -132,6 +132,7 @@ use function count;
 use function implode;
 use function in_array;
 use function is_int;
+use function is_string;
 use function max;
 use function preg_match;
 use function reset;
@@ -313,6 +314,11 @@ final class ArrayFetchAnalyzer
             $statements_analyzer,
             $stmt->var,
             $context,
+            // PHP creates the array too, for a variable that does not exist
+            $was_inside_by_ref_offset
+                && $stmt->var instanceof PhpParser\Node\Expr\Variable
+                && is_string($stmt->var->name)
+                && !$context->hasVariable('$' . $stmt->var->name),
         );
 
         $context->inside_by_ref_offset = $was_inside_by_ref_offset;
