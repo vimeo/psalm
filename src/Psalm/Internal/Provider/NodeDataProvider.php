@@ -506,7 +506,7 @@ final class NodeDataProvider implements NodeTypeProvider
             $this->logWrite($this->vars_written_by_call, $expr);
         }
 
-        if ($var_ids) {
+        if ($var_ids !== []) {
             $this->vars_written_by_call[$expr] = $var_ids;
         } else {
             unset($this->vars_written_by_call[$expr]);

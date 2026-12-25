@@ -1393,7 +1393,7 @@ final class FunctionLikeNodeScanner
                 : $param->type;
         }
 
-        if (!$assigned_properties) {
+        if ($assigned_properties === []) {
             return;
         }
 

@@ -508,7 +508,7 @@ final class UnionReceiverAssertions
         }
 
         // a call is only redundant if what each receiver type asserts is
-        if (!$asserted_var_ids) {
+        if ($asserted_var_ids === []) {
             foreach ($this->redundant_condition_issues as $redundant_condition_issue) {
                 IssueBuffer::bubbleUp($redundant_condition_issue);
             }

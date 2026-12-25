@@ -625,7 +625,7 @@ final class CastAnalyzer
             $invalid_casts[] = $atomic_type->getId();
         }
 
-        if ($invalid_casts) {
+        if ($invalid_casts !== []) {
             // each type that can't be cast makes one of the numbers
             $issue_class = $castable_types !== [] || count($valid_numbers) > count($invalid_casts)
                 ? PossiblyInvalidCast::class
@@ -638,7 +638,7 @@ final class CastAnalyzer
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
-        } elseif ($risky_cast) {
+        } elseif ($risky_cast !== []) {
             IssueBuffer::maybeAdd(
                 new RiskyCast(
                     'Casting ' . $risky_cast[0] . ' to ' . $target . ' has possibly unintended value of '
@@ -814,7 +814,7 @@ final class CastAnalyzer
             }
         }
 
-        return $value_types ? Type::combineUnionTypeArray($value_types, null) : null;
+        return $value_types !== [] ? Type::combineUnionTypeArray($value_types, null) : null;
     }
 
     /**
@@ -1137,7 +1137,7 @@ final class CastAnalyzer
     ): ?Union {
         $return_types = AtomicTypeComparator::getToStringReturnTypes($codebase, $atomic_type);
 
-        return $return_types ? self::getNarrowestType($codebase, $return_types) : null;
+        return $return_types !== [] ? self::getNarrowestType($codebase, $return_types) : null;
     }
 
     /**
@@ -1445,7 +1445,7 @@ final class CastAnalyzer
             }
         }
 
-        $array_type = $permissible_atomic_types
+        $array_type = $permissible_atomic_types !== []
             ? TypeCombiner::combine($permissible_atomic_types)
             : Type::getArray();
 

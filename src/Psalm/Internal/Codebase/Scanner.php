@@ -636,7 +636,7 @@ final class Scanner
 
         $this->files_to_scan = [];
 
-        if (!$files_to_scan) {
+        if ($files_to_scan === []) {
             return false;
         }
 
