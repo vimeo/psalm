@@ -318,5 +318,45 @@ final class CleanedValuesTest extends TestCase
                 }
             }
         '];
+
+        yield 'base64_encode()' => ['<?php
+            $a = (string) $_GET["a"];
+            $db = new mysqli();
+            header("Authorization: Basic " . base64_encode($a));
+            shell_exec("run " . base64_encode($a));
+            $db->query("select * from t where a = \'" . base64_encode($a) . "\'");
+            $db->query("select * from t where a = " . base64_encode($a)); // TaintedSql
+            unlink(base64_encode($a)); // TaintedFile
+
+            shell_exec("run " . rtrim(base64_encode($a), "="));
+            shell_exec("run " . strtr(base64_encode($a), "+/", "; ")); // TaintedShell
+            header("A: " . strtr(base64_encode($a), "+/", "\r\n")); // TaintedHeader
+            $db->query("select * from t where a = \'" . strtr(base64_encode($a), "+/", "-_") . "\'");
+            $db->query("select * from t where a = \'" . strtr(base64_encode($a), "/", "\'") . "\'"); // TaintedSql
+
+            header("A: " . base64_decode(base64_encode($a))); // TaintedHeader
+            shell_exec("run " . base64_decode(base64_encode($a))); // TaintedShell
+        '];
+
+        yield 'FILTER_SANITIZE_SPECIAL_CHARS in a header' => ['<?php
+            $a = (string) $_GET["a"];
+            header("A: " . filter_var($a, FILTER_SANITIZE_SPECIAL_CHARS));
+            header("A: " . (string) filter_input(INPUT_GET, "a", FILTER_SANITIZE_SPECIAL_CHARS));
+            header("A: " . filter_var($a, FILTER_SANITIZE_FULL_SPECIAL_CHARS)); // TaintedHeader
+            header("A: " . html_entity_decode((string) filter_var($a, FILTER_SANITIZE_SPECIAL_CHARS))); // TaintedHeader
+            header("Location: " . filter_var($a, FILTER_SANITIZE_SPECIAL_CHARS)); // TaintedRedirect
+        '];
+
+        yield 'http_build_query() after an unknown URL' => ['<?php
+            function get(string $url): void {
+                $a = (string) $_GET["a"];
+                file_get_contents($url . "?" . http_build_query(["a" => $a]));
+                file_get_contents($url . "?" . http_build_query($_GET));
+                file_get_contents($url . "?" . http_build_query(["a"], $a)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . "?" . http_build_query(["a"], "", $a)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . "?a=" . $a); // TaintedFile, TaintedSSRF
+                file_get_contents(urldecode(http_build_query(["a" => $a]))); // TaintedFile, TaintedSSRF
+            }
+        '];
     }
 }

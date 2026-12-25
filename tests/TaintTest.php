@@ -41625,9 +41625,9 @@ final class TaintTest extends TestCase
                     curl_init(rawurlencode((string) $_GET["host"]));',
                 'error_message' => 'TaintedSSRF',
             ],
-            'taintSsrfInHttpBuildQuery' => [
+            'taintSsrfInTheNumericPrefixOfHttpBuildQuery' => [
                 'code' => '<?php // --taint-analysis
-                    file_get_contents(http_build_query(["q" => (string) $_GET["value"]]));',
+                    file_get_contents(http_build_query(["a"], (string) $_GET["value"]));',
                 'error_message' => 'TaintedSSRF',
             ],
             'taintSsrfInFopen' => [

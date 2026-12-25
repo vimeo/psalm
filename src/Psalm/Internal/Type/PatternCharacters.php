@@ -155,6 +155,18 @@ final class PatternCharacters
     }
 
     /**
+     * The same, with those of text put in a command: `sql` between quotes, and `shell`
+     *
+     * @psalm-pure
+     */
+    public static function getTaintsOfTextNotIn(string $characters): int
+    {
+        return self::getTaintsNotIn($characters)
+            | (strpbrk($characters, '\'"`\\') === false ? TaintKind::INPUT_SQL : 0)
+            | (self::holdsOnly($characters, self::SHELL_SAFE_CHARACTERS) ? TaintKind::INPUT_SHELL : 0);
+    }
+
+    /**
      * The taints a string matching $pattern can't carry as long as it stays whole. One of dots and
      * URL_SEGMENT_CHARACTERS only, holding one of these at least, is no `.` or `..` segment of a URL path, nor makes
      * one with what is put before or after it: the segment it is in holds that character, which no URL parser removes
