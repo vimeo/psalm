@@ -73,8 +73,9 @@ foreach ([...$namespaces, ...$classes] as $name) {
     }
 }
 // Names Psalm only compares with the analysed code's (never loads), so they must stay the project's: the phar ships
-// psr/http-message for league/uri-interfaces, and ServerVariableTaints looks for the project's PSR-7 request
-$analysed = ['psr\\http\\message\\serverrequestinterface'];
+// psr/http-message for league/uri-interfaces, and ServerVariableTaints looks for the project's PSR-7 request; it ships
+// amphp/process, and ShellCommandTaints looks for the project's calls of it
+$analysed = ['psr\\http\\message\\serverrequestinterface', 'amp\\process\\process::start'];
 $found = [];
 foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($phar . '/src/Psalm', FilesystemIterator::SKIP_DOTS)) as $file) {
     foreach (token_get_all(file_get_contents($file->getPathname())) as $token) {

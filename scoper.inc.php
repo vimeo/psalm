@@ -162,10 +162,10 @@ return [
                         $unprefixed = strtolower(str_replace($m[1], '\\', $m[2]));
                         $keep = !$inString
                             && $isShipped($unprefixed)
-                            // Symfony names in the bundled plugins are the project's: plugin-symfony analyses Symfony
-                            // code, and plugin-laravel works on objects of the booted application (e.g. the
-                            // InputArgument instances Laravel's console Parser returns)
-                            && !($plugin && str_starts_with($unprefixed, 'symfony\\'));
+                            // Symfony and PSR-3 names in the bundled plugins are the project's: plugin-symfony analyses
+                            // Symfony code, and plugin-laravel works on objects of the booted application (e.g. the
+                            // InputArgument instances Laravel's console Parser returns) and on its LoggerInterface
+                            && !($plugin && preg_match('/^(?:symfony|psr\\\\log)\\\\/', $unprefixed));
 
                         return $keep ? $m[0] : $m[2];
                     },
@@ -174,6 +174,12 @@ return [
             }
 
             return $result;
+        },
+        // The one string naming a library of the phar: Preloader compares the phar's own class names with it
+        function (string $filePath, string $prefix, string $contents): string {
+            return $filePath === 'src/Psalm/Internal/Preloader.php'
+                ? str_replace("'PhpParser\\\\'", "'" . $prefix . "\\\\PhpParser\\\\'", $contents)
+                : $contents;
         },
     ],
     'exclude-classes' => [
