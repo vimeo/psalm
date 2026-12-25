@@ -50,7 +50,6 @@ use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Filesystem\Path;
 use Throwable;
 
-use function array_any;
 use function array_filter;
 use function array_key_exists;
 use function array_keys;
@@ -984,8 +983,8 @@ final class Psalm
      */
     private static function hasValue(mixed $option): bool
     {
-        return is_string($option)
-            || (is_array($option) && array_any($option, static fn(mixed $value): bool => is_string($value)));
+        // no array_any(): this runs before the autoloader, which loads its polyfill
+        return is_string($option) || (is_array($option) && array_filter($option, is_string(...)) !== []);
     }
 
     /**
