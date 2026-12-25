@@ -1947,14 +1947,66 @@ final class ClassTest extends TestCase
                     }
                     class_alias(Category::class, "OldCategory");
 
-                    $name = "OldCategory";
-                    $category = new $name;
-                    $id = $category->id();',
-                'assertions' => [
-                    '$category===' => 'Category',
-                    '$id' => 'int',
-                ],
+                    function f(): int {
+                        $name = "OldCategory";
+                        $category = new $name;
+
+                        return $category->id();
+                    }',
+                'assertions' => [],
                 'ignored_issues' => ['InvalidStringClass'],
+            ],
+            'classAliasOfAnInterfaceOnAnObject' => [
+                'code' => '<?php
+                    class Category {}
+                    interface HasId { public function id(): int; }
+                    class_alias(HasId::class, "OldHasId");
+
+                    function byIsA(Category $c): int {
+                        return is_a($c, OldHasId::class) ? $c->id() : 0;
+                    }
+                    function byInstanceofString(Category $c): int {
+                        $name = OldHasId::class;
+
+                        return $c instanceof $name ? $c->id() : 0;
+                    }',
+            ],
+            'classAliasOfAnInterfaceOnAClassString' => [
+                'code' => '<?php
+                    interface HasId { public static function id(): int; }
+                    class_alias(HasId::class, "OldHasId");
+
+                    /** @param class-string $s */
+                    function f(string $s): int {
+                        return is_subclass_of($s, OldHasId::class) ? $s::id() : 0;
+                    }
+
+                    class Category {}
+                    class_alias(Category::class, "OldCategory");
+
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $s
+                     */
+                    function g(string $s): void {
+                        if (is_a($s, OldCategory::class, true)) {
+                            new $s();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsafeInstantiation', 'UnusedNew'],
+            ],
+            'classAliasOfAnInterfaceOnThisInATrait' => [
+                'code' => '<?php
+                    interface HasId { public function id(): int; }
+                    class_alias(HasId::class, "OldHasId");
+
+                    trait Identified {
+                        public function get(): int {
+                            return is_a($this, OldHasId::class) ? $this->id() : 0;
+                        }
+                    }
+                    final class WithoutId { use Identified; }',
             ],
             'classAliasStaticProperty' => [
                 'code' => '<?php
