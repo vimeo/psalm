@@ -244,6 +244,71 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
     }
 
     /**
+     * The file of the child, which has the alias, is scanned before the file of the parent
+     */
+    public function testALoadedClassExtendsTheClassOfItsNameWhereAConditionalAliasGivesTheNameToAMissingClass(): void
+    {
+        $this->loadLib('ParentEvent.php', '<?php
+            namespace PsalmTestAliasLib;
+            class ParentEvent {
+                public function stop(): void {}
+            }');
+        $this->loadLib('ActorEvent.php', '<?php
+            namespace PsalmTestAliasLib;
+            if (getenv("PSALM_TEST_LEGACY")) {
+                class_alias("PsalmTestAliasLib\Legacy\ParentEvent", "PsalmTestAliasLib\ParentEvent");
+            }
+            class ActorEvent extends ParentEvent {}');
+
+        $this->analyze('<?php
+            function stop(PsalmTestAliasLib\ActorEvent $e): PsalmTestAliasLib\ParentEvent {
+                $e->stop();
+                return $e;
+            }');
+    }
+
+    public function testALoadedInterfaceExtendsTheInterfaceOfItsNameWhereAConditionalAliasGivesTheNameToAMissingOne(): void
+    {
+        $this->loadLib('ParentStoppable.php', '<?php
+            namespace PsalmTestAliasLib;
+            interface ParentStoppable {
+                public function stop(): void;
+            }');
+        $this->loadLib('ActorStoppable.php', '<?php
+            namespace PsalmTestAliasLib;
+            if (getenv("PSALM_TEST_LEGACY")) {
+                class_alias("PsalmTestAliasLib\Legacy\ParentStoppable", "PsalmTestAliasLib\ParentStoppable");
+            }
+            interface ActorStoppable extends ParentStoppable {}');
+
+        $this->analyze('<?php
+            function stop(PsalmTestAliasLib\ActorStoppable $e): PsalmTestAliasLib\ParentStoppable {
+                $e->stop();
+                return $e;
+            }');
+    }
+
+    public function testALoadedClassExtendsTheAliasOfANameDeclaredWhereItNeverRuns(): void
+    {
+        $this->loadLib('NeverDeclared.php', '<?php
+            namespace PsalmTestAliasLib;
+            class NewName {
+                public function get(): string { return "new!"; }
+            }
+            class_alias(NewName::class, OldName::class);
+            if (false) {
+                class OldName {}
+            }
+            class KidOfOldName extends OldName {}');
+
+        $this->analyze('<?php
+            function get(PsalmTestAliasLib\KidOfOldName $kid): PsalmTestAliasLib\NewName {
+                echo $kid->get();
+                return $kid;
+            }');
+    }
+
+    /**
      * No Composer autoloader maps the class-like, and its file does not parse in the analysed PHP version
      */
     #[DataProvider('providerClassLikesThatDoNotParse')]
