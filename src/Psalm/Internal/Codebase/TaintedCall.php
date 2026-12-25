@@ -8,7 +8,6 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\DataFlow\DataFlowNode;
-use Psalm\Internal\Provider\AddRemoveTaints\ConstantFlags;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
@@ -191,11 +190,7 @@ final class TaintedCall
 
         // the builtins whose escapes the handlers of a PHP call read from its flags
         if ($builtin_id === 'json_encode') {
-            // without flags, it has none
-            [$certain_bits, $possible_bits] = count($argument_nodes) > 1
-                ? ConstantFlags::getTypeBits($argument_types[1] ?? null)
-                : [0, 0];
-            $removed_taints |= JsonFunctionTainter::getRemovedTaints($certain_bits, $possible_bits);
+            $removed_taints |= JsonFunctionTainter::getWiredCallRemovedTaints(count($argument_nodes), $argument_types);
         } else {
             $removed_taints |= HtmlFunctionTainter::getWiredCallRemovedTaints(
                 $codebase->analysis_php_version_id,

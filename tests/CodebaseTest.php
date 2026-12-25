@@ -35,6 +35,7 @@ use Psalm\Plugin\EventHandler\Event\AfterClassLikeExistenceCheckEvent;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeAddIssueEvent;
 use Psalm\PluginRegistrationSocket;
+use Psalm\Storage\AttributeArg;
 use Psalm\Type;
 
 use function array_keys;
@@ -58,6 +59,8 @@ final class CodebaseTest extends TestCase
     {
         parent::setUp();
         $this->codebase = $this->project_analyzer->getCodebase();
+        // as in an analysis by Psalm
+        $this->codebase->populator->may_share_equal_values = true;
     }
 
     #[DataProvider('typeContainments')]
@@ -190,6 +193,43 @@ final class CodebaseTest extends TestCase
             array_keys($provider->get($ns . 'j')->dependent_classlikes),
         );
         self::assertSame([$ns . 'd'], array_keys($provider->get($ns . 'b')->dependent_classlikes));
+    }
+
+    #[Test]
+    public function dependentClasslikesIncludeTransitiveDependentsScannedLater(): void
+    {
+        $this->addFile('first.php', '<?php namespace Psalm\CurrentTest; class A {} class B extends A {}');
+        $this->codebase->scanFiles();
+
+        $this->addFile(
+            'second.php',
+            '<?php namespace Psalm\CurrentTest; class C extends B {} class D extends C {}',
+        );
+        $this->codebase->scanFiles();
+
+        $ns = 'psalm\\currenttest\\';
+        $provider = $this->codebase->classlike_storage_provider;
+
+        self::assertSame(
+            [$ns . 'b', $ns . 'c', $ns . 'd'],
+            array_keys($provider->get($ns . 'a')->dependent_classlikes),
+        );
+    }
+
+    #[Test]
+    public function dependentClasslikesIncludeTheClassesWhoseParentIsScannedLater(): void
+    {
+        $this->addFile('first.php', '<?php namespace Psalm\CurrentTest; class A {} class C extends B {}');
+        $this->codebase->scanFiles();
+
+        $this->addFile('second.php', '<?php namespace Psalm\CurrentTest; class B extends A {}');
+        $this->codebase->scanFiles();
+
+        $ns = 'psalm\\currenttest\\';
+        $dependents = $this->codebase->classlike_storage_provider->get($ns . 'a')->dependent_classlikes;
+
+        self::assertArrayHasKey($ns . 'b', $dependents);
+        self::assertArrayHasKey($ns . 'c', $dependents);
     }
 
     #[Test]
@@ -337,6 +377,63 @@ final class CodebaseTest extends TestCase
 
         self::assertEquals($methods['f']->params[0]->type, $methods['g']->params[0]->type);
         self::assertNotSame($methods['f']->params[0]->type, $methods['g']->params[0]->type);
+    }
+
+    #[Test]
+    public function attributeArgTypeResolvesConstants(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace Psalm\CurrentTest;
+
+                #[Attr(
+                    "literal",
+                    Names::METHOD,
+                    ChildNames::METHOD,
+                    [Names::class, Names::METHOD],
+                    PHP_VERSION_ID > 80500 ? Names::METHOD : Names::NUMBER,
+                    Names::CIRCULAR,
+                    Names::MISSING,
+                    Missing::METHOD,
+                    name: self::OWN,
+                )]
+                class A {
+                    const OWN = Names::NUMBER;
+                }
+
+                class Names {
+                    const METHOD = "format";
+                    const NUMBER = 1 + 1;
+                    const CIRCULAR = self::CIRCULAR;
+                }
+
+                class ChildNames extends Names {}
+
+                #[\Attribute]
+                class Attr {}
+            ',
+        );
+        $this->codebase->scanner->addFileToDeepScan('somefile.php');
+        $this->codebase->scanFiles();
+
+        $args = $this->codebase->classlike_storage_provider->get('psalm\\currenttest\\a')->attributes[0]->args;
+
+        self::assertSame(
+            [
+                "'literal'",
+                "'format'",
+                "'format'",
+                "list{Psalm\\CurrentTest\\Names::class, 'format'}",
+                "'format'|2",
+                'mixed',
+                'mixed',
+                'mixed',
+                '2',
+            ],
+            array_map(fn(AttributeArg $arg): string => $this->codebase->getAttributeArgType($arg)->getId(), $args),
+        );
+        self::assertSame('name', $args[8]->name);
     }
 
     #[Test]
@@ -543,6 +640,41 @@ final class CodebaseTest extends TestCase
         $this->analyzeFile('somefile.php', new Context);
 
         self::assertEqualsCanonicalizing([4, 7], $hook::$lines);
+    }
+
+    #[Test]
+    public function aSharedTemplateIsCheckedInEachPosition(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template-covariant T */
+                interface A {
+                    /** @return T */
+                    public function a();
+
+                    /** @param T $x */
+                    public function b($x): void;
+                }
+            ',
+        );
+
+        $this->analyzeFile($file_path, new Context);
+
+        $methods = $this->codebase->classlike_storage_provider->get('a')->methods;
+
+        self::assertSame($methods['a']->return_type, $methods['b']->params[0]->type);
+        self::assertSame(
+            [['InvalidTemplateParam', 7]],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
     }
 
     #[Test]

@@ -687,6 +687,61 @@ final class GeneratorTest extends TestCase
                 ],
                 'ignored_issues' => ['MissingReturnType', 'MissingClosureReturnType', 'MixedAssignment'],
             ],
+            'theValueOfAYieldOfAGeneratorSentStatic' => [
+                'code' => '<?php
+                    class A {
+                        const NAME = "a";
+
+                        /** @return Generator<int, int, static, void> */
+                        public function sentStatic(): Generator {
+                            $x = yield 1;
+                            echo $x->name();
+                        }
+
+                        /** @return Generator<int, int, self::NAME, void> */
+                        public function sentConstant(): Generator {
+                            $x = yield 1;
+                            /** @psalm-check-type-exact $x = "a" */;
+                        }
+
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    trait T1 {
+                        /** @return Generator<int, int, static, void> */
+                        public function inTrait(): Generator {
+                            $x = yield 1;
+                            echo $x->inUser();
+                        }
+                    }
+
+                    final class B {
+                        use T1;
+
+                        public function inUser(): string {
+                            return "b";
+                        }
+                    }',
+            ],
+            'theValueOfAYieldOfAGeneratorSentStaticHasTheTemplatesOfTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public $value) {}
+
+                        /** @return Generator<int, int, static, T> */
+                        public function next(): Generator {
+                            $sent = yield 1;
+                            return $sent->value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'theValueOfAYieldInATraitMethodIsWhatIsSentToTheGenerator' => [
                 'code' => '<?php
                     trait T1 {
@@ -1183,6 +1238,20 @@ final class GeneratorTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'yieldFromOfAnOuterGeneratorSentStatic' => [
+                'code' => '<?php
+                    class A {
+                        /** @return Generator<int, string, A, void> */
+                        public function inner(): Generator {
+                            yield "a";
+                        }
+
+                        /** @return Generator<int, string, static, void> */
+                        public function outer(): Generator {
+                            yield from $this->inner();
+                        }
+                    }',
+            ],
             'yieldFromInAFunctionWithoutADeclaredReturnType' => [
                 'code' => '<?php
                     /** @return Generator<int, string, int, void> */
@@ -1249,6 +1318,23 @@ final class GeneratorTest extends TestCase
                 'assertions' => [
                     '$a' => 'int|null',
                 ],
+            ],
+            'generatorOfYieldsAndYieldFromsHasTheTypesOfAll' => [
+                'code' => '<?php
+                    /** @return ArrayIterator<string, int> */
+                    function ints(): ArrayIterator { return new ArrayIterator(["a" => 1]); }
+                    /** @return ArrayObject<int, bool> */
+                    function bools(): ArrayObject { return new ArrayObject([true]); }
+
+                    $a = (function () { yield from ["a", "b"]; yield 1.5; })();
+                    $b = (function () { yield 1.5; yield from ints(); yield from bools(); })();
+                    foreach ($b as $key => $value) {}',
+                'assertions' => [
+                    '$a===' => "Generator[pure]<int, 'a'|'b'|float(1.5), mixed, null>",
+                    '$key===' => 'int|string',
+                    '$value===' => 'bool|float(1.5)|int',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType', 'PossiblyUndefinedGlobalVariable'],
             ],
             'generatorReturnType' => [
                 'code' => '<?php
@@ -1522,6 +1608,108 @@ final class GeneratorTest extends TestCase
                     function gen(): Generator {
                         return;
                         yield;
+                    }',
+            ],
+            'unreachableYieldAfterAReturnedValue' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, mixed, int> */
+                    function gen(): Generator {
+                        return 1;
+                        yield "a";
+                    }',
+            ],
+            'unreachableYieldOfAnotherTypeOrAfterAThrow' => [
+                'code' => '<?php
+                    /** @return Generator<int, string> */
+                    function returns(): Generator {
+                        return;
+                        yield 1;
+                    }
+
+                    /** @return Generator<int, string, mixed, never> */
+                    function throws(): Generator {
+                        if (rand(0, 1)) {
+                            throw new LogicException();
+                        } else {
+                            throw new RuntimeException();
+                        }
+                        yield;
+                    }',
+            ],
+            'closureWhoseYieldIsUnreachableIsAGenerator' => [
+                'code' => '<?php
+                    /** @param iterable<int, string> $_strings */
+                    function take(iterable $_strings): void {}
+
+                    $empty = function () { return; yield; };
+                    take($empty());
+
+                    $value = function () { return 5; yield 1; };
+                    $throws = function () { throw new LogicException(); yield 1; };
+                    $partly = function (bool $b) {
+                        yield "a";
+                        if ($b) {
+                            return 1;
+                        } else {
+                            return 2;
+                        }
+                        yield 3;
+                    };',
+                'assertions' => [
+                    '$empty' => 'Closure[pure]():Generator[pure]<never, never, mixed, null>',
+                    '$value===' => 'Closure[pure]():Generator[pure]<never, never, mixed, 5>',
+                    '$throws' => 'Closure[pure]():Generator[pure]<never, never, mixed, never>',
+                    '$partly===' => 'Closure[pure](bool):Generator[pure]<int, \'a\', mixed, 1|2>',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'keyOfAGenerator' => [
+                'code' => '<?php
+                    /** @param Generator<string, int> $g */
+                    function key_of(Generator $g): string {
+                        return $g->key();
+                    }
+
+                    $empty = (function () { return; yield; })();
+                    $key = $empty->key();',
+                'assertions' => [
+                    '$key' => 'null',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'yieldFromAGeneratorThatYieldsNothing' => [
+                'code' => '<?php
+                    /**
+                     * @param Generator<never, never, mixed, null> $g
+                     * @return Generator<int, string>
+                     */
+                    function delegate(Generator $g): Generator {
+                        yield from $g;
+                        yield 1 => "a";
+                    }
+
+                    $empty = function () { return; yield; };
+                    $outer = function () use ($empty) { yield from $empty(); };
+                    foreach ($empty() as $k => $v) {
+                        echo $k ?? $v;
+                    }
+                    $array = iterator_to_array($empty());',
+                'assertions' => [
+                    '$outer' => 'Closure[pure]():Generator[pure]<never, never, mixed, null>',
+                    '$array' => 'array<never, never>',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'foreachOverAGeneratorOfVoid' => [
+                'code' => '<?php
+                    /** @param Generator<int, void> $g */
+                    function last(Generator $g): ?string {
+                        $last = "x";
+                        foreach ($g as $v) {
+                            $last = $v;
+                        }
+                        /** @psalm-check-type-exact $last = "x"|null */;
+                        return $last;
                     }',
             ],
             'yieldFromTwiceWithVoidSend' => [
@@ -2952,6 +3140,59 @@ final class GeneratorTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'convertingAnObjectWhoseToStringWritesItAfterHandingItOver' => [
+                'code' => '<?php
+                    final class Task {
+                        public int $uses = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            Fiber::suspend($this);
+                            $this->uses++;
+                            return "x";
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function hand(): string {
+                        return (string) new Task();
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:41 - The context is pure but possibly-mutating method Task::__toString requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'mutatingAnObjectWhoseToStringHandedItOver' => [
+                'code' => '<?php
+                    final class Task {
+                        public int $uses = 0;
+
+                        /** @psalm-capabilities read-props */
+                        public function __toString(): string {
+                            Fiber::suspend($this);
+                            return "x";
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function use(): void {
+                            $this->uses++;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function hand(): string {
+                        $task = new Task();
+                        $name = "$task";
+                        $task->use();
+                        return $name;
+                    }',
+                'error_message' => 'method Task::use requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'callingAgainAMethodThatWritesTheObjectItHandsOverThroughAFunction' => [
                 'code' => '<?php
                     /** @psalm-pure */
@@ -3152,6 +3393,17 @@ final class GeneratorTest extends TestCase
                 'error_message' => 'InvalidIterator - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - yield from forwards send() values of type null to Generator<int, string, int, void',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'codeAfterAForeachOverAnEmptyGeneratorIsAnalysed' => [
+                'code' => '<?php
+                    /** @param Generator<never, never, mixed, null> $g */
+                    function f(Generator $g): void {
+                        foreach ($g as $_v) {
+                            echo 1;
+                        }
+                        echo strlen([]);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'shouldWarnAboutNoGeneratorReturn' => [
                 'code' => '<?php

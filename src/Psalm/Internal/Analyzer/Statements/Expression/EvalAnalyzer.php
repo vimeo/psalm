@@ -13,7 +13,6 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\ImpureFunctionCall;
 use Psalm\IssueBuffer;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Type\TaintKind;
 
@@ -32,49 +31,24 @@ final class EvalAnalyzer
         ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context);
         $context->inside_call = $was_inside_call;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $expr_type = $statements_analyzer->node_data->getType($stmt->expr);
 
-        if ($expr_type) {
-            if ($statements_analyzer->taint_flow_graph
-                && $expr_type->parent_nodes
-                && !$codebase->config->suppressesIssueType($statements_analyzer->getSuppressedIssues(), 'TaintedInput')
-            ) {
-                $arg_location = new CodeLocation($statements_analyzer->getSource(), $stmt->expr);
-
-                $eval_param_sink = DataFlowNode::getForCallableArg(
+        if ($expr_type && $expr_type->parent_nodes && $statements_analyzer->taint_flow_graph) {
+            $statements_analyzer->addValueSink(
+                $stmt,
+                $context,
+                $expr_type,
+                DataFlowNode::getForCallableArg(
                     'builtin',
                     'eval',
                     0,
-                    $arg_location,
+                    new CodeLocation($statements_analyzer, $stmt->expr),
                     TaintKind::INPUT_EVAL,
-                );
-
-                $statements_analyzer->taint_flow_graph->addSink($eval_param_sink);
-
-                $codebase = $statements_analyzer->getCodebase();
-                $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-                $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-                $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
-
-                $taints = $added_taints & ~$removed_taints;
-                if ($taints !== 0) {
-                    $taint_source = $eval_param_sink->setTaints($taints);
-                    $statements_analyzer->taint_flow_graph->addSource($taint_source);
-                }
-
-                foreach ($expr_type->parent_nodes as $parent_node) {
-                    $statements_analyzer->taint_flow_graph->addPath(
-                        $parent_node,
-                        $eval_param_sink,
-                        'arg',
-                        $added_taints,
-                        $removed_taints,
-                    );
-                }
-            }
+                ),
+                'arg',
+            );
         }
 
         if (isset($codebase->config->forbidden_functions['eval'])) {

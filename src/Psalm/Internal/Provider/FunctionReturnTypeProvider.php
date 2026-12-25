@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider;
 
-use Closure;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayChangeKeyCaseReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayChunkReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayColumnReturnTypeProvider;
@@ -47,7 +45,6 @@ use Psalm\Internal\Provider\ReturnTypeProvider\FgetcsvReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\FilterArrayReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\FilterInputReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\FilterVarReturnTypeProvider;
-use Psalm\Internal\Provider\ReturnTypeProvider\FirstArgStringReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\GetCalledClassReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\GetClassMethodsReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\GetObjectVarsReturnTypeProvider;
@@ -68,6 +65,8 @@ use Psalm\Internal\Provider\ReturnTypeProvider\ParseUrlReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\PowReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\PropertyExistsReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\RandReturnTypeProvider;
+use Psalm\Internal\Provider\ReturnTypeProvider\RangeReturnTypeProvider;
+use Psalm\Internal\Provider\ReturnTypeProvider\RequestParseBodyReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\RoundReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ScalarCastFunctionReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\SprintfReturnTypeProvider;
@@ -79,6 +78,7 @@ use Psalm\Internal\Provider\ReturnTypeProvider\StrtotimeReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\StrvalReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\TriggerErrorReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\TrimReturnTypeProvider;
+use Psalm\Internal\Provider\ReturnTypeProvider\UnpackReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\VersionCompareReturnTypeProvider;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -93,18 +93,11 @@ use function strtolower;
  */
 final class FunctionReturnTypeProvider
 {
-    /**
-     * @var array<
-     *   lowercase-string,
-     *   array<Closure(FunctionReturnTypeProviderEvent): ?Union>
-     * >
-     */
-    private static array $handlers = [];
+    /** @use HookHandlersTrait<FunctionReturnTypeProviderEvent, ?Union> */
+    use HookHandlersTrait;
 
     public function __construct()
     {
-        self::$handlers = [];
-
         $this->registerClass(ArrayChangeKeyCaseReturnTypeProvider::class);
         $this->registerClass(ArrayChunkReturnTypeProvider::class);
         $this->registerClass(ArrayColumnReturnTypeProvider::class);
@@ -146,6 +139,7 @@ final class FunctionReturnTypeProvider
         $this->registerClass(StrTrReturnTypeProvider::class);
         $this->registerClass(StrvalReturnTypeProvider::class);
         $this->registerClass(TrimReturnTypeProvider::class);
+        $this->registerClass(UnpackReturnTypeProvider::class);
         $this->registerClass(VersionCompareReturnTypeProvider::class);
         $this->registerClass(MktimeReturnTypeProvider::class);
         $this->registerClass(StrtotimeReturnTypeProvider::class);
@@ -154,14 +148,15 @@ final class FunctionReturnTypeProvider
         $this->registerClass(DateCreateReturnTypeProvider::class);
         $this->registerClass(GetObjectVarsReturnTypeProvider::class);
         $this->registerClass(GetClassMethodsReturnTypeProvider::class);
-        $this->registerClass(FirstArgStringReturnTypeProvider::class);
         $this->registerClass(HexdecReturnTypeProvider::class);
         $this->registerClass(HtmlSpecialCharsReturnTypeProvider::class);
         $this->registerClass(ImplodeReturnTypeProvider::class);
         $this->registerClass(MinMaxReturnTypeProvider::class);
         $this->registerClass(TriggerErrorReturnTypeProvider::class);
         $this->registerClass(RandReturnTypeProvider::class);
+        $this->registerClass(RangeReturnTypeProvider::class);
         $this->registerClass(InArrayReturnTypeProvider::class);
+        $this->registerClass(RequestParseBodyReturnTypeProvider::class);
         $this->registerClass(RoundReturnTypeProvider::class);
         $this->registerClass(MbInternalEncodingReturnTypeProvider::class);
         $this->registerClass(DateReturnTypeProvider::class);
@@ -184,33 +179,18 @@ final class FunctionReturnTypeProvider
     public function registerClass(string $class): void
     {
         if (is_subclass_of($class, FunctionReturnTypeProviderInterface::class, true)) {
-            $callable = $class::getFunctionReturnType(...);
-
-            foreach ($class::getFunctionIds() as $function_id) {
-                $this->registerClosure($function_id, $callable);
-            }
+            $this->registerHandler($class::getFunctionIds(), $class::getFunctionReturnType(...));
         }
     }
 
     /**
-     * @param lowercase-string $function_id
-     * @param Closure(FunctionReturnTypeProviderEvent): ?Union $c
-     */
-    public function registerClosure(string $function_id, Closure $c): void
-    {
-        self::$handlers[$function_id][] = Perf\Collector::$enabled
-            ? Perf\Collector::wrap($c, 'FunctionReturnType')
-            : $c;
-    }
-
-    /**
-     * @psalm-external-mutation-free
+     * @psalm-mutation-free
      */
     public function has(string $function_id): bool
     {
         $function_id = strtolower($function_id);
 
-        return isset(self::$handlers[$function_id]) || LiteralCallEvaluator::has($function_id);
+        return isset($this->handlers[$function_id]) || LiteralCallEvaluator::has($function_id);
     }
 
     /**
@@ -233,7 +213,7 @@ final class FunctionReturnTypeProvider
             $code_location,
         );
 
-        foreach (self::$handlers[$function_id] ?? [] as $function_handler) {
+        foreach ($this->handlers[$function_id] ?? [] as $function_handler) {
             $return_type = $function_handler($event);
 
             if ($return_type) {
@@ -258,8 +238,10 @@ final class FunctionReturnTypeProvider
             return $provided_type;
         }
 
+        $node_type_provider = $statements_source->getNodeTypeProvider();
+
         foreach ($stmt->getArgs() as $arg) {
-            $arg_type = $statements_source->getNodeTypeProvider()->getType($arg->value);
+            $arg_type = $node_type_provider->getType($arg->value);
 
             if ($arg_type?->containsFromTypeVariable() === true) {
                 return $provided_type->setFromTypeVariable(true, false);

@@ -33,6 +33,7 @@ use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TVoid;
+use Psalm\Type\MutableUnion;
 use Psalm\Type\Union;
 
 /**
@@ -82,7 +83,7 @@ final class LeafTypes
      *
      * @psalm-pure
      */
-    public static function isLeafUnion(Union $type): bool
+    public static function isLeafUnion(Union|MutableUnion $type): bool
     {
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if (!isset(self::LEAF_CLASSES[$atomic_type::class])

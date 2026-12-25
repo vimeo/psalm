@@ -4,12 +4,10 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider;
 
-use Closure;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Perf;
 use Psalm\Plugin\ArgTypeInferer;
 use Psalm\Plugin\DynamicFunctionStorage;
 use Psalm\Plugin\DynamicTemplateProvider;
@@ -27,40 +25,18 @@ use function strtolower;
  */
 final class DynamicFunctionStorageProvider
 {
-    /** @var array<lowercase-string, array<Closure(DynamicFunctionStorageProviderEvent): ?DynamicFunctionStorage>> */
-    private static array $handlers = [];
+    /** @use HookHandlersTrait<DynamicFunctionStorageProviderEvent, ?DynamicFunctionStorage> */
+    use HookHandlersTrait;
 
     /** @var array<lowercase-string, ?FunctionStorage> */
-    private static array $dynamic_storages = [];
+    private array $dynamic_storages = [];
 
     /**
      * @param class-string<DynamicFunctionStorageProviderInterface> $class
      */
     public function registerClass(string $class): void
     {
-        $callable = $class::getFunctionStorage(...);
-
-        foreach ($class::getFunctionIds() as $function_id) {
-            $this->registerClosure($function_id, $callable);
-        }
-    }
-
-    /**
-     * @param Closure(DynamicFunctionStorageProviderEvent): ?DynamicFunctionStorage $c
-     */
-    public function registerClosure(string $fq_function_name, Closure $c): void
-    {
-        self::$handlers[strtolower($fq_function_name)][] = Perf\Collector::$enabled
-            ? Perf\Collector::wrap($c, 'DynamicFunctionStorage')
-            : $c;
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    public function has(string $fq_function_name): bool
-    {
-        return isset(self::$handlers[strtolower($fq_function_name)]);
+        $this->registerHandler($class::getFunctionIds(), $class::getFunctionStorage(...));
     }
 
     public function getFunctionStorage(
@@ -70,7 +46,9 @@ final class DynamicFunctionStorageProvider
         Context $context,
         CodeLocation $code_location,
     ): ?FunctionStorage {
-        if ($stmt->isFirstClassCallable()) {
+        $function_id_lc = strtolower($function_id);
+
+        if ($stmt->isFirstClassCallable() || !isset($this->handlers[$function_id_lc])) {
             return null;
         }
 
@@ -78,16 +56,16 @@ final class DynamicFunctionStorageProvider
             . ':' . $stmt->getLine()
             . ':' . (int)$stmt->getAttribute('startFilePos')
             . ':dynamic-storage'
-            . ':-:' . strtolower($function_id);
+            . ':-:' . $function_id_lc;
 
-        if (isset(self::$dynamic_storages[$dynamic_storage_id])) {
-            return self::$dynamic_storages[$dynamic_storage_id];
+        if (isset($this->dynamic_storages[$dynamic_storage_id])) {
+            return $this->dynamic_storages[$dynamic_storage_id];
         }
 
-        foreach (self::$handlers[strtolower($function_id)] ?? [] as $class_handler) {
+        foreach ($this->handlers[$function_id_lc] as $class_handler) {
             $event = new DynamicFunctionStorageProviderEvent(
                 new ArgTypeInferer($context, $statements_analyzer),
-                new DynamicTemplateProvider('fn-' . strtolower($function_id)),
+                new DynamicTemplateProvider('fn-' . $function_id_lc),
                 $statements_analyzer,
                 $function_id,
                 $stmt,
@@ -97,9 +75,9 @@ final class DynamicFunctionStorageProvider
 
             $result = $class_handler($event);
 
-            return self::$dynamic_storages[$dynamic_storage_id] = $result
-                ? $result->toFunctionStorage($function_id)
-                : null;
+            if ($result !== null) {
+                return $this->dynamic_storages[$dynamic_storage_id] = $result->toFunctionStorage($function_id);
+            }
         }
 
         return null;

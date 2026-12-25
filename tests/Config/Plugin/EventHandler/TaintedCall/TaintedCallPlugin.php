@@ -22,8 +22,6 @@ use function strtolower;
  * `call_through('function_name', ...$args)` calls the function-like it names with the other arguments, as a template
  * engine would: Codebase::addTaintedCall() wires it. What `clean()` is given loses its HTML taints, whoever calls it,
  * what a `dirty()` function or method returns has them, and what a `retclean()` one returns loses them.
- *
- * @psalm-suppress UnusedClass
  */
 final class TaintedCallPlugin implements
     FunctionReturnTypeProviderInterface,

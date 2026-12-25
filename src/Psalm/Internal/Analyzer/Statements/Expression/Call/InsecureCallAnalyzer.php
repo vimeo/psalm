@@ -99,7 +99,7 @@ final class InsecureCallAnalyzer
         CodeLocation $code_location,
     ): void {
         if ($method_id instanceof MethodIdentifier) {
-            $declaring_method_id = $statements_analyzer->getCodebase()->methods->getDeclaringMethodId($method_id);
+            $declaring_method_id = $statements_analyzer->codebase->methods->getDeclaringMethodId($method_id);
             $id = strtolower((string) ($declaring_method_id ?? $method_id));
         } else {
             $id = strtolower($method_id);
@@ -149,7 +149,7 @@ final class InsecureCallAnalyzer
                 $statements_analyzer,
                 ArgumentsAnalyzer::getArgForParam($args, $function_params, self::RANDOM_SEED_PARAMS[$id]),
                 $id === 'random\\engine\\mt19937::__construct'
-                    || $statements_analyzer->getCodebase()->analysis_php_version_id >= 8_03_00,
+                    || $statements_analyzer->codebase->analysis_php_version_id >= 8_03_00,
             )
         ) {
             $issue = new WeakRandom(

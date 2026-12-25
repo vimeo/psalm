@@ -13,6 +13,8 @@ interface BeforeExpressionAnalysisInterface
 {
     /**
      * Called before an expression is checked
+     *
+     * Return `false` to skip the expression. The code after it may be skipped too, up to the end of the function.
      */
     public static function beforeExpressionAnalysis(BeforeExpressionAnalysisEvent $event): ?bool;
 }

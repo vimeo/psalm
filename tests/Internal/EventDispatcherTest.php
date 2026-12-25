@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Internal;
 
+use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Internal\EventDispatcher;
 use Psalm\Plugin\EventHandler\AddCallTaintsInterface;
@@ -29,6 +30,9 @@ use Psalm\Plugin\EventHandler\RemoveCallTaintsInterface;
 use Psalm\Plugin\EventHandler\RemoveTaintsInterface;
 use Psalm\Plugin\EventHandler\StringInterpreterInterface;
 use Psalm\Tests\TestCase;
+
+use function dirname;
+use function strtolower;
 
 final class EventDispatcherTest extends TestCase
 {
@@ -73,5 +77,52 @@ final class EventDispatcherTest extends TestCase
 
         $dispatcher->registerClass($this->createStub($interface)::class);
         self::assertSame($expected, $dispatcher->hasScanHandlers());
+    }
+
+    public function testTheFirstExistingPathGivenForAClassIsUsed(): void
+    {
+        $class = 'Acme\GivenByAPlugin';
+        $file_path = dirname(__DIR__) . '/fixtures/ClassGivenByAPlugin/given.php';
+        $config = $this->testConfig;
+        $config->eventDispatcher->registerClass((new class implements ClassFilePathProviderInterface {
+            /** @psalm-pure */
+            #[Override]
+            public static function getClassFilePath(string $class): ?string
+            {
+                return null;
+            }
+        })::class);
+        $config->eventDispatcher->registerClass((new class implements ClassFilePathProviderInterface {
+            /** @psalm-pure */
+            #[Override]
+            public static function getClassFilePath(string $class): ?string
+            {
+                return __DIR__ . '/missing.php';
+            }
+        })::class);
+        self::assertSame([], $config->findFilesForMissingClassLikes([$class]));
+
+        $config->eventDispatcher->registerClass((new class implements ClassFilePathProviderInterface {
+            /** @psalm-pure */
+            #[Override]
+            public static function getClassFilePath(string $class): ?string
+            {
+                return dirname(__DIR__) . '/fixtures/ClassGivenByAPlugin/given.php';
+            }
+        })::class);
+        $config->eventDispatcher->registerClass((new class implements ClassFilePathProviderInterface {
+            /** @psalm-pure */
+            #[Override]
+            public static function getClassFilePath(string $class): ?string
+            {
+                return __FILE__;
+            }
+        })::class);
+        self::assertSame([$file_path], $config->findFilesForMissingClassLikes([$class]));
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->queueClassLikeForScanning($class);
+        $codebase->scanFiles();
+        self::assertTrue($codebase->classlike_storage_provider->has(strtolower($class)));
     }
 }

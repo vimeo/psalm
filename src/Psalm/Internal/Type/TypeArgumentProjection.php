@@ -24,12 +24,18 @@ enum TypeArgumentProjection
     case Omitted;
 
     /**
+     * What the arguments of a `new` or of a call made a template that nothing can constrain later: the object also is
+     * one of any wider argument
+     */
+    case Inferred;
+
+    /**
      * Whether the argument is one unknown type, so that what is read from it and what is written to it differ
      *
      * @psalm-mutation-free
      */
     public function isUnknown(): bool
     {
-        return $this !== self::Omitted;
+        return $this !== self::Omitted && $this !== self::Inferred;
     }
 }

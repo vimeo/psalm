@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider;
 
-use Closure;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\Internal\Perf;
 use Psalm\Plugin\EventHandler\Event\MethodCapabilitiesProviderEvent;
 use Psalm\Plugin\EventHandler\MethodCapabilitiesProviderInterface;
 use Psalm\StatementsSource;
@@ -23,15 +21,8 @@ use function strtolower;
  */
 final class MethodCapabilitiesProvider
 {
-    /**
-     * @var array<lowercase-string, array<Closure(MethodCapabilitiesProviderEvent): (CapabilitySet|null)>>
-     */
-    private static array $handlers = [];
-
-    public function __construct()
-    {
-        self::$handlers = [];
-    }
+    /** @use HookHandlersTrait<MethodCapabilitiesProviderEvent, CapabilitySet|null> */
+    use HookHandlersTrait;
 
     /**
      * @param class-string $class
@@ -39,30 +30,8 @@ final class MethodCapabilitiesProvider
     public function registerClass(string $class): void
     {
         if (is_subclass_of($class, MethodCapabilitiesProviderInterface::class, true)) {
-            $callable = $class::getMethodCapabilities(...);
-
-            foreach ($class::getClassLikeNames() as $fq_classlike_name) {
-                $this->registerClosure($fq_classlike_name, $callable);
-            }
+            $this->registerHandler($class::getClassLikeNames(), $class::getMethodCapabilities(...));
         }
-    }
-
-    /**
-     * @param Closure(MethodCapabilitiesProviderEvent): (CapabilitySet|null) $c
-     */
-    public function registerClosure(string $fq_classlike_name, Closure $c): void
-    {
-        self::$handlers[strtolower($fq_classlike_name)][] = Perf\Collector::$enabled
-            ? Perf\Collector::wrap($c, 'MethodCapabilities')
-            : $c;
-    }
-
-    /**
-     * @psalm-capabilities read-globals
-     */
-    public function has(string $fq_classlike_name): bool
-    {
-        return isset(self::$handlers[strtolower($fq_classlike_name)]);
     }
 
     /**
@@ -77,7 +46,7 @@ final class MethodCapabilitiesProvider
         Context $context,
         CodeLocation $code_location,
     ): ?int {
-        foreach (self::$handlers[strtolower($fq_classlike_name)] ?? [] as $class_handler) {
+        foreach ($this->handlers[strtolower($fq_classlike_name)] ?? [] as $class_handler) {
             $result = $class_handler(new MethodCapabilitiesProviderEvent(
                 $statements_source,
                 $fq_classlike_name,

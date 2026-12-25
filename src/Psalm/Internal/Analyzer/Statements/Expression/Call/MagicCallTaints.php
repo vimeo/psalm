@@ -45,8 +45,8 @@ final class MagicCallTaints
             return $type;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
-        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $codebase = $statements_analyzer->codebase;
+        $location = new CodeLocation($statements_analyzer, $stmt);
         $arguments_node = DataFlowNode::getForAssignment('arguments of ' . $magic_method_name, $location);
         $graph->addNode($arguments_node);
 
@@ -61,7 +61,7 @@ final class MagicCallTaints
                 $position = null;
                 $element_node = DataFlowNode::getForAssignment(
                     'unpacked argument of ' . $magic_method_name,
-                    new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                    new CodeLocation($statements_analyzer, $arg->value),
                 );
                 $graph->addNode($element_node);
 
@@ -127,7 +127,7 @@ final class MagicCallTaints
         string $fq_class_name,
         string $magic_method_name,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$codebase->classlike_storage_provider->has($fq_class_name)) {
             return [];

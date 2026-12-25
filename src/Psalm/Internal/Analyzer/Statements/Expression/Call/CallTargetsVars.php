@@ -71,11 +71,16 @@ final class CallTargetsVars
     /**
      * @param bool $intersection whether the targets are the members of an intersection, which all run: a variable
      *      then holds what every one of them says of it, instead of what any of them may leave in it
+     * @param bool $static whether the targets are static calls, which initialize no property of `$this`
      */
-    public static function startCall(Context $context, int $target_count, bool $intersection = false): ?self
-    {
+    public static function startCall(
+        Context $context,
+        int $target_count,
+        bool $intersection = false,
+        bool $static = false,
+    ): ?self {
         // what a constructor's callees initialize is collected from any target, as the callee is analysed once
-        if ($target_count < 2 || $context->collect_initializations) {
+        if ($target_count < 2 || ($context->collect_initializations && !$static)) {
             return null;
         }
 

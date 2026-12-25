@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Psalm\Tests\FileManipulation;
 
 use Override;
+use Psalm\Tests\Config\Plugin\ExactReceiverFixer;
+use Psalm\Tests\TestConfig;
 
 /**
  * @psalm-immutable
@@ -179,6 +181,128 @@ final class UndefinedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['PossiblyUndefinedGlobalVariable'],
                 'safe_types' => true,
             ],
+            'dontInitializeAVariableTheConditionAssignsBeforeReadingIt' => [
+                'input' => '<?php
+                    /** @param array<string, non-empty-array<string, int>> $map */
+                    function f(string $name, array $map): string {
+                        if ($name === "a") {
+                            $key = "b";
+                            echo $key;
+                        }
+
+                        if ($name !== "" && isset($map[$key = trim($name)]) && array_key_first($map[$key]) !== "a") {
+                            return $key;
+                        }
+
+                        return "";
+                    }',
+                'output' => '<?php
+                    /** @param array<string, non-empty-array<string, int>> $map */
+                    function f(string $name, array $map): string {
+                        if ($name === "a") {
+                            $key = "b";
+                            echo $key;
+                        }
+
+                        if ($name !== "" && isset($map[$key = trim($name)]) && array_key_first($map[$key]) !== "a") {
+                            return $key;
+                        }
+
+                        return "";
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
+            'dontInitializeAVariableTheConditionOfALoopAssignsBeforeReadingIt' => [
+                'input' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs): void {
+                        foreach ($xs as $x) {
+                            if ($x !== 0 && isset($xs[$next = $x + 1]) && $xs[$next] > 3) {
+                                continue;
+                            }
+                            echo $x;
+                        }
+                    }',
+                'output' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs): void {
+                        foreach ($xs as $x) {
+                            if ($x !== 0 && isset($xs[$next = $x + 1]) && $xs[$next] > 3) {
+                                continue;
+                            }
+                            echo $x;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
+            'dropThePluginFixOnlyTheFirstLoopPassMakes' => [
+                'input' => '<?php
+                    class A { public function m(): void {} public function modern(): void {} }
+                    final class B extends A {}
+
+                    /** @param list<B> $bs */
+                    function f(array $bs): void {
+                        $x = new A();
+                        $y = new A();
+                        foreach ($bs as $b) {
+                            $x->m();
+                            $y->m();
+                            $x = $b;
+                        }
+                    }',
+                'output' => '<?php
+                    class A { public function m(): void {} public function modern(): void {} }
+                    final class B extends A {}
+
+                    /** @param list<B> $bs */
+                    function f(array $bs): void {
+                        $x = new A();
+                        $y = new A();
+                        foreach ($bs as $b) {
+                            $x->m();
+                            $y->modern();
+                            $x = $b;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->eventDispatcher->registerClass(ExactReceiverFixer::class);
+                },
+            ],
+            'initializeAVariableEveryLoopPassFindsPossiblyUndefined' => [
+                'input' => '<?php
+                    /** @param list<string> $xs */
+                    function f(array $xs): void {
+                        foreach ($xs as $x) {
+                            if ($x === "a") {
+                                $a = 5;
+                            }
+                            echo $a;
+                        }
+                    }',
+                'output' => '<?php
+                    /** @param list<string> $xs */
+                    function f(array $xs): void {
+                        $a = null;
+                        foreach ($xs as $x) {
+                            if ($x === "a") {
+                                $a = 5;
+                            }
+                            echo $a;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
             'suppressedPossiblyUndefinedVariable' => [
                 'input' => '<?php
                     /** @psalm-suppress PossiblyUndefinedVariable */
@@ -296,6 +420,31 @@ final class UndefinedVariableManipulationTest extends FileManipulationTestCase
                         use A\B\C\D;
 
                         new D();
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => [],
+                'safe_types' => true,
+            ],
+            'useUnqualifierPluginInDocblockKeepsSpaces' => [
+                'input' => '<?php
+                    namespace A\B\C {
+                        class D {}
+                    }
+                    namespace Foo\Bar {
+                        use A\B\C\D;
+
+                        /** @param array<int, \A\B\C\D> $ds */
+                        function f(array $ds): void {}
+                    }',
+                'output' => '<?php
+                    namespace A\B\C {
+                        class D {}
+                    }
+                    namespace Foo\Bar {
+                        use A\B\C\D;
+
+                        /** @param array<int, D> $ds */
+                        function f(array $ds): void {}
                     }',
                 'php_version' => '7.4',
                 'issues_to_fix' => [],

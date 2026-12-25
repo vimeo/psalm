@@ -126,6 +126,24 @@ final class FileMapTest extends TestCase
         );
     }
 
+    public function testAConstantIsReferencedByTheNameOfTheOneRead(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace App;
+
+                const OWN = 1;
+
+                echo OWN, PHP_EOL;',
+        );
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+        [$reference_map] = $this->codebase->analyzer->getMapsForFile('somefile.php');
+
+        $this->assertSame(['App\OWN', 'PHP_EOL'], array_column($reference_map, 1));
+    }
+
     public function testReferencesAreRecordedForLanguageServer(): void
     {
         $this->addReferencesFile();

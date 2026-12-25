@@ -7,6 +7,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 use Override;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\StringRefinement;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -16,8 +17,10 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
+use function in_array;
 use function is_int;
 use function preg_match;
 use function strtolower;
@@ -102,7 +105,10 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
         }
 
         if ($array->isEmptyArray()
-            || !$array->type_params[0]->hasLiteralString()
+            || !(
+                $array->type_params[0]->hasLiteralString()
+                || (in_array(false, $cases, true) && $array->type_params[0]->hasLowercaseString())
+            )
         ) {
             return null;
         }
@@ -147,10 +153,8 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
             $fallback_params = self::changeCaseOfFallbackKeys($fallback_params, $properties, $lower_case);
         }
 
-        $new_shape = TKeyedArray::make($properties, null, $fallback_params, $shape->is_list);
-
-        // no item is dropped, so the array is as non-empty as before
-        return $new_shape instanceof TKeyedArray ? $new_shape->keepFlagsOf($shape) : $new_shape;
+        // no item is dropped, so the array is as non-empty as before, but the new array appends after its last item
+        return $shape->setNextKey(null)->withItems($properties, $fallback_params);
     }
 
     /**
@@ -210,6 +214,22 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
     {
         $key_types = [];
         foreach ($key_type->getAtomicTypes() as $atomic_type) {
+            // a lowercase string key has another case when the keys are not lowercased
+            $refinements = $atomic_type instanceof TString && !$atomic_type instanceof TLiteralString
+                ? StringRefinement::get($atomic_type)
+                : null;
+
+            if ($refinements !== null
+                && ($refinements & StringRefinement::LOWERCASE) !== 0
+                && in_array(false, $lower_cases, true)
+            ) {
+                $key_types[] = StringRefinement::getType(
+                    $refinements & ~StringRefinement::LOWERCASE,
+                    $atomic_type->from_docblock,
+                ) ?? new TString($atomic_type->from_docblock);
+                continue;
+            }
+
             if (!$atomic_type instanceof TLiteralString) {
                 $key_types[] = $atomic_type;
                 continue;

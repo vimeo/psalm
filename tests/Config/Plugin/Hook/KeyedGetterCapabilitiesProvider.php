@@ -11,7 +11,7 @@ use Psalm\Plugin\EventHandler\MethodCapabilitiesProviderInterface;
 use Psalm\Storage\Capabilities;
 
 /**
- * `Ns\Model::get($key)` with the literal key `name` only reads the model's properties
+ * `Ns\Model::get($key)` with the literal key `name`, and `Ns\Model::__toString()`, only read the model's properties
  *
  * @psalm-suppress UnusedClass registered as a plugin via test config, instantiated by reflection
  */
@@ -33,6 +33,10 @@ final class KeyedGetterCapabilitiesProvider implements MethodCapabilitiesProvide
     #[Override]
     public static function getMethodCapabilities(MethodCapabilitiesProviderEvent $event): ?int
     {
+        if ($event->getMethodNameLowercase() === '__tostring') {
+            return Capabilities::READ_PROPS;
+        }
+
         $args = $event->getCallArgs();
         if ($event->getMethodNameLowercase() === 'get'
             && isset($args[0])

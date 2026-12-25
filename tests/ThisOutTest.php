@@ -140,6 +140,121 @@ final class ThisOutTest extends TestCase
                       $bar->far();
                 ',
             ],
+            'staticSelfOutOfAnyMemberOfAnIntersectionKeepsTheOthers' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {
+                        /** @psalm-self-out static<string> */
+                        public function change(): void;
+                    }
+
+                    interface Named {}
+
+                    /** @var Box<int>&Named $first */
+                    $first->change();
+
+                    /** @var Named&Box<int> $last */
+                    $last->change();',
+                'assertions' => [
+                    '$first===' => 'Box<string>&Named',
+                    '$last===' => 'Box<string>&Named',
+                ],
+            ],
+            'selfOutOfSelfReplacesTheOtherMembersOfAnIntersection' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface State {}
+
+                    class Connection {
+                        /** @psalm-self-out self&State<true> */
+                        public function open(): void {}
+
+                        /** @psalm-self-out self&State<false> */
+                        public function close(): void {}
+
+                        /** @psalm-self-out self */
+                        public function reset(): void {}
+                    }
+
+                    $closed = new Connection();
+                    $closed->open();
+                    $closed->close();
+
+                    $reset = new Connection();
+                    $reset->open();
+                    $reset->reset();',
+                'assertions' => [
+                    '$closed===' => 'Connection&State<false>',
+                    '$reset===' => 'Connection',
+                ],
+            ],
+            'staticSelfOutKeepsAnUndefinedMemberOfAnIntersection' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface A {
+                        /** @psalm-self-out static<string> */
+                        public function change(): void;
+                    }
+
+                    /**
+                     * @param A<int>&Missing $first
+                     * @param Missing&A<int> $last
+                     */
+                    function change($first, $last): void {
+                        $first->change();
+                        $last->change();
+                        /** @psalm-check-type-exact $first = A<string>&Missing */
+                        /** @psalm-check-type-exact $last = A<string>&Missing */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedDocblockClass', 'UndefinedClass'],
+            ],
+            'everyMemberOfAnIntersectionWithASelfOutChanges' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface A {
+                        /** @psalm-self-out static<string> */
+                        public function change(): void;
+                    }
+
+                    /** @template T */
+                    interface B {
+                        /** @psalm-self-out static<string> */
+                        public function change(): void;
+                    }
+
+                    /** @template T */
+                    interface C {
+                        /** @psalm-self-out self<string> */
+                        public function change(): void;
+                    }
+
+                    interface Unchanged {
+                        public function change(): void;
+                    }
+
+                    /** @var A<int>&B<int> $ab */
+                    $ab->change();
+
+                    /** @var A<int>&C<int> $ac */
+                    $ac->change();
+
+                    /** @var A<int>&Unchanged $a */
+                    $a->change();
+
+                    /** @var Unchanged&A<int> $last */
+                    $last->change();
+
+                    /** @var Unchanged&B<int>&A<int> $three */
+                    $three->change();',
+                'assertions' => [
+                    '$ab===' => 'B<string>&A<string>',
+                    '$ac===' => 'C<string>&A<string>',
+                    '$a===' => 'A<string>&Unchanged',
+                    '$last===' => 'A<string>&Unchanged',
+                    '$three===' => 'B<string>&A<string>&Unchanged',
+                ],
+            ],
             'changeTemplateArguments' => [
                 'code' => '<?php
                     /**

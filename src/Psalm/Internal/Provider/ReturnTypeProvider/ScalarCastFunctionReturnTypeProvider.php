@@ -7,7 +7,6 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 use Override;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Type\TypeExpander;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type\Union;
@@ -46,10 +45,12 @@ final class ScalarCastFunctionReturnTypeProvider implements FunctionReturnTypePr
             return null;
         }
 
-        $value_type = TypeExpander::expandTemplateKeyOfAndValueOf($statements_source->getCodebase(), $value_type);
+        $value_type = CastAnalyzer::resolveOperandType($value_type, $statements_source->getCodebase());
 
         $cast_type = $event->getFunctionId() === 'boolval'
-            ? CastAnalyzer::getBoolCastType($value_type)
+            ? (CastAnalyzer::cantExist($value_type)
+                ? CastAnalyzer::getNeverFrom($value_type)
+                : CastAnalyzer::getBoolCastType($value_type))
             : CastAnalyzer::castNumericAttempt(
                 $statements_source,
                 $value_type,

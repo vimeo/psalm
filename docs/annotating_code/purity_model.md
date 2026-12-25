@@ -820,11 +820,16 @@ function update(int &$ref): void {
 ### Implicit calls
 
 Everything a function-like does is checked, including what happens implicitly: `clone` calls
-`__clone`, string interpolation and casts call `__toString`, `$object()` calls `__invoke`, array
-access on objects calls the `ArrayAccess` methods, `throw new` and `new $className` call the
-constructor (an unknown class may do anything), and `foreach` over an object calls its iteration
-methods (see [Iterators and generators](#iterators-and-generators)). A callable string or array
-whose target is not known may do anything, so a pure function may not call one.
+`__clone`; converting an object to a string calls `__toString`, which costs what
+`$object->__toString()` costs (casts, `strval()`, interpolation, concatenation, `echo`, `print`,
+`string` arguments, loose comparisons with a value that may be a string (`==`, `!=`, `<`, `<=`,
+`>`, `>=`, `<=>`, `switch` cases) and builtins that convert or compare values as strings, such as
+`implode()`, `sprintf()`, `str_replace()`, `in_array()` without `$strict`, `sort()`, `max()` and
+`array_multisort()`); `$object()` calls `__invoke`; array access on objects calls the
+`ArrayAccess` methods; `throw new` and `new $className` call the constructor (an unknown class may
+do anything); and `foreach` over an object calls its iteration methods (see
+[Iterators and generators](#iterators-and-generators)). A callable string or array whose target is
+not known may do anything, so a pure function may not call one.
 
 ### Destructors
 
@@ -1370,6 +1375,11 @@ final class LoggedUnit implements Shape {
 
 [ImmutableDependency](../running_psalm/issues/ImmutableDependency.md) is a level 1 issue, so it is
 reported as info at the default level 2.
+
+An override without a purity annotation and without by-reference parameters may override a method
+that needs every capability but `write-refs`, such as `Psr\Log\LoggerInterface::log()`. Converting a
+`Stringable` runs an unknown `__toString()`, so it is impure: a logger that converts its message
+should stay unannotated.
 
 A subclass may bind a class purity template of its parent to one of its own
 (`@psalm-purity-template P` with `@extends Filter[P]`), which each `new` then binds, possibly to

@@ -6,7 +6,6 @@ namespace Psalm\Tests\Loop;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use PhpParser\NodeTraverser;
 use PhpParser\ParserFactory;
 use Psalm\Internal\PhpVisitor\AssignmentMapVisitor;
 
@@ -24,10 +23,7 @@ final class AssignmentMapVisitorTest extends TestCase
         $stmts = (new ParserFactory)->createForNewestSupportedVersion()->parse('<?php ' . $body);
         self::assertNotNull($stmts);
 
-        $visitor = new AssignmentMapVisitor(null);
-        $traverser = new NodeTraverser;
-        $traverser->addVisitor($visitor);
-        $traverser->traverse($stmts);
+        $visitor = AssignmentMapVisitor::collect($stmts, null, collects_feeding_var_ids: true);
 
         $feeding = array_keys($visitor->getFeedingVarIds());
         sort($feeding);
@@ -51,6 +47,8 @@ final class AssignmentMapVisitorTest extends TestCase
             => ['$p->q->b = 1; $p->q = f(); $p->a = $p->q->b;', ['$p->q', '$p->q->b']];
         yield 'propertyOfAnObjectReassignedInTheReadingExpressionFeeds'
             => ['$p->b = 1; $x = [$p = f(), $p->b];', ['$p', '$p->b']];
+        yield 'propertyOfAnObjectReassignedByTheConditionReadingItFeeds'
+            => ['$p->b = 1; $a[($p = f()) ? ($p->b ? 1 : 2) : 0]++;', ['$p', '$p->b']];
         yield 'propertyOfAForeachValueFeeds'
             => ['$p->b = 1; foreach (f() as $p) { $p->a = $p->b; }', ['$p', '$p->b']];
         yield 'propertyOfAnObjectPassedToACallFeeds' => ['$p->b = 1; f($p); $p->a = $p->b;', ['$p', '$p->b']];
@@ -65,5 +63,23 @@ final class AssignmentMapVisitorTest extends TestCase
             => ['switch (true) { case $a === 1: break; case $b: break; } $a = $b = 1;', ['$a', '$b']];
         yield 'variableReadByANestedLoopBeforeItsWriteFeeds'
             => ['while ($a) {} for (; $b;) {} do {} while ($c); $a = 1; $b = 1; $c = 1;', ['$a', '$b', '$c']];
+        yield 'variableReadByAStatementBeforeItsWriteFeeds'
+            => ['if (f()) { return $a; } echo $b; f($c); $a = $b = $c = 1;', ['$a', '$b', '$c']];
+        yield 'variableOnlyWrittenDoesNotFeed' => ['$a = 1; $b[] = 1; $c .= "s"; [$d, $e[0]] = f(); $i++;', []];
+        yield 'variableNestedInItselfDoesNotFeed'
+            => ['$a = f() ? ["a" => $a] : [[$a["b"] ?? null]]; $b[1] = [$b[1] ?? $b];'
+                . '$c = match (f()) { 1 => [$c], default => [1] + [$c] };', []];
+        yield 'variableReadToComputeItselfFeeds' => ['$a = $a ? 1 : 2; $b = f($b); [$c] = [$c];', ['$a', '$b', '$c']];
+        yield 'variableWhoseOldValueIsUsedFeeds'
+            => ['$x = $a++; $x = $b ??= 1; f($c .= "s"); $x = ($d = $d ?? 1); $a = $b = $c = $d = 1;', ['$a', '$b', '$c', '$d']];
+        yield 'variableNamedInCompactFeeds' => ['$x = compact("a"); $a = 1;', ['$a']];
+        yield 'variableWrittenInALoopLeftByABreakFeeds' => ['if (f()) { break; } $a = 1;', ['$a']];
+        yield 'variableWrittenBeforeTheBreakDoesNotFeed' => ['$a = 1; if (f()) { break; } $b = 1; break;', ['$b']];
+        yield 'breakOfANestedLoopOrSwitchDoesNotLeaveTheLoop'
+            => ['while (f()) { break; } switch (f()) { case 1: break; default: continue 2; } $a = 1;', []];
+        yield 'variableWrittenInALoopLeftByAJumpOfANestedOneFeeds'
+            => ['while (f()) { break 2; } $a = 1;', ['$a']];
+        yield 'variableWrittenInALoopContinuingTheOneAroundItFeeds'
+            => ['if (f()) { continue 2; } $a = 1;', ['$a']];
     }
 }

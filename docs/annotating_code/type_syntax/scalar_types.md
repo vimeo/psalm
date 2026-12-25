@@ -74,6 +74,21 @@ function takesClassName(string $s) : void {}
 
 You can also parameterize `class-string` with an object name e.g. [`class-string<Foo>`](value_types.md#regular-class-constants). This tells Psalm that any matching type must either be a class string of `Foo` or one of its descendants.
 
+`interface-string<Foo>` is the name of `Foo` or of an interface that extends it:
+
+```php
+<?php
+interface Payable {}
+interface Refundable extends Payable {}
+final class Invoice implements Payable {}
+
+/** @param interface-string<Payable> $name */
+function takes(string $name): void {}
+
+takes(Refundable::class); // no issue
+takes(Invoice::class);    // InvalidArgument
+```
+
 ## trait-string
 
 Psalm also supports a `trait-string` annotation denoting a trait that exists.

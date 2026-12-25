@@ -15,14 +15,13 @@ use Amp\DeferredFuture;
  */
 final class ClientHandler
 {
-    public IdGenerator $idGenerator;
+    private int $next_request_id = 1;
 
     /**
      * @psalm-mutation-free
      */
     public function __construct(public ProtocolReader $protocolReader, public ProtocolWriter $protocolWriter)
     {
-        $this->idGenerator = new IdGenerator;
     }
 
     /**
@@ -34,38 +33,37 @@ final class ClientHandler
      */
     public function request(string $method, array|object $params): mixed
     {
-        $id = $this->idGenerator->generate();
+        $id = $this->next_request_id++;
+        $deferred = new DeferredFuture();
 
-                $this->protocolWriter->write(
-                    new Message(
-                        new Request($id, $method, (object) $params),
-                    ),
-                );
+        $listener = function (Message $msg) use ($id, $deferred, &$listener): void {
+            /**
+             * @psalm-suppress UndefinedPropertyFetch
+             * @psalm-suppress MixedArgument
+             */
+            if ($msg->body
+                && Response::isResponse($msg->body)
+                && $msg->body->id === $id
+            ) {
+                // Received a response
+                $this->protocolReader->removeListener('message', $listener);
+                if (SuccessResponse::isSuccessResponse($msg->body)) {
+                    $deferred->complete($msg->body->result);
+                } else {
+                    $deferred->error($msg->body->error);
+                }
+            }
+        };
+        // before the write, which may wait for the client to read, and read its response meanwhile
+        $this->protocolReader->on('message', $listener);
 
-                $deferred = new DeferredFuture();
+        $this->protocolWriter->write(
+            new Message(
+                new Request($id, $method, (object) $params),
+            ),
+        );
 
-                $listener =
-                    function (Message $msg) use ($id, $deferred, &$listener): void {
-                        /**
-                         * @psalm-suppress UndefinedPropertyFetch
-                         * @psalm-suppress MixedArgument
-                         */
-                        if ($msg->body
-                            && Response::isResponse($msg->body)
-                            && $msg->body->id === $id
-                        ) {
-                            // Received a response
-                            $this->protocolReader->removeListener('message', $listener);
-                            if (SuccessResponse::isSuccessResponse($msg->body)) {
-                                $deferred->complete($msg->body->result);
-                            } else {
-                                $deferred->error($msg->body->error);
-                            }
-                        }
-                    };
-                $this->protocolReader->on('message', $listener);
-
-                return $deferred->getFuture()->await();
+        return $deferred->getFuture()->await();
     }
 
     /**

@@ -14,23 +14,19 @@ use Psalm\StatementsSource;
  * @psalm-immutable
  * @api
  */
-final class FunctionReturnTypeProviderEvent
+final readonly class FunctionReturnTypeProviderEvent
 {
     /**
-     * Use this hook for providing custom return type logic. If this plugin does not know what a function should
-     * return but another plugin may be able to determine the type, return null. Otherwise return a mixed union type
-     * if something should be returned, but can't be more specific.
-     *
      * @param non-empty-string $function_id
      * @internal
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly StatementsSource $statements_source,
-        private readonly string $function_id,
-        private readonly FuncCall $stmt,
-        private readonly Context $context,
-        private readonly CodeLocation $code_location,
+        private StatementsSource $statements_source,
+        private string $function_id,
+        private FuncCall $stmt,
+        private Context $context,
+        private CodeLocation $code_location,
     ) {
     }
 

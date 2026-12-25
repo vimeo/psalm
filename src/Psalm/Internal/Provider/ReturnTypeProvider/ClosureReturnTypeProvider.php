@@ -6,8 +6,12 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
 use PhpParser\Node\Expr\MethodCall;
+use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
@@ -82,20 +86,20 @@ final class ClosureReturnTypeProvider implements MethodReturnTypeProviderInterfa
                     );
 
                     if ($candidate_callable) {
-                        $closure_types[] = new TClosure(
+                        $closure_types[] = self::bindMethodTemplates($codebase, new TClosure(
                             $candidate_callable->params,
                             $candidate_callable->return_type,
                             $candidate_callable->purity,
                             callable_id: $candidate_callable->callable_id,
                             templates: $candidate_callable->templates,
-                        );
+                        ));
                     } else {
                         return Type::getClosure();
                     }
                 }
             }
 
-            if ($closure_types) {
+            if ($closure_types !== []) {
                 return TypeCombiner::combine($closure_types, $codebase)->setParentNodes($parent_nodes);
             }
 
@@ -116,7 +120,7 @@ final class ClosureReturnTypeProvider implements MethodReturnTypeProviderInterfa
 
             $closure = $method_name_lowercase === 'bindto'
                 ? ($stmt instanceof MethodCall ? $stmt->var : null)
-                : ($call_args[0]->value ?? null);
+                : (ArgumentsAnalyzer::getCallMapArgs('closure::bind', $call_args)[0] ?? null)?->value;
 
             $closure_type = $closure !== null ? $type_provider->getType($closure) : null;
 
@@ -139,5 +143,27 @@ final class ClosureReturnTypeProvider implements MethodReturnTypeProviderInterfa
         }
 
         return null;
+    }
+
+    /**
+     * The closure of a method with templates of its own: generic, as `Closure<T>(T): T` is, as no argument binds them
+     * where it is created
+     */
+    private static function bindMethodTemplates(Codebase $codebase, TClosure $closure): TClosure
+    {
+        if ($closure->templates !== null
+            || $closure->callable_id === null
+            || !MethodIdentifier::isValidMethodIdReference($closure->callable_id)
+        ) {
+            return $closure;
+        }
+
+        $method_id = MethodIdentifier::wrap($closure->callable_id);
+
+        if (!$codebase->methods->hasStorage($method_id)) {
+            return $closure;
+        }
+
+        return CallableTemplates::bind($codebase, $closure, $codebase->methods->getStorage($method_id));
     }
 }

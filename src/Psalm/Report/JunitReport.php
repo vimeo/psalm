@@ -7,12 +7,12 @@ namespace Psalm\Report;
 use DOMDocument;
 use DOMElement;
 use Override;
-use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Report;
 
 use function count;
 use function htmlspecialchars_decode;
+use function max;
 use function trim;
 
 use const ENT_QUOTES;
@@ -32,41 +32,14 @@ final class JunitReport extends Report
     public function create(): string
     {
         $errors = 0;
-        $tests = 0;
+        $issues_by_file = [];
 
-        $ndata = [];
-
-        foreach ($this->issues_data as $error) {
-            $is_error = $error->severity === IssueData::SEVERITY_ERROR;
-            $is_warning = $error->severity === IssueData::SEVERITY_INFO;
-
-            if (!$is_error && !$is_warning) {
-                continue;
-            }
-
-            if ($is_error) {
+        foreach ($this->issues_data as $issue_data) {
+            if ($issue_data->severity === IssueData::SEVERITY_ERROR) {
                 $errors++;
             }
 
-            $tests++;
-
-            $fname = $this->xmlText($error->file_name);
-
-            if (!isset($ndata[$fname])) {
-                $ndata[$fname] = [
-                    'errors'   => $is_error ? 1 : 0,
-                    'warnings' => $is_warning ? 1 : 0,
-                    'failures' => [],
-                ];
-            } else {
-                if ($is_error) {
-                    $ndata[$fname]['errors']++;
-                } else {
-                    $ndata[$fname]['warnings']++;
-                }
-            }
-
-            $ndata[$fname]['failures'][] = $error;
+            $issues_by_file[$this->xmlText($issue_data->file_name)][$issue_data->type][] = $issue_data;
         }
 
         $dom = new DOMDocument('1.0', 'UTF-8');
@@ -80,14 +53,12 @@ final class JunitReport extends Report
         $suites->setAttribute('failures', (string) $errors);
         $suites->setAttribute('errors', '0');
         $suites->setAttribute('name', 'psalm');
-        $suites->setAttribute('tests', (string) $tests);
+        $suites->setAttribute('tests', (string) max(1, count($this->issues_data)));
         $suites->setAttribute('xmlns:xsi', 'http://www.w3.org/2001/XMLSchema-instance');
         $suites->setAttribute('xsi:noNamespaceSchemaLocation', $schema);
         $dom->appendChild($suites);
 
-        if (!count($ndata)) {
-            $suites->setAttribute('tests', '1');
-
+        if ($issues_by_file === []) {
             $testsuite = $dom->createElement('testsuite');
             $testsuite->setAttribute('name', 'psalm');
             $testsuite->setAttribute('failures', '0');
@@ -100,74 +71,52 @@ final class JunitReport extends Report
 
             $suites->appendChild($testsuite);
         } else {
-            foreach ($ndata as $file => $report) {
-                $this->createTestSuite($dom, $suites, $file, $report);
+            foreach ($issues_by_file as $file => $issues_by_type) {
+                $this->createTestSuite($dom, $suites, $file, $issues_by_type);
             }
         }
-
-
 
         return $dom->saveXML();
     }
 
     /**
-     * @param  array{
-     *         errors: int,
-     *         warnings: int,
-     *         failures: list<IssueData>
-     *         } $report
+     * @param array<string, non-empty-list<IssueData>> $issues_by_type
      */
-    private function createTestSuite(DOMDocument $dom, DOMElement $parent, string $file, array $report): void
+    private function createTestSuite(DOMDocument $dom, DOMElement $parent, string $file, array $issues_by_type): void
     {
-        $totalTests = $report['errors'] + $report['warnings'];
-        if ($totalTests < 1) {
-            $totalTests = 1;
-        }
-
+        $errors = 0;
+        $tests = 0;
         $testsuite = $dom->createElement('testsuite');
-        $testsuite->setAttribute('name', $file);
-        $testsuite->setAttribute('failures', (string) $report['errors']);
-        $testsuite->setAttribute('errors', '0');
-        $testsuite->setAttribute('tests', (string) $totalTests);
 
-        $failuresByType = $this->groupByType($report['failures']);
+        foreach ($issues_by_type as $type => $issues) {
+            foreach ($issues as $issue_data) {
+                $tests++;
 
-        foreach ($failuresByType as $type => $data) {
-            foreach ($data as $d) {
                 $testcase = $dom->createElement('testcase');
-                $testcase->setAttribute('name', "{$file}:{$d->line_from}");
+                $testcase->setAttribute('name', "{$file}:{$issue_data->line_from}");
                 $testcase->setAttribute('classname', $type);
-                $testcase->setAttribute('assertions', (string) count($data));
+                $testcase->setAttribute('assertions', (string) count($issues));
 
-                if ($d->severity === Config::REPORT_ERROR) {
-                    $issue = $dom->createElement('failure');
-                    $issue->setAttribute('type', $type);
+                if ($issue_data->severity === IssueData::SEVERITY_ERROR) {
+                    $errors++;
+                    $result = $dom->createElement('failure');
+                    $result->setAttribute('type', $type);
                 } else {
-                    $issue = $dom->createElement('skipped');
+                    $result = $dom->createElement('skipped');
                 }
-                $issue->nodeValue = $this->dataToOutput($d);
+                $result->nodeValue = $this->dataToOutput($issue_data);
 
-                $testcase->appendChild($issue);
+                $testcase->appendChild($result);
                 $testsuite->appendChild($testcase);
             }
         }
+
+        $testsuite->setAttribute('name', $file);
+        $testsuite->setAttribute('failures', (string) $errors);
+        $testsuite->setAttribute('errors', '0');
+        $testsuite->setAttribute('tests', (string) $tests);
+
         $parent->appendChild($testsuite);
-    }
-
-    /**
-     * @param list<IssueData> $failures
-     * @return array<string, non-empty-list<IssueData>>
-     * @psalm-mutation-free
-     */
-    private function groupByType(array $failures): array
-    {
-        $nfailures = [];
-
-        foreach ($failures as $failure) {
-            $nfailures[$failure->type][] = $failure;
-        }
-
-        return $nfailures;
     }
 
     /**

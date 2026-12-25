@@ -6,10 +6,13 @@ namespace Psalm\Internal\Diff;
 
 use Closure;
 use Exception;
+use PhpParser\Node;
 use PhpParser\Node\Stmt;
 
 use function array_reverse;
 use function count;
+use function preg_match;
+use function substr;
 
 /**
  * Borrows from https://github.com/nikic/PHP-Parser/blob/master/lib/PhpParser/Internal/Differ.php
@@ -80,13 +83,13 @@ abstract class AstDiffer
 
     /**
      * @param array<int, array<int, int>> $trace
-     * @param array<int, Stmt> $a
-     * @param array<int, Stmt> $b
-     * @param array<int, bool> $bc
+     * @param array<int, Stmt|string> $a
+     * @param array<int, Stmt|string> $b
+     * @param array<int, bool> $bc whether the body of each kept element of $a changed
      * @return list<DiffElem>
      * @psalm-pure
      */
-    protected static function extractDiff(array $trace, int $x, int $y, array $a, array $b, array $bc): array
+    public static function extractDiff(array $trace, int $x, int $y, array $a, array $b, array $bc = []): array
     {
         $result = [];
         for ($d = count($trace) - 1; $d >= 0; --$d) {
@@ -104,7 +107,7 @@ abstract class AstDiffer
 
             while ($x > $prevX && $y > $prevY) {
                 $result[] = new DiffElem(
-                    $bc[$x - 1] ? DiffElem::TYPE_KEEP_SIGNATURE : DiffElem::TYPE_KEEP,
+                    $bc[$x - 1] ?? false ? DiffElem::TYPE_KEEP_SIGNATURE : DiffElem::TYPE_KEEP,
                     $a[$x - 1],
                     $b[$y - 1],
                 );
@@ -128,5 +131,66 @@ abstract class AstDiffer
         }
 
         return array_reverse($result);
+    }
+
+    /**
+     * Whether the code of a statement matches a regex: the docblock and the signature of a method or a function, and
+     * the whole code of another statement
+     *
+     * @param non-empty-string|null $regex
+     * @psalm-pure
+     */
+    protected static function signatureMatches(Node\Stmt $node, string $code, ?string $regex): bool
+    {
+        if ($regex === null) {
+            return false;
+        }
+
+        [$start, $end] = self::getRange($node);
+
+        $first_stmt = $node instanceof Node\FunctionLike ? $node->getStmts()[0] ?? null : null;
+
+        if ($first_stmt !== null) {
+            $end = self::getRange($first_stmt)[0] - 1;
+        }
+
+        return preg_match($regex, substr($code, $start, $end - $start + 1)) === 1;
+    }
+
+    /**
+     * Whether the code of a statement, its docblock included, matches a regex
+     *
+     * @param non-empty-string|null $regex
+     * @psalm-pure
+     */
+    protected static function codeMatches(Node\Stmt $node, string $code, ?string $regex): bool
+    {
+        return $regex !== null && preg_match($regex, self::getStatementCode($node, $code)) === 1;
+    }
+
+    /**
+     * The code of a node, its docblock included
+     *
+     * @psalm-pure
+     */
+    protected static function getStatementCode(Node $node, string $code): string
+    {
+        [$start, $end] = self::getRange($node);
+
+        return substr($code, $start, $end - $start + 1);
+    }
+
+    /**
+     * The start of the docblock of a node, or of the node without one, and its end
+     *
+     * @return array{int, int}
+     * @psalm-pure
+     */
+    protected static function getRange(Node $node): array
+    {
+        return [
+            $node->getDocComment()?->getStartFilePos() ?? (int) $node->getAttribute('startFilePos'),
+            (int) $node->getAttribute('endFilePos'),
+        ];
     }
 }

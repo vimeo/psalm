@@ -10,8 +10,11 @@ use Psalm\Exception\CircularReferenceException;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TString;
 
 /**
  * @psalm-immutable
@@ -34,6 +37,12 @@ final class EnumCaseStorage implements HasAttributesInterface
          * The taints of its value (`@psalm-taint-source`)
          */
         public int $taint_source_types = 0,
+        /**
+         * The type of a value that is an int or a string whose content isn't known, such as `PHP_VERSION_ID`
+         *
+         * @var 'int'|'string'|null
+         */
+        public ?string $non_literal_value_type = null,
     ) {
     }
 
@@ -47,27 +56,52 @@ final class EnumCaseStorage implements HasAttributesInterface
     }
 
     /**
+     * The type of the value: a literal, an int or a string whose content isn't known, or mixed when it has none
+     */
+    public function getValueType(ClassLikes $classlikes): TLiteralInt|TLiteralString|TInt|TString|TMixed
+    {
+        try {
+            return $this->resolveValueType($classlikes) ?? new TMixed();
+        } catch (CircularReferenceException) {
+            return new TMixed();
+        }
+    }
+
+    /**
      * @throws CircularReferenceException when the value refers back to this case
      */
     public function resolveValue(ClassLikes $classlikes): TLiteralInt|TLiteralString|null
     {
-        $case_value = $this->value;
+        $value_type = $this->resolveValueType($classlikes);
 
-        if ($case_value instanceof UnresolvedConstantComponent) {
-            $case_value = ConstantTypeResolver::resolve(
-                $classlikes,
-                $case_value,
-            );
+        return $value_type instanceof TLiteralInt || $value_type instanceof TLiteralString ? $value_type : null;
+    }
 
-            // a constant that is undefined, from a file that is not scanned, or not an int or a string has no value
-            if (!$case_value instanceof TLiteralString
-                && !$case_value instanceof TLiteralInt
-            ) {
-                return null;
-            }
+    /**
+     * The type of the value, null when it has none: a constant that is undefined, from a file that is not scanned, or
+     * not an int or a string
+     *
+     * @throws CircularReferenceException when the value refers back to this case
+     */
+    public function resolveValueType(ClassLikes $classlikes): TLiteralInt|TLiteralString|TInt|TString|null
+    {
+        if (!$this->value instanceof UnresolvedConstantComponent) {
+            return $this->value ?? match ($this->non_literal_value_type) {
+                'int' => new TInt(),
+                'string' => new TString(),
+                default => null,
+            };
         }
 
-        return $case_value;
+        $type = ConstantTypeResolver::resolveUnion($classlikes, $this->value);
+
+        return match (true) {
+            $type->isSingleIntLiteral() => $type->getSingleIntLiteral(),
+            $type->isSingleStringLiteral() => $type->getSingleStringLiteral(),
+            $type->isInt() => new TInt(),
+            $type->isString() => new TString(),
+            default => null,
+        };
     }
 
     /**

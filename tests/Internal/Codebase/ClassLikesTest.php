@@ -61,6 +61,27 @@ final class ClassLikesTest extends TestCase
         self::assertSame('Foo', $this->classlikes->getUnAliasedName('Qoo'));
     }
 
+    public function testUnAliasedNameInLowercase(): void
+    {
+        self::assertSame('foo', $this->classlikes->getUnAliasedNameLc('Foo'));
+
+        $this->classlikes->addClassAlias('Foo', 'Bar');
+        $this->classlikes->addClassAlias('Bar', 'Baz');
+
+        self::assertSame('foo', $this->classlikes->getUnAliasedNameLc('BAZ'));
+        self::assertSame('foo', $this->classlikes->getUnAliasedNameLc('baz'));
+        self::assertSame('qoo', $this->classlikes->getUnAliasedNameLc('Qoo'));
+    }
+
+    public function testAliasedClassExists(): void
+    {
+        $this->classlikes->addFullyQualifiedClassName('Foo');
+        $this->classlikes->addClassAlias('Foo', 'Bar');
+
+        self::assertTrue($this->classlikes->classExists('BAR'));
+        self::assertFalse($this->classlikes->classExists('Baz'));
+    }
+
     public function testThreadDataCarriesAliases(): void
     {
         $codebase = $this->project_analyzer->getCodebase();
@@ -83,17 +104,21 @@ final class ClassLikesTest extends TestCase
         $this->classlikes->addClassAlias('Bar', 'Foo');
 
         self::assertSame('Bar', $this->classlikes->getUnAliasedName('Bar'));
+        self::assertSame('bar', $this->classlikes->getUnAliasedNameLc('Bar'));
 
         $this->classlikes->addFullyQualifiedClassName('Bar');
         $this->classlikes->addNeverDeclaredClassLike('bar');
 
         self::assertSame('Bar', $this->classlikes->getUnAliasedName('Bar'));
+        self::assertSame('bar', $this->classlikes->getUnAliasedNameLc('Bar'));
 
         $this->classlikes->addFullyQualifiedClassName('Foo');
         $this->classlikes->addNeverDeclaredClassLike('foo');
 
         self::assertSame('Bar', $this->classlikes->getUnAliasedName('Bar'));
+        self::assertSame('bar', $this->classlikes->getUnAliasedNameLc('Bar'));
         self::assertSame('Foo', $this->classlikes->getUnAliasedName('Foo'));
+        self::assertSame('foo', $this->classlikes->getUnAliasedNameLc('Foo'));
     }
 
     public function testThreadDataCarriesNeverDeclaredClassLikes(): void

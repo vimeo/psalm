@@ -8,11 +8,16 @@ use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Union;
 use RuntimeException;
 use Throwable;
+
+use function array_filter;
+use function array_map;
+use function array_values;
 
 final class ThrowsAnnotationTest extends TestCase
 {
@@ -78,6 +83,453 @@ final class ThrowsAnnotationTest extends TestCase
         $context = new Context();
 
         $this->analyzeFile('somefile.php', $context);
+    }
+
+    public function testSelfStaticAndParentOfANonThrowableClassAsThrows(): void
+    {
+        $this->assertSame(
+            [
+                'InvalidThrow 5: Class supplied for @throws Foo does not implement Throwable',
+                'InvalidThrow 8: Class supplied for @throws Foo does not implement Throwable',
+                'InvalidThrow 13: Class supplied for @throws Foo does not implement Throwable',
+            ],
+            $this->analyzeThrows('<?php
+                class Foo {
+                    /**
+                     * @return void
+                     * @throws self */
+                    public function a() {}
+
+                    /** @throws static */
+                    public function b(): void {}
+                }
+
+                class Bar extends Foo {
+                    /** @throws parent */
+                    public function c(): void {}
+                }'),
+        );
+    }
+
+    public function testSelfStaticAndParentCoverWhatTheMethodThrows(): void
+    {
+        $this->assertSame(
+            [
+                'MissingThrowsDocblock 33: Base is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                class Base extends Exception {
+                    /** @throws self */
+                    public static function a(): void {
+                        throw new self();
+                    }
+
+                    /** @throws static */
+                    public static function b(): void {
+                        throw new self();
+                    }
+                }
+
+                class Child extends Base {
+                    /** @throws parent */
+                    public static function c(): void {
+                        throw new Base();
+                    }
+                }
+
+                trait CreatesItself {
+                    /** @throws self */
+                    public static function create(): void {
+                        throw new self();
+                    }
+                }
+
+                class UsesTrait extends Exception {
+                    use CreatesItself;
+                }
+
+                function caller(): void {
+                    Base::a();
+                }
+
+                /** @throws Base */
+                function declaringCaller(): void {
+                    Base::a();
+                    Base::b();
+                    Child::c();
+                }'),
+        );
+    }
+
+    public function testAliasAsThrowsCoversTheClassAndItsChildren(): void
+    {
+        $this->assertSame(
+            [],
+            $this->analyzeThrows('<?php
+                class NewError extends Exception {}
+                class ChildError extends NewError {}
+                class_alias(NewError::class, OldError::class);
+
+                /** @throws OldError */
+                function throwsTheClass(): void {
+                    throw new NewError();
+                }
+
+                /** @throws OldError */
+                function throwsAChild(): void {
+                    throw new ChildError();
+                }'),
+        );
+    }
+
+    public function testAliasDeclaredByTheCalleeIsTheClassItNames(): void
+    {
+        $this->assertSame(
+            [
+                'MissingThrowsDocblock 24: NewError is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                class NewError extends Exception {}
+                class_alias(NewError::class, OldError::class);
+
+                /** @throws OldError */
+                function callee(): void {
+                    throw new OldError();
+                }
+                /** @throws OldError */
+                function declaresTheAlias(): void {
+                    callee();
+                }
+                /** @throws NewError */
+                function declaresTheClass(): void {
+                    callee();
+                }
+                function catchesTheClass(): void {
+                    try { callee(); } catch (NewError $_) {}
+                }
+                function catchesTheAlias(): void {
+                    try { callee(); } catch (OldError $_) {}
+                }
+                function declaresNothing(): void {
+                    callee();
+                }'),
+        );
+    }
+
+    public function testTypeAliasAsThrowsStandsForTheClassesOfItsType(): void
+    {
+        $this->assertSame(
+            [
+                'MissingThrowsDocblock 24: LogicException is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 24: RangeException is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                /**
+                 * @psalm-type Failure = LogicException|RangeException
+                 * @psalm-type AnyFailure = Failure|ErrorException
+                 */
+                final class A {
+                    /** @throws Failure */
+                    public static function fail(bool $b): void {
+                        throw $b ? new LogicException() : new RangeException();
+                    }
+
+                    /** @throws AnyFailure */
+                    public static function failOtherwise(): void {
+                        throw new ErrorException();
+                    }
+
+                    /** @throws ErrorException|Failure */
+                    public static function failBoth(): void {
+                        self::fail(true);
+                        self::failOtherwise();
+                    }
+
+                    public static function declaresNothing(): void {
+                        self::fail(true);
+                    }
+                }'),
+        );
+    }
+
+    public function testTypeAliasOfAnIntersectionAsThrows(): void
+    {
+        $this->assertSame(
+            [],
+            $this->analyzeThrows('<?php
+                interface Marker {}
+                class MarkedError extends Exception implements Marker {}
+
+                /** @psalm-type Failure = Marker&Throwable */
+                final class A {
+                    /** @throws Failure */
+                    public function fail(): void {
+                        throw new MarkedError();
+                    }
+                }'),
+        );
+    }
+
+    public function testUnionInAnIntersectionAsThrowsIsIntersectedAsAWhole(): void
+    {
+        $this->assertSame(
+            [],
+            $this->analyzeThrows('<?php
+                interface MarkerA {}
+                interface MarkerB {}
+                class MarkedError extends Exception implements MarkerA {}
+
+                /**
+                 * @psalm-type Marker = MarkerA|MarkerB
+                 * @psalm-type Nullable = MarkerA|null
+                 */
+                final class A {
+                    /** @throws Nullable&Throwable */
+                    public function nullable(): void {
+                        throw new MarkedError();
+                    }
+
+                    /** @throws Marker&Throwable */
+                    public function alias(): void {
+                        throw new MarkedError();
+                    }
+
+                    /** @throws (MarkerA|MarkerB)&Throwable */
+                    public function written(): void {
+                        throw new MarkedError();
+                    }
+                }'),
+        );
+    }
+
+    public function testRelativeClassInAnyCaseAndClassWithParenthesesAsThrows(): void
+    {
+        $this->assertSame(
+            [],
+            $this->analyzeThrows('<?php
+                namespace Ns;
+
+                class ParentError extends \Exception {}
+
+                class Error extends ParentError {
+                    /** @throws Self */
+                    public static function a(): void {
+                        throw new self();
+                    }
+
+                    /** @throws STATIC */
+                    public static function b(): void {
+                        throw new self();
+                    }
+
+                    /** @throws Parent */
+                    public static function c(): void {
+                        throw new ParentError();
+                    }
+                }
+
+                /** @throws Error() */
+                function d(): void {
+                    throw new Error();
+                }
+
+                /** @throws (Error */
+                function e(): void {
+                    throw new Error();
+                }
+
+                /** @throws ParentError)|Error */
+                function f(): void {
+                    throw new Error();
+                }'),
+        );
+    }
+
+    public function testNullAloneAsThrowsIsReported(): void
+    {
+        $this->assertSame(
+            ['ReservedWord 2: null is a reserved word'],
+            $this->analyzeThrows('<?php
+                /** @throws null */
+                function foo(): void {}'),
+        );
+    }
+
+    public function testNullableAsThrowsIsTheClass(): void
+    {
+        $this->assertSame(
+            [
+                'MissingThrowsDocblock 13: LogicException is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                /** @throws ?LogicException */
+                function nullable(): void {
+                    throw new LogicException();
+                }
+
+                /** @throws LogicException|null */
+                function orNull(): void {
+                    throw new LogicException();
+                }
+
+                function declaresNothing(): void {
+                    nullable();
+                }'),
+        );
+    }
+
+    public function testIntersectionWithAnAliasAsThrows(): void
+    {
+        $this->assertSame(
+            [],
+            $this->analyzeThrows('<?php
+                interface Marker {}
+                class NewError extends Exception {}
+                class Both extends NewError implements Marker {}
+                class_alias(NewError::class, OldError::class);
+
+                /** @throws OldError&Marker */
+                function callee(): void {
+                    throw new Both();
+                }
+                function catchesTheClass(): void {
+                    try { callee(); } catch (NewError $_) {}
+                }'),
+        );
+    }
+
+    public function testTemplateBoundByAnAliasAsThrows(): void
+    {
+        $this->assertSame(
+            [
+                'MissingThrowsDocblock 17: ChildError is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                class NewError extends Exception {}
+                class ChildError extends NewError {}
+                class_alias(NewError::class, OldError::class);
+
+                /**
+                 * @template E of OldError
+                 * @param E $e
+                 * @throws E
+                 */
+                function rethrow(OldError $e): void {
+                    throw $e;
+                }
+
+                function caller(): void {
+                    // the class the template is bound to
+                    rethrow(new ChildError());
+                }'),
+        );
+    }
+
+    public function testIgnoredExceptionNamedByItsAlias(): void
+    {
+        $config = Config::getInstance();
+        $config->ignored_exceptions['OldError'] = true;
+        $config->ignored_exceptions_and_descendants['OldParentError'] = true;
+
+        $this->assertSame(
+            [],
+            $this->analyzeThrows('<?php
+                class NewError extends Exception {}
+                class_alias(NewError::class, OldError::class);
+                class NewParentError extends Exception {}
+                class_alias(NewParentError::class, OldParentError::class);
+
+                /** @throws OldError */
+                function callee(): void {
+                    throw new NewError();
+                }
+                function throwsIgnored(): void {
+                    callee();
+                    throw new NewError();
+                }
+                function throwsIgnoredParent(): void {
+                    throw new NewParentError();
+                }'),
+        );
+    }
+
+    public function testIgnoredExceptionInterfaceAndItsDescendants(): void
+    {
+        $config = Config::getInstance();
+        $config->ignored_exceptions_and_descendants['Ignored'] = true;
+
+        $this->assertSame(
+            ['MissingThrowsDocblock 22: Other is thrown but not caught - please either catch'
+                . ' or add a @throws annotation'],
+            $this->analyzeThrows('<?php
+                interface Ignored extends Throwable {}
+                interface ChildOfIgnored extends Ignored {}
+                class Implementing extends Exception implements Ignored {}
+                class ImplementingAChild extends Exception implements ChildOfIgnored {}
+                class Descendant extends Implementing {}
+                class Other extends Exception {}
+
+                function f(int $i, ChildOfIgnored $e): void {
+                    if ($i === 1) {
+                        throw new Implementing();
+                    }
+                    if ($i === 2) {
+                        throw new ImplementingAChild();
+                    }
+                    if ($i === 3) {
+                        throw new Descendant();
+                    }
+                    if ($i === 4) {
+                        throw $e;
+                    }
+                    throw new Other();
+                }'),
+        );
+    }
+
+    public function testIntersectionWithSelfInATraitAsThrows(): void
+    {
+        $this->assertSame(
+            ['InvalidThrow 3: Class supplied for @throws NotThrowable&Countable does not implement Throwable'],
+            $this->analyzeThrows('<?php
+                trait CreatesItself {
+                    /** @throws self&Countable */
+                    public function create(): void {}
+                }
+
+                class NotThrowable {
+                    use CreatesItself;
+                }'),
+        );
+    }
+
+    /**
+     * The inherited `self` is the class of the method it is written on
+     */
+    public function testInheritedSelfAsThrows(): void
+    {
+        $this->assertSame(
+            [],
+            $this->analyzeThrows('<?php
+                class Base extends Exception {
+                    /** @throws self */
+                    public function a(): void {
+                        throw new self();
+                    }
+                }
+
+                class Child extends Base {
+                    public function a(): void {
+                        throw new Base();
+                    }
+                }'),
+        );
     }
 
     public function testIntersectionWithThrowableAsThrows(): void
@@ -236,6 +688,49 @@ final class ThrowsAnnotationTest extends TestCase
         $context = new Context();
 
         $this->analyzeFile('somefile.php', $context);
+    }
+
+    public function testThrowOfASwitchCaseThatNeverReachesItsEnd(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('MissingThrowsDocblock');
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(int $i): void {
+                    switch ($i) {
+                        case 1:
+                            throw new LogicException();
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testThrowOfAnImpossibleDefaultIsNotReported(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param "a"|"b" $s */
+                function f(string $s): int {
+                    switch ($s) {
+                        case "a":
+                            return 1;
+                        case "b":
+                            return 2;
+                        default:
+                            throw new LogicException();
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
     }
 
     public function testCatchingTheThrowableOfAnIntersectionCoversTheGroup(): void
@@ -672,6 +1167,84 @@ final class ThrowsAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testThrowInAFinallyIsReported(): void
+    {
+        $this->assertSame(
+            [
+                'MissingThrowsDocblock 6: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 13: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                class Failure extends Exception {}
+
+                function throwsInTheFinally(): void {
+                    try { echo 1; } finally {
+                        throw new Failure();
+                    }
+                }
+
+                function callsInTheFinally(): void {
+                    $a = 1;
+                    try { echo $a; } finally {
+                        documented();
+                        $a = 2;
+                    }
+                }
+
+                /** @throws Failure */
+                function documented(): void {
+                    try { echo 1; } finally {
+                        if (rand(0, 1)) {
+                            throw new Failure();
+                        }
+                    }
+                }
+
+                function caughtByTheTryAround(): void {
+                    try {
+                        try { echo 1; } finally {
+                            documented();
+                        }
+                    } catch (Failure $_) {
+                    }
+                }'),
+        );
+    }
+
+    public function testExceptionDiscardedByAFinallyThatAlwaysLeavesIsNotReported(): void
+    {
+        $this->assertSame(
+            [
+                'MissingThrowsDocblock 16: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                class Failure extends Exception {}
+                class Other extends Exception {}
+
+                /** @throws Other */
+                function replaced(): void {
+                    try {
+                        throw new Failure();
+                    } finally {
+                        throw new Other();
+                    }
+                }
+
+                function sometimesReplaced(): void {
+                    try {
+                        throw new Failure();
+                    } finally {
+                        if (rand(0, 1)) {
+                            exit;
+                        }
+                    }
+                }'),
+        );
+    }
+
     public function testUndocumentedThrow(): void
     {
         $this->expectExceptionMessage('MissingThrowsDocblock');
@@ -730,6 +1303,504 @@ final class ThrowsAnnotationTest extends TestCase
         $context = new Context();
 
         $this->analyzeFile('somefile.php', $context);
+    }
+
+    public function testTemplateAsThrows(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @template E of Exception
+                 * @param E $e
+                 * @throws E
+                 */
+                function foo(Exception $e): void {
+                    throw $e;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testCallThatBindsTheThrownTemplateThrowsWhatItBindsItTo(): void
+    {
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 12: InvalidArgumentException' . $not_caught,
+            ],
+            $this->analyzeThrows('<?php
+                /**
+                 * @template E of Exception
+                 * @param E $e
+                 * @throws E
+                 */
+                function rethrow(Exception $e): void {
+                    throw $e;
+                }
+
+                function undeclared(): void {
+                    rethrow(new InvalidArgumentException());
+                }
+
+                /** @throws LogicException */
+                function declared(): void {
+                    rethrow(new InvalidArgumentException());
+                }
+
+                function caught(): void {
+                    try {
+                        rethrow(new InvalidArgumentException());
+                    } catch (LogicException $_) {}
+                }'),
+        );
+    }
+
+    public function testCallThatCannotBindTheThrownTemplateThrowsItsBound(): void
+    {
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 13: Exception' . $not_caught,
+            ],
+            $this->analyzeThrows('<?php
+                /**
+                 * @template E of Exception
+                 * @param E $e
+                 * @throws E
+                 */
+                function rethrow(Exception $e): void {
+                    throw $e;
+                }
+
+                /** @param list<Exception> $es */
+                function unknown(array $es): void {
+                    rethrow($es[0]);
+                }'),
+        );
+    }
+
+    public function testCallThatBindsTheThrownTemplateToATemplateOfTheCallerThrowsItAsThatTemplate(): void
+    {
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 25: RuntimeException' . $not_caught,
+            ],
+            $this->analyzeThrows('<?php
+                /**
+                 * @template E of Exception
+                 * @param E $e
+                 * @throws E
+                 */
+                function rethrow(Exception $e): void {
+                    throw $e;
+                }
+
+                /**
+                 * @template E2 of RuntimeException
+                 * @param E2 $e
+                 * @throws E2
+                 */
+                function forward(RuntimeException $e): void {
+                    rethrow($e);
+                }
+
+                /**
+                 * @template E3 of RuntimeException
+                 * @param E3 $e
+                 */
+                function undeclaredForward(RuntimeException $e): void {
+                    rethrow($e);
+                }'),
+        );
+    }
+
+    public function testThrowOfATemplateNotDeclaredAsThrownReportsItsBound(): void
+    {
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 8: RuntimeException' . $not_caught,
+            ],
+            $this->analyzeThrows('<?php
+
+                /**
+                 * @template E3 of RuntimeException
+                 * @param E3 $e
+                 */
+                function undeclaredThrowOfATemplate(RuntimeException $e): void {
+                    throw $e;
+                }'),
+        );
+    }
+
+    public function testMethodsThatThrowATemplateOfTheirClassOrTheirOwn(): void
+    {
+        self::assertSame(
+            [],
+            $this->analyzeThrows('<?php
+
+                /**
+                 * @template T of Exception
+                 */
+                final class Thrower {
+                    /** @param T $e */
+                    public function __construct(private Exception $e) {}
+
+                    /** @throws T */
+                    public function throwIt(): void {
+                        throw $this->e;
+                    }
+
+                    /**
+                     * @template E4 of Exception
+                     * @param E4 $e
+                     * @throws E4
+                     */
+                    public static function throwStatic(Exception $e): void {
+                        throw $e;
+                    }
+                }
+
+                /** @throws LogicException */
+                function throwers(): void {
+                    (new Thrower(new InvalidArgumentException()))->throwIt();
+                    Thrower::throwStatic(new DomainException());
+                }'),
+        );
+    }
+
+    public function testTemplateDeclaredBesideAClassIsThrownAsBoth(): void
+    {
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 14: LogicException' . $not_caught,
+            ],
+            $this->analyzeThrows('<?php
+
+                /**
+                 * @template E5 of Exception
+                 * @param E5 $e
+                 * @throws E5|LogicException
+                 */
+                function withAClass(Exception $e): void {
+                    throw $e;
+                }
+
+                /** @throws InvalidArgumentException */
+                function partlyDeclared(): void {
+                    withAClass(new InvalidArgumentException());
+                }'),
+        );
+    }
+
+    public function testConstructorThatThrowsATemplateOfItsClass(): void
+    {
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 17: InvalidArgumentException' . $not_caught,
+            ],
+            $this->analyzeThrows('<?php
+
+                /**
+                 * @template E6 of Exception
+                 */
+                final class ThrowingConstructor {
+                    /**
+                     * @param E6 $e
+                     * @throws E6
+                     */
+                    public function __construct(Exception $e) {
+                        throw $e;
+                    }
+                }
+
+                function constructed(): void {
+                    new ThrowingConstructor(new InvalidArgumentException());
+                }'),
+        );
+    }
+
+    public function testThrowOfAnotherClassOfTheBoundIsNotCoveredByTheTemplate(): void
+    {
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 10: RuntimeException' . $not_caught,
+            ],
+            $this->analyzeThrows('<?php
+
+                /**
+                 * @template E of Exception
+                 * @param E $e
+                 * @throws E
+                 */
+                function rethrowOrOther(Exception $e, bool $b): void {
+                    if ($b) {
+                        throw new RuntimeException();
+                    }
+                    throw $e;
+                }'),
+        );
+    }
+
+    public function testBodyOfAnImplementationOfAThrownTemplateIsCheckedAgainstIt(): void
+    {
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 14: RuntimeException' . $not_caught,
+            ],
+            $this->analyzeThrows('<?php
+
+                interface RethrowerI {
+                    /**
+                     * @template E of Exception
+                     * @param E $e
+                     * @throws E
+                     */
+                    public function rethrow(Exception $e): void;
+                }
+
+                final class Rethrower implements RethrowerI {
+                    public function rethrow(Exception $e): void {
+                        throw new RuntimeException();
+                    }
+                }'),
+        );
+    }
+
+    public function testBodyOfAMethodOfAClassBoundByExtendsMayThrowTheBoundClass(): void
+    {
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 16: RuntimeException' . $not_caught,
+                'MissingThrowsDocblock 23: RuntimeException' . $not_caught,
+            ],
+            $this->analyzeThrows('<?php
+
+                /** @template T of Exception */
+                abstract class BaseThrower {
+                    /** @throws T */
+                    abstract public function throwIt(): void;
+                }
+
+                /** @extends BaseThrower<InvalidArgumentException> */
+                final class BoundThrower extends BaseThrower {
+                    public function throwIt(): void {
+                        throw new InvalidArgumentException();
+                    }
+
+                    public function other(): void {
+                        throw new RuntimeException();
+                    }
+                }
+
+                /** @extends BaseThrower<InvalidArgumentException> */
+                final class ChildThrower extends BaseThrower {
+                    public function throwIt(): void {
+                        throw new RuntimeException();
+                    }
+                }'),
+        );
+    }
+
+    public function testBodyOfAMethodOfAClassBoundToATemplateMayThrowIt(): void
+    {
+        self::assertSame(
+            [],
+            $this->analyzeThrows('<?php
+
+                /** @template T of Exception */
+                abstract class BaseThrower {
+                    /** @throws T */
+                    abstract public function throwIt(): void;
+                }
+
+                /**
+                 * @template U of Exception
+                 * @extends BaseThrower<U>
+                 */
+                abstract class GenericThrower extends BaseThrower {
+                    /** @param U $e */
+                    public function __construct(private Exception $e) {}
+
+                    public function throwIt(): void {
+                        throw $this->e;
+                    }
+                }'),
+        );
+    }
+
+    public function testAnotherClassThrownAtTheLocationOfATemplateIsNotCoveredByIt(): void
+    {
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 9: RuntimeException' . $not_caught,
+            ],
+            $this->analyzeThrows('<?php
+
+                /**
+                 * @template E of Exception
+                 * @param E $e
+                 * @throws E
+                 */
+                function sameLocation(Exception $e, bool $b): void {
+                    throw $b ? $e : new RuntimeException();
+                }'),
+        );
+    }
+
+    public function testCallThrowingAnotherClassOfTheCalleeAtTheLocationOfTheTemplateIsNotCovered(): void
+    {
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 18: RuntimeException' . $not_caught,
+            ],
+            $this->analyzeThrows('<?php
+
+                /**
+                 * @template E of Exception
+                 * @param E $e
+                 * @throws E|RuntimeException
+                 */
+                function withRuntime(Exception $e): void {
+                    throw $e;
+                }
+
+                /**
+                 * @template E of Exception
+                 * @param E $e
+                 * @throws E
+                 */
+                function forwardsWithRuntime(Exception $e): void {
+                    withRuntime($e);
+                }'),
+        );
+    }
+
+    public function testCallThrowingAnotherClassOfTheBoundIsNotCoveredByTheTemplate(): void
+    {
+        $not_caught = ' is thrown but not caught - please either catch or add a @throws annotation';
+
+        self::assertSame(
+            [
+                'MissingThrowsDocblock 15: RuntimeException' . $not_caught,
+            ],
+            $this->analyzeThrows('<?php
+
+                /** @throws RuntimeException */
+                function fails(): void {
+                    throw new RuntimeException();
+                }
+
+                /**
+                 * @template E of Exception
+                 * @param E $e
+                 * @throws E
+                 */
+                function rethrowOrCall(Exception $e, bool $b): void {
+                    if ($b) {
+                        fails();
+                    }
+                    throw $e;
+                }'),
+        );
+    }
+
+    public function testCallBindsTheThrownTemplateOfAnImplementationWithoutADocblock(): void
+    {
+        self::assertSame(
+            [],
+            $this->analyzeThrows('<?php
+
+                interface RethrowerI {
+                    /**
+                     * @template E of Exception
+                     * @param E $e
+                     * @throws E
+                     */
+                    public function rethrow(Exception $e): void;
+                }
+
+                final class Rethrower implements RethrowerI {
+                    public function rethrow(Exception $e): void {
+                        throw $e;
+                    }
+                }
+
+                /** @throws LogicException */
+                function f(Rethrower $r): void {
+                    $r->rethrow(new InvalidArgumentException());
+                }'),
+        );
+    }
+
+    public function testCallBindsTheThrownClassTemplateOfAnInheritedMethod(): void
+    {
+        self::assertSame(
+            [],
+            $this->analyzeThrows('<?php
+
+                /** @template T of Exception */
+                abstract class BaseThrower {
+                    /** @throws T */
+                    abstract public function throwIt(): void;
+                }
+
+                /** @extends BaseThrower<InvalidArgumentException> */
+                final class ChildThrower extends BaseThrower {
+                    public function throwIt(): void {
+                        throw new InvalidArgumentException();
+                    }
+                }
+
+                /** @throws LogicException */
+                function g(ChildThrower $t): void {
+                    $t->throwIt();
+                }'),
+        );
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function analyzeThrows(string $code): array
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $this->addFile('somefile.php', $code);
+        $this->analyzeFile('somefile.php', new Context());
+
+        return array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ': ' . $issue->message,
+            array_values(array_filter(
+                IssueBuffer::getIssuesDataForFile('somefile.php'),
+                static fn(IssueData $issue): bool => $issue->type !== 'MissingOverrideAttribute',
+            )),
+        );
     }
 
     public function testDocumentedThrowUnionWithSpacesAroundPipe(): void
@@ -1194,6 +2265,87 @@ final class ThrowsAnnotationTest extends TestCase
         $context = new Context();
 
         $this->analyzeFile('somefile.php', $context);
+    }
+
+    public function testThrowsOfTheParentClassWinOverThoseOfAnInterfaceWhateverTheReturnType(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Runner
+                {
+                    /** @throws DomainException */
+                    public function run(): void;
+
+                    /** @throws DomainException */
+                    public function count(): int;
+                }
+
+                class Base
+                {
+                    /** @throws RangeException */
+                    public function run(): void
+                    {
+                        throw new RangeException();
+                    }
+
+                    /** @throws RangeException */
+                    public function count(): int
+                    {
+                        throw new RangeException();
+                    }
+                }
+
+                class Child extends Base implements Runner
+                {
+                    public function run(): void
+                    {
+                        throw new RangeException();
+                    }
+
+                    public function count(): int
+                    {
+                        throw new RangeException();
+                    }
+                }
+                ',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testThrowsOfAnInterfaceAreNotThoseOfAMethodInheritingThemFromItsParentClass(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('MissingThrowsDocblock - somefile.php:17:');
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Runner
+                {
+                    /** @throws DomainException */
+                    public function count(): int;
+                }
+
+                class Base
+                {
+                    /** @throws RangeException */
+                    public function count(): int { return 1; }
+                }
+
+                class Child extends Base implements Runner
+                {
+                    public function count(): int {
+                        throw new DomainException();
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
     }
 
     public function testDocumentedThrowInSubclassWithExtendedInheritDocblock(): void

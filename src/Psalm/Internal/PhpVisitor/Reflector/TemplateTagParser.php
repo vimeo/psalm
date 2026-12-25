@@ -8,7 +8,9 @@ use PhpParser\Comment\Doc;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\IncorrectDocblockException;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
+use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Storage\TemplateVariance;
 
 use function array_shift;
@@ -18,13 +20,14 @@ use function implode;
 use function in_array;
 use function ltrim;
 use function min;
+use function preg_match;
+use function preg_replace;
 use function preg_split;
 use function rtrim;
 use function str_starts_with;
 use function strlen;
 use function strtolower;
 use function substr;
-use function substr_count;
 use function trim;
 
 /**
@@ -78,8 +81,7 @@ final class TemplateTagParser
                 if ($default !== null) {
                     $defaults[$name][$source_prefix] = [
                         'type' => $default,
-                        'line_number' => $comment->getStartLine()
-                            + substr_count($comment->getText(), "\n", 0, $docblock_offset),
+                        'line_number' => DocblockParser::getTagLineNumber($comment, $offset),
                     ];
                 }
             }
@@ -125,7 +127,8 @@ final class TemplateTagParser
      */
     private static function parse(string $line, string $tag): array
     {
-        $parts = preg_split('/[\s]+/', CommentAnalyzer::sanitizeDocblockType($line)) ?: [];
+        // the bound and the default are kept as written: `'a  b'`
+        $parts = preg_split('/\s+/', CommentAnalyzer::sanitizeDocblockType($line), 3) ?: [];
         $name = array_shift($parts);
 
         if ($name === null || $name === '') {
@@ -163,6 +166,50 @@ final class TemplateTagParser
     }
 
     /**
+     * The bound and the default of the template a tag declares, as written, by their offset in the declaration
+     *
+     * @param string $declaration what follows the tag, up to the end of the docblock
+     * @return array<int, string>
+     * @throws DocblockParseException if a type has an invalid string
+     * @psalm-pure
+     */
+    public static function getWrittenTypes(string $declaration): array
+    {
+        if (!preg_match('/^\S+\s+((?:as|super|of)\s+)?/i', $declaration, $matches)) {
+            return [];
+        }
+
+        $start = strlen($matches[0]);
+        $rest = substr($declaration, $start);
+        $types = [];
+
+        if (isset($matches[1])) {
+            $equals = self::findDefaultSeparator($rest);
+            $bound = $equals === null ? $rest : rtrim(substr($rest, 0, $equals));
+            $types[$start] = self::getFirstWrittenType($bound);
+        } else {
+            $equals = str_starts_with($rest, '=') ? 0 : null;
+        }
+
+        if ($equals !== null) {
+            $default = ltrim(substr($rest, $equals + 1));
+            $types[strlen($declaration) - strlen($default)] = self::getFirstWrittenType($default);
+        }
+
+        return $types;
+    }
+
+    /**
+     * @throws DocblockParseException
+     * @psalm-pure
+     */
+    private static function getFirstWrittenType(string $line): string
+    {
+        // the last type of a docblock is followed by its margin
+        return (string) preg_replace('/\s*(?:\n[ \t]*\*?[ \t]*)*$/', '', CommentAnalyzer::splitDocLine($line)[0]);
+    }
+
+    /**
      * The offset of the `=` that follows the bound type, if any: one outside brackets and quotes
      * (`callable(int=): void` and `'a=b'` are types, and `\'` and `\\` are escaped in quotes as in
      * {@see CommentAnalyzer::splitDocLine()}), with nothing but the bound type before it.
@@ -171,38 +218,18 @@ final class TemplateTagParser
      */
     private static function findDefaultSeparator(string $rest): ?int
     {
-        $depth = 0;
-        $quote = null;
-        $escaped = false;
+        $equals = TypeTokenizer::findTopLevelOperator($rest, '=');
 
-        for ($i = 0, $l = strlen($rest); $i < $l; $i++) {
-            $char = $rest[$i];
-
-            if ($quote !== null) {
-                if ($escaped) {
-                    $escaped = false;
-                } elseif ($char === $quote) {
-                    $quote = null;
-                } elseif ($char === '\\' && in_array($rest[$i + 1] ?? '', [$quote, '\\'], true)) {
-                    $escaped = true;
-                }
-            } elseif ($char === '\'' || $char === '"') {
-                $quote = $char;
-            } elseif ($char === '(' || $char === '<' || $char === '{' || $char === '[') {
-                $depth++;
-            } elseif ($char === ')' || $char === '>' || $char === '}' || $char === ']') {
-                $depth--;
-            } elseif ($char === '=' && $depth === 0) {
-                $bound = trim(substr($rest, 0, $i));
-
-                try {
-                    return $bound !== '' && count(CommentAnalyzer::splitDocLine($bound)) === 1 ? $i : null;
-                } catch (DocblockParseException) {
-                    return null;
-                }
-            }
+        if ($equals === null) {
+            return null;
         }
 
-        return null;
+        $bound = trim(substr($rest, 0, $equals));
+
+        try {
+            return $bound !== '' && count(CommentAnalyzer::splitDocLine($bound)) === 1 ? $equals : null;
+        } catch (DocblockParseException) {
+            return null;
+        }
     }
 }

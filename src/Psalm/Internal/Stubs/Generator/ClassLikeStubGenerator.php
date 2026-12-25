@@ -4,7 +4,6 @@ namespace Psalm\Internal\Stubs\Generator;
 
 use PhpParser;
 use Psalm\Codebase;
-use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\Scalar\VirtualInt;
 use Psalm\Node\Scalar\VirtualString;
@@ -25,16 +24,10 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Scanner\ParsedDocblock;
-use Psalm\Type;
-use Psalm\Type\Atomic\TLiteralInt;
-use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Union;
 
-use ReflectionProperty;
 use UnexpectedValueException;
 use function array_keys;
 use function array_map;
-use function array_slice;
 use function array_values;
 use function in_array;
 use function is_int;
@@ -70,7 +63,7 @@ final class ClassLikeStubGenerator
                 ...$trait_uses,
                 ...self::getConstantNodes($codebase, $storage),
                 ...self::getPropertyNodes($storage),
-                ...self::getMethodNodes($storage),
+                ...self::getMethodNodes($codebase, $storage),
             ]
         ];
 
@@ -99,7 +92,7 @@ final class ClassLikeStubGenerator
         }
 
         $attrs = [
-            'comments' => $template_lines
+            'comments' => $template_lines !== []
                 ? [new PhpParser\Comment\Doc("/**\n" . implode("\n", $template_lines) . "\n */")]
                 : []
         ];
@@ -277,11 +270,21 @@ final class ClassLikeStubGenerator
             return PhpParser\Modifiers::FINAL;
         }
 
-        return match ($storage->trait_visibility_map[$name_lc] ?? null) {
-            ClassLikeAnalyzer::VISIBILITY_PUBLIC => PhpParser\Modifiers::PUBLIC,
+        $visibility = $storage->trait_visibility_map[$name_lc] ?? null;
+
+        return $visibility !== null ? self::getVisibilityModifier($visibility) : null;
+    }
+
+    /**
+     * @param int $visibility one of the ClassLikeAnalyzer::VISIBILITY_* constants
+     * @psalm-pure
+     */
+    private static function getVisibilityModifier(int $visibility): int
+    {
+        return match ($visibility) {
             ClassLikeAnalyzer::VISIBILITY_PROTECTED => PhpParser\Modifiers::PROTECTED,
             ClassLikeAnalyzer::VISIBILITY_PRIVATE => PhpParser\Modifiers::PRIVATE,
-            default => null,
+            default => PhpParser\Modifiers::PUBLIC,
         };
     }
 
@@ -298,12 +301,7 @@ final class ClassLikeStubGenerator
             }
 
             if ($constant_storage->unresolved_node) {
-                $type = new Union([
-                    ConstantTypeResolver::resolve(
-                        $codebase->classlikes,
-                        $constant_storage->unresolved_node
-                    )
-                ]);
+                $type = StubsGenerator::resolveConstant($codebase, $constant_storage->unresolved_node);
             } elseif ($constant_storage->type) {
                 $type = $constant_storage->type;
             } else {
@@ -325,11 +323,7 @@ final class ClassLikeStubGenerator
                         $value
                     )
                 ],
-                ($constant_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC
-                    ? PhpParser\Modifiers::PUBLIC
-                    : ($constant_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PROTECTED
-                        ? PhpParser\Modifiers::PROTECTED
-                        : PhpParser\Modifiers::PRIVATE))
+                self::getVisibilityModifier($constant_storage->visibility)
                     | ($constant_storage->final ? PhpParser\Modifiers::FINAL : 0),
                 [],
                 [],
@@ -380,7 +374,7 @@ final class ClassLikeStubGenerator
      */
     private static function getPropertyNodes(ClassLikeStorage $storage): array
     {
-        $namespace_name = implode('\\', array_slice(explode('\\', $storage->name), 0, -1));
+        [$namespace_name] = StubsGenerator::splitName($storage->name);
 
         $property_nodes = [];
 
@@ -389,12 +383,6 @@ final class ClassLikeStubGenerator
             if ($storage->is_enum && ($property_name === 'name' || $property_name === 'value')) {
                 continue;
             }
-
-            $flag = match ($property_storage->visibility) {
-                ClassLikeAnalyzer::VISIBILITY_PRIVATE => PhpParser\Modifiers::PRIVATE,
-                ClassLikeAnalyzer::VISIBILITY_PROTECTED => PhpParser\Modifiers::PROTECTED,
-                default => PhpParser\Modifiers::PUBLIC,
-            };
 
             $docblock = new ParsedDocblock('', []);
 
@@ -410,7 +398,7 @@ final class ClassLikeStubGenerator
             }
 
             $property_nodes[] = new VirtualProperty(
-                $flag
+                self::getVisibilityModifier($property_storage->visibility)
                     | ($property_storage->is_static ? PhpParser\Modifiers::STATIC : 0)
                     // a readonly class makes its properties readonly
                     | ($property_storage->native_readonly && !$storage->readonly ? PhpParser\Modifiers::READONLY : 0),
@@ -443,8 +431,8 @@ final class ClassLikeStubGenerator
     /**
      * @return list<PhpParser\Node\Stmt\ClassMethod>
      */
-    private static function getMethodNodes(ClassLikeStorage $storage): array {
-        $namespace_name = implode('\\', array_slice(explode('\\', $storage->name), 0, -1));
+    private static function getMethodNodes(Codebase $codebase, ClassLikeStorage $storage): array {
+        [$namespace_name] = StubsGenerator::splitName($storage->name);
         $method_nodes = [];
 
         foreach ($storage->methods as $method_storage) {
@@ -452,16 +440,10 @@ final class ClassLikeStubGenerator
                 throw new UnexpectedValueException('very bad');
             }
 
-            $flag = match ($method_storage->visibility) {
-                ReflectionProperty::IS_PRIVATE => PhpParser\Modifiers::PRIVATE,
-                ReflectionProperty::IS_PROTECTED => PhpParser\Modifiers::PROTECTED,
-                default => PhpParser\Modifiers::PUBLIC,
-            };
-
             $method_nodes[] = new VirtualClassMethod(
                 $method_storage->cased_name,
                 [
-                    'flags' => $flag
+                    'flags' => self::getVisibilityModifier($method_storage->visibility)
                         | ($method_storage->is_static ? PhpParser\Modifiers::STATIC : 0)
                         | ($method_storage->abstract ? PhpParser\Modifiers::ABSTRACT : 0)
                         // the methods of a class written as final are final too
@@ -470,7 +452,8 @@ final class ClassLikeStubGenerator
                             && !$method_storage->final_from_docblock
                             ? PhpParser\Modifiers::FINAL
                             : 0),
-                    'params' => StubsGenerator::getFunctionParamNodes($method_storage),
+                    'byRef' => $method_storage->returns_by_ref,
+                    'params' => StubsGenerator::getFunctionParamNodes($codebase, $method_storage),
                     'returnType' => $method_storage->signature_return_type
                         ? StubsGenerator::getParserTypeFromPsalmType($method_storage->signature_return_type)
                         : null,

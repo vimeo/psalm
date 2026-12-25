@@ -6,10 +6,14 @@ namespace Psalm\Internal\Provider\AddRemoveTaints;
 
 use Override;
 use PhpParser;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\RemoveTaintsInterface;
 use Psalm\Type\TaintKind;
+use Psalm\Type\Union;
+
+use function array_any;
 
 use const JSON_HEX_AMP;
 use const JSON_HEX_TAG;
@@ -43,23 +47,38 @@ final class JsonFunctionTainter implements RemoveTaintsInterface
             || !$item instanceof PhpParser\Node\Expr\FuncCall
             || $item->isFirstClassCallable()
             || !$item->name instanceof PhpParser\Node\Name
-            || !ConstantFlags::isBuiltin($statements_analyzer, $item->name, 'json_encode')
+            || $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                $item->name,
+                $statements_analyzer,
+                ['json_encode'],
+            ) === null
+            || array_any($item->getArgs(), static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)
         ) {
             return 0;
         }
 
+        $flags_arg = ArgumentsAnalyzer::getArgByPositionOrName($item->getArgs(), 1, 'flags');
+
         // without flags, it has none
-        [$certain_bits, $possible_bits] = [0, 0];
+        [$certain_bits, $possible_bits] = $flags_arg !== null
+            ? ConstantFlags::getBits($statements_analyzer, $flags_arg->value)
+            : [0, 0];
 
-        foreach ($item->getArgs() as $offset => $arg) {
-            if ($arg->unpack) {
-                return 0;
-            }
+        return self::getRemovedTaints($certain_bits, $possible_bits);
+    }
 
-            if ($arg->name === null ? $offset === 1 : $arg->name->name === 'flags') {
-                [$certain_bits, $possible_bits] = ConstantFlags::getBits($statements_analyzer, $arg->value);
-            }
-        }
+    /**
+     * What a call PHP code doesn't make (see Codebase::addTaintedCall()) of json_encode() removes, with the number and
+     * the types of its arguments, as for a PHP call
+     *
+     * @param array<int, Union> $argument_types
+     * @psalm-pure
+     */
+    public static function getWiredCallRemovedTaints(int $argument_count, array $argument_types): int
+    {
+        [$certain_bits, $possible_bits] = $argument_count > 1
+            ? ConstantFlags::getTypeBits($argument_types[1] ?? null)
+            : [0, 0];
 
         return self::getRemovedTaints($certain_bits, $possible_bits);
     }
@@ -69,7 +88,7 @@ final class JsonFunctionTainter implements RemoveTaintsInterface
      *
      * @psalm-pure
      */
-    public static function getRemovedTaints(int $certain_bits, int $possible_bits): int
+    private static function getRemovedTaints(int $certain_bits, int $possible_bits): int
     {
         $removed_taints = 0;
 

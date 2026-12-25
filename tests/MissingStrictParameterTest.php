@@ -201,6 +201,17 @@ final class MissingStrictParameterTest extends TestCase
                     }',
                 'error_message' => 'MissingStrictParameter',
             ],
+            'firstClassCallableOrNamedFunctionWithoutStrict' => [
+                'code' => '<?php
+                    /** @param array<string, string> $h */
+                    function f(string $n, array $h, bool $b): bool {
+                        $f = $b ? in_array(...) : "array_key_exists";
+                        return $f($n, $h);
+                    }',
+                'error_message' => 'MissingStrictParameter',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'callUserFuncArrayWithoutStrict' => [
                 'code' => '<?php
                     /** @param list<string> $h */

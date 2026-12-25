@@ -6,17 +6,21 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticPropertyFetch;
+use PhpParser\Node\VarLikeIdentifier;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\FileManipulation;
+use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\MixinLookup;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Issue\DeprecatedProperty;
 use Psalm\Issue\InternalClass;
 use Psalm\Issue\InternalProperty;
@@ -30,20 +34,251 @@ use Psalm\Issue\UndefinedThisPropertyAssignment;
 use Psalm\Issue\UndefinedThisPropertyFetch;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\PropertyStorage;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
 
 use function count;
 use function explode;
+use function preg_match;
 use function strtolower;
 
 /**
- * What reading and writing a property have in common: resolving it through `__get()`/`__set()`, and checking the
- * property once it is found or reporting that it isn't
+ * What reading and writing a property have in common: finding the part of the object that has it, resolving it through
+ * `__get()`/`__set()`, and checking the property once it is found or reporting that it isn't
  *
  * @internal
  */
 final class PropertyAccessAnalyzer
 {
+    /**
+     * The first of the types that is a class declaring the property, preferably not as a private property of another
+     * class than $self
+     *
+     * @param array<Atomic> $types
+     */
+    public static function findClassWithProperty(
+        Codebase $codebase,
+        array $types,
+        string $prop_name,
+        ?string $self,
+    ): ?TNamedObject {
+        $class_with_private_property = null;
+
+        foreach ($types as $type) {
+            if (!$type instanceof TNamedObject
+                || !$codebase->classExists($type->value)
+                || !isset($codebase->classlike_storage_provider->get($type->value)->declaring_property_ids[$prop_name])
+            ) {
+                continue;
+            }
+
+            if (!self::isPrivateToAnotherClass($codebase, $type->value, $prop_name, $self)) {
+                return $type;
+            }
+
+            $class_with_private_property ??= $type;
+        }
+
+        return $class_with_private_property;
+    }
+
+    /**
+     * The part of an intersection that declares the property: a class, or else an interface with a hook for the
+     * access, unless a part is a final class, which would have to declare the property. The hook wins over a private
+     * property, which a child of the class can redeclare.
+     *
+     * @param array<Atomic> $parts
+     */
+    public static function findPartDeclaringProperty(
+        Codebase $codebase,
+        array $parts,
+        string $prop_name,
+        ?string $self,
+        bool $is_write,
+    ): ?TNamedObject {
+        $declaring_class = self::findClassWithProperty($codebase, $parts, $prop_name, $self);
+
+        if ($declaring_class !== null
+            && !self::isPrivateToAnotherClass($codebase, $declaring_class->value, $prop_name, $self)
+        ) {
+            return $declaring_class;
+        }
+
+        foreach ($parts as $part) {
+            if ($part instanceof TNamedObject
+                && $codebase->classExists($part->value)
+                && $codebase->classlike_storage_provider->get($part->value)->final
+            ) {
+                return $declaring_class;
+            }
+        }
+
+        return self::findInterfaceWithPropertyHook($codebase, $parts, $prop_name, $is_write) ?? $declaring_class;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isPrivateToAnotherClass(
+        Codebase $codebase,
+        string $fq_class_name,
+        string $prop_name,
+        ?string $self,
+    ): bool {
+        $declaring_class = $codebase->classlike_storage_provider->get($fq_class_name)
+            ->declaring_property_ids[$prop_name];
+
+        return $declaring_class !== $self
+            && ($codebase->classlike_storage_provider->get($declaring_class)->properties[$prop_name] ?? null)
+                ?->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
+    }
+
+    /**
+     * Since PHP 8.4 interfaces can declare hooked properties
+     *
+     * @param array<Atomic> $parts
+     */
+    private static function findInterfaceWithPropertyHook(
+        Codebase $codebase,
+        array $parts,
+        string $prop_name,
+        bool $is_write,
+    ): ?TNamedObject {
+        if ($codebase->analysis_php_version_id < 8_04_00) {
+            return null;
+        }
+
+        foreach ($parts as $part) {
+            if (!$part instanceof TNamedObject || !$codebase->interfaceExists($part->value)) {
+                continue;
+            }
+
+            $declaring_interface = $codebase->classlike_storage_provider->get($part->value)
+                ->declaring_property_ids[$prop_name] ?? null;
+
+            if ($declaring_interface === null) {
+                continue;
+            }
+
+            $property = $codebase->classlike_storage_provider->get($declaring_interface)->properties[$prop_name];
+
+            if (($is_write ? $property->hook_set : $property->hook_get) !== null) {
+                return $part;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The mixin of the class that has the property, real or `@property`. A `@property` is accessed through the
+     * `__get()` or `__set()` of the class, or of the mixin for an interface. The first mixin with the property is the
+     * one accessed, also for a write it doesn't allow.
+     *
+     * @return array{type: TNamedObject, storage: ClassLikeStorage, ...}|null
+     */
+    public static function findMixinWithProperty(
+        Codebase $codebase,
+        TNamedObject $type,
+        string $prop_name,
+        bool $is_write,
+        bool $in_assignment = false,
+        ?StatementsAnalyzer $statements_analyzer = null,
+        ?Context $context = null,
+        ?CodeLocation $code_location = null,
+    ): ?array {
+        $class_storage = $codebase->classlike_storage_provider->get($type->value);
+        $magic_method = $is_write ? '__set' : '__get';
+
+        // one that can't be read says nothing of what the `__get()` of the class returns
+        $skips_unreadable = !$is_write
+            && !$class_storage->is_interface
+            && isset($class_storage->declaring_method_ids['__get']);
+
+        return MixinLookup::findMember(
+            $codebase,
+            $class_storage,
+            $type,
+            static fn(ClassLikeStorage $mixin_storage): bool => ($codebase->propertyExists(
+                $mixin_storage->name . '::$' . $prop_name,
+                !$is_write && !$in_assignment,
+                $statements_analyzer,
+                $context,
+                $code_location,
+            ) && !($skips_unreadable && self::isUnreadable($codebase, $mixin_storage->name . '::$' . $prop_name)))
+                || ((isset($mixin_storage->pseudo_property_get_types['$' . $prop_name])
+                    || ($is_write && isset($mixin_storage->pseudo_property_set_types['$' . $prop_name])))
+                && isset(($class_storage->is_interface ? $mixin_storage : $class_storage)
+                    ->declaring_method_ids[$magic_method])),
+        );
+    }
+
+    /**
+     * Whether the property can't be read as one of the object from outside its class
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isUnreadable(Codebase $codebase, string $property_id): bool
+    {
+        $property = $codebase->properties->findStorage($property_id);
+
+        return $property !== null
+            && ($property->is_static
+                || $property->visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
+                || self::isWriteOnly($property));
+    }
+
+    /**
+     * Whether the property is a virtual one with a set hook only
+     *
+     * @psalm-mutation-free
+     */
+    public static function isWriteOnly(PropertyStorage $property): bool
+    {
+        return $property->is_virtual
+            && $property->hook_set !== null
+            && $property->hook_get === null
+            && !$property->is_abstract;
+    }
+
+    /**
+     * Whether the access calls the `__get()` or `__set()` $magic_method_id: the property is missing or inaccessible
+     * and isn't the private one of the class the code is in, which is accessed directly, whatever the child has for
+     * a magic method
+     */
+    public static function callsMagicMethod(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+        Context $context,
+        string $fq_class_name,
+        string $prop_name,
+        bool $property_exists,
+        ?string $lhs_var_id,
+        MethodIdentifier $magic_method_id,
+        bool $is_write,
+    ): bool {
+        return ($property_exists
+                ? self::isInaccessibleFromOutside(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $fq_class_name . '::$' . $prop_name,
+                    $fq_class_name,
+                    $lhs_var_id,
+                    $is_write,
+                )
+                : !self::isPropertyOfSelfOnChild(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $fq_class_name,
+                    $prop_name,
+                    $is_write,
+                ))
+            && self::magicMethodExists($statements_analyzer, $stmt, $context, $magic_method_id);
+    }
+
     /**
      * Whether the property isn't visible from here for the access, outside the class and `$this`
      */
@@ -62,7 +297,7 @@ final class PropertyAccessAnalyzer
                 $property_id,
                 $context,
                 $statements_analyzer,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
                 $statements_analyzer->getSuppressedIssues(),
                 false,
                 $is_write,
@@ -81,7 +316,7 @@ final class PropertyAccessAnalyzer
         string $prop_name,
         bool $is_write,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         return $context->self !== null
             && $fq_class_name !== $context->self
@@ -92,7 +327,7 @@ final class PropertyAccessAnalyzer
                 $statements_analyzer,
                 $context,
                 !$is_write && $codebase->collect_locations
-                    ? new CodeLocation($statements_analyzer->getSource(), $stmt)
+                    ? new CodeLocation($statements_analyzer, $stmt)
                     : null,
             );
     }
@@ -100,19 +335,19 @@ final class PropertyAccessAnalyzer
     /**
      * Whether the class has the `__get()` or `__set()` that an access to a missing or inaccessible property calls
      */
-    public static function magicMethodExists(
+    private static function magicMethodExists(
         StatementsAnalyzer $statements_analyzer,
         PropertyFetch $stmt,
         Context $context,
         MethodIdentifier $magic_method_id,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         return $codebase->methodExists(
             $magic_method_id,
             $context->calling_method_id,
             $codebase->collect_locations
-                ? new CodeLocation($statements_analyzer->getSource(), $stmt)
+                ? new CodeLocation($statements_analyzer, $stmt)
                 : null,
             !$context->collect_initializations
                 ? $statements_analyzer
@@ -122,15 +357,15 @@ final class PropertyAccessAnalyzer
     }
 
     /**
-     * Queues the rename of an instance property (Psalter `--move`)
+     * Queues the rename of an instance property (Psalter `--move`), which `parent::$name::get()` names in a hook
      */
     public static function handleRename(
         StatementsAnalyzer $statements_analyzer,
-        PropertyFetch $stmt,
+        PropertyFetch|StaticPropertyFetch $stmt,
         string $declaring_property_class,
         string $prop_name,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$codebase->properties_to_rename) {
             return;
@@ -140,12 +375,21 @@ final class PropertyAccessAnalyzer
             ?? null;
 
         if ($new_property_name !== null) {
+            $name_end = (int) $stmt->name->getAttribute('endFilePos');
+
+            // `$object->{'name'}` ends after its name, which is an expression
+            if ((int) $stmt->getAttribute('endFilePos') > $name_end) {
+                $new_property_name = '\'' . $new_property_name . '\'';
+            } elseif ($stmt->name instanceof VarLikeIdentifier) {
+                $new_property_name = '$' . $new_property_name;
+            }
+
             FileManipulationBuffer::add(
                 $statements_analyzer->getFilePath(),
                 [
                     new FileManipulation(
                         (int) $stmt->name->getAttribute('startFilePos'),
-                        (int) $stmt->name->getAttribute('endFilePos') + 1,
+                        $name_end + 1,
                         $new_property_name,
                     ),
                 ],
@@ -167,7 +411,7 @@ final class PropertyAccessAnalyzer
         ClassLikeStorage $declaring_class_storage,
         bool $is_write,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         $property_storage = $declaring_class_storage->properties[$prop_name] ?? null;
 
@@ -189,7 +433,7 @@ final class PropertyAccessAnalyzer
             && !$codebase->isClassLikePolyfilled($declaring_class_storage->name)
         ) {
             $message = $reported_property_id . ' ' . $codebase->getUnavailableSymbolMessageSuffix($property_since_id);
-            $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+            $code_location = new CodeLocation($statements_analyzer, $stmt);
 
             IssueBuffer::maybeAdd(
                 $is_write
@@ -210,7 +454,7 @@ final class PropertyAccessAnalyzer
                     $reported_property_id
                         . ' is internal to ' . InternalClass::listToPhrase($property_storage->internal)
                         . ' but called from ' . ($caller_identifier ?: 'root namespace'),
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                     $reported_property_id,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -246,7 +490,7 @@ final class PropertyAccessAnalyzer
             IssueBuffer::maybeAdd(
                 new DeprecatedProperty(
                     $message,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                     $declaring_property_id,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -270,10 +514,10 @@ final class PropertyAccessAnalyzer
         $message = $kind . ' property ' . $property_id . ' is not defined';
 
         if (!$is_static_property && !$through_magic_method) {
-            $message .= self::getPseudoPropertyHint($statements_analyzer->getCodebase(), $property_id, $is_write);
+            $message .= self::getPseudoPropertyHint($statements_analyzer->codebase, $property_id, $is_write);
         }
 
-        $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $code_location = new CodeLocation($statements_analyzer, $stmt);
 
         if ($on_this) {
             $issue = $is_write
@@ -290,6 +534,95 @@ final class PropertyAccessAnalyzer
         }
 
         IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
+
+        if ($on_this && !$through_magic_method && !$is_static_property) {
+            self::declareUndefinedProperty($statements_analyzer, $issue::getIssueType(), $property_id);
+        }
+    }
+
+    /**
+     * Psalter's fix of an undefined property of $this: a declaration of it, untyped (MissingPropertyType adds the
+     * type), in the class the code using it is in
+     */
+    private static function declareUndefinedProperty(
+        StatementsAnalyzer $statements_analyzer,
+        string $issue_type,
+        string $property_id,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+
+        if (!$codebase->shouldFixIssueType(
+            $issue_type,
+            $statements_analyzer->getFilePath(),
+            $statements_analyzer->getSuppressedIssues(),
+        )) {
+            return;
+        }
+
+        // the code of a trait is analysed in the trait's file, not in the class using it: it gets no fix
+        $source = $statements_analyzer->getSource();
+
+        while (!$source instanceof ClassAnalyzer) {
+            if ($source->getSource() === $source) {
+                return;
+            }
+
+            $source = $source->getSource();
+        }
+
+        $parts = explode('::$', $property_id, 2);
+
+        if (count($parts) !== 2) {
+            return;
+        }
+
+        [$fq_class_name, $property_name] = $parts;
+        $fq_class_name_lc = strtolower($fq_class_name);
+
+        if (!$codebase->classlike_storage_provider->has($fq_class_name_lc)
+            || $fq_class_name_lc !== strtolower($source->getFQCLN())
+            || !preg_match('/^[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/', $property_name)
+        ) {
+            return;
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($fq_class_name_lc);
+
+        // a readonly class can only have typed properties, a static property can't share its name with another one,
+        // a property of its docblock is read through __get(), and a declared property is no longer read or written
+        // through __get() or __set()
+        if ($class_storage->readonly
+            || isset($class_storage->declaring_property_ids[$property_name])
+            || isset($class_storage->pseudo_property_get_types['$' . $property_name])
+            || isset($class_storage->pseudo_property_set_types['$' . $property_name])
+            || isset($class_storage->declaring_method_ids['__get'])
+            || isset($class_storage->declaring_method_ids['__set'])
+        ) {
+            return;
+        }
+
+        $declaration = $source->getPropertyDeclaration($property_name);
+        $file_path = $source->getFilePath();
+
+        if ($declaration === null
+            || isset(FileManipulationBuffer::getManipulationsForFile($file_path)[$declaration->getKey()])
+        ) {
+            return;
+        }
+
+        // a subclass declaring the property itself or through a trait, with a type or another visibility, couldn't
+        // extend the class anymore, and one with __get() or __set() would no longer have them called for it
+        foreach (ClassLikeStorageProvider::getAll() as $storage) {
+            if (isset($storage->parent_classes[$fq_class_name_lc])
+                && (isset($storage->declaring_property_ids[$property_name])
+                    || isset($storage->declaring_method_ids['__get'])
+                    || isset($storage->declaring_method_ids['__set']))
+            ) {
+                return;
+            }
+        }
+
+        FileManipulationBuffer::add($file_path, [$declaration]);
     }
 
     /**
@@ -325,16 +658,33 @@ final class PropertyAccessAnalyzer
         PropertyFetch $stmt,
         TNamedObject $lhs_type_part,
         bool $is_write,
-    ): void {
+    ): bool {
         $message = 'Cannot ' . ($is_write ? 'set' : 'get') . ' properties of undefined '
             . ($lhs_type_part->from_docblock ? 'docblock ' : '') . 'class ' . $lhs_type_part->value;
-        $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $code_location = new CodeLocation($statements_analyzer, $stmt);
 
-        IssueBuffer::maybeAdd(
+        return IssueBuffer::acceptsOrRecords(
             $lhs_type_part->from_docblock
                 ? new UndefinedDocblockClass($message, $code_location, $lhs_type_part->value)
                 : new UndefinedClass($message, $code_location, $lhs_type_part->value),
             $statements_analyzer->getSuppressedIssues(),
         );
+    }
+
+    /**
+     * Whether the object is also of a class `class_exists()` found, which may have any property
+     *
+     * @param array<Atomic> $intersection_types
+     * @psalm-pure
+     */
+    public static function intersectsWithPhantomClass(Context $context, array $intersection_types): bool
+    {
+        foreach ($intersection_types as $intersection_type) {
+            if ($intersection_type instanceof TNamedObject && $context->isPhantomClass($intersection_type->value)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

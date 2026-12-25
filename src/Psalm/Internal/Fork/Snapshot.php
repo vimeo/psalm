@@ -7,6 +7,7 @@ namespace Psalm\Internal\Fork;
 use Amp\ByteStream\ReadableResourceStream;
 use Amp\Cancellation;
 use Amp\CancelledException;
+use Amp\Parallel\Context\ForkContext;
 use Closure;
 use Revolt\EventLoop;
 use RuntimeException;
@@ -15,9 +16,7 @@ use Throwable;
 use function Amp\ByteStream\buffer;
 use function Amp\delay;
 use function array_map;
-use function extension_loaded;
 use function fclose;
-use function function_exists;
 use function fwrite;
 use function pcntl_alarm;
 use function pcntl_async_signals;
@@ -52,11 +51,7 @@ final class Snapshot
 
     public static function isSupported(): bool
     {
-        return extension_loaded('pcntl')
-            && extension_loaded('posix')
-            && function_exists('pcntl_fork')
-            // a copy shares an epoll instance, and doesn't inherit a kqueue
-            && EventLoop::getDriver()->getHandle() === null;
+        return ForkContext::isSupported();
     }
 
     /**

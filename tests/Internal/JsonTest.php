@@ -11,6 +11,9 @@ use Psalm\Tests\TestCase;
 
 use function array_map;
 use function implode;
+use function json_decode;
+
+use const JSON_THROW_ON_ERROR;
 
 final class JsonTest extends TestCase
 {
@@ -18,6 +21,36 @@ final class JsonTest extends TestCase
     {
         $invalidUtf = "\xd1"; // incomplete sequence like "ы"[0]
         $this->assertSame('{"data":"<Invalid UTF-8: 0xd1>"}', Json::encode(["data" => $invalidUtf]));
+    }
+
+    #[DataProvider('provideInvalidUtf')]
+    public function testConvertsOnlyInvalidUtf(string $string, string $expected): void
+    {
+        $this->assertSame([$expected], json_decode(Json::encode([$string]), true, 512, JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function provideInvalidUtf(): iterable
+    {
+        yield 'between valid characters of each length' => [
+            "aé\xe9€\xe9😀",
+            'aé<Invalid UTF-8: 0xe9>€<Invalid UTF-8: 0xe9>😀',
+        ];
+        yield 'surrogate, a GB2312 character' => [
+            "\xed\xa3\xb0",
+            '<Invalid UTF-8: 0xed><Invalid UTF-8: 0xa3><Invalid UTF-8: 0xb0>',
+        ];
+        yield 'above the last code point' => [
+            "\xf4\xa1\xb0\xa1",
+            '<Invalid UTF-8: 0xf4><Invalid UTF-8: 0xa1><Invalid UTF-8: 0xb0><Invalid UTF-8: 0xa1>',
+        ];
+        yield 'overlong' => [
+            "\xe0\x80\x80",
+            '<Invalid UTF-8: 0xe0><Invalid UTF-8: 0x80><Invalid UTF-8: 0x80>',
+        ];
     }
 
     public function testConvertsInvalidUtfInTheTraceOfAnIssue(): void

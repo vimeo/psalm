@@ -9,8 +9,10 @@ use Psalm\CodeLocation;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\DataFlow\Path;
 use Psalm\Internal\Perf;
+use Psalm\Type\Union;
 
 use function abs;
+use function str_contains;
 use function str_starts_with;
 
 /**
@@ -183,6 +185,32 @@ final class VariableUseGraph extends DataFlowGraph
     }
 
     /**
+     * The location a value of $type comes from, when it comes from a single place other than $location
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function getOriginLocation(Union $type, CodeLocation $location): ?CodeLocation
+    {
+        $origin_location = null;
+
+        foreach ($type->parent_nodes as $parent_node) {
+            foreach ($this->getOriginLocations($parent_node) as $parent_origin_location) {
+                if ($origin_location !== null) {
+                    return null;
+                }
+
+                $origin_location = $parent_origin_location;
+            }
+        }
+
+        if ($origin_location && $origin_location->getHash() === $location->getHash()) {
+            return null;
+        }
+
+        return $origin_location;
+    }
+
+    /**
      * @return list<CodeLocation>
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
@@ -271,20 +299,21 @@ final class VariableUseGraph extends DataFlowGraph
                 continue;
             }
 
-            if (self::shouldIgnoreFetch($path_type, 'arraykey', $generated_source->path_types)) {
-                continue;
-            }
-
-            if (self::shouldIgnoreFetch($path_type, 'arrayvalue', $generated_source->path_types)) {
-                continue;
-            }
-
-            if (self::shouldIgnoreFetch($path_type, 'property', $generated_source->path_types)) {
+            if (str_contains($path_type, '-fetch')
+                && (self::shouldIgnoreFetch($path_type, 'arraykey', $generated_source->path_types)
+                    || self::shouldIgnoreFetch($path_type, 'arrayvalue', $generated_source->path_types)
+                    || self::shouldIgnoreFetch($path_type, 'property', $generated_source->path_types))
+            ) {
                 continue;
             }
 
             $path_types = $generated_source->path_types;
-            $path_types []= $path_type;
+
+            // shouldIgnoreFetch() only looks for assignments and fetches in them
+            if ($path_type !== '=') {
+                $path_types[] = $path_type;
+            }
+
             $new_destination = DataFlowNode::getForVariableUseDestination($to_id, $path_types);
 
             $child_nodes[$to_id] = $new_destination;

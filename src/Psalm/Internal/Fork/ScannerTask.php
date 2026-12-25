@@ -21,7 +21,7 @@ final class ScannerTask implements Task
     /**
      * @psalm-mutation-free
      */
-    public function __construct(private string $file)
+    public function __construct(private readonly string $file)
     {
     }
     #[Override]
@@ -34,7 +34,9 @@ final class ScannerTask implements Task
         $codebase->setTaintRegistrationChannel($channel);
 
         try {
-            return $codebase->scanner->scanAPath($this->file);
+            $codebase->scanner->scanAPath($this->file);
+
+            return null;
         } catch (Throwable $e) {
             throw CrashContext::forParent($e);
         } finally {

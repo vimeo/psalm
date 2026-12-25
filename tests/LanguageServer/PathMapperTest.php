@@ -32,6 +32,22 @@ final class PathMapperTest extends TestCase
         );
     }
 
+    public function testLeavesTheFoldersWhoseNameStartsLikeTheRoot(): void
+    {
+        $mapper = new PathMapper('/app', '/home/user/project');
+
+        $this->assertSame('/home/user/project2/a.php', $mapper->mapClientToServer('/home/user/project2/a.php'));
+        $this->assertSame('/application/a.php', $mapper->mapServerToClient('/application/a.php'));
+        $this->assertSame('/app', $mapper->mapClientToServer('/home/user/project'));
+    }
+
+    public function testTheCaseOfADriveLetterDoesNotMatter(): void
+    {
+        $mapper = new PathMapper('/app', 'C:\\project');
+
+        $this->assertSame('/app/a.php', $mapper->mapClientToServer('c:/project/a.php'));
+    }
+
     #[DataProvider('mappingProvider')]
     public function testMapsClientToServer(
         string $server_root,
@@ -75,5 +91,6 @@ final class PathMapperTest extends TestCase
         yield ["/var/a/", "/user/project",  "/whatever",     "/user/project/filename.php", "/var/a/filename.php"];
         yield ["/var/a",  "/user/project/", "/whatever",     "/user/project/filename.php", "/var/a/filename.php"];
         yield ["/var/a/", "/user/project/", "/whatever",     "/user/project/filename.php", "/var/a/filename.php"];
+        yield ["/var/a",  "C:\\project",    "/whatever",     "C:/project/filename.php",    "/var/a/filename.php"];
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use PhpParser\Node\Arg;
 use Psalm\Codebase;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
@@ -16,6 +17,7 @@ use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Union;
 
 use function abs;
+use function array_any;
 use function count;
 
 /**
@@ -38,6 +40,10 @@ final class ArrayPadReturnTypeProvider implements FunctionReturnTypeProviderInte
     {
         $statements_source = $event->getStatementsSource();
         $call_args = $event->getCallArgs();
+        // an unpacked argument may give several
+        if (array_any($call_args, static fn(Arg $arg): bool => $arg->unpack)) {
+            return null;
+        }
         $type_provider = $statements_source->getNodeTypeProvider();
 
         if (count($call_args) >= 3

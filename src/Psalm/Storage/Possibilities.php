@@ -7,6 +7,8 @@ namespace Psalm\Storage;
 use Psalm\Codebase;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
+use Psalm\Storage\Assertion\Any;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
@@ -66,6 +68,13 @@ final class Possibilities
                     $template_result,
                     $codebase,
                 );
+
+                $union = TypeVariableResolver::resolveAsserted($union, $codebase);
+
+                if ($union === null) {
+                    $assertion_rules = [new Any()];
+                    break;
+                }
 
                 foreach ($union->getAtomicTypes() as $atomic_type) {
                     $assertion = $assertion->setAtomicType($atomic_type);

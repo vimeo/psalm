@@ -8,7 +8,6 @@ use Override;
 use Psalm\Exception\ConfigException;
 use SimpleXMLElement;
 
-use function str_starts_with;
 use function stripos;
 
 /** @internal */
@@ -41,13 +40,7 @@ final class ProjectFileFilter extends FileFilter
     #[Override]
     public function allows(string $file_name, bool $case_sensitive = false): bool
     {
-        if ($this->inclusive && $this->file_filter) {
-            if (!$this->file_filter->allows($file_name, $case_sensitive)) {
-                return false;
-            }
-        }
-
-        return parent::allows($file_name, $case_sensitive);
+        return !$this->forbids($file_name, $case_sensitive) && parent::allows($file_name, $case_sensitive);
     }
 
     /**
@@ -55,49 +48,34 @@ final class ProjectFileFilter extends FileFilter
      */
     public function forbids(string $file_name, bool $case_sensitive = false): bool
     {
-        if ($this->inclusive && $this->file_filter) {
-            if (!$this->file_filter->allows($file_name, $case_sensitive)) {
+        return $this->file_filter && !$this->file_filter->allows($file_name, $case_sensitive);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function reportTypeStats(string $file_name): bool
+    {
+        return !self::isInOneOf($this->ignore_type_stats, $file_name);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function useStrictTypes(string $file_name): bool
+    {
+        return self::isInOneOf($this->declare_strict_types, $file_name);
+    }
+
+    /**
+     * @param array<string, bool> $directories
+     * @psalm-pure
+     */
+    private static function isInOneOf(array $directories, string $file_name): bool
+    {
+        foreach ($directories as $directory => $_) {
+            if (stripos($file_name, $directory) === 0) {
                 return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    public function reportTypeStats(string $file_name, bool $case_sensitive = false): bool
-    {
-        foreach ($this->ignore_type_stats as $exclude_dir => $_) {
-            if ($case_sensitive) {
-                if (str_starts_with($file_name, $exclude_dir)) {
-                    return false;
-                }
-            } else {
-                if (stripos($file_name, $exclude_dir) === 0) {
-                    return false;
-                }
-            }
-        }
-
-        return true;
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    public function useStrictTypes(string $file_name, bool $case_sensitive = false): bool
-    {
-        foreach ($this->declare_strict_types as $exclude_dir => $_) {
-            if ($case_sensitive) {
-                if (str_starts_with($file_name, $exclude_dir)) {
-                    return true;
-                }
-            } else {
-                if (stripos($file_name, $exclude_dir) === 0) {
-                    return true;
-                }
             }
         }
 

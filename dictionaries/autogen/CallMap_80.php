@@ -42121,6 +42121,11 @@ return array (
     -1 => 'string',
     'value' => 'string',
   ),
+  'redis::_digest' => 
+  array (
+    -1 => 'string',
+    'value' => 'mixed',
+  ),
   'redis::_pack' => 
   array (
     -1 => 'string',
@@ -42208,6 +42213,23 @@ return array (
     'end=' => 'int',
     'bybit=' => 'bool',
   ),
+  'redis::bitrangeintarray' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    -1 => 'Redis|array<array-key, mixed>|false',
+    'key' => 'string',
+    'start' => 'int',
+    'end' => 'int',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
+  'redis::bless' => 
+  array (
+    -1 => 'mixed',
+    'command' => 'string',
+    'key=' => 'int|null|string',
+    'directive=' => 'null|string',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'redis::blmove' => 
   array (
     0 => 'false|string',
@@ -42217,6 +42239,17 @@ return array (
     'wherefrom' => 'string',
     'whereto' => 'string',
     'timeout' => 'float',
+  ),
+  'redis::blmovem' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    -1 => 'Redis|array<array-key, mixed>|false',
+    'src' => 'string',
+    'dst' => 'string',
+    'wherefrom' => 'string',
+    'whereto' => 'string',
+    'timeout' => 'float',
+    'options=' => 'array<array-key, mixed>|null',
   ),
   'redis::blmpop' => 
   array (
@@ -42365,12 +42398,25 @@ return array (
     'key' => 'array<array-key, mixed>|string',
     '...other_keys=' => 'string',
   ),
+  'redis::delex' => 
+  array (
+    0 => 'false|int',
+    -1 => 'Redis|false|int',
+    'key' => 'string',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'redis::delifeq' => 
   array (
     0 => 'false|int',
     -1 => 'Redis|false|int',
     'key' => 'string',
     'value' => 'mixed',
+  ),
+  'redis::digest' => 
+  array (
+    0 => 'false|string',
+    -1 => 'Redis|false|string',
+    'key' => 'string',
   ),
   'redis::discard' => 
   array (
@@ -42508,6 +42554,16 @@ return array (
     -1 => 'Redis|array<array-key, mixed>|bool|string',
     'operation' => 'string',
     '...args=' => 'mixed',
+  ),
+  'redis::gcra' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    -1 => 'Redis|array<array-key, mixed>|false',
+    'key' => 'string',
+    'maxBurst' => 'int',
+    'requestsPerPeriod' => 'int',
+    'period' => 'int',
+    'tokens=' => 'int',
   ),
   'redis::geoadd' => 
   array (
@@ -42766,6 +42822,15 @@ return array (
     'key' => 'string',
     'member' => 'string',
   ),
+  'redis::himport' => 
+  array (
+    0 => 'bool|int',
+    -1 => 'Redis|bool|int',
+    'op' => 'string',
+    'hash=' => 'null|string',
+    'fieldset=' => 'null|string',
+    'fields=' => 'array<array-key, mixed>',
+  ),
   'redis::hincrby' => 
   array (
     0 => 'false|int',
@@ -42927,6 +42992,14 @@ return array (
     'key' => 'string',
     'value' => 'float',
   ),
+  'redis::increx' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    -1 => 'Redis|array<array-key, mixed>|false',
+    'key' => 'string',
+    'value=' => 'float|int|null',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'redis::info' => 
   array (
     0 => 'array<array-key, mixed>|false',
@@ -42984,6 +43057,16 @@ return array (
     'dst' => 'string',
     'wherefrom' => 'string',
     'whereto' => 'string',
+  ),
+  'redis::lmovem' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    -1 => 'Redis|array<array-key, mixed>|false',
+    'src' => 'string',
+    'dst' => 'string',
+    'wherefrom' => 'string',
+    'whereto' => 'string',
+    'options=' => 'array<array-key, mixed>|null',
   ),
   'redis::lmpop' => 
   array (
@@ -43085,6 +43168,13 @@ return array (
     0 => 'bool',
     -1 => 'Redis|bool',
     'key_values' => 'array<array-key, mixed>',
+  ),
+  'redis::msetex' => 
+  array (
+    0 => 'false|int',
+    -1 => 'Redis|false|int',
+    'key_vals' => 'array<array-key, mixed>',
+    'expiry=' => 'array<array-key, mixed>|float|int|null',
   ),
   'redis::msetnx' => 
   array (
@@ -43244,6 +43334,10 @@ return array (
     'command' => 'string',
     '...args=' => 'mixed',
   ),
+  'redis::reconnect' => 
+  array (
+    -1 => 'bool',
+  ),
   'redis::rename' => 
   array (
     0 => 'bool',
@@ -43356,6 +43450,13 @@ return array (
     -1 => 'Redis|array<array-key, mixed>|false',
     'key' => 'string',
     '...other_keys=' => 'string',
+  ),
+  'redis::sdiffcard' => 
+  array (
+    0 => 'false|int',
+    -1 => 'Redis|false|int',
+    'keys' => 'array<array-key, mixed>',
+    'options=' => 'array<array-key, mixed>|null',
   ),
   'redis::sdiffstore' => 
   array (
@@ -43593,6 +43694,13 @@ return array (
     'key' => 'string',
     '...other_keys=' => 'string',
   ),
+  'redis::sunioncard' => 
+  array (
+    0 => 'false|int',
+    -1 => 'Redis|false|int',
+    'keys' => 'array<array-key, mixed>',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'redis::sunionstore' => 
   array (
     0 => 'false|int',
@@ -43781,6 +43889,15 @@ return array (
     'group' => 'string',
     'ids' => 'array<array-key, mixed>',
   ),
+  'redis::xackdel' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    -1 => 'Redis|array<array-key, mixed>|false',
+    'key' => 'string',
+    'group' => 'string',
+    'ids' => 'array<array-key, mixed>',
+    'mode=' => 'null|string',
+  ),
   'redis::xadd' => 
   array (
     0 => 'false|string',
@@ -43821,6 +43938,14 @@ return array (
     -1 => 'Redis|false|int',
     'key' => 'string',
     'ids' => 'array<array-key, mixed>',
+  ),
+  'redis::xdelex' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    -1 => 'Redis|array<array-key, mixed>|false',
+    'key' => 'string',
+    'ids' => 'array<array-key, mixed>',
+    'mode=' => 'null|string',
   ),
   'redis::xgroup' => 
   array (
@@ -44323,6 +44448,26 @@ return array (
     'pattern=' => 'null|string',
     'count=' => 'int',
   ),
+  'redisblessscaniterator::current' => 
+  array (
+    -1 => 'mixed',
+  ),
+  'redisblessscaniterator::key' => 
+  array (
+    -1 => 'mixed',
+  ),
+  'redisblessscaniterator::next' => 
+  array (
+    -1 => 'void',
+  ),
+  'redisblessscaniterator::rewind' => 
+  array (
+    -1 => 'void',
+  ),
+  'redisblessscaniterator::valid' => 
+  array (
+    -1 => 'bool',
+  ),
   'rediscluster::__construct' => 
   array (
     0 => 'void',
@@ -44339,6 +44484,11 @@ return array (
   array (
     -1 => 'string',
     'value' => 'string',
+  ),
+  'rediscluster::_digest' => 
+  array (
+    -1 => 'string',
+    'value' => 'mixed',
   ),
   'rediscluster::_masters' => 
   array (
@@ -44426,6 +44576,23 @@ return array (
     'end=' => 'int',
     'bybit=' => 'bool',
   ),
+  'rediscluster::bitrangeintarray' => 
+  array (
+    -1 => 'RedisCluster|array<array-key, mixed>|false',
+    'key' => 'string',
+    'start' => 'int',
+    'end' => 'int',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
+  'rediscluster::bless' => 
+  array (
+    -1 => 'mixed',
+    'command' => 'string',
+    'key=' => 'int|null|string',
+    'directive=' => 'null|string',
+    'options=' => 'array<array-key, mixed>|null',
+    'key_or_address=' => 'array<array-key, mixed>|null|string',
+  ),
   'rediscluster::blmove' => 
   array (
     0 => 'false|string',
@@ -44435,6 +44602,16 @@ return array (
     'wherefrom' => 'string',
     'whereto' => 'string',
     'timeout' => 'float',
+  ),
+  'rediscluster::blmovem' => 
+  array (
+    -1 => 'RedisCluster|array<array-key, mixed>|false',
+    'src' => 'string',
+    'dst' => 'string',
+    'wherefrom' => 'string',
+    'whereto' => 'string',
+    'timeout' => 'float',
+    'options=' => 'array<array-key, mixed>|null',
   ),
   'rediscluster::blmpop' => 
   array (
@@ -44561,11 +44738,22 @@ return array (
     'key' => 'array<array-key, mixed>|string',
     '...other_keys=' => 'string',
   ),
+  'rediscluster::delex' => 
+  array (
+    -1 => 'RedisCluster|false|int',
+    'key' => 'string',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'rediscluster::delifeq' => 
   array (
     -1 => 'RedisCluster|false|int',
     'key' => 'string',
     'value' => 'mixed',
+  ),
+  'rediscluster::digest' => 
+  array (
+    -1 => 'RedisCluster|false|string',
+    'key' => 'string',
   ),
   'rediscluster::discard' => 
   array (
@@ -44667,6 +44855,15 @@ return array (
     -1 => 'RedisCluster|bool',
     'key_or_address' => 'array<array-key, mixed>|string',
     'async=' => 'bool',
+  ),
+  'rediscluster::gcra' => 
+  array (
+    -1 => 'RedisCluster|array<array-key, mixed>|false',
+    'key' => 'string',
+    'maxBurst' => 'int',
+    'requestsPerPeriod' => 'int',
+    'period' => 'int',
+    'tokens=' => 'int',
   ),
   'rediscluster::geoadd' => 
   array (
@@ -44878,6 +45075,14 @@ return array (
     'key' => 'string',
     'member' => 'string',
   ),
+  'rediscluster::himport' => 
+  array (
+    -1 => 'RedisCluster|bool|int',
+    'op' => 'string',
+    'hash' => 'string',
+    'fieldset=' => 'null|string',
+    'fields=' => 'array<array-key, mixed>',
+  ),
   'rediscluster::hincrby' => 
   array (
     -1 => 'RedisCluster|false|int',
@@ -45018,6 +45223,13 @@ return array (
     'key' => 'string',
     'value' => 'float',
   ),
+  'rediscluster::increx' => 
+  array (
+    -1 => 'RedisCluster|array<array-key, mixed>|false',
+    'key' => 'string',
+    'value=' => 'float|int|null',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'rediscluster::info' => 
   array (
     -1 => 'RedisCluster|array<array-key, mixed>|false',
@@ -45074,6 +45286,15 @@ return array (
     'dst' => 'string',
     'wherefrom' => 'string',
     'whereto' => 'string',
+  ),
+  'rediscluster::lmovem' => 
+  array (
+    -1 => 'RedisCluster|array<array-key, mixed>|false',
+    'src' => 'string',
+    'dst' => 'string',
+    'wherefrom' => 'string',
+    'whereto' => 'string',
+    'options=' => 'array<array-key, mixed>|null',
   ),
   'rediscluster::lmpop' => 
   array (
@@ -45146,6 +45367,12 @@ return array (
   array (
     -1 => 'RedisCluster|bool',
     'key_values' => 'array<array-key, mixed>',
+  ),
+  'rediscluster::msetex' => 
+  array (
+    -1 => 'RedisCluster|false|int',
+    'key_vals' => 'array<array-key, mixed>',
+    'expiry=' => 'array<array-key, mixed>|float|int|null',
   ),
   'rediscluster::msetnx' => 
   array (
@@ -45258,6 +45485,10 @@ return array (
     'command' => 'string',
     '...args=' => 'mixed',
   ),
+  'rediscluster::reconnect' => 
+  array (
+    -1 => 'bool',
+  ),
   'rediscluster::rename' => 
   array (
     -1 => 'RedisCluster|bool',
@@ -45349,6 +45580,12 @@ return array (
     -1 => 'RedisCluster|array<array-key, mixed>|false',
     'key' => 'string',
     '...other_keys=' => 'string',
+  ),
+  'rediscluster::sdiffcard' => 
+  array (
+    -1 => 'RedisCluster|false|int',
+    'keys' => 'array<array-key, mixed>',
+    'options=' => 'array<array-key, mixed>|null',
   ),
   'rediscluster::sdiffstore' => 
   array (
@@ -45502,6 +45739,12 @@ return array (
     'key' => 'string',
     '...other_keys=' => 'string',
   ),
+  'rediscluster::sunioncard' => 
+  array (
+    -1 => 'RedisCluster|false|int',
+    'keys' => 'array<array-key, mixed>',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'rediscluster::sunionstore' => 
   array (
     -1 => 'RedisCluster|false|int',
@@ -45629,6 +45872,13 @@ return array (
     'member' => 'mixed',
     'options=' => 'array<array-key, mixed>|null',
   ),
+  'rediscluster::wait' => 
+  array (
+    -1 => 'RedisCluster|false|int',
+    'key_or_address' => 'array<array-key, mixed>|string',
+    'numreplicas' => 'int',
+    'timeout' => 'int',
+  ),
   'rediscluster::waitaof' => 
   array (
     -1 => 'RedisCluster|array<array-key, mixed>|false',
@@ -45649,6 +45899,14 @@ return array (
     'key' => 'string',
     'group' => 'string',
     'ids' => 'array<array-key, mixed>',
+  ),
+  'rediscluster::xackdel' => 
+  array (
+    -1 => 'RedisCluster|array<array-key, mixed>|false',
+    'key' => 'string',
+    'group' => 'string',
+    'ids' => 'array<array-key, mixed>',
+    'mode=' => 'null|string',
   ),
   'rediscluster::xadd' => 
   array (
@@ -45685,6 +45943,13 @@ return array (
     -1 => 'RedisCluster|false|int',
     'key' => 'string',
     'ids' => 'array<array-key, mixed>',
+  ),
+  'rediscluster::xdelex' => 
+  array (
+    -1 => 'RedisCluster|array<array-key, mixed>|false',
+    'key' => 'string',
+    'ids' => 'array<array-key, mixed>',
+    'mode=' => 'null|string',
   ),
   'rediscluster::xgroup' => 
   array (

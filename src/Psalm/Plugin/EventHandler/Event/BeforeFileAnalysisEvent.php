@@ -17,8 +17,6 @@ use Psalm\Storage\FileStorage;
 final class BeforeFileAnalysisEvent
 {
     /**
-     * Called before a file has been checked
-     *
      * @param list<Stmt> $stmts
      * @internal
      * @psalm-mutation-free

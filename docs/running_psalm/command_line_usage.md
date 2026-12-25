@@ -54,10 +54,12 @@ At the end of a run Psalm prints (except [for an AI agent](ai_agents.md#what-cha
 
 ## Exit status
 
-Psalm exits with status `0` when it successfully completed and found no issues,
+Psalm exits with status `0` when it successfully completed and found no errors (it may have found
+[info issues](error_levels.md), which `--show-info=true` prints),
 `1` when there was a problem running Psalm and `2` when it completed
-successfully but found issues or the [type coverage](#minimum-type-coverage) is
-below the minimum. Any exit status apart from those indicates some internal problem.
+successfully but found errors or the [type coverage](#minimum-type-coverage) is
+below the minimum, and `124` when it stopped at its [time limit](#time-limit). In GitHub Actions, a taint analysis
+that writes a SARIF report exits with status `0` instead of `2`, so that the next step can upload the report. Any exit status apart from those indicates some internal problem.
 
 ## Minimum type coverage
 
@@ -71,6 +73,113 @@ below the minimum. Any exit status apart from those indicates some internal prob
 Type coverage is the number in Psalm's summary line and on [Shepherd](#shepherd): the share of expressions whose inferred type is not `mixed`. Files in a `<directory ignoreTypeStats="true">` aren't counted.
 
 Only full runs are checked: the option can't be combined with file paths, `--set-baseline` or `--update-baseline`, and the config attribute is skipped on such runs.
+
+With `--overlay` or `--overlays-from` the exit statuses differ: `0` no new error, `2` new errors, `255` no answer.
+
+## Time limit
+
+`--timeout=SECONDS` limits the whole run, restarts of PHP included. At the limit Psalm starts no other file, waits at most 5 seconds for the files its workers are analysing, reports the issues of the files it analysed and exits with status `124`, whatever it found:
+
+```bash
+./vendor/bin/psalm --timeout=300
+# ERROR src/A.php:12:5 InvalidReturnType: ...
+# Analysis stopped after 300s (timeout) during ANALYSIS: 1840/2000 files analyzed; in flight: src/B.php
+```
+
+With formats other than `console`, `phpstorm` and `github` the last line goes to stderr, unless [an AI agent](ai_agents.md) runs Psalm; a SARIF report has `executionSuccessful: false`. A stopped run reports no issue that needs the whole project (unused code, taint analysis, unused suppressions and baseline entries), prints no `--stats`, sends nothing to Shepherd and writes no cache of the results. `--init`, `--set-baseline`, `--update-baseline`, `--alter`, `--find-references-to`, `--generate-stubs`, `--generate-json-map` and `--dump-taint-graph` can't be combined with it. If the limit passes while files are being scanned, no file is analysed.
+
+Only a file a worker analyses is interrupted at the limit. A file that hangs is not interrupted with `--threads=1`, on Windows or without `pcntl` or `posix`, when there are no more files than threads (`psalm --timeout=60 src/Foo.php`), in a scan of 512 files or fewer, or in the autoloaders, the plugin boot and the taint resolution.
+
+## Testing what Psalm reports
+
+`--test` tests a plugin, stubs or a config against fixtures: PHP files that say which types and errors Psalm has to find in them. Put them into `fixtures/` next to the config:
+
+```xml
+<!-- tests/psalm/psalm.xml -->
+<psalm errorLevel="1">
+    <projectFiles>
+        <directory name="fixtures"/>
+    </projectFiles>
+    <!-- your <plugins> or <stubs> -->
+</psalm>
+```
+
+```php
+<?php // tests/psalm/fixtures/Example.php
+
+use function Psalm\Testing\assertType;
+
+$json = file_get_contents('data.json');
+
+assertType('string|false', $json); // the type Psalm has to infer
+echo strlen($json);                // error: PossiblyFalseArgument
+```
+
+```bash
+./vendor/bin/psalm -c tests/psalm/psalm.xml --test
+```
+
+| Exit status | Meaning |
+|---|---|
+| `0` | Psalm checked all fixtures and found what they expect, and nothing else |
+| `2` | An expectation isn't met, there is another error, or the [type coverage](#minimum-type-coverage) is too low |
+| `255` | Something wasn't checked ([UncheckedTest](issues/UncheckedTest.md)), or Psalm crashed |
+
+### Expected errors
+
+An `// error:` or `# error:` comment lists the errors of its line. Alone on a line, it is about the next line of code:
+
+```php
+nope();         // error: UndefinedFunction
+nope();         // error: UndefinedFunction "nope does not exist"
+outer(inner()); // error: UndefinedFunction "outer", UndefinedFunction "inner"
+
+// error: UndefinedFunction
+nope(
+    1,
+);
+```
+
+- Each item takes one error. The text in quotes is a part of its message, without escapes: quote a shorter part if it holds `",`.
+- An item without an error is an [ErrorCommentMismatch](issues/ErrorCommentMismatch.md). An error without an item fails the run too.
+- Suppressed issues and info issues don't count. A `ParseError` can't be expected.
+
+### Expected types
+
+`assertType($expected, $value)` compares the exact type and returns the value. Only `psalm --test` knows it: there is no PHP function to run.
+
+```php
+$one = assertType('1', 1);
+assertType('int', $one); // AssertTypeMismatch: Expected int, actual 1
+```
+
+- `assertType('list<int>', $x)` replaces `/** @psalm-check-type-exact $x = list<int> */`.
+- Call it by its name. Psalm may miss a call through a variable or a string without telling you.
+- `@psalm-type` aliases don't work in the expected type.
+
+### Files and options
+
+- Declarations the fixtures share go into `support/` next to `fixtures/`. Add it to `<projectFiles>` too.
+- Comments and `assertType()` calls count in every file of `<projectFiles>`. In `fixtures/` and `support/`, a file Psalm didn't analyze fails the run.
+- The baseline isn't used, the scan caches are. Add `--no-cache` if a hook that runs during the scan is outside the directory of the plugin class.
+- File paths, `--timeout` and the options that write a baseline, or clear or consolidate the cache, are refused with exit status `1`.
+
+### JSON receipt
+
+`--test --test-receipt=PATH` also writes what Psalm found, for test runners. `PATH` must not exist yet. A run that crashes leaves no receipt. For the verdicts, add `--report=report.json`.
+
+| Key | Value |
+|---|---|
+| `version` | `1`. New keys may be added to this version |
+| `psalm`, `exit_code`, `plugins` | The version, the exit status and the plugin classes of the run |
+| `analyzed` | The files Psalm analyzed to their end |
+| `calls` | By file and byte offset, what each analysis of an `assertType()` call saw: `line`, `expected`, `actual`, `mismatch` (why they differ, or `null`) and `suggested_type` (the actual type as you can write it there, or `null`) |
+| `issues` | Every issue as in the JSON report, before the expectations are applied |
+| `failed_policy` | Why the run fails without an issue, such as the type coverage, or `null` |
+
+## Overlay analysis
+
+`--overlay=ORIGINAL=REPLACEMENT` (repeatable) and `--overlays-from=FILE|-` report the issues that would be new if files had other contents, without changing anything on disk or in the cache. They need a reference index, written by a normal run with `--record-references`. `--overlay-timeout=SECONDS` limits the run from its start. See [Overlay analysis](overlays.md). Overlay analysis is experimental: these options and the JSON output may change in any release, but the exit statuses keep their meaning.
 
 ## Shepherd
 
@@ -100,7 +209,16 @@ See [Finding out why Psalm is slow](performance.md) for how to read the profile.
 
 To run Psalm up to 50% faster, use the [official docker image](https://psalm.dev/docs/running_psalm/installation/#docker-image).  
 
-Use `--threads=[n|auto]` to run Psalm’s analysis in a number of threads (`auto`, the default, uses one per CPU core).
+Use `--threads` to set the number of threads Psalm scans and analyses with:
+
+```bash
+./vendor/bin/psalm --threads=4    # 4 threads
+./vendor/bin/psalm --threads=auto # the threads setting of the config, or else one per CPU Psalm may use, within a CPU limit of the container (the default)
+./vendor/bin/psalm --threads=-2   # two fewer than the CPUs Psalm may use, at least 1
+./vendor/bin/psalm --threads=50%  # half of the CPUs Psalm may use, rounded down, at least 1
+```
+
+`--scan-threads` takes the same values for the scan phase only.
 
 Every run checks all files. Diff mode, which checked only the files changed since the last run, is disabled, so `--diff` and `--no-diff` are accepted but have no effect.
 
@@ -124,6 +242,18 @@ A run reads the index of a consolidated cache and then only the entries it needs
 Entries written by later runs are stored as separate files again, so consolidate after the last run before saving the cache.
 With `ext-zstd` the consolidated cache is compressed with a dictionary made from its entries, which makes it about a third smaller than the separate entries.
 With another compressor it takes more disk space than the separate files, because each entry stays compressed on its own.
+
+### Reading the cache without writing to it
+
+`--read-only-cache` reads the cache of an earlier run and writes nothing to the cache directory, for example in CI jobs that restore a cache they must not change:
+
+```bash
+vendor/bin/psalm                                      # writes the cache
+vendor/bin/psalm --read-only-cache                    # reads it
+vendor/bin/psalm --read-only-cache --error-level=3    # has no cache with this error level: scans every file, and says so
+```
+
+Under `--read-only-cache`, `Config::getCacheDirectory()` returns `null`, so plugins have no directory to write to.
 
 ## Reviewing issues in your IDE of choice
 

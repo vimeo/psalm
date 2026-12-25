@@ -126,7 +126,7 @@ final class ShallowThenDeepScanTest extends TestCase
         $this->analyze($config, $providers);
 
         self::assertSame(
-            ['shallowthendeep\flags' => 1],
+            ['shallowthendeep\FLAGS' => 1],
             $providers->file_storage_provider->get(self::model()[0])->declared_constants,
         );
     }

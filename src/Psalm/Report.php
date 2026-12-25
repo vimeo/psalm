@@ -235,12 +235,12 @@ abstract class Report
             '.xml' => self::TYPE_XML,
             '.sarif.json' => self::TYPE_SARIF,
             '.json' => self::TYPE_JSON,
+            'count.txt' => self::TYPE_COUNT,
             '.txt' => self::TYPE_TEXT,
             '.emacs' => self::TYPE_EMACS,
             '.pylint' => self::TYPE_PYLINT,
             '.console' => self::TYPE_CONSOLE,
             '.sarif' => self::TYPE_SARIF,
-            'count.txt' => self::TYPE_COUNT,
         ];
     }
 }

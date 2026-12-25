@@ -2284,6 +2284,20 @@ final class TraitTemplateTest extends TestCase
                     }',
                 'error_message' => 'InvalidDocblock',
             ],
+            'badPsalmExtendsShouldBeUse' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait T1 {
+                        /** @var T */
+                        public $t;
+                    }
+
+                    abstract class A {
+                        /** @psalm-extends T1<int> */
+                        use T1;
+                    }',
+                'error_message' => 'You must use @use or @template-use to parameterize traits',
+            ],
             'possiblyNullReferenceOnTraitDefinedMethod' => [
                 'code' => '<?php
                     /**

@@ -7,6 +7,7 @@ namespace Psalm\Tests\EndToEnd;
 use Exception;
 use Override;
 use PHPUnit\Framework\TestCase;
+use Psalm\Tests\TemporaryDirectory;
 use Symfony\Component\Process\Process;
 
 use function assert;
@@ -25,8 +26,6 @@ use function opendir;
 use function readdir;
 use function rmdir;
 use function str_replace;
-use function sys_get_temp_dir;
-use function tempnam;
 use function unlink;
 
 use const DIRECTORY_SEPARATOR;
@@ -48,11 +47,7 @@ abstract class PsalmEndToEndTestCase extends TestCase
     #[Override]
     public static function setUpBeforeClass(): void
     {
-        $tmp_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndTest_');
-        assert($tmp_dir !== false);
-        self::$tmpDir = $tmp_dir;
-        unlink(self::$tmpDir);
-        mkdir(self::$tmpDir);
+        self::$tmpDir = TemporaryDirectory::create('PsalmEndToEndTest_');
 
         $getcwd = getcwd();
         if (!is_string($getcwd)) {

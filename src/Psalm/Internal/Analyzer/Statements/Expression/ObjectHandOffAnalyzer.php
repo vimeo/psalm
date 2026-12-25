@@ -24,7 +24,6 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type\Union;
-use UnexpectedValueException;
 use WeakMap;
 
 use function in_array;
@@ -132,7 +131,10 @@ final class ObjectHandOffAnalyzer
         }
     }
 
-    private static function getCallableStorage(
+    /**
+     * The function-like a TClosure::$callable_id names
+     */
+    public static function getCallableStorage(
         StatementsAnalyzer $statements_analyzer,
         string $callable_id,
     ): ?FunctionLikeStorage {
@@ -140,18 +142,14 @@ final class ObjectHandOffAnalyzer
             return FunctionCallReturnTypeFetcher::getClosureStorage($statements_analyzer, $callable_id);
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($callable_id === '') {
             return null;
         }
 
         if (!str_contains($callable_id, '::')) {
-            try {
-                return $codebase->functions->getStorage($statements_analyzer, strtolower($callable_id));
-            } catch (UnexpectedValueException) {
-                return null;
-            }
+            return $codebase->functions->findStorage($statements_analyzer, strtolower($callable_id));
         }
 
         $method_id = MethodIdentifier::wrap($callable_id);
@@ -267,7 +265,7 @@ final class ObjectHandOffAnalyzer
     ): void {
         FunctionCallAnalyzer::forgetWhatCallablesMayWrite(
             $context,
-            $statements_analyzer->getCodebase()->config,
+            $statements_analyzer->codebase->config,
             Capabilities::ALL,
             [],
         );

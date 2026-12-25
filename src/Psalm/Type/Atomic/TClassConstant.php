@@ -18,10 +18,15 @@ use Psalm\Type\Atomic;
 final class TClassConstant extends Atomic
 {
     use UnserializeMemoryUsageSuppressionTrait;
+
+    /**
+     * @param bool $from_static whether the class replaces `static`, so a subclass may have other constants
+     */
     public function __construct(
         public string $fq_classlike_name,
         public string $const_name,
         bool $from_docblock = false,
+        public bool $from_static = false,
     ) {
         parent::__construct($from_docblock);
     }
@@ -42,29 +47,6 @@ final class TClassConstant extends Atomic
     public function getAssertionString(): string
     {
         return 'class-constant(' . $this->fq_classlike_name . '::' . $this->const_name . ')';
-    }
-
-    /**
-     * @param array<lowercase-string, string> $aliased_classes
-     * @psalm-pure
-     */
-    #[Override]
-    public function toPhpString(
-        ?string $namespace,
-        array $aliased_classes,
-        ?string $this_class,
-        int $analysis_php_version_id,
-    ): ?string {
-        return null;
-    }
-
-    /**
-     * @psalm-pure
-     */
-    #[Override]
-    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
-    {
-        return false;
     }
 
     /**

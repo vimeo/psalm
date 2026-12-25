@@ -50,6 +50,20 @@ require_once __DIR__ . '/../Mcp/ProcessGroup.php';
  */
 final class Mcp
 {
+    public const LONG_OPTIONS = [
+        'config:',
+        'help',
+        'ignore-baseline',
+        'php-version:',
+        'root:',
+        'threads:',
+        'use-baseline:',
+        'use-ini-defaults',
+        'version',
+        // the process that keeps the codebase, see WorkerTools
+        'worker',
+    ];
+
     /**
      * @param array<int,string> $argv
      */
@@ -62,25 +76,11 @@ final class Mcp
 
         $valid_short_options = ['h', 'v', 'c:', 'r:'];
 
-        $valid_long_options = [
-            'config:',
-            'help',
-            'ignore-baseline',
-            'php-version:',
-            'root:',
-            'threads:',
-            'use-baseline:',
-            'use-ini-defaults',
-            'version',
-            // the process that keeps the codebase, see WorkerTools
-            'worker',
-        ];
-
         $args = array_slice($argv, 1);
 
-        CliUtils::rejectUnrecognisedOptions($args, $valid_short_options, $valid_long_options, ['--mcp']);
+        CliUtils::rejectUnrecognisedOptions($args, $valid_short_options, self::LONG_OPTIONS, ['--mcp']);
 
-        $options = CliUtils::getOptions($args, $valid_short_options, $valid_long_options);
+        $options = CliUtils::getOptions($args, $valid_short_options, self::LONG_OPTIONS);
 
         // stdout carries the protocol, so PHP's own errors go to stderr
         CliUtils::setMemoryLimit($options);
@@ -103,7 +103,7 @@ final class Mcp
             the issues of files or of the whole project, the type of the code at a position, definitions,
             references, and the documentation of issue types. It keeps the codebase in memory like the
             language server, and picks up the files an agent changes on disk before every tool call. When the
-            config or the dependencies change, it loads the project again.
+            config, the dependencies or a file that a plugin declares change, it loads the project again.
 
             Options:
                 -h, --help
@@ -127,8 +127,10 @@ final class Mcp
                 --php-version=PHP_VERSION
                     The PHP version to analyse the code for, as in psalm --php-version
 
-                --threads=INT
-                    The number of threads to scan and analyse with. Defaults to the CPU count
+                --threads=INT|auto|-INT|INT%
+                    The number of threads to scan and analyse with. `auto` (the default) uses the threads setting of
+                    the config, or else one thread per CPU Psalm may use (within a CPU limit of the container). `-2` is
+                    two fewer than those CPUs, `50%` half of them.
 
                 --use-ini-defaults
                     Use PHP-provided ini defaults for memory and error display
@@ -196,14 +198,19 @@ final class Mcp
 
         require_once __DIR__ . '/Psalm.php';
 
+        $threads = Psalm::getThreads($options, $config, false);
+        $scan_threads = Psalm::getThreads($options, $config, true);
+
+        CliUtils::printConfigWarningsToStderr($config);
+
         (new Worker(Session::create(
             $config,
             $current_dir,
             $options,
             $setup_files,
             $started_at,
-            Psalm::getThreads($options, $config, false),
-            Psalm::getThreads($options, $config, true),
+            $threads,
+            $scan_threads,
         )))->run();
     }
 
@@ -233,7 +240,7 @@ final class Mcp
      */
     public static function getSetupFiles(Config $config, string $current_dir, string $vendor_dir): array
     {
-        $composer_dir = $current_dir . DIRECTORY_SEPARATOR . $vendor_dir . DIRECTORY_SEPARATOR . 'composer'
+        $composer_dir = CliUtils::makeAbsolute($vendor_dir, $current_dir) . DIRECTORY_SEPARATOR . 'composer'
             . DIRECTORY_SEPARATOR;
 
         $files = [

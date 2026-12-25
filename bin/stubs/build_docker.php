@@ -33,10 +33,12 @@ const BASE_IMAGE_PACKAGES = [];
 
 /** Extensions installed in every image. */
 const EXTENSIONS = [
+    // first: memcached and redis build against it
+    'igbinary',
     'memcached', 'grpc', 'soap', 'swoole', 'zookeeper', 'ssh2',
     'amqp', 'apcu', 'zmq', 'ds', 'event', 'ev', 'redis', 'mongodb', 'imagick', 'pcntl',
     'pgsql', 'intl', 'gmp', 'mbstring', 'mysqli', 'pdo_mysql', 'pdo_pgsql',
-    'snmp', 'tidy', 'xsl', 'xml', 'dom', 'iconv', 'zip', 'igbinary', 'gd', 'bcmath',
+    'snmp', 'tidy', 'xsl', 'xml', 'dom', 'iconv', 'zip', 'gd', 'bcmath',
     'bz2', 'calendar', 'dba', 'enchant', 'exif', 'gettext', 'ldap', 'odbc', 'pdo_dblib', 'pdo_firebird', 'pdo_odbc',
     'shmop', 'sockets', 'sysvmsg', 'sysvsem', 'sysvshm', 'imap', 'pspell', 'oci8',
 ];
@@ -69,35 +71,62 @@ const EXCLUDES = [
 
 /** Extension versions pinned for specific versions, by base extension name. */
 const PINS = [
-    // event 4 requires PHP 8.1
-    '7.0' => ['event' => '3.2.0'],
+    // event 4 requires PHP 8.1; newer grpc releases need a newer GCC than that of the Alpine 3.7 base image
+    '7.0' => ['grpc' => '1.52.1', 'event' => '3.2.0'],
     // grpc 1.85.0 needs GCC 10, newer than that of the Alpine 3.10 base image
     '7.1' => ['grpc' => '1.84.0', 'event' => '3.2.0'],
-    '7.2' => ['event' => '3.2.0'],
+    // grpc 1.81.0 crashes the GCC of the Alpine 3.12 base image
+    '7.2' => ['grpc' => '1.80.0', 'event' => '3.2.0'],
     '7.3' => ['event' => '3.2.0'],
     '7.4' => ['event' => '3.2.0'],
     '8.0' => ['event' => '3.2.0'],
+    // mongodb 2.6 requires PHP 8.2
+    '8.1' => ['mongodb' => '2.5.11'],
 ];
 
 /**
- * Extensions installed from a GitHub commit for specific versions, until a release supports them: the
- * install-php-extensions source of each, by base extension name.
+ * Extensions PIE installs from a commit for specific versions, until a release supports them: the version
+ * PIE is given for each, by base extension name.
  */
-const GIT_INSTALLS = [
+const PIE_COMMITS = [
     // igbinary 3.2.17RC1 still calls zval_dtor(), which PHP 8.6 removed
-    '8.6' => ['igbinary' => 'igbinary/igbinary@2b1f5d62e3037b07c2a46499ac32091cdb41fb40'],
+    '8.6' => ['igbinary' => 'dev-master#2b1f5d62e3037b07c2a46499ac32091cdb41fb40'],
 ];
 
 const PIE_VERSION = '1.5.3';
+
+/** Installs Oracle's Instant Client and its SDK, which oci8 builds against, where musl's loader finds them. */
+const ORACLE_CLIENT_SETUP = <<<'SH'
+    case "$(uname -m)" in \
+            aarch64) client=191000 suffix=linux.arm64-19.10.0.0.0dbru ;; \
+            *) client=211000 suffix=linux.x64-21.1.0.0.0 ;; \
+        esac && \
+        mkdir -p /usr/lib/oracle && \
+        for part in basiclite sdk; do \
+            curl -fsSL --retry 5 --retry-delay 2 -o /tmp/oracle.zip "https://download.oracle.com/otn_software/linux/instantclient/$client/instantclient-$part-$suffix.zip" && \
+            unzip -qo /tmp/oracle.zip -d /usr/lib/oracle && \
+            rm /tmp/oracle.zip || exit 1; \
+        done && \
+        ln -s /usr/lib/oracle/instantclient_* /usr/lib/oracle/instantclient && \
+        { [ -e /usr/lib/libresolv.so.2 ] || ln -s /lib/libc.so.6 /usr/lib/libresolv.so.2; } && \
+        { [ -e "/etc/ld-musl-$(uname -m).path" ] || echo /lib:/usr/local/lib:/usr/lib > "/etc/ld-musl-$(uname -m).path"; } && \
+        echo /usr/lib/oracle/instantclient >> "/etc/ld-musl-$(uname -m).path"
+    SH;
 
 /**
  * PECL extensions installed with PIE, from Packagist, wherever their newest stable
  * PIE release supports the PHP version (install-php-extensions installs them
  * elsewhere): the PIE package, the Alpine packages it builds against, the
- * configure options install-php-extensions would pass, and whether it is built in
- * a layer of its own.
+ * configure options install-php-extensions would pass, the shell command to run
+ * first, whether it must be loaded after the other extensions, and whether it is
+ * built in a layer of its own.
  */
 const PIE_PACKAGES = [
+    'igbinary' => [
+        'package' => 'igbinary/igbinary',
+        'apk' => [],
+        'options' => [],
+    ],
     'memcached' => [
         'package' => 'php-memcached/php-memcached',
         'apk' => ['libmemcached-dev', 'zlib-dev', 'cyrus-sasl-dev'],
@@ -132,6 +161,27 @@ const PIE_PACKAGES = [
         'package' => 'php-ds/ext-ds',
         'apk' => [],
         'options' => [],
+    ],
+    'ssh2' => [
+        'package' => 'pecl/ssh2',
+        'apk' => ['libssh2-dev'],
+        'options' => [],
+    ],
+    'event' => [
+        'package' => 'osmanov/pecl-event',
+        'apk' => ['libevent-dev', 'openssl-dev'],
+        'options' => [
+            '--enable-event-sockets', '--with-event-libevent-dir=/usr', '--with-event-pthreads', '--with-event-extra=yes',
+            '--with-event-openssl', '--with-openssl-dir=yes',
+        ],
+        // it uses symbols of sockets
+        'load_last' => true,
+    ],
+    'oci8' => [
+        'package' => 'oci8/oci8',
+        'apk' => ['libaio', 'libc6-compat', 'libnsl', 'unzip'],
+        'options' => ['--with-oci8=instantclient,/usr/lib/oracle/instantclient'],
+        'setup' => ORACLE_CLIENT_SETUP,
     ],
     'ev' => [
         'package' => 'osmanov/pecl-ev',
@@ -380,14 +430,14 @@ const PIE_STABILITIES = ['stable' => 0, 'RC' => 1, 'beta' => 2, 'alpha' => 3, 'd
 
 /**
  * The extensions installed with PIE for a version, mapped to their Packagist
- * version: those whose newest PIE release (stable, unless the extension asks for
- * a less stable one) supports the PHP version. Older releases are left to
+ * version: those of PIE_COMMITS, and those whose newest PIE release (stable,
+ * unless the extension asks for a less stable one) supports the PHP version. Older releases are left to
  * install-php-extensions, which knows which of them build on the older base
  * images (their Packagist constraints can be too loose).
  *
  * @return array<string, string>
  */
-function pieInstalls(array $extensions, string $phpVersion): array
+function pieInstalls(string $version, array $extensions, string $phpVersion): array
 {
     require_once __DIR__ . '/../../vendor/autoload.php';
 
@@ -395,6 +445,10 @@ function pieInstalls(array $extensions, string $phpVersion): array
     foreach ($extensions as $extension) {
         [$base, $suffix] = array_pad(explode('-', $extension, 2), 2, '');
         if (!isset(PIE_PACKAGES[$base]) || preg_match('/^\d/', $suffix)) {
+            continue;
+        }
+        if (isset(PIE_COMMITS[$version][$base])) {
+            $installs[$extension] = PIE_COMMITS[$version][$base];
             continue;
         }
         // the "-<stability>" suffix is the least stable release install-php-extensions would take
@@ -443,9 +497,7 @@ function resolveComponents(string $version, array $extensions, array $pieInstall
     ];
     $versions = [];
     foreach ($extensions as $extension) {
-        $gitInstall = GIT_INSTALLS[$version][explode('-', $extension, 2)[0]] ?? null;
         $versions[$extension] = match (true) {
-            $gitInstall !== null => 'git@' . $gitInstall,
             isset($pieInstalls[$extension]) => 'pie@' . PIE_PACKAGES[explode('-', $extension, 2)[0]]['package'] . ':' . $pieInstalls[$extension],
             default => extensionVersion($extension, $phpBaseDigest),
         };
@@ -633,8 +685,18 @@ function pieStep(array $pieInstalls, string $cppflags): string
     foreach ($pieInstalls as $extension => $version) {
         $pie = PIE_PACKAGES[explode('-', $extension, 2)[0]];
         $packages = array_merge($packages, $pie['apk']);
+        if (isset($pie['setup'])) {
+            $commands[] = $pie['setup'];
+        }
+        // PHP reads the ini files in alphabetical order, and the others are docker-php-ext-<extension>.ini
+        $loadLast = $pie['load_last'] ?? false;
         $commands[] = "{$cppflags}pie install --with-php-config=/usr/local/bin/php-config "
+            . ($loadLast ? '--skip-enable-extension ' : '')
             . implode(' ', [$pie['package'] . ':' . $version, ...$pie['options']]);
+        if ($loadLast) {
+            $name = explode('-', $extension, 2)[0];
+            $commands[] = "docker-php-ext-enable --ini-name xx-php-ext-$name.ini $name";
+        }
     }
     $pieVersion = PIE_VERSION;
     // PIE downloads through the GitHub API with Composer, whose unauthenticated rate limit the
@@ -654,20 +716,14 @@ function generateDockerfile(string $version, array $extensions, array $pieInstal
     $installerUrl = INSTALLER_URL;
     $baseImage = phpBaseImage($version);
 
-    $extensionList = implode(' ', array_map(
-        static fn(string $extension): string => GIT_INSTALLS[$version][explode('-', $extension, 2)[0]] ?? $extension,
-        array_diff($extensions, array_keys($pieInstalls)),
-    ));
-    // The base images of a version with no release come without pecl, and install-php-extensions
-    // refuses a version it doesn't know yet: install PEAR, and let it treat the version like the
-    // ones it supports (else it falls back to pickle, which doesn't run on the new version either).
+    $installerExtensions = array_diff($extensions, array_keys($pieInstalls));
+    // install-php-extensions refuses a version it doesn't know yet: let it treat the version like
+    // the ones it supports.
     $supportStep = '';
     if (isset(BASE_IMAGE_TAGS[$version])) {
         $majorMinor = str_replace('.', '0', $version);
         $supportStep = " && \\\n    sed -i -E '/^[[:space:]]*505 \\| 506 \\|/ s/\\) ;;\$/ | $majorMinor) ;;/'"
-            . ' /usr/local/bin/install-php-extensions'
-            . " && \\\n    curl -fsSL https://pear.php.net/install-pear-nozlib.phar -o /tmp/pear.phar"
-            . " && \\\n    php /tmp/pear.phar && rm /tmp/pear.phar";
+            . ' /usr/local/bin/install-php-extensions';
     }
     // 8.6 dropped XtOffsetOf, an alias of offsetof, which grpc and imagick still use. Not CFLAGS:
     // grpc's config.m4 overwrites it
@@ -679,13 +735,22 @@ function generateDockerfile(string $version, array $extensions, array $pieInstal
 
     // grpc takes the longest to build by far: it gets a layer of its own, before everything
     // else, which stays cached until the base image or the grpc version changes
-    $ownLayerInstalls = array_filter(
-        $pieInstalls,
-        static fn(string $extension): bool => PIE_PACKAGES[explode('-', $extension, 2)[0]]['own_layer'] ?? false,
-        ARRAY_FILTER_USE_KEY,
-    );
+    $hasOwnLayer = static fn(string $extension): bool
+        => PIE_PACKAGES[explode('-', $extension, 2)[0]]['own_layer'] ?? false;
+    $ownLayerInstalls = array_filter($pieInstalls, $hasOwnLayer, ARRAY_FILTER_USE_KEY);
     $ownLayerStep = pieStep($ownLayerInstalls, $cppflags);
-    // after install-php-extensions, which installs igbinary for the memcached and redis serializers
+    // where PIE doesn't install it, the layer also depends on install-php-extensions. It is given the exact
+    // version: the one it would pick from the PECL CDN can be out of date, and would stay cached
+    $installerOwnLayerSteps = '';
+    foreach (array_filter($installerExtensions, $hasOwnLayer) as $extension) {
+        $installerOwnLayerSteps .= "\n\nRUN {$packageStep}{$cppflags}install-php-extensions "
+            . explode('-', $extension, 2)[0] . '-' . substr(extensionVersion($extension, ''), strlen('pecl@'));
+    }
+    $extensionList = implode(' ', array_filter(
+        $installerExtensions,
+        static fn(string $extension): bool => !$hasOwnLayer($extension),
+    ));
+    // after install-php-extensions, which installs sockets, and igbinary where PIE has no release of it
     $pieStep = pieStep(array_diff_key($pieInstalls, $ownLayerInstalls), $cppflags);
     // PHP 8.5 builds opcache in and always loads it
     $opcacheStep = version_compare($version, '8.5', '<') ? "\nRUN echo 'zend_extension=opcache' > /usr/local/etc/php/php.ini" : '';
@@ -696,7 +761,7 @@ function generateDockerfile(string $version, array $extensions, array $pieInstal
         {$ownLayerStep}
         ADD $installerUrl /usr/local/bin/
 
-        RUN chmod +x /usr/local/bin/install-php-extensions{$supportStep}
+        RUN chmod +x /usr/local/bin/install-php-extensions{$supportStep}{$installerOwnLayerSteps}
 
         # CACHEBUST is a hash of the PHP base image digest and every installed
         # extension's version, resolved from each extension's real source. It changes
@@ -762,7 +827,7 @@ if ($arg === '--dockerfile') {
         fail("Unsupported version '$version'.");
     }
     $extensions = extensionsFor($version);
-    echo generateDockerfile($version, $extensions, pieInstalls($extensions, phpBaseVersion($version))) . PHP_EOL;
+    echo generateDockerfile($version, $extensions, pieInstalls($version, $extensions, phpBaseVersion($version))) . PHP_EOL;
     exit(0);
 }
 
@@ -772,7 +837,7 @@ if ($arg === '--cache-key') {
         fail("Unsupported version '$version'.");
     }
     $extensions = extensionsFor($version);
-    $pieInstalls = pieInstalls($extensions, phpBaseVersion($version));
+    $pieInstalls = pieInstalls($version, $extensions, phpBaseVersion($version));
     echo 'CACHEBUST = ' . cacheKey($version, $extensions, $pieInstalls, phpBaseDigest($version)) . PHP_EOL;
     exit(0);
 }
@@ -789,7 +854,7 @@ if ($actor === false || $actor === '') {
 
 $extensions = extensionsFor($version);
 $phpBaseDigest = phpBaseDigest($version);
-$pieInstalls = pieInstalls($extensions, phpBaseVersion($version));
+$pieInstalls = pieInstalls($version, $extensions, phpBaseVersion($version));
 $components = resolveComponents($version, $extensions, $pieInstalls, $phpBaseDigest);
 $cacheKey = cacheKeyFromComponents($components);
 echo "CACHEBUST = $cacheKey\n";

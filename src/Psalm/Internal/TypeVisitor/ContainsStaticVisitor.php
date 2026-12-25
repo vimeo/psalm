@@ -12,17 +12,14 @@ use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\TypeNode;
-use Psalm\Type\TypeVisitor;
 
 use function strtolower;
 
 /**
  * @internal
  */
-final class ContainsStaticVisitor extends TypeVisitor
+final class ContainsStaticVisitor extends TypeFinder
 {
-    private bool $contains_static = false;
-
     private bool $in_offset = false;
 
     /**
@@ -45,7 +42,6 @@ final class ContainsStaticVisitor extends TypeVisitor
         if ($type instanceof TNamedObject
             && ($type->value === 'static' || (!$this->declared_only && $type->is_static))
         ) {
-            $this->contains_static = true;
             return self::STOP_TRAVERSAL;
         }
 
@@ -53,17 +49,16 @@ final class ContainsStaticVisitor extends TypeVisitor
         if ($type instanceof TTemplateIndexedAccess) {
             $in_offset = $this->in_offset;
             $this->in_offset = true;
-            $this->traverse($type->offset);
+            $in_type_offset = $this->isIn($type->offset);
             $this->in_offset = $in_offset;
 
-            return $this->contains_static ? self::STOP_TRAVERSAL : self::DONT_TRAVERSE_CHILDREN;
+            return $in_type_offset ? self::STOP_TRAVERSAL : self::DONT_TRAVERSE_CHILDREN;
         }
 
         if (($this->in_offset || $this->with_class_constants)
             && $type instanceof TClassConstant
             && strtolower($type->fq_classlike_name) === 'static'
         ) {
-            $this->contains_static = true;
             return self::STOP_TRAVERSAL;
         }
 
@@ -72,16 +67,9 @@ final class ContainsStaticVisitor extends TypeVisitor
             || $type instanceof TTemplateValueOf
             || $type instanceof TTemplatePropertiesOf
         ) {
-            $this->traverse($type->as);
-
-            return $this->contains_static ? self::STOP_TRAVERSAL : null;
+            return $this->isIn($type->as) ? self::STOP_TRAVERSAL : null;
         }
 
         return null;
-    }
-
-    public function matches(): bool
-    {
-        return $this->contains_static;
     }
 }

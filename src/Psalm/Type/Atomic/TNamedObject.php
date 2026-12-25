@@ -174,25 +174,27 @@ class TNamedObject extends Atomic
         ?string $this_class,
         bool $use_phpdoc_format,
     ): string {
-        if ($this->value === 'static') {
-            return 'static';
-        }
+        return $this->getNamespacedClassName($namespace, $aliased_classes, $this_class)
+            . $this->getNamespacedIntersectionTypes($namespace, $aliased_classes, $this_class, $use_phpdoc_format);
+    }
 
-        $intersection_types = $this->getNamespacedIntersectionTypes(
-            $namespace,
-            $aliased_classes,
-            $this_class,
-            $use_phpdoc_format,
-        );
-
-        return Type::getStringFromFQCLN(
-            $this->value,
-            $namespace,
-            $aliased_classes,
-            $this_class,
-            true,
-            $this->is_static,
-        ) . $intersection_types;
+    /**
+     * The name of the class without its type arguments and the types it is intersected with
+     *
+     * @param  array<lowercase-string, string> $aliased_classes
+     */
+    protected function getNamespacedClassName(?string $namespace, array $aliased_classes, ?string $this_class): string
+    {
+        return $this->value === 'static'
+            ? 'static'
+            : Type::getStringFromFQCLN(
+                $this->value,
+                $namespace,
+                $aliased_classes,
+                $this_class,
+                true,
+                $this->is_static,
+            );
     }
 
     /**
@@ -308,7 +310,7 @@ class TNamedObject extends Atomic
         ?Codebase $codebase,
     ): self {
         $intersection = $this->replaceIntersectionTemplateTypesWithArgTypes($template_result, $codebase);
-        if (!$intersection) {
+        if ($intersection === null) {
             return $this;
         }
         $cloned = clone $this;

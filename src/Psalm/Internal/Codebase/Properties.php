@@ -25,6 +25,7 @@ use function explode;
 use function ltrim;
 use function str_starts_with;
 use function strlen;
+use function strpos;
 use function strtolower;
 use function substr;
 
@@ -49,6 +50,18 @@ final class Properties
         $this->property_existence_provider = new PropertyExistenceProvider();
         $this->property_visibility_provider = new PropertyVisibilityProvider();
         $this->property_type_provider = new PropertyTypeProvider();
+    }
+
+    /**
+     * @param string $property_id `Class::$name`
+     * @return array{string, string} the class and the name
+     * @psalm-pure
+     */
+    public static function splitPropertyId(string $property_id): array
+    {
+        $divider = (int) strpos($property_id, '::$');
+
+        return [substr($property_id, 0, $divider), substr($property_id, $divider + 3)];
     }
 
     /**
@@ -185,29 +198,16 @@ final class Properties
      */
     public function getStorage(string $property_id): PropertyStorage
     {
-        // remove leading backslash if it exists
-        $property_id = ltrim($property_id, '\\');
-
-        [$fq_class_name, $property_name] = explode('::$', $property_id);
-
-        $class_storage = $this->classlike_storage_provider->get($fq_class_name);
-
-        if (isset($class_storage->declaring_property_ids[$property_name])) {
-            $declaring_property_class = $class_storage->declaring_property_ids[$property_name];
-            $declaring_class_storage = $this->classlike_storage_provider->get($declaring_property_class);
-
-            if (isset($declaring_class_storage->properties[$property_name])) {
-                return $declaring_class_storage->properties[$property_name];
-            }
-        }
-
-        throw new UnexpectedValueException('Property ' . $property_id . ' should exist');
+        return $this->findStorage($property_id)
+            ?? throw new UnexpectedValueException('Property ' . $property_id . ' should exist');
     }
 
     /**
+     * The storage of the property where it is declared, if the class declares or inherits it. The class must exist.
+     *
      * @psalm-mutation-free
      */
-    public function hasStorage(string $property_id): bool
+    public function findStorage(string $property_id): ?PropertyStorage
     {
         // remove leading backslash if it exists
         $property_id = ltrim($property_id, '\\');
@@ -216,13 +216,26 @@ final class Properties
 
         $class_storage = $this->classlike_storage_provider->get($fq_class_name);
 
-        if (isset($class_storage->declaring_property_ids[$property_name])) {
-            $declaring_property_class = $class_storage->declaring_property_ids[$property_name];
-            $declaring_class_storage = $this->classlike_storage_provider->get($declaring_property_class);
-
-            return isset($declaring_class_storage->properties[$property_name]);
+        if (!isset($class_storage->declaring_property_ids[$property_name])) {
+            return null;
         }
-        return false;
+
+        return $this->classlike_storage_provider->get($class_storage->declaring_property_ids[$property_name])
+            ->properties[$property_name] ?? null;
+    }
+
+    /**
+     * The class `self` is in the type of the property: of one declared in a trait, the class using the trait
+     */
+    public function getSelfStorage(ClassLikeStorage $declaring_class_storage, string $property_id): ClassLikeStorage
+    {
+        if (!$declaring_class_storage->is_trait) {
+            return $declaring_class_storage;
+        }
+
+        return $this->classlikes->getStorageFor(
+            $this->getAppearingClassForProperty($property_id) ?? explode('::$', $property_id)[0],
+        ) ?? $declaring_class_storage;
     }
 
     public function getPropertyType(

@@ -5,24 +5,30 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use PhpParser\Node\Arg;
+use PhpParser\Node\Expr\Cast\Int_;
+use Psalm\Codebase;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Type\ArrayType;
+use Psalm\Internal\Type\LoopTypeWidener;
+use Psalm\Internal\Type\TypeCombiner;
+use Psalm\NodeTypeProvider;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TNonEmptyArray;
-use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
-use UnexpectedValueException;
 
 use function array_filter;
-use function assert;
 use function count;
 use function in_array;
+use function is_int;
 use function max;
 use function min;
 
@@ -50,163 +56,160 @@ final class MinMaxReturnTypeProvider implements FunctionReturnTypeProviderInterf
         }
 
         $statements_source = $event->getStatementsSource();
-        $nodeTypeProvider = $statements_source->getNodeTypeProvider();
+        $node_type_provider = $statements_source->getNodeTypeProvider();
+        $codebase = $statements_source->getCodebase();
 
-        if (count($call_args) === 1
-            && ($array_arg_type = $nodeTypeProvider->getType($call_args[0]->value))
-            && $array_arg_type->isSingleAtomic()
-        ) {
-            $array_atomic_type = $array_arg_type->getSingleAtomic();
-            while ($array_atomic_type instanceof TTemplateParam && $array_atomic_type->as->isSingleAtomic()) {
-                $array_atomic_type = $array_atomic_type->as->getSingleAtomic();
-            }
+        if (count($call_args) === 1) {
+            $array_type = self::getArrayType($call_args[0], $node_type_provider, $codebase);
 
-            $array_type = ArrayType::infer($array_atomic_type);
-            if ($array_type !== null) {
-                return $array_type->value;
-            }
+            return $array_type === null
+                ? Type::getMixed()
+                : ArrayType::infer($array_type)->value ?? Type::getMixed();
         }
 
-        $all_int = true;
-        $is_min = $event->getFunctionId() === 'min';
-        $min_bounds = [];
-        $max_bounds = [];
-        $optional_min_bounds = [];
-        $optional_max_bounds = [];
+        $compared_types = self::getComparedTypes($call_args, $node_type_provider, $codebase);
+        if ($compared_types === null) {
+            return Type::getMixed();
+        }
+
+        $combined_type = null;
+        foreach ($compared_types as [$type]) {
+            $combined_type = Type::combineUnionTypes($combined_type, $type);
+        }
+
+        if ($combined_type === null || !$combined_type->isInt()) {
+            return $combined_type;
+        }
+
+        return self::getIntType($compared_types, $event->getFunctionId() === 'min')->setProperties([
+            // the call returns one of the values it compares, whatever its type is
+            'kind_from_docblock' => $combined_type->from_docblock || $combined_type->kind_from_docblock,
+        ]);
+    }
+
+    /**
+     * @return TArray|TKeyedArray|TClassStringMap|null
+     */
+    private static function getArrayType(Arg $arg, NodeTypeProvider $node_type_provider, Codebase $codebase): ?Atomic
+    {
+        $type = $node_type_provider->getType($arg->value);
+        if ($type === null) {
+            return null;
+        }
+
+        $type = ArrayAnalyzer::getUnpackedType($codebase, $type);
+
+        // `...` also unpacks the values of a Traversable
+        return $arg->unpack && $type->hasObjectType() ? null : ArrayType::getOnlyArray($type);
+    }
+
+    /**
+     * The type of each value the call compares, and whether that value may be missing
+     *
+     * @param list<Arg> $call_args
+     * @return list<array{Union, bool}>|null null if the type of some of them is not known
+     */
+    private static function getComparedTypes(
+        array $call_args,
+        NodeTypeProvider $node_type_provider,
+        Codebase $codebase,
+    ): ?array {
+        $compared_types = [];
+
         foreach ($call_args as $arg) {
-            if ($arg_type = $nodeTypeProvider->getType($arg->value)) {
-                /** @var list<array{Union, bool}> $possibly_unpacked_arg_types */
-                $possibly_unpacked_arg_types = [];
-                if ($arg->unpack) {
-                    if (!$arg_type->isSingleAtomic() || !$arg_type->isArray()) {
-                        return Type::getMixed();
-                    }
-
-                    $array_arg_type = $arg_type->getArray();
-                    if ($array_arg_type instanceof TKeyedArray) {
-                        foreach ($array_arg_type->properties as $property_type) {
-                            $possibly_unpacked_arg_types[] = [$property_type, $property_type->possibly_undefined];
-                        }
-                        if ($array_arg_type->fallback_params !== null) {
-                            $possibly_unpacked_arg_types[] = [$array_arg_type->fallback_params[1], true];
-                        }
-                    } else {
-                        assert($array_arg_type instanceof TArray);
-                        $possibly_unpacked_arg_types[] = [
-                            $array_arg_type->type_params[1],
-                            !$array_arg_type instanceof TNonEmptyArray,
-                        ];
-                    }
-                } else {
-                    $possibly_unpacked_arg_types[] = [$arg_type, false];
+            if (!$arg->unpack) {
+                $arg_type = $node_type_provider->getType($arg->value);
+                if ($arg_type === null) {
+                    return null;
                 }
-                foreach ($possibly_unpacked_arg_types as [$possibly_unpacked_arg_type, $is_optional]) {
-                    $arg_min_bounds = [];
-                    $arg_max_bounds = [];
-                    foreach ($possibly_unpacked_arg_type->getAtomicTypes() as $atomic_type) {
-                        if (!$atomic_type instanceof TInt) {
-                            $all_int = false;
-                            break 2;
-                        }
 
-                        if ($atomic_type instanceof TLiteralInt) {
-                            $arg_min_bounds[] = $atomic_type->value;
-                            $arg_max_bounds[] = $atomic_type->value;
-                        } elseif ($atomic_type instanceof TIntRange) {
-                            $arg_min_bounds[] = $atomic_type->min_bound;
-                            $arg_max_bounds[] = $atomic_type->max_bound;
-                        } elseif ($atomic_type::class === TInt::class) {
-                            $arg_min_bounds[] = null;
-                            $arg_max_bounds[] = null;
-                        } else {
-                            throw new UnexpectedValueException('Unexpected type');
-                        }
-                    }
+                // PHP guarantees that a cast gives an int, whatever the docblock says
+                $compared_types[] = [
+                    $arg->value instanceof Int_ ? $arg_type->setFromDocblock(false) : $arg_type,
+                    false,
+                ];
+                continue;
+            }
 
-                    assert($arg_min_bounds !== []);
-                    assert($arg_max_bounds !== []);
+            $array_type = self::getArrayType($arg, $node_type_provider, $codebase);
 
-                    $arg_min = in_array(null, $arg_min_bounds, true) ? null : min($arg_min_bounds);
-                    $arg_max = in_array(null, $arg_max_bounds, true) ? null : max($arg_max_bounds);
-
-                    if (!$is_optional) {
-                        $min_bounds[] = $arg_min;
-                        $max_bounds[] = $arg_max;
-                    } elseif ($is_min) {
-                        $min_bounds[] = $arg_min;
-                        $optional_max_bounds[] = $arg_max;
-                    } else {
-                        $optional_min_bounds[] = $arg_min;
-                        $max_bounds[] = $arg_max;
-                    }
+            if ($array_type instanceof TKeyedArray) {
+                foreach ($array_type->properties as $property_type) {
+                    $compared_types[] = [
+                        $property_type->setPossiblyUndefined(false),
+                        $property_type->possibly_undefined,
+                    ];
                 }
+                if ($array_type->fallback_params !== null) {
+                    $compared_types[] = [$array_type->fallback_params[1], true];
+                }
+            } elseif ($array_type instanceof TArray) {
+                if ($array_type instanceof TNonEmptyArray) {
+                    $compared_types[] = [$array_type->type_params[1], false];
+                }
+                $compared_types[] = [$array_type->type_params[1], true];
             } else {
-                return Type::getMixed();
+                return null;
             }
         }
 
-        if ($all_int && ($min_bounds !== [] || $max_bounds !== [])) {
-            if ($is_min) {
-                assert(count($min_bounds) !== 0);
-                $min_potential_int = in_array(null, $min_bounds, true) ? null : min($min_bounds);
-                if ($max_bounds !== []) {
-                    //null values in $max_bounds doesn't make sense for min() so we remove them
-                    $max_bounds = array_filter($max_bounds, static fn($v): bool => $v !== null) ?: [null];
-                    $max_potential_int = in_array(null, $max_bounds, true) ? null : min($max_bounds);
-                } else {
-                    $max_potential_int = $optional_max_bounds === [] || in_array(null, $optional_max_bounds, true)
-                        ? null
-                        : max($optional_max_bounds);
-                }
+        return $compared_types;
+    }
+
+    /**
+     * @param list<array{Union, bool}> $compared_types
+     * @psalm-external-mutation-free
+     */
+    private static function getIntType(array $compared_types, bool $is_min): Union
+    {
+        // min() returns at most the highest int of each value that is always there, max() at least the lowest one
+        $limits = [];
+        $optional_limits = [];
+
+        foreach ($compared_types as [$type, $is_optional]) {
+            $bounds = LoopTypeWidener::getIntBounds($type);
+            if ($bounds === null) {
+                continue;
+            }
+
+            if ($is_optional) {
+                $optional_limits[] = $bounds[$is_min ? 1 : 0];
             } else {
-                assert(count($max_bounds) !== 0);
-                $max_potential_int = in_array(null, $max_bounds, true) ? null : max($max_bounds);
-                if ($min_bounds !== []) {
-                    //null values in $min_bounds doesn't make sense for max() so we remove them
-                    $min_bounds = array_filter($min_bounds, static fn($v): bool => $v !== null) ?: [null];
-                    $min_potential_int = in_array(null, $min_bounds, true) ? null : max($min_bounds);
-                } else {
-                    $min_potential_int = $optional_min_bounds === [] || in_array(null, $optional_min_bounds, true)
-                        ? null
-                        : min($optional_min_bounds);
-                }
-            }
-
-            if ($min_potential_int === null && $max_potential_int === null) {
-                return Type::getInt();
-            }
-
-            if ($min_potential_int === $max_potential_int) {
-                return Type::getInt(false, $min_potential_int);
-            }
-
-            return Type::getIntRange($min_potential_int, $max_potential_int);
-        }
-
-        //if we're dealing with non-int elements, just combine them all together
-        $return_type = null;
-        foreach ($call_args as $arg) {
-            if ($arg_type = $nodeTypeProvider->getType($arg->value)) {
-                if ($arg->unpack) {
-                    if ($arg_type->isSingleAtomic() && $arg_type->isArray()) {
-                        $array_type = ArrayType::infer($arg_type->getSingleAtomic());
-                        assert($array_type !== null);
-                        $additional_type = $array_type->value;
-                    } else {
-                        $additional_type = Type::getMixed();
-                    }
-                } else {
-                    $additional_type = $arg_type;
-                }
-                $return_type = Type::combineUnionTypes(
-                    $return_type,
-                    $additional_type,
-                );
-            } else {
-                return Type::getMixed();
+                $limits[] = $bounds[$is_min ? 1 : 0];
             }
         }
 
-        return $return_type;
+        // a single int is a TypeError, so one of the optional values is there too
+        if (count($limits) === 1 && $optional_limits !== [] && !in_array(null, $optional_limits, true)) {
+            $limits[] = $is_min ? max($optional_limits) : min($optional_limits);
+        }
+
+        $limits = array_filter($limits, is_int(...));
+        $limit = $limits === [] ? null : ($is_min ? min($limits) : max($limits));
+        $possible_range = $is_min ? new TIntRange(null, $limit) : new TIntRange($limit, null);
+
+        $ranges = [];
+        foreach ($compared_types as [$type]) {
+            foreach ($type->getAtomicTypes() as $atomic_type) {
+                $range = $atomic_type instanceof TInt
+                    ? TIntRange::intersectIntRanges(TIntRange::convertToIntRange($atomic_type), $possible_range)
+                    : null;
+
+                if ($range !== null) {
+                    $ranges[] = new TIntRange($range->min_bound, $range->max_bound);
+                }
+            }
+        }
+
+        $int_type = $ranges === [] ? Type::getInt() : TypeCombiner::combine($ranges);
+        if (!$int_type->isSingleAtomic()) {
+            return $int_type;
+        }
+
+        [$min_bound, $max_bound] = LoopTypeWidener::getIntBounds($int_type) ?? [null, null];
+
+        return $min_bound !== null && $min_bound === $max_bound
+            ? Type::getInt(false, $min_bound)
+            : Type::getIntRange($min_bound, $max_bound);
     }
 }

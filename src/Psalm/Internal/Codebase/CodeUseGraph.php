@@ -19,9 +19,11 @@ use function array_pop;
 use function array_unique;
 use function array_values;
 use function hash;
+use function ltrim;
 use function str_contains;
 use function strlen;
 use function strpos;
+use function strrpos;
 use function strtolower;
 use function substr;
 
@@ -106,6 +108,7 @@ final class CodeUseGraph
     private const KIND_RETURN = 'return';
     private const KIND_PROPERTY = 'property';
     private const KIND_CONSTANT = 'const';
+    private const KIND_GLOBAL_CONSTANT = 'global-const';
     private const KIND_MISSING_METHOD = 'missing-method';
     private const KIND_MISSING_PROPERTY = 'missing-property';
     private const KIND_MISSING_CONSTANT = 'missing-constant';
@@ -123,6 +126,7 @@ final class CodeUseGraph
         self::KIND_RETURN => true,
         self::KIND_PROPERTY => true,
         self::KIND_CONSTANT => true,
+        self::KIND_GLOBAL_CONSTANT => true,
         self::KIND_MISSING_METHOD => true,
         self::KIND_MISSING_PROPERTY => true,
         self::KIND_MISSING_CONSTANT => true,
@@ -293,6 +297,33 @@ final class CodeUseGraph
     public static function classConstantNode(string $fq_class_name_lc, string $const_name): string
     {
         return self::KIND_CONSTANT . ' ' . $fq_class_name_lc . '::' . $const_name;
+    }
+
+    /**
+     * A global or namespaced constant, whether declared or not.
+     *
+     * @psalm-pure
+     */
+    public static function constantNode(string $const_name): string
+    {
+        return self::KIND_GLOBAL_CONSTANT . ' ' . self::constantMemberId($const_name);
+    }
+
+    /**
+     * The member id of a global or namespaced constant.
+     *
+     * The namespace of a constant is case-insensitive, its short name is not.
+     *
+     * @psalm-pure
+     */
+    public static function constantMemberId(string $const_name): string
+    {
+        $const_name = ltrim($const_name, '\\');
+        $separator = strrpos($const_name, '\\');
+
+        return $separator === false
+            ? $const_name
+            : strtolower(substr($const_name, 0, $separator)) . substr($const_name, $separator);
     }
 
     /**
@@ -1013,6 +1044,18 @@ final class CodeUseGraph
     // Queries
 
     /**
+     * Whether $source_node uses $target_node as soon as it is reached
+     *
+     * @psalm-mutation-free
+     */
+    public function hasUse(string $source_node, string $target_node): bool
+    {
+        $type = $this->forward_edges[$source_node][$target_node] ?? null;
+
+        return $type === self::EDGE_USE || $type === self::EDGE_ESCAPE;
+    }
+
+    /**
      * The nodes the nodes of $through reach, but that the rest of the code
      * doesn't: what is used from the entry points that $is_entry_point accepts
      * without going through a node of $through, or from a closure. Unlike
@@ -1173,6 +1216,25 @@ final class CodeUseGraph
         foreach ($this->backward_edges as $target_node => $sources) {
             foreach ($sources as $source_node => $_) {
                 $result[$target_node][$source_node] = true;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Class member node id => referencing node id => edge type
+     *
+     * @return array<string, array<string, string>>
+     * @psalm-mutation-free
+     */
+    public function getReferencesToMembers(): array
+    {
+        $result = [];
+
+        foreach ($this->backward_edges as $target_node => $sources) {
+            if (self::getOwnerClass($target_node) !== null && str_contains($target_node, '::')) {
+                $result[$target_node] = $sources;
             }
         }
 

@@ -13,7 +13,10 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNull;
 use Throwable;
+use Webmozart\Assert\Assert;
 
+use function array_diff_assoc;
+use function array_diff_key;
 use function array_intersect_key;
 use function array_key_first;
 use function array_slice;
@@ -25,9 +28,11 @@ use function is_array;
 use function is_int;
 use function json_encode;
 use function ksort;
+use function preg_match;
 use function str_contains;
 use function str_ends_with;
 use function strncmp;
+use function strpos;
 use function strtolower;
 use function substr;
 use function uksort;
@@ -249,7 +254,11 @@ function assertEntryParameters(
  */
 function assertParameter(string $func, array $custom, array $base): array
 {
-    if ($func !== 'version_compare') {
+    // reflection makes optional what only the calls taking another signature leave out: pg_query($query) takes the one
+    // without the connection
+    if ($func !== 'version_compare'
+        && !preg_match('/^pg_(exec|execute|prepare|put_line|query|query_params)$/', $func)
+    ) {
         $custom['optional'] = $base['optional'];
     }
     $custom['variadic'] = $base['variadic'];
@@ -346,6 +355,41 @@ function writeCallMapIntroductions(string $file, array $callMaps): void
     file_put_contents($file, '<?php // phpcs:ignoreFile
 
 return '.var_export($introductions, true).';');
+}
+
+/**
+ * The extension of each function (`strlen`) and class (`pdo::`) by the callmap version it applies from, null from one
+ * that lacks the symbol.
+ *
+ * @param array<int, array<string, string>> $extensions the extension of each function and method, by version
+ * @return array<string, array<int, string|null>>
+ * @psalm-pure
+ */
+function getExtensionChanges(array $extensions): array
+{
+    $changes = [];
+    /** @var array<string, string> $previous */
+    $previous = [];
+    foreach ($extensions as $version => $version_extensions) {
+        $current = [];
+        foreach ($version_extensions as $id => $extension) {
+            $separator = strpos($id, '::');
+            $symbol = $separator === false ? $id : substr($id, 0, $separator + 2);
+            Assert::same($current[$symbol] ?? $extension, $extension, "The methods of $symbol have several extensions");
+            $current[$symbol] = $extension;
+        }
+
+        foreach (array_diff_assoc($current, $previous) as $symbol => $extension) {
+            $changes[$symbol][$version] = $extension;
+        }
+        foreach (array_diff_key($previous, $current) as $symbol => $_) {
+            $changes[$symbol][$version] = null;
+        }
+        $previous = $current;
+    }
+    ksort($changes);
+
+    return $changes;
 }
 
 /**

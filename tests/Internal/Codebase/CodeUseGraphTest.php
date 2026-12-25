@@ -32,6 +32,15 @@ final class CodeUseGraphTest extends TestCase
         return static fn(string $_node_id): bool => false;
     }
 
+    public function testConstantNodeNormalizesNamespaceCaseAndLeadingSlash(): void
+    {
+        self::assertSame(
+            CodeUseGraph::constantNode('foo\bar\Baz'),
+            CodeUseGraph::constantNode('\Foo\bar\Baz'),
+        );
+        self::assertSame('foo\bar\Baz', CodeUseGraph::constantMemberId('\Foo\bar\Baz'));
+    }
+
     public function testResolvesCyclesRecursively(): void
     {
         $graph = new CodeUseGraph();

@@ -15,6 +15,7 @@ use function array_filter;
 use function array_map;
 use function array_values;
 use function str_contains;
+use function str_starts_with;
 
 final class AssignmentTest extends TestCase
 {
@@ -731,6 +732,74 @@ final class AssignmentTest extends TestCase
 
         // only the assignments that are not checked, or do not reach the check
         self::assertSame([51, 54, 62, 64, 72, 88, 104], $lines);
+    }
+
+    public function testMixedAssignmentOfAVariableAnAlwaysEnteredLoopDefinesIsNotReportedOnceTyped(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @return mixed */
+                function info(string $file) {
+                    return $file;
+                }
+
+                /** @param non-empty-list<string> $files */
+                function foreachBody(array $files): string {
+                    foreach ($files as $file) {
+                        $info = info($file);
+                    }
+                    assert(is_string($info));
+                    return $info;
+                }
+
+                function whileTrueLeftByABreak(): string {
+                    while (true) {
+                        $info = info("a");
+                        break;
+                    }
+                    assert(is_string($info));
+                    return $info;
+                }
+
+                /** @param non-empty-list<string> $files */
+                function foreachLeftByABreak(array $files): ?string {
+                    foreach ($files as $file) {
+                        $info = info($file);
+                        if (is_string($info)) {
+                            break;
+                        }
+                    }
+                    if (!is_array($info)) {
+                        return null;
+                    }
+                    return isset($info["k"]) && is_string($info["k"]) ? $info["k"] : null;
+                }
+
+                /** @param non-empty-list<string> $files */
+                function foreachNotChecked(array $files): void {
+                    foreach ($files as $file) {
+                        $info = info($file);
+                    }
+                    echo (string) $info;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+            array_values(array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Mixed'),
+            )),
+        );
+
+        // only the assignment the code after the loop does not check
+        self::assertSame(['MixedAssignment:42'], $issues);
     }
 
     /**

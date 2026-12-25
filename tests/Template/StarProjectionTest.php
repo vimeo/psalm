@@ -2453,6 +2453,40 @@ final class StarProjectionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'starProjectionInheritedThroughAClassInBetweenKeepsTheStarOfAUnion' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    /** @template T */
+                    abstract class Base {
+                        /** @return T */
+                        abstract public function get();
+                    }
+
+                    /**
+                     * @template T of object
+                     * @extends Base<T|Box<T>>
+                     */
+                    abstract class Middle extends Base {}
+
+                    /**
+                     * @template U of object
+                     * @extends Middle<U>
+                     */
+                    abstract class Child extends Middle {}
+
+                    /**
+                     * @param Middle<*> $middle
+                     * @param Child<*> $child
+                     */
+                    function test(Middle $middle, Child $child): void {
+                        $from_middle = $middle->get();
+                        /** @psalm-check-type-exact $from_middle = object */
+                        $from_child = $child->get();
+                        /** @psalm-check-type-exact $from_child = object */
+                    }',
+            ],
             'starProjectionSpreadOfAWrappedArgumentIsAStar' => [
                 'code' => '<?php
                     /** @template T of object */
@@ -3626,6 +3660,37 @@ final class StarProjectionTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:33 - Argument 1 of Holder::set expects int, but \'bad\' provided',
             ],
+            'starProjectionKeepsTheReceiverArgumentOfANullableIndexedAccessParam' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{fixed: int|string}
+                     * @template U
+                     */
+                    final class Holder {
+                        /** @param (T|null)["fixed"] $v */
+                        public function set($v): void {}
+                    }
+
+                    /** @param Holder<array{fixed: int}, *> $h */
+                    function f(Holder $h): void {
+                        $h->set("bad");
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:33 - Argument 1 of Holder::set expects int|null, but \'bad\' provided',
+            ],
+            'starProjectionOfTheBaseOfAnOffsetAccessParamTakesNothing' => [
+                'code' => '<?php
+                    /** @template T of array{fixed: int} */
+                    final class Holder {
+                        /** @param (T|null)["fixed"] $v */
+                        public function set($v): void {}
+                    }
+
+                    /** @param Holder<*> $h */
+                    function f(Holder $h): void {
+                        $h->set(1);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:33 - Argument 1 of Holder::set expects never, but 1 provided',
+            ],
             'starProjectionBareParamRejectsAConcreteArgument' => [
                 // a `*` and a bare `Box` both leave the argument unknown, a `Box<stdClass>` is not a bare `Box`: the
                 // bare class taking any argument is a separate later change (see `Omitted`)
@@ -3822,6 +3887,63 @@ final class StarProjectionTest extends TestCase
                         takes($c->value());
                     }',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:30:31 - Argument 1 of takes expects Box<object>, but parent type Box<*> provided',
+            ],
+            'starInheritedByAUnionThroughAClassInBetweenIsNeverAsInput' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base {
+                        /** @return T */
+                        abstract public function get();
+
+                        /** @param T $value */
+                        abstract public function set($value): void;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Base<T|null>
+                     */
+                    abstract class Middle extends Base {}
+
+                    /**
+                     * @template U
+                     * @extends Middle<U>
+                     */
+                    abstract class Child extends Middle {}
+
+                    /** @param Child<*> $child */
+                    function test(Child $child): void {
+                        $child->set(null);
+                        $child->set("a");
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:37 - Argument 1 of Child::set expects null',
+            ],
+            'contravariantArgumentOfAnExtendedIntersectionKeepsItsMembersAsInput' => [
+                'code' => '<?php
+                    interface Marked {}
+
+                    class A {}
+
+                    /** @template T */
+                    abstract class Base {
+                        /** @return T */
+                        abstract public function get();
+
+                        /** @param T $value */
+                        abstract public function set($value): void;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @extends Base<T&Marked>
+                     */
+                    abstract class Child extends Base {}
+
+                    /** @param Child<contravariant A> $child */
+                    function test(Child $child): void {
+                        $child->set(new A());
+                    }',
+                'error_message' => 'Argument 1 of Child::set expects A&Marked, but A provided',
             ],
             'starProjectionPropertyThroughTwoLevelsOfInheritanceIsStillAStar' => [
                 'code' => '<?php
@@ -4680,6 +4802,38 @@ final class StarProjectionTest extends TestCase
                         $any->set(new ArrayObject());
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:35 - Argument 1 of Box::set expects never, but ArrayObject[pure]<`_0:never, `_1:never> provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionIntersectionWithATemplateWrittenLastIsNever' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Box {
+                        /** @param Countable&T $value */
+                        public function set(object $value): void {}
+                    }
+
+                    /** @param Box<*> $any */
+                    function f(Box $any): void {
+                        $any->set(new SplObjectStorage());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:35 - Argument 1 of Box::set expects never',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'starProjectionClassStringOfAnIntersectionWithATemplateWrittenLastIsNever' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Box {
+                        /** @param class-string<Countable&T> $class */
+                        public function set(string $class): void {}
+                    }
+
+                    /** @param Box<*> $any */
+                    function f(Box $any): void {
+                        $any->set(ArrayObject::class);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:35 - Argument 1 of Box::set expects never',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

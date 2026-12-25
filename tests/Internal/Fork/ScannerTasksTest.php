@@ -6,6 +6,7 @@ namespace Psalm\Tests\Internal\Fork;
 
 use Amp\NullCancellation;
 use Amp\Sync\Channel;
+use Psalm\Config;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Fork\InitScannerTask;
 use Psalm\Internal\Fork\ShutdownScannerTask;
@@ -18,6 +19,9 @@ use Psalm\Type;
 
 use function Amp\Sync\createChannelPair;
 use function array_keys;
+use function dirname;
+
+use const DIRECTORY_SEPARATOR;
 
 final class ScannerTasksTest extends TestCase
 {
@@ -46,6 +50,50 @@ final class ScannerTasksTest extends TestCase
         $this->assertSame(['added_function'], array_keys($result['global_functions']));
         $this->assertSame(['ADDED_CONSTANT'], array_keys($result['global_constants']));
         $this->assertSame(['ADDED_UNRESOLVED_CONSTANT'], array_keys($result['unresolved_global_constants']));
+    }
+
+    public function testAWorkerReportsTheIssueHandlersItsScanUsed(): void
+    {
+        $config = Config::loadFromXML(
+            dirname(__DIR__, 3) . DIRECTORY_SEPARATOR,
+            '<?xml version="1.0"?>
+            <psalm>
+                <projectFiles>
+                    <directory name="tests" />
+                </projectFiles>
+                <issueHandlers>
+                    <ParseError>
+                        <errorLevel type="suppress">
+                            <directory name="tests" />
+                        </errorLevel>
+                    </ParseError>
+                </issueHandlers>
+            </psalm>',
+        );
+        $codebase = (new ProjectAnalyzer(
+            $config,
+            new Providers($this->file_provider, new FakeParserCacheProvider()),
+        ))->getCodebase();
+        /** @var Channel<void, void> $channel */
+        [$channel] = createChannelPair();
+        $file_path = __DIR__ . DIRECTORY_SEPARATOR . 'A.php';
+
+        (new InitScannerTask())->run($channel, new NullCancellation());
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                use Other\A;
+                class A {}
+            ',
+        );
+        $codebase->scanner->addFileToDeepScan($file_path);
+        $codebase->scanner->scanFiles($codebase->classlikes);
+
+        $result = (new ShutdownScannerTask())->run($channel, new NullCancellation());
+
+        $this->assertSame([], $result['issues']);
+        $this->assertSame([['type' => 'ParseError', 'index' => 0, 'count' => 1]], $result['issue_handlers']);
     }
 
     public function testTheStoragesAWorkerReportsShareEqualDeclaredTypes(): void

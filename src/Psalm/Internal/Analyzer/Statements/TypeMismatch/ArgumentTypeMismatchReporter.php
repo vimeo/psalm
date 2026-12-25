@@ -82,7 +82,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
             $before . $this->getValueTypeId() . ' provided' . $explanation->lines,
             $this->location,
             $this->cased_method_id,
-            self::getOriginLocation($this->statements_analyzer, $this->value_type, $this->location),
+            $this->statements_analyzer->variable_use_graph?->getOriginLocation($this->value_type, $this->location),
         );
         return self::explained($issue, $explanation, $before, ' provided');
     }
@@ -119,14 +119,15 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
     }
 
     #[Override]
-    protected function mismatch(TypeComparisonResult $result, bool $possibly): ?CodeIssue
+    protected function mismatch(TypeComparisonResult $result): ?CodeIssue
     {
         if ($result->scalar_type_match_found && $this->casts_to_string) {
             return null;
         }
 
+        $possibly = !$result->scalar_type_match_found && $this->canFit();
         $before = $this->argument() . ' expects ' . $this->expected_type->getId()
-            . ($possibly && !$result->scalar_type_match_found ? ', but possibly different type ' : ', but ')
+            . ($possibly ? ', but possibly different type ' : ', but ')
             . ($this->value_type->possibly_undefined ? 'possibly undefined ' : '');
         $explanation = $this->explain();
         $message = $before . $this->getValueTypeId() . ' provided' . $explanation->lines;

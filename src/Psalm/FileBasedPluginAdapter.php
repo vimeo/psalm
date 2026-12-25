@@ -6,6 +6,7 @@ namespace Psalm;
 
 use Override;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Plugin\PluginEntryPointInterface;
 use Psalm\Plugin\RegistrationInterface;
@@ -21,17 +22,17 @@ use function str_replace;
 use const DIRECTORY_SEPARATOR;
 
 /** @internal */
-final class FileBasedPluginAdapter implements PluginEntryPointInterface
+final readonly class FileBasedPluginAdapter implements PluginEntryPointInterface
 {
-    private readonly string $path;
+    private string $path;
 
     /**
      * @psalm-mutation-free
      */
     public function __construct(
         string $path,
-        private readonly Config $config,
-        private readonly Codebase $codebase,
+        private Config $config,
+        private Codebase $codebase,
     ) {
         if (!$path) {
             throw new UnexpectedValueException('$path cannot be empty');
@@ -45,8 +46,11 @@ final class FileBasedPluginAdapter implements PluginEntryPointInterface
     {
         $fq_class_name = $this->getPluginClassForPath($this->path);
 
-        /** @psalm-suppress UnresolvableInclude */
-        require_once($this->path);
+        ErrorHandler::runProjectCode(
+            'loading the plugin file ' . $this->path,
+            /** @psalm-suppress UnresolvableInclude */
+            fn(): mixed => require_once($this->path),
+        );
 
         assert(class_exists($fq_class_name));
 

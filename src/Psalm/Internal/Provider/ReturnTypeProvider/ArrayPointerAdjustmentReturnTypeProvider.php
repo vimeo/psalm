@@ -10,16 +10,8 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
-use Psalm\Type\Atomic\TArray;
-use Psalm\Type\Atomic\TFalse;
-use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TNonEmptyArray;
-use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
-use UnexpectedValueException;
 
-use function array_merge;
-use function array_shift;
 use function in_array;
 
 /**
@@ -68,46 +60,22 @@ final class ArrayPointerAdjustmentReturnTypeProvider implements FunctionReturnTy
             return Type::getMixed();
         }
 
-        $atomic_types = $first_arg_type->getAtomicTypes();
+        $codebase = $statements_source->getCodebase();
+        $value_type = ArrayFirstLastReturnTypeProvider::getElementType(
+            $codebase,
+            $first_arg_type,
+            true,
+            ordered: false,
+            is_pointer_function: true,
+        );
 
-        $value_type = null;
-        $definitely_has_items = false;
-
-        while ($atomic_type = array_shift($atomic_types)) {
-            if ($atomic_type instanceof TTemplateParam) {
-                $atomic_types = array_merge($atomic_types, $atomic_type->as->getAtomicTypes());
-                continue;
-            }
-
-
-
-            if ($atomic_type instanceof TArray) {
-                $value_type = $atomic_type->type_params[1];
-                $definitely_has_items = $atomic_type instanceof TNonEmptyArray;
-            } elseif ($atomic_type instanceof TKeyedArray) {
-                $value_type = $atomic_type->getGenericValueType();
-                $definitely_has_items = $atomic_type->getGenericArrayType() instanceof TNonEmptyArray;
-            } else {
-                return Type::getMixed();
-            }
+        if ($value_type === null) {
+            return Type::getMixed();
         }
 
-        if (!$value_type) {
-            throw new UnexpectedValueException('This should never happen');
-        }
-
-        if ($value_type->isNever()) {
-            $value_type = Type::getFalse();
-        } elseif (!$definitely_has_items || self::isFunctionAlreadyHandledByStub($function_id)) {
-            $value_type = $value_type->getBuilder()->addType(new TFalse);
-
-            $codebase = $statements_source->getCodebase();
-
-            if ($codebase->config->ignore_internal_falsable_issues) {
-                $value_type->ignore_falsable_issues = true;
-            }
-
-            $value_type = $value_type->freeze();
+        if (self::isFunctionAlreadyHandledByStub($function_id)) {
+            // next() and prev() may move past the last value, whatever the array
+            $value_type = ArrayFirstLastReturnTypeProvider::addEmptyValue($codebase, $value_type, true);
         }
 
         $temp = Type::getMixed();

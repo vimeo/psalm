@@ -324,12 +324,37 @@ final class MonologLibraryStubsTest extends LibraryStubsTestCase
                         $null_logger->log("info", "message");
                     }',
                 [
-                    'ImmutableDependency on line 24',
-                    'ImmutableDependency on line 25',
                     'ImpureMethodCall on line 34',
                     'ImpureMethodCall on line 35',
                     'ImpureMethodCall on line 36',
                 ],
+            ],
+            'psrLoggerUnannotatedImplementations' => [
+                '<?php
+                    final class AuditLogger implements Psr\Log\LoggerInterface {
+                        use Psr\Log\LoggerTrait;
+
+                        public function __construct(private Psr\Log\LoggerInterface $parent) {}
+
+                        public function log($level, string|\Stringable $message, array $context = []): void {
+                            $this->parent->log($level, $message, $context);
+                        }
+                    }
+
+                    final class StderrLogger implements Psr\Log\LoggerInterface {
+                        use Psr\Log\LoggerTrait;
+
+                        public function log($level, string|\Stringable $message, array $context = []): void {
+                            file_put_contents("php://stderr", "$message\n", FILE_APPEND);
+                        }
+                    }
+
+                    final class CastLogger extends Psr\Log\AbstractLogger {
+                        public function log($level, string|\Stringable $message, array $context = []): void {
+                            echo (string) $message;
+                        }
+                    }',
+                [],
             ],
             'handlerSetupCapabilities' => [
                 '<?php
@@ -372,10 +397,7 @@ final class MonologLibraryStubsTest extends LibraryStubsTestCase
                             return parent::setFormatter($formatter);
                         }
                     }',
-                [
-                    'ImmutableDependency on line 20',
-                    'ImmutableDependency on line 21',
-                ],
+                [],
             ],
         ];
     }

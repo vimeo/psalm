@@ -21,7 +21,7 @@ final class FunctionCallInfo
 {
     public ?string $function_id = null;
 
-    public ?bool $function_exists = null;
+    public bool $function_exists = false;
 
     public bool $is_stubbed = false;
 

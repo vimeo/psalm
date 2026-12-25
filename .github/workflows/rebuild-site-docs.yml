@@ -1,0 +1,62 @@
+name: Rebuild psalm.dev docs
+
+# psalm.dev updates its copy of Psalm on its own, but only builds the HTML docs when asked to.
+# Never add a pull_request trigger: a pull request must not be able to use the token.
+on:
+  push:
+    branches: [master]
+    paths: ['docs/**']
+  workflow_dispatch:
+
+# One rebuild at a time; of the pushes made meanwhile, only the last one is kept
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  rebuild:
+    if: github.repository == 'vimeo/psalm' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Wait for psalm.dev to update Psalm
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for _ in $(seq 40); do
+            version=$(curl -fsS --max-time 60 --data-urlencode 'code=<?php' https://psalm.dev/check | jq -r .version) || version=
+            deployed=${version##*@}
+            if [[ $deployed =~ ^[0-9a-f]{40}$ ]]; then
+              status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$deployed" --jq .status) || status=
+              echo "psalm.dev runs $deployed ($status)"
+              if [[ $status == identical || $status == ahead ]]; then
+                exit 0
+              fi
+            fi
+            sleep 30
+          done
+          echo "::error::psalm.dev did not update to $GITHUB_SHA"
+          exit 1
+
+      - name: Rebuild the docs
+        env:
+          DEPLOY_TOKEN: ${{ secrets.PSALM_DEV_DEPLOY_TOKEN }}
+        run: |
+          for _ in 1 2 3 4 5; do
+            # The header goes through stdin to stay out of the process list. No -L: a redirect must not get the token
+            code=$(printf 'X-Deploy-Token: %s\n' "$DEPLOY_TOKEN" \
+              | curl -sS --proto '=https' --max-time 400 -X POST -H @- -o response.txt -w '%{http_code}' \
+                https://psalm.dev/webhooks/rebuild-docs) || code=000
+            echo "HTTP $code"
+            case $code in
+              200) cat response.txt; exit 0 ;;
+              409|503) sleep 60 ;; # a rebuild is running, or Psalm was updated during it
+              *) break ;;
+            esac
+          done
+          if [[ -f response.txt ]]; then head -c 200 response.txt; echo; fi
+          echo "::error::psalm.dev did not rebuild the docs (HTTP $code)"
+          exit 1

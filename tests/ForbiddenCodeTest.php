@@ -9,14 +9,18 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Provider\Providers;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_map;
 use function dirname;
 use function getcwd;
+use function implode;
 
 final class ForbiddenCodeTest extends TestCase
 {
@@ -196,6 +200,86 @@ final class ForbiddenCodeTest extends TestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testForbiddenFunctionsWithAMeaningOfTheirOwn(): void
+    {
+        $this->assertSame(
+            [
+                'You have forbidden the use of extract',
+                'You have forbidden the use of compact',
+                'You have forbidden the use of get_class',
+                'You have forbidden the use of gettype',
+                'You have forbidden the use of method_exists',
+                'You have forbidden the use of class_exists',
+                'You have forbidden the use of function_exists',
+                'You have forbidden the use of file_exists',
+                'You have forbidden the use of extension_loaded',
+                'You have forbidden the use of defined',
+                'You have forbidden the use of is_callable',
+                'You have forbidden the use of strrev',
+                'Unsafe var_dump',
+            ],
+            $this->getIssueMessages(
+                [
+                    'extract', 'compact', 'get_class', 'gettype', 'method_exists', 'class_exists', 'function_exists',
+                    'file_exists', 'extension_loaded', 'defined', 'is_callable', 'strrev',
+                ],
+                '<?php
+                    extract(["a" => 1]);
+                    echo count(compact("a"));
+                    echo get_class(new stdClass());
+                    echo gettype(1);
+                    echo (int) method_exists(new stdClass(), "f");
+                    echo (int) class_exists("stdClass");
+                    echo (int) function_exists("strlen");
+                    echo (int) file_exists("a.php");
+                    echo (int) extension_loaded("json");
+                    echo (int) defined("PHP_VERSION");
+                    echo (int) is_callable("strlen");
+                    $reverse = strrev(...);
+                    echo $reverse("a");
+                    $dump = var_dump(...);
+                    $dump("a");',
+            ),
+        );
+    }
+
+    public function testForbiddenDefineStillDefinesTheConstant(): void
+    {
+        $this->assertSame(
+            ['You have forbidden the use of define'],
+            $this->getIssueMessages(['define'], '<?php define("LIMIT", 5); echo LIMIT;'),
+        );
+    }
+
+    /**
+     * @param list<string> $forbidden_functions
+     * @return list<string>
+     */
+    private function getIssueMessages(array $forbidden_functions, string $code): array
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <forbiddenFunctions>
+                        <function name="' . implode('" /><function name="', $forbidden_functions) . '" />
+                    </forbiddenFunctions>
+                </psalm>',
+            ),
+        );
+        Config::getInstance()->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+
+        return array_map(
+            static fn(IssueData $issue): string => $issue->message,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        );
+    }
+
     public function testForbiddenCodeConstantViaConstant(): void
     {
         $this->expectExceptionMessage('ForbiddenCode');
@@ -221,6 +305,56 @@ final class ForbiddenCodeTest extends TestCase
         );
 
         $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testForbiddenConstantIsTheOneRead(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <forbiddenConstants>
+                        <constant name="E_ALL" />
+                        <constant name="STDIN" />
+                        <constant name="App\LEGACY" />
+                        <constant name="CURRENT" />
+                    </forbiddenConstants>
+                </psalm>',
+            ),
+        );
+        Config::getInstance()->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace App;
+
+                use const E_ALL as EVERYTHING;
+
+                const LEGACY = 1;
+                const CURRENT = 2;
+
+                /** @psalm-check-type-exact $legacy = 1 */
+                $legacy = LEGACY;
+                echo CURRENT;
+                echo EVERYTHING;
+                echo fgets(STDIN);',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            [
+                'You have forbidden the use of App\LEGACY',
+                'You have forbidden the use of E_ALL',
+                'You have forbidden the use of STDIN',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
     }
 
     public function testAllowedPrintFunction(): void

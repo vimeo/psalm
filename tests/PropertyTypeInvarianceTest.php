@@ -1008,7 +1008,7 @@ final class PropertyTypeInvarianceTest extends TestCase
                     final class ChildClass extends ParentClass {
                         public function __construct(public ?Dep $dep) {}
                     }',
-                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:53',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:60',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

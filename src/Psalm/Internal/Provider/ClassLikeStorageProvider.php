@@ -44,14 +44,9 @@ final class ClassLikeStorageProvider
      */
     public function get(string $fq_classlike_name): ClassLikeStorage
     {
-        $fq_classlike_name_lc = strtolower($fq_classlike_name);
         /** @psalm-suppress ImpureStaticProperty Used only for caching */
-        if (!isset(self::$storage[$fq_classlike_name_lc])) {
-            throw new InvalidArgumentException('Could not get class storage for ' . $fq_classlike_name_lc);
-        }
-
-        /** @psalm-suppress ImpureStaticProperty Used only for caching */
-        return self::$storage[$fq_classlike_name_lc];
+        return self::$storage[strtolower($fq_classlike_name)]
+            ?? throw new InvalidArgumentException('Could not get class storage for ' . $fq_classlike_name);
     }
 
     /**
@@ -216,7 +211,7 @@ final class ClassLikeStorageProvider
 
         $this->cache?->evict($fq_classlike_name_lc, $file_path);
 
-        unset(self::$storage[$fq_classlike_name_lc]);
+        unset(self::$storage[$fq_classlike_name_lc], self::$new_storage[$fq_classlike_name_lc]);
     }
 
     /**

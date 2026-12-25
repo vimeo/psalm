@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Report;
 
-use Override;
 use Psalm\Internal\Analyzer\DataFlowNodeData;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Report\ConsoleIssueFormatter;
@@ -17,17 +16,6 @@ use Psalm\Report;
 final class PhpStormReport extends Report
 {
     use ConsoleIssueFormatter;
-
-    #[Override]
-    public function create(): string
-    {
-        $output = '';
-        foreach ($this->issues_data as $issue_data) {
-            $output .= $this->formatIssue($issue_data) . "\n" . "\n";
-        }
-
-        return $output;
-    }
 
     /**
      * @psalm-mutation-free

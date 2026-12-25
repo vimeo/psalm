@@ -55,6 +55,44 @@ final class PropertiesOfTemplateTest extends TestCase
                     $cConcat = $c . "foo";
                 ',
             ],
+            'propertiesOfTemplateBoundByAnEarlierArgument' => [
+                'code' => '<?php
+                    class A { public string $a = ""; }
+                    class B { public int $b = 1; }
+
+                    /**
+                     * @template T of A|B
+                     * @param T $object
+                     * @param properties-of<T> $properties
+                     */
+                    function set(object $object, array $properties): void {}
+
+                    set(new A(), ["a" => "x"]);
+                    set(new B(), ["b" => 2]);
+
+                    /** @param A|B $object */
+                    function setAny(object $object): void {
+                        set($object, ["b" => 2]);
+                    }
+
+                    function setMixed(mixed $object): void {
+                        /** @psalm-suppress MixedArgument */
+                        set($object, ["b" => 2]);
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param T $object
+                     * @param properties-of<T> $properties
+                     */
+                    function forward(object $object, array $properties): void {
+                        set($object, $properties);
+                        set($object, ["b" => 2]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertiesOfTemplateParamWithTemplate' => [
                 'code' => '<?php
                     /**
@@ -199,6 +237,175 @@ final class PropertiesOfTemplateTest extends TestCase
                     $b = $objAsArray["c"];
                 ',
             ],
+            'propertiesOfATemplateAreWithinTheNativeArrayReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @return properties-of<T>
+                     */
+                    function vars(object $object): array {
+                        /** @var properties-of<T> */
+                        return get_object_vars($object);
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @return public-properties-of<T>
+                     */
+                    function publicVars(object $object): iterable {
+                        /** @var public-properties-of<T> */
+                        return get_object_vars($object);
+                    }
+                ',
+            ],
+            'propertiesOfATemplateGivenATemplate' => [
+                'code' => '<?php
+                    class A {
+                        public int $a = 1;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @return properties-of<T>
+                     */
+                    function propertiesOf(object $object): array {
+                        /** @var properties-of<T> */
+                        return get_object_vars($object);
+                    }
+
+                    /** @template T of object */
+                    final class Box {
+                        /** @param T $object */
+                        public function __construct(public object $object) {}
+
+                        /** @return properties-of<T> */
+                        public function properties(): array {
+                            return propertiesOf($this->object);
+                        }
+                    }
+
+                    /**
+                     * @template U of A
+                     * @param U $a
+                     * @return properties-of<U>
+                     */
+                    function propertiesOfA(A $a): array {
+                        return propertiesOf($a);
+                    }
+
+                    /**
+                     * @template U of A
+                     * @param Box<U> $box
+                     * @return properties-of<U>
+                     */
+                    function propertiesOfBox(Box $box): array {
+                        return $box->properties();
+                    }
+
+                    /** @param object{a: int} $shape */
+                    function objects(object $object, object $shape): void {
+                        $_object = propertiesOf($object);
+                        /** @psalm-check-type-exact $_object = array<string, mixed> */
+                        $_shape = propertiesOf($shape);
+                        /** @psalm-check-type-exact $_shape = array<string, mixed> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertiesOfATemplateReadAndWrittenBack' => [
+                'code' => '<?php
+                    class A {
+                        public int $a = 1;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @return properties-of<T>
+                     */
+                    function read(object $object): array {
+                        /** @var properties-of<T> */
+                        return get_object_vars($object);
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param properties-of<T> $properties
+                     */
+                    function write(object $object, array $properties): void {}
+
+                    /** @template T of object */
+                    final class Box {
+                        /** @param T $object */
+                        public function __construct(public object $object) {}
+
+                        /** @return properties-of<T> */
+                        public function get(): array {
+                            return read($this->object);
+                        }
+
+                        /** @param properties-of<T> $properties */
+                        public function set(array $properties): void {}
+                    }
+
+                    /**
+                     * @template U of A
+                     * @param U $a
+                     * @param Box<U> $box
+                     */
+                    function copyA(A $a, Box $box): void {
+                        write($a, read($a));
+                        $box->set($box->get());
+
+                        $new = new Box($a);
+                        $new->set($new->get());
+                    }
+
+                    function copyObject(object $object): void {
+                        write($object, read($object));
+
+                        $new = new Box($object);
+                        $new->set($new->get());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertiesOfATemplateOfAFinalClassAreWithinAShapeOfItsProperties' => [
+                'code' => '<?php
+                    final class A {
+                        public int $a = 1;
+                        protected string $c = "c";
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T $object
+                     * @return array{a: int, c: string}
+                     */
+                    function vars(object $object): array {
+                        /** @var properties-of<T> */
+                        $vars = get_object_vars($object);
+                        return $vars;
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T $object
+                     * @return array<string, int>
+                     */
+                    function publicVars(object $object): array {
+                        /** @var public-properties-of<T> */
+                        $vars = get_object_vars($object);
+                        return $vars;
+                    }
+                ',
+            ],
         ];
     }
 
@@ -236,6 +443,21 @@ final class PropertiesOfTemplateTest extends TestCase
                     $d = $objAsArray["d"];
                 ',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'propertiesOfTheOtherClassOfTheBound' => [
+                'code' => '<?php
+                    class A { public string $a = ""; }
+                    class B { public int $b = 1; }
+
+                    /**
+                     * @template T of A|B
+                     * @param T $object
+                     * @param properties-of<T> $properties
+                     */
+                    function set(object $object, array $properties): void {}
+
+                    set(new B(), ["a" => "x"]);',
+                'error_message' => 'InvalidArgument',
             ],
             'privatePropertiesPicksNoPublic' => [
                 'code' => '<?php
@@ -433,6 +655,44 @@ final class PropertiesOfTemplateTest extends TestCase
                     $b = $objAsArray["d"];
                 ',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'propertiesOfATemplateOfANonFinalClassMayBeThoseOfASubclass' => [
+                'code' => '<?php
+                    class A {
+                        public int $a = 1;
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T $object
+                     * @return array<string, int>
+                     */
+                    function vars(object $object): array {
+                        /** @var properties-of<T> */
+                        $vars = get_object_vars($object);
+                        return $vars;
+                    }
+                ',
+                'error_message' => 'MixedReturnTypeCoercion',
+            ],
+            'propertiesOfATemplateAreNoList' => [
+                'code' => '<?php
+                    final class A {
+                        public int $a = 1;
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T $object
+                     * @return list<int>
+                     */
+                    function vars(object $object): array {
+                        /** @var properties-of<T> */
+                        $vars = get_object_vars($object);
+                        return $vars;
+                    }
+                ',
+                'error_message' => 'InvalidReturnStatement',
             ],
         ];
     }

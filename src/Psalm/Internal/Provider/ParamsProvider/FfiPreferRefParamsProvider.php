@@ -10,6 +10,7 @@ use PhpParser\Node\Expr\ArrayDimFetch;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticPropertyFetch;
 use PhpParser\Node\Expr\Variable;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\MethodParamsProviderEvent;
 use Psalm\Plugin\EventHandler\MethodParamsProviderInterface;
 use Psalm\Storage\FunctionLikeParameter;
@@ -65,9 +66,7 @@ final class FfiPreferRefParamsProvider implements MethodParamsProviderInterface
                         false,
                         new Union([new TIntRange(0, null)]),
                         Type::getInt(),
-                        null,
-                        null,
-                        false,
+                        is_optional: false,
                     ),
                 ];
 
@@ -77,10 +76,7 @@ final class FfiPreferRefParamsProvider implements MethodParamsProviderInterface
                         'type',
                         false,
                         new Union([new TNamedObject('FFI\\CType'), new TString()]),
-                        null,
-                        null,
-                        null,
-                        false,
+                        is_optional: false,
                     ),
                     self::getPointerParam(
                         $call_args,
@@ -110,18 +106,7 @@ final class FfiPreferRefParamsProvider implements MethodParamsProviderInterface
         string $name,
         Union $type,
     ): FunctionLikeParameter {
-        $arg = $call_args[$offset] ?? null;
-
-        foreach ($call_args as $call_arg) {
-            if ($call_arg->name !== null && $call_arg->name->name === $name) {
-                $arg = $call_arg;
-                break;
-            }
-        }
-
-        if ($arg !== null && $arg->name !== null && $arg->name->name !== $name) {
-            $arg = null;
-        }
+        $arg = ArgumentsAnalyzer::getArgByPositionOrName($call_args, $offset, $name, stop_at_unpack: false);
 
         return new FunctionLikeParameter(
             $name,
@@ -132,10 +117,7 @@ final class FfiPreferRefParamsProvider implements MethodParamsProviderInterface
                 || $arg->value instanceof StaticPropertyFetch
             ),
             $type,
-            null,
-            null,
-            null,
-            false,
+            is_optional: false,
         );
     }
 }

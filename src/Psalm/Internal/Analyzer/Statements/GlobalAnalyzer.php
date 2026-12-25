@@ -8,8 +8,10 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\CommentAnalyzer;
+use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -19,19 +21,20 @@ use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpureGlobalVariable;
 use Psalm\Issue\InvalidGlobal;
+use Psalm\Issue\InvalidScope;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
-use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Union;
-use UnexpectedValueException;
 use WeakMap;
 
 use function array_pop;
 use function explode;
 use function is_string;
-use function preg_match;
 use function substr;
 
 /**
@@ -39,8 +42,6 @@ use function substr;
  */
 final class GlobalAnalyzer
 {
-    private const VARIABLE_ID_PATTERN = '/^\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/D';
-
     /**
      * Of the file being analyzed ($globals_written_by_file): a function called by name resolves to the declaration
      * that file sees
@@ -70,22 +71,33 @@ final class GlobalAnalyzer
         Context $context,
         ?Context $global_context,
     ): void {
+        $codebase = $statements_analyzer->codebase;
+        $source = $statements_analyzer->getSource();
+        $function_storage = $source instanceof FunctionLikeAnalyzer
+            ? $source->getFunctionLikeStorage($statements_analyzer)
+            : null;
+
         // a file documenting its `$this` (`@var Foo $this`) is a template included from a method
-        if (!$context->collect_initializations && !$global_context && !isset($context->vars_in_scope['$this'])) {
+        if ($function_storage === null
+            && !$context->collect_initializations
+            && !$global_context
+            && !isset($context->vars_in_scope['$this'])
+        ) {
             IssueBuffer::maybeAdd(
                 new InvalidGlobal(
                     'Cannot use global scope here (unless this file is included from a non-global scope)',
                     new CodeLocation($statements_analyzer, $stmt),
                 ),
-                $statements_analyzer->getSource()->getSuppressedIssues(),
+                $source->getSuppressedIssues(),
             );
         }
 
-        $codebase = $statements_analyzer->getCodebase();
-        $source = $statements_analyzer->getSource();
-        $function_storage = $source instanceof FunctionLikeAnalyzer
-            ? $source->getFunctionLikeStorage($statements_analyzer)
-            : null;
+        // the scope around a closure may be that of a function, where only the variables bound by `global` are globals
+        $types_bound_around = [];
+        if ($global_context !== null && !$global_context->is_global) {
+            $types_bound_around = $global_context->bound_globals;
+            $global_context = null;
+        }
 
         // binding a global reads global state; writing through it is charged at the write
         $statements_analyzer->signalMutation(
@@ -95,6 +107,8 @@ final class GlobalAnalyzer
             ImpureGlobalVariable::class,
             $stmt,
         );
+
+        $var_types = AssignmentAnalyzer::getDeclaredVarTypes($statements_analyzer, $stmt, $context);
 
         foreach ($stmt->vars as $var) {
             if (!$var instanceof PhpParser\Node\Expr\Variable) {
@@ -108,97 +122,69 @@ final class GlobalAnalyzer
             $var_name = $var->name;
             $var_id = '$' . $var_name;
 
-            FunctionLikeAnalyzer::unbindByRefParam($codebase, $context, $var_id);
-
-            // the variable is bound to the global instead: what it was bound to by reference keeps its value
-            if (isset($context->references_in_scope[$var_id]) || ($context->referenced_counts[$var_id] ?? 0) > 0) {
-                $context->removePossibleReference($var_id);
+            if ($var_id === '$this' && IssueBuffer::acceptsOrRecords(
+                new InvalidScope(
+                    'Cannot use ' . $var_id . ' as global variable',
+                    new CodeLocation($statements_analyzer, $var),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            )) {
+                continue;
             }
 
-            $doc_comment = $stmt->getDocComment();
-            $comment_type = null;
-
-            if ($doc_comment) {
-                $var_comments = CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $var);
-                $comment_type = CommentAnalyzer::populateVarTypesFromDocblock(
-                    $var_comments,
+            if ($codebase->store_node_types) {
+                $codebase->analyzer->addNodeReference(
+                    $statements_analyzer->getFilePath(),
                     $var,
-                    $context,
-                    $statements_analyzer,
+                    $var_id,
                 );
             }
 
-            // `self` and `static` of a `@global` tag are the class the function is in
-            if (isset($function_storage->global_types[$var_id])) {
-                $global_type = TypeExpander::expandUnion(
-                    $codebase,
-                    $function_storage->global_types[$var_id],
-                    $context->self,
-                    $context->self,
-                    $statements_analyzer->getParentFQCLN(),
+            $comment_type = $var_types[$var_id] ?? null;
+
+            $declared_type = $comment_type
+                ?? self::getDeclaredType($statements_analyzer, $context, $function_storage, $var_id);
+
+            // at file scope, the variable already is the global
+            $scope_context = $context->is_global ? $context : $global_context;
+            $held_type = $declared_type ?? $types_bound_around[$var_id] ?? null;
+
+            if ($held_type === null) {
+                $held_type = self::getTypeHeldInFileScope($codebase, $scope_context, $var_id);
+
+                // the function may be called after another value is assigned
+                if (!$context->is_global) {
+                    $held_type = self::getTypeWritableByCalls($codebase, $var_id, $held_type);
+                }
+            }
+
+            if (!$context->is_global) {
+                AssignmentAnalyzer::releaseVariable(
+                    $statements_analyzer,
+                    $context,
+                    $var_id,
+                    // it may already be the global, whose items and properties are still known
+                    isset($context->bound_globals[$var_id]) ? null : $held_type,
                 );
-            } elseif (!$context->is_global && isset($codebase->config->globals[$var_id])) {
-                // declared for the whole program: what the file scope assigns may have changed before the call
-                $global_type = VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id);
-            } else {
-                $global_type = null;
             }
 
             if ($comment_type) {
-                $context->vars_in_scope[$var_id] = $comment_type;
-                $context->vars_possibly_in_scope[$var_id] = true;
                 $context->byref_constraints[$var_id] = new ReferenceConstraint(
                     $comment_type,
                     declared_type: $comment_type,
                 );
-            } else {
-                if ($var->name === 'argv' || $var->name === 'argc') {
-                    $context->vars_in_scope[$var_id] =
-                        VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id);
-                } elseif ($global_type !== null) {
-                    $context->vars_in_scope[$var_id] = $global_type;
-                    $context->vars_possibly_in_scope[$var_id] = true;
-                } else {
-                    // at file scope, the variable already is the global
-                    $scope_context = $context->is_global ? $context : $global_context;
-
-                    $global_type = $scope_context && $scope_context->hasVariable($var_id)
-                        ? $scope_context->vars_in_scope[$var_id]
-                        : VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id);
-
-                    // `global` creates the global as null when it is not set, but a superglobal is read as set
-                    if ($global_type->possibly_undefined || $global_type->possibly_undefined_from_try) {
-                        $global_type = $global_type->setPossiblyUndefined(false, false);
-
-                        if (!$global_type->isNullable()
-                            && !$global_type->hasMixed()
-                            && !VariableFetchAnalyzer::isReadAsSetSuperGlobal($var_id)
-                        ) {
-                            $global_type = $global_type->getBuilder()->addType(new TNull())->freeze();
-                        }
-                    }
-
-                    $context->vars_in_scope[$var_id] = $global_type;
-
-                    $context->vars_possibly_in_scope[$var_id] = true;
-
-                    $context->byref_constraints[$var_id] = new ReferenceConstraint();
-
-                    // what the variable holds now is not what a call can leave in the global
-                    if ($context->is_global) {
-                        $global_type = null;
-                    }
-                }
             }
 
             $assignment_node = DataFlowNode::getForAssignment(
                 $var_id,
                 new CodeLocation($statements_analyzer, $var),
             );
-            $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]->setProperties([
+            $context->vars_in_scope[$var_id] = $held_type->setProperties([
                 'parent_nodes' => [$assignment_node->id => $assignment_node],
                 'from_global_state' => true,
+                'by_ref' => false,
             ]);
+            $context->vars_possibly_in_scope[$var_id] = true;
 
             if ($taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed()) {
                 $taint_flow_graph->addNode($assignment_node);
@@ -219,29 +205,126 @@ final class GlobalAnalyzer
                 $context->by_ref_param_out_nodes[$var_id] = self::getGlobalNode($taint_flow_graph, $var_name);
             }
 
-            $context->bound_globals[$var_id] = $comment_type
-                ?? $global_type
-                ?? VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id);
+            $context->bound_globals[$var_id] = $context->is_global && $declared_type === null
+                ? VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id)
+                : $held_type;
             $context->references_to_external_scope[$var_id] = true;
-            $context->forgetReferencesPossiblyBound($var_id);
 
             $statements_analyzer->registerVariable(
                 $var_id,
                 new CodeLocation($statements_analyzer, $var),
                 $context->branch_point,
             );
-            if ($codebase->store_node_types) {
-                $codebase->analyzer->addNodeReference(
-                    $statements_analyzer->getFilePath(),
-                    $var,
-                    $var_id,
-                );
-            }
 
             if ($global_context !== null && $global_context->hasVariable($var_id)) {
                 $global_context->referenced_globals[$var_id] = true;
             }
         }
+    }
+
+    /**
+     * The type declared for the global by a `@global` tag of the function, or for the whole program
+     */
+    private static function getDeclaredType(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        ?FunctionLikeStorage $function_storage,
+        string $var_id,
+    ): ?Union {
+        $codebase = $statements_analyzer->codebase;
+
+        if (isset($function_storage->global_types[$var_id])) {
+            // `self` and `static` are the class the function is in
+            return TypeExpander::expandUnion(
+                $codebase,
+                $function_storage->global_types[$var_id],
+                $context->self,
+                $context->self,
+                $statements_analyzer->getParentFQCLN(),
+            );
+        }
+
+        // what the file scope assigns may have changed before the call
+        return !$context->is_global
+            && (isset($codebase->config->globals[$var_id]) || $var_id === '$argv' || $var_id === '$argc')
+            ? VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id)
+            : null;
+    }
+
+    /**
+     * What the file scope holds in the global. `global` creates it as null when it is not set.
+     */
+    private static function getTypeHeldInFileScope(Codebase $codebase, ?Context $scope_context, string $var_id): Union
+    {
+        $type = $scope_context && $scope_context->hasVariable($var_id)
+            ? $scope_context->vars_in_scope[$var_id]
+            : VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id);
+
+        return $type->possibly_undefined || $type->possibly_undefined_from_try
+            ? AssignmentAnalyzer::createAsNull($type, $var_id)
+            : $type;
+    }
+
+    /**
+     * What a function may find in a global without a declared type, when it starts or after a call: a value of the
+     * type the file scope holds, $held_type. null, false and an empty array only are what the global is initialized
+     * to, as are null and an empty array for an item.
+     */
+    private static function getTypeWritableByCalls(
+        Codebase $codebase,
+        string $var_id,
+        Union $held_type,
+    ): Union {
+        return $held_type->isNull() || $held_type->isFalse() || $held_type->isEmptyArray()
+            ? VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id)
+            : self::forgetInitialItems(ClosureAnalyzer::widenLiterals($held_type));
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function forgetInitialItems(Union $type): Union
+    {
+        if ($type->getRecursiveParts() !== null) {
+            return $type;
+        }
+
+        $atomics = $type->getAtomicTypes();
+
+        foreach ($atomics as $key => $atomic) {
+            if ($atomic instanceof TKeyedArray) {
+                $properties = [];
+
+                foreach ($atomic->properties as $property_key => $property) {
+                    $properties[$property_key] = self::forgetInitialItem($property);
+                }
+
+                $fallback_params = $atomic->fallback_params;
+
+                if ($fallback_params !== null) {
+                    $fallback_params[1] = self::forgetInitialItem($fallback_params[1]);
+                }
+
+                $atomics[$key] = $atomic->withItems($properties, $fallback_params);
+            } elseif ($atomic instanceof TArray) {
+                $atomics[$key] = $atomic->setTypeParams([
+                    $atomic->type_params[0],
+                    self::forgetInitialItem($atomic->type_params[1]),
+                ]);
+            }
+        }
+
+        return $type->setTypes($atomics);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function forgetInitialItem(Union $item): Union
+    {
+        return $item->isNull() || $item->isEmptyArray()
+            ? $item->setTypes(['mixed' => new TMixed()])
+            : self::forgetInitialItems($item);
     }
 
     /**
@@ -260,16 +343,24 @@ final class GlobalAnalyzer
         $var_ids = $context->is_global ? $context->vars_in_scope : $context->by_ref_param_out_nodes;
 
         foreach ($var_ids as $var_id => $_) {
-            if (!self::isBoundToGlobal($context, $var_id)
-                || !isset($context->vars_in_scope[$var_id])
-                || !$context->vars_in_scope[$var_id]->parent_nodes
-            ) {
+            $parent_nodes = isset($context->vars_in_scope[$var_id])
+                ? $context->vars_in_scope[$var_id]->parent_nodes
+                : [];
+
+            if ($parent_nodes === [] || !self::isBoundToGlobal($context, $var_id)) {
                 continue;
             }
 
-            $global_node = self::getGlobalNode($taint_flow_graph, substr($var_id, 1));
+            $name = substr($var_id, 1);
 
-            foreach ($context->vars_in_scope[$var_id]->parent_nodes as $parent_node) {
+            // most variables hold what they did after the previous statement
+            if ($taint_flow_graph->hasPlainPaths($parent_nodes, DataFlowNode::getForGlobalVariable($name))) {
+                continue;
+            }
+
+            $global_node = self::getGlobalNode($taint_flow_graph, $name);
+
+            foreach ($parent_nodes as $parent_node) {
                 $taint_flow_graph->addPath($parent_node, $global_node, '=');
             }
         }
@@ -310,11 +401,11 @@ final class GlobalAnalyzer
             return;
         }
 
-        $analysis_php_version_id = $statements_analyzer->getCodebase()->analysis_php_version_id;
+        $analysis_php_version_id = $statements_analyzer->codebase->analysis_php_version_id;
 
         foreach (self::getGlobalsWrittenBy($statements_analyzer, $storage) as $var_id => $_) {
             if ((!$context->is_global && !isset($context->bound_globals[$var_id]))
-                || preg_match(self::VARIABLE_ID_PATTERN, $var_id) !== 1
+                || !ExpressionIdentifier::isPlainVarId($var_id)
                 || VariableFetchAnalyzer::isSuperGlobal($var_id)
             ) {
                 continue;
@@ -420,7 +511,7 @@ final class GlobalAnalyzer
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeStorage $storage,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $callee_storages = [];
         $seen = new WeakMap();
         $seen[$storage] = true;
@@ -458,11 +549,7 @@ final class GlobalAnalyzer
         $parts = explode('::', $function_like_id, 2);
 
         if (!isset($parts[1])) {
-            try {
-                return $codebase->functions->getStorage($statements_analyzer, $function_like_id);
-            } catch (UnexpectedValueException) {
-                return null;
-            }
+            return $codebase->functions->findStorage($statements_analyzer, $function_like_id);
         }
 
         [$fq_class_name, $method_name] = $parts;
@@ -495,7 +582,7 @@ final class GlobalAnalyzer
         }
 
         return $context->is_global
-            && preg_match(self::VARIABLE_ID_PATTERN, $var_id) === 1
+            && ExpressionIdentifier::isPlainVarId($var_id)
             && !VariableFetchAnalyzer::isSuperGlobal($var_id);
     }
 

@@ -12,11 +12,8 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
-use function array_keys;
-use function array_map;
-use function array_values;
-use function count;
 use function getcwd;
+use function strtolower;
 
 /**
  * @internal
@@ -49,41 +46,25 @@ final class ShowCommand extends Command
 
         $plugin_list = ($this->plugin_list_factory)($current_dir, $config_file_path);
 
-        $enabled = $plugin_list->getEnabled();
-        $available = $plugin_list->getAvailable();
+        $plugins_by_status = [
+            'Enabled' => $plugin_list->getEnabled(),
+            'Available' => $plugin_list->getAvailable(),
+        ];
 
-        $formatRow =
-            /**
-             * @return array{0: null|string, 1: string}
-             */
-            static fn(string $class, ?string $package): array => [$package, $class];
+        foreach ($plugins_by_status as $status => $plugins) {
+            $io->section($status);
 
-        $io->section('Enabled');
-        if (count($enabled)) {
-            $io->table(
-                ['Package', 'Class'],
-                array_map(
-                    $formatRow,
-                    array_keys($enabled),
-                    array_values($enabled),
-                ),
-            );
-        } else {
-            $io->note('No plugins enabled');
-        }
+            if ($plugins === []) {
+                $io->note('No plugins ' . strtolower($status));
+                continue;
+            }
 
-        $io->section('Available');
-        if (count($available)) {
-            $io->table(
-                ['Package', 'Class'],
-                array_map(
-                    $formatRow,
-                    array_keys($available),
-                    array_values($available),
-                ),
-            );
-        } else {
-            $io->note('No plugins available');
+            $rows = [];
+            foreach ($plugins as $class => $package) {
+                $rows[] = [$package, $class];
+            }
+
+            $io->table(['Package', 'Class'], $rows);
         }
 
         return 0;

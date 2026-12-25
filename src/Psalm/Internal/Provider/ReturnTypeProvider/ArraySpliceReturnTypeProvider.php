@@ -6,6 +6,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\ArrayType;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
@@ -40,25 +41,21 @@ final class ArraySpliceReturnTypeProvider implements FunctionReturnTypeProviderI
 
         $first_arg = $call_args[0]->value ?? null;
 
-        $array_type = $first_arg
-            && ($first_arg_type = $statements_source->node_data->getType($first_arg))
-            && $first_arg_type->hasType('array')
-            && (($array_atomic_type = $first_arg_type->getArray()) instanceof TArray
-                || $array_atomic_type instanceof TKeyedArray)
-        ? $array_atomic_type
-        : null;
+        $first_arg_type = $first_arg ? $statements_source->node_data->getType($first_arg) : null;
 
-        if (isset($first_arg_type) && $first_arg_type->isNever()) {
+        if ($first_arg_type?->isNever()) {
             // reached in the first pass over a loop, whose other passes give the argument a type
             return Type::getEmptyArray();
         }
 
-        if (!$array_type) {
-            return Type::getArray();
-        }
+        $array_type = $first_arg_type ? ArrayType::getOnlyArray($first_arg_type) : null;
 
         if ($array_type instanceof TKeyedArray) {
             $array_type = $array_type->getGenericArrayType();
+        }
+
+        if (!$array_type instanceof TArray) {
+            return Type::getArray();
         }
 
         // the removed elements are renumbered only when all keys are int

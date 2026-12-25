@@ -43,18 +43,12 @@ final class ClasslikeReplacer extends MutableTypeVisitor
                     $this->new,
                     $type->const_name,
                     $type->from_docblock,
+                    $type->from_static || $this->old === 'static',
                 );
             }
         } elseif ($type instanceof TClassString) {
             if ($type->as !== 'object' && strtolower($type->as) === $this->old) {
-                $type = new TClassString(
-                    $this->new,
-                    $type->as_type,
-                    $type->is_loaded,
-                    $type->is_interface,
-                    $type->is_enum,
-                    $type->from_docblock,
-                );
+                $type = $type->setAs($this->new, $type->as_type);
             }
         } elseif ($type instanceof TNamedObject || $type instanceof TLiteralClassString) {
             if (strtolower($type->value) === $this->old) {

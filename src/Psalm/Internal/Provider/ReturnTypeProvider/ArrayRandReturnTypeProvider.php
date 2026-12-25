@@ -6,11 +6,10 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\ArrayType;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
-use Psalm\Type\Atomic\TArray;
-use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Union;
 
 /**
@@ -28,6 +27,9 @@ final class ArrayRandReturnTypeProvider implements FunctionReturnTypeProviderInt
         return ['array_rand'];
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     #[Override]
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
     {
@@ -40,23 +42,15 @@ final class ArrayRandReturnTypeProvider implements FunctionReturnTypeProviderInt
         $first_arg = $call_args[0]->value ?? null;
         $second_arg = $call_args[1]->value ?? null;
 
-        $first_arg_array = $first_arg
-            && ($first_arg_type = $statements_source->node_data->getType($first_arg))
-            && $first_arg_type->hasType('array')
-            && (($array_atomic_type = $first_arg_type->getArray()) instanceof TArray
-                || $array_atomic_type instanceof TKeyedArray)
-        ? $array_atomic_type
-        : null;
+        $first_arg_type = $first_arg ? $statements_source->node_data->getType($first_arg) : null;
+        $first_arg_array = $first_arg_type ? ArrayType::getOnlyArray($first_arg_type) : null;
+        $array = $first_arg_array ? ArrayType::infer($first_arg_array) : null;
 
-        if (!$first_arg_array) {
+        if (!$array) {
             return Type::getMixed();
         }
 
-        if ($first_arg_array instanceof TArray) {
-            $key_type = $first_arg_array->type_params[0];
-        } else {
-            $key_type = $first_arg_array->getGenericKeyType();
-        }
+        $key_type = $array->key;
 
         if (!$second_arg) {
             return $key_type;

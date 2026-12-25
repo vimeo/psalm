@@ -118,9 +118,10 @@ Claude Code) make running Psalm the default:
 
 ```markdown
 ## Psalm
-- Run `vendor/bin/psalm` on the files you change, and on the whole project before you finish.
+- Check the PHP files you change with `psalm_check` (or `vendor/bin/psalm --show-info=true <files>`), and the whole
+  project before you finish.
 - Before fixing an unfamiliar issue, run `vendor/bin/psalm --explain=<IssueType>`.
-- Don't add `@psalm-suppress` or baseline entries without asking.
+- Don't add `@psalm-suppress` or baseline entries, or raise `errorLevel`, without asking.
 ```
 
 ## Checking the whole project when Claude Code stops
@@ -162,11 +163,12 @@ printf '%s\n' "$output" >&2
 ## Tools
 
 `psalm-mcp` keeps the codebase in memory, like the language server, and reloads the files that changed on disk before
-each call. When `psalm.xml`, the baseline or a dependency changed, it loads the whole project again. If a
-[language server](language_server.md) of the project runs, such as the one of the Claude Code plugin, `psalm-mcp` uses
-its memory for the tools that only read, except `psalm_references`, `psalm_trace` and checks of the whole project
-(and except on Windows, or with options such as `--config`). The language server answers the editor meanwhile. The
-answers are about the files on disk, not about unsaved text. Given `src/Greeter.php`:
+each call. When `psalm.xml`, the baseline, a dependency or a
+[file declared by a plugin](plugins/authoring_plugins.md#declaring-the-files-your-plugin-reads) changed, it loads the
+whole project again. If a [language server](language_server.md) of the project runs, such as the one of the Claude Code
+plugin, `psalm-mcp` uses its memory for the tools that only read, except `psalm_references`, `psalm_trace` and checks
+of the whole project (and except on Windows, or with options such as `--config`). The language server answers the
+editor meanwhile. The answers are about the files on disk, not about unsaved text. Given `src/Greeter.php`:
 
 ```php
 <?php
@@ -211,9 +213,11 @@ its own, one level each time the project passes, only when the request is about 
 user agrees. Raising the level, a suppression and a baseline remain the user's call.
 
 Without `paths`, it analyses every file of the project again in the codebase it keeps in memory, like a `psalm` run on
-the whole project, which also reports unused code, unused suppressions and taint paths between files. Calls that need
-the codebase wait for that analysis; if the agent cancels the call, the server drops the codebase and loads the project
-again at the next call (except on Windows, where it handles one call at a time).
+the whole project, which also reports unused code, unused suppressions, taint issues and a type coverage below
+[`minTypeCoverage`](configuration.md#mintypecoverage). With `types`, it shows those issues of the last run, unless a
+project file changed since. Calls that need the codebase wait for that analysis; if
+the agent cancels the call, the server drops the codebase and loads the project again at the next call (except on
+Windows, where it handles one call at a time).
 
 `psalm_inspect` with `file: "src/Greeter.php", line: 8, text: "getName"` shows the type Psalm infers there, and what
 the name refers to:
@@ -266,7 +270,8 @@ Acme\SampleProject\User::getName (class, src/User.php:14)
 ```
 
 `psalm_trace` with `file: "src/index.php", types: ["TaintedHtml"]` runs the taint analysis of the whole project in that
-codebase and returns each issue with its steps:
+codebase, unless no project file changed since the last trace, and returns each issue with its steps, also those in the
+baseline:
 
 ```text
 TaintedHtml - src/index.php:3:1 - Detected tainted HTML
@@ -304,12 +309,12 @@ ERROR src/Greeter.php:7:39 PossiblyNullArgument: Argument 1 of strtoupper cannot
 ERROR src/Greeter.php:12:16 UndefinedMethod: Method Greeter::sya does not exist
 3 issues
 [*] 1 fixable with --alter --issues=MissingReturnType (add --dry-run to preview)
-Explain an issue: psalm --explain=<IssueType>, or https://psalm.dev/docs/running_psalm/issues/<IssueType>.md
+Explain an issue: psalm --explain=<IssueType>
 ```
 
 * `[*]` marks the issues [`--alter`](#applying-fixes) can fix.
 * A clean run prints `0 issues`.
-* Exit status `0` means no issues, `2` means issues were found, `1` means Psalm itself failed (bad config, crash) and says nothing about the code. A pipe such as `| tail` hides it.
+* Exit status `0` means no errors (INFO issues may be left: `--show-info=true` prints them), `2` means errors or a type coverage below the minimum, `1` means Psalm itself failed (bad config, crash) and says nothing about the code, `124` means the run stopped at its [`--timeout`](command_line_usage.md#time-limit) and checked only the files it analysed. A pipe such as `| tail` hides it.
 * A run on single files is for iterating. Only a run on the whole project reports unused code (`UnusedClass`, `PossiblyUnusedMethod`, …) and taint paths that cross files.
 
 ### What changes under an agent

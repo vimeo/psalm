@@ -1,0 +1,36 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Internal\TypeVisitor;
+
+use Override;
+use Psalm\Type\Atomic\TIntRange;
+use Psalm\Type\TypeNode;
+
+/**
+ * Finds a key of the list, however deeply nested (see TIntRange::$dependent_list_key)
+ *
+ * @internal
+ */
+final class KeyOfListFinder extends TypeFinder
+{
+    /**
+     * @psalm-mutation-free
+     */
+    public function __construct(
+        private readonly string $list_var_id,
+    ) {
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    #[Override]
+    protected function enterNode(TypeNode $type): ?int
+    {
+        return $type instanceof TIntRange && $type->dependent_list_key === $this->list_var_id
+            ? self::STOP_TRAVERSAL
+            : null;
+    }
+}

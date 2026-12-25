@@ -13,6 +13,13 @@ abstract class TypeVisitor
     public const DONT_TRAVERSE_CHILDREN = 2;
 
     /**
+     * The recursive unions visited during the outermost one
+     *
+     * @var array<string, true>
+     */
+    private array $visited_recursive = [];
+
+    /**
      * @psalm-external-mutation-free
      * @return self::STOP_TRAVERSAL|self::DONT_TRAVERSE_CHILDREN|null
      */
@@ -31,7 +38,33 @@ abstract class TypeVisitor
             return false;
         }
 
-        return $node->visit($this);
+        if (!$node instanceof RecursiveUnion) {
+            return $node->visit($this);
+        }
+
+        $id = $node->getId();
+
+        // each recursive union once
+        if (isset($this->visited_recursive[$id])) {
+            return true;
+        }
+
+        $is_outermost = $this->visited_recursive === [];
+        $this->visited_recursive[$id] = true;
+
+        foreach ($node->getAtomicTypes() as $type) {
+            $result = $this->traverse($type);
+
+            if (!$result) {
+                break;
+            }
+        }
+
+        if ($is_outermost) {
+            $this->visited_recursive = [];
+        }
+
+        return $result !== false;
     }
 
     /**

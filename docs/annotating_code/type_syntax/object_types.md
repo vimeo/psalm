@@ -27,6 +27,35 @@ Optional properties can be denoted by a trailing `?`, e.g.:
 /** @param object{optional?: string} */
 ```
 
+## `$this`
+
+A return type of `$this` (or `?$this`, `$this|null`) promises the receiver itself, see [Fluent calls](../purity_model.md#fluent-calls). Anywhere else, as in `$this[]` or `list<$this>`, `$this` means `static`:
+
+```php
+abstract class Node {
+    public const KIND = 'node';
+
+    /** @return $this */
+    public function touch(): static {
+        return clone $this; // InvalidReturnStatement
+    }
+
+    /** @return $this[] */
+    public function copies(): array {
+        return [clone $this]; // no issue
+    }
+
+    /** @return list<$this::KIND> */ // InvalidDocblock: Use static::KIND instead of $this::KIND
+    public function kinds(): array {
+        return [static::KIND];
+    }
+}
+
+final class Leaf extends Node {}
+
+$copies = (new Leaf())->copies(); // array<array-key, Leaf>
+```
+
 ## Generic object types
 
 Psalm supports using generic object types like `ArrayObject<int, string>`. Any generic object should be typehinted with appropriate [`@template` tags](../templated_annotations.md).

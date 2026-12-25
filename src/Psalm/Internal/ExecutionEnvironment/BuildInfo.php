@@ -12,7 +12,7 @@ use Psalm\SourceControl\Git\GitInfo;
  * @psalm-immutable
  * @internal
  */
-final class BuildInfo
+final readonly class BuildInfo
 {
     /**
      * @param ?Repository $repository the repository the build runs in
@@ -20,15 +20,15 @@ final class BuildInfo
      * @param ?GitInfo $git the git info of the build, when the CI service tells more than the checkout does
      */
     public function __construct(
-        public readonly string $ciName,
-        public readonly ?string $branch = null,
-        public readonly ?Repository $repository = null,
-        public readonly ?PullRequest $pullRequest = null,
-        public readonly ?string $buildNumber = null,
-        public readonly ?string $jobId = null,
-        public readonly ?string $buildUrl = null,
-        public readonly array $raw = [],
-        public readonly ?GitInfo $git = null,
+        public string $ciName,
+        public ?string $branch = null,
+        public ?Repository $repository = null,
+        public ?PullRequest $pullRequest = null,
+        public ?string $buildNumber = null,
+        public ?string $jobId = null,
+        public ?string $buildUrl = null,
+        public array $raw = [],
+        public ?GitInfo $git = null,
     ) {
     }
 
@@ -40,10 +40,14 @@ final class BuildInfo
      */
     public function toArray(): array
     {
+        // Shepherd compares the branch with the default one when no CI_PR_REPO_* is sent, so a pull request from an
+        // unknown repository, like a deleted fork, sends none
+        $is_from_unknown_repository = $this->pullRequest !== null && $this->pullRequest->head === null;
+
         $values = [
             'CI_REPO_OWNER' => $this->repository?->owner,
             'CI_REPO_NAME' => $this->repository?->name,
-            'CI_BRANCH' => $this->branch,
+            'CI_BRANCH' => $is_from_unknown_repository ? null : $this->branch,
             'CI_PR_NUMBER' => $this->pullRequest?->number,
             'CI_PR_REPO_OWNER' => $this->pullRequest?->head?->owner,
             'CI_PR_REPO_NAME' => $this->pullRequest?->head?->name,

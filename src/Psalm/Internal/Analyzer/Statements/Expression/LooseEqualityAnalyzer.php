@@ -85,11 +85,14 @@ final class LooseEqualityAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $file_path = $statements_analyzer->getFilePath();
         $is_fixing = $codebase->alter_code && isset($codebase->issues_to_fix['LooseEqualityComparison']);
 
-        if (!$is_fixing && !$codebase->config->reportIssueInFile('LooseEqualityComparison', $file_path)) {
+        if (!$is_fixing
+            && !$codebase->config->reportIssueInFile('LooseEqualityComparison', $file_path)
+            && !$codebase->config->eventDispatcher->hasBeforeAddIssueHandlers()
+        ) {
             return;
         }
 
@@ -189,7 +192,7 @@ final class LooseEqualityAnalyzer
             return self::OTHER;
         }
 
-        $kinds = self::getKinds($statements_analyzer->getCodebase(), $type);
+        $kinds = self::getKinds($statements_analyzer->codebase, $type);
 
         if ($type->possibly_undefined
             || $type->possibly_undefined_from_try

@@ -11,6 +11,7 @@ use Psalm\Tests\TestCase;
 use RegexIterator;
 use Symfony\Component\Process\Process;
 
+use function Psalm\Internal\Stubs\getExtensionChanges;
 use function array_diff;
 use function array_diff_key;
 use function array_fill_keys;
@@ -204,6 +205,19 @@ final class CallMapTest extends TestCase
 
             self::assertSame([], array_values(array_diff($composer_names, $supported)), (string) $version);
         }
+    }
+
+    public function testExtensionChangesMatchTheReflectedExtensions(): void
+    {
+        require_once dirname(__DIR__, 2) . '/bin/stubs/gen_callmap_utils.php';
+
+        $extensions = [];
+        foreach ([70, 71, 72, 73, 74, 80, 81, 82, 83, 84, 85, 86] as $version) {
+            /** @var array<string, string> */
+            $extensions[$version] = require self::DICTIONARY_PATH . '/autogen/CallMapExtensions_' . $version . '.php';
+        }
+
+        self::assertSame(getExtensionChanges($extensions), require self::DICTIONARY_PATH . '/CallMapExtensions.php');
     }
 
     public function testDsLegacyInterfaceOverridesArePreserved(): void

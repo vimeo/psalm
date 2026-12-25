@@ -13,7 +13,7 @@ use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
 
-use function strpos;
+use function str_contains;
 
 final class MethodMoveTest extends DeferredAnalyzerTestCase
 {
@@ -29,7 +29,7 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
         array $migrations,
     ): void {
         $test_name = $this->getTestName();
-        if (strpos($test_name, 'SKIPPED-') !== false) {
+        if (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
@@ -146,6 +146,187 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
             ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
             'Ns\A::COUNT is declared in Ns\I: refactor it there',
         ];
+        yield 'a constant inherited through another class' => [
+            'class Base { const COUNT = 0; }
+            class Middle extends Base {}
+            class A extends Middle {}',
+            ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
+            'Ns\A::COUNT is declared in Ns\Base: refactor it there',
+        ];
+        yield 'a constant of a trait' => [
+            'trait T { const COUNT = 0; }
+            class A { use T; }',
+            ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
+            'Cannot refactor Ns\A::COUNT: it is declared in the trait Ns\T',
+        ];
+        yield 'a constant of a trait, from the trait' => [
+            'trait T { const COUNT = 0; }
+            class A { use T; }',
+            ['Ns\T::COUNT' => 'Ns\T::TOTAL'],
+            'Cannot refactor Ns\T::COUNT: it is declared in the trait Ns\T',
+        ];
+        yield 'a constant of a trait used by a trait of the parent class' => [
+            'trait U { const COUNT = 0; }
+            trait T { use U; }
+            class Base { use T; }
+            class A extends Base {}',
+            ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
+            'Cannot refactor Ns\A::COUNT: it is declared in the trait Ns\U',
+        ];
+        yield 'a constant of a trait using itself' => [
+            'trait T { use T; const COUNT = 0; }
+            class A { use T; }',
+            ['Ns\T::COUNT' => 'Ns\T::TOTAL'],
+            'Cannot refactor Ns\T::COUNT: it is declared in the trait Ns\T',
+        ];
+        yield 'a constant of a trait used by the trait it uses' => [
+            'trait T { use U; const COUNT = 0; }
+            trait U { use T; }
+            class A { use T; }',
+            ['Ns\T::COUNT' => 'Ns\T::TOTAL'],
+            'Cannot refactor Ns\T::COUNT: it is declared in the trait Ns\T',
+        ];
+        yield 'a constant of a class using a missing trait' => [
+            'class A { use Missing; const COUNT = 0; }',
+            ['Ns\A::COUNT' => 'Ns\A::class'],
+            'A class constant must not be called class',
+        ];
+        yield 'a method into a class name' => [
+            'class A { public static function count(): int { return 0; } }',
+            ['Ns\A::count' => 'Ns\B'],
+            'Cannot refactor Ns\A::count into Ns\B',
+        ];
+        yield 'a promoted property' => [
+            'class A {
+                public function __construct(private int $count) {}
+                public function get(): int { return $this->count; }
+            }',
+            ['Ns\A::$count' => 'Ns\A::$total'],
+            'Cannot rename promoted property Ns\A::$count',
+        ];
+        yield 'a property redeclared as a promoted one' => [
+            'class A { public int $count = 0; }
+            class B extends A {
+                public function __construct(public int $count) {}
+            }',
+            ['Ns\A::$count' => 'Ns\A::$total'],
+            'Cannot rename promoted property Ns\B::$count',
+        ];
+        yield 'a property of a class outside the project' => [
+            'class A extends \Exception { protected $message = "a"; }',
+            ['Ns\A::$message' => 'Ns\A::$text'],
+            'Cannot rename Ns\A::$message: Exception::$message, which is not in the project files, has to be renamed',
+        ];
+        yield 'a property redeclared by the trait of a child class' => [
+            'class A { public int $count = 0; }
+            trait T { public int $count = 0; }
+            class B extends A { use T; }',
+            ['Ns\A::$count' => 'Ns\A::$total'],
+            'Cannot rename Ns\A::$count: the trait Ns\T declares it',
+        ];
+        yield 'a property also declared by a trait of the class' => [
+            'trait T { private int $count = 0; }
+            class A { use T; private int $count = 0; }',
+            ['Ns\A::$count' => 'Ns\A::$total'],
+            'Cannot rename Ns\A::$count: the trait Ns\T declares it',
+        ];
+        yield 'a child class redeclaring the property has the new name' => [
+            'class A { public int $count = 0; }
+            class B extends A { public int $count = 1; public int $total = 2; }',
+            ['Ns\A::$count' => 'Ns\A::$total'],
+            'Destination property Ns\B::$total already exists',
+        ];
+        yield 'a constant of an interface outside the project' => [
+            'class A extends \DateTime { const ATOM = "Y"; }',
+            ['Ns\A::ATOM' => 'Ns\A::YEAR'],
+            'which is not in the project files, has to be renamed with it',
+        ];
+        yield 'a constant overridden by the trait of a child class' => [
+            'class A { const COUNT = 0; }
+            trait T { const COUNT = 1; }
+            class B extends A { use T; }',
+            ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
+            'Cannot rename Ns\A::COUNT: the trait Ns\T declares it',
+        ];
+        yield 'a child class overriding the constant has the new name' => [
+            'class A { const COUNT = 0; }
+            class B extends A { const COUNT = 1; const TOTAL = 2; }',
+            ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
+            'Destination constant Ns\B::TOTAL already exists',
+        ];
+        yield 'a property of a trait' => [
+            'trait T { public int $count = 0; }',
+            ['Ns\T::$count' => 'Ns\T::$total'],
+            'Cannot rename Ns\T::$count: the trait Ns\T declares it',
+        ];
+        yield 'a child class inheriting the property has the new name' => [
+            'class A { public int $count = 0; }
+            class B extends A { public int $total = 2; }',
+            ['Ns\A::$count' => 'Ns\A::$total'],
+            'Destination property Ns\B::$total already exists',
+        ];
+        yield 'a child class inheriting the constant has the new name' => [
+            'class A { const COUNT = 0; }
+            class B extends A { const TOTAL = 2; }',
+            ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
+            'Destination constant Ns\B::TOTAL already exists',
+        ];
+        yield 'a case of an enum has the new name of the constant' => [
+            'interface I { const COUNT = 0; }
+            enum E implements I { const COUNT = 1; case TOTAL; }',
+            ['Ns\I::COUNT' => 'Ns\I::TOTAL'],
+            'Destination constant Ns\E::TOTAL already exists',
+        ];
+        yield 'a constant that a case of an enum overrides' => [
+            'interface I { const COUNT = 0; }
+            enum E implements I { case COUNT; }',
+            ['Ns\I::COUNT' => 'Ns\I::TOTAL'],
+            'Cannot rename Ns\I::COUNT: the enum Ns\E has a case of that name',
+        ];
+        yield 'a property and the one overriding it to different names' => [
+            'class A { public int $count = 0; }
+            class B extends A { public int $count = 1; }',
+            ['Ns\A::$count' => 'Ns\A::$total', 'Ns\B::$count' => 'Ns\B::$sum'],
+            'to both total and sum',
+        ];
+        yield 'a constant and the one overriding it to different names' => [
+            'class A { const COUNT = 0; }
+            class B extends A { const COUNT = 1; }',
+            ['Ns\A::COUNT' => 'Ns\A::TOTAL', 'Ns\B::COUNT' => 'Ns\B::SUM'],
+            'to both TOTAL and SUM',
+        ];
+        yield 'a method and the one overriding it to different names' => [
+            'class A { public function count(): int { return 0; } }
+            class B extends A { public function count(): int { return 1; } }',
+            ['Ns\A::count' => 'Ns\A::total', 'Ns\B::count' => 'Ns\B::sum'],
+            'to both total and sum',
+        ];
+        yield 'a class with the name of an interface' => [
+            'class A {}
+            interface I {}',
+            ['Ns\A' => 'Ns\I'],
+            'Destination class Ns\I already exists',
+        ];
+        yield 'a class with the name of an import of its file' => [
+            'use Other\Client;
+            class A extends Client {}',
+            ['Ns\A' => 'Ns\Client'],
+            'Cannot rename Ns\A into Ns\Client: its file imports Other\Client as Client',
+        ];
+        yield 'a class with the name of an import that is renamed too' => [
+            'use Other\Client;
+            class A extends Client {}
+            namespace Other;
+            class Client {}',
+            ['Other\Client' => 'Other\A', 'Ns\A' => 'Ns\Client'],
+            'Cannot rename Ns\A into Ns\Client: its file imports Other\Client as Client',
+        ];
+        yield 'two classes with the same destination' => [
+            'class A {}
+            class B {}',
+            ['Ns\A' => 'Ns\C', 'Ns\B' => 'Ns\C'],
+            'Destination class Ns\C already exists',
+        ];
         yield 'an override has the new name' => [
             'class A { public function count(): int { return 0; } }
             class B extends A {
@@ -154,6 +335,25 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
             }',
             $count_to_total,
             'Destination method Ns\B::total already exists',
+        ];
+        yield 'a child class inheriting the method has the new name' => [
+            'class A { public function count(): int { return 0; } }
+            class B extends A { public function total(): int { return 2; } }',
+            $count_to_total,
+            'Destination method Ns\B::total already exists',
+        ];
+        yield 'the trait of a child class has a method of the new name' => [
+            'class A { public function count(): int { return 0; } }
+            trait T { public function total(): int { return 2; } }
+            class B extends A { use T; }',
+            $count_to_total,
+            'Destination method Ns\B::total already exists',
+        ];
+        yield 'the class using a trait has the new name of its private method' => [
+            'trait T { private function count(): int { return 0; } }
+            class A { use T; public function total(): int { return 2; } }',
+            ['Ns\T::count' => 'Ns\T::total'],
+            'Destination method Ns\A::total already exists',
         ];
         yield 'a class outside the project' => [
             'echo \count(new \ArrayObject());',
@@ -338,6 +538,43 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
                     }',
                 'migrations' => [
                     'Ns\A::Foo' => 'Ns\B::Fe',
+                ],
+            ],
+            'moveStaticMethodReadingAStaticPropertyOfAnObject' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class C {
+                        public static int $p = 1;
+                    }
+
+                    class A {
+                        public static function foo(C $c): int {
+                            return $c::$p;
+                        }
+                    }
+
+                    class B {
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class C {
+                        public static int $p = 1;
+                    }
+
+                    class A {
+
+                    }
+
+                    class B {
+
+                        public static function foo(C $c): int {
+                            return $c::$p;
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A::foo' => 'Ns\B::foo',
                 ],
             ],
             'moveStaticMethodIntoNamespaceWithExistingUse' => [
@@ -1056,6 +1293,33 @@ public static function bar() : int { return 1; }
                     'Ns\A::foo' => 'Ns\A::renamed',
                 ],
             ],
+            'renameMethodOverriddenInAnAnonymousClass' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public function x(): int { return 1; }
+                    }
+
+                    $o = new class extends A {
+                        public function x(): int { return 2; }
+                    };
+                    echo $o->x();',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public function y(): int { return 1; }
+                    }
+
+                    $o = new class extends A {
+                        public function y(): int { return 2; }
+                    };
+                    echo $o->y();',
+                'migrations' => [
+                    'Ns\A::x' => 'Ns\A::y',
+                ],
+            ],
             'renameStaticMethodWithItsOverrides' => [
                 'input' => '<?php
                     namespace Ns;
@@ -1083,6 +1347,70 @@ public static function bar() : int { return 1; }
                     echo A::renamed() . B::renamed();',
                 'migrations' => [
                     'Ns\A::foo' => 'Ns\A::renamed',
+                ],
+            ],
+            'renameStaticMethodCalledOnAnObjectOrAsACallable' => [
+                'input' => '<?php
+                    class A {
+                        public static function foo(): string { return "a"; }
+
+                        public static function own(): Closure { return self::foo(...); }
+                    }
+
+                    final class B extends A {
+                    }
+
+                    /** @param class-string<A> $class */
+                    function f(A $a, string $class): void {
+                        echo $a::foo() . $class::foo() . (A::foo(...))() . (B::foo(...))() . ($a::foo(...))();
+                    }',
+                'output' => '<?php
+                    class A {
+                        public static function renamed(): string { return "a"; }
+
+                        public static function own(): Closure { return self::renamed(...); }
+                    }
+
+                    final class B extends A {
+                    }
+
+                    /** @param class-string<A> $class */
+                    function f(A $a, string $class): void {
+                        echo $a::renamed() . $class::renamed() . (A::renamed(...))() . (B::renamed(...))() . ($a::renamed(...))();
+                    }',
+                'migrations' => [
+                    'A::foo' => 'A::renamed',
+                ],
+            ],
+            'renameInstanceMethodUsedAsACallable' => [
+                'input' => '<?php
+                    class A {
+                        public function foo(): string { return "a"; }
+
+                        public function own(): Closure { return $this->foo(...); }
+                    }
+
+                    final class B extends A {
+                    }
+
+                    function f(A $a, B $b): void {
+                        echo $a->foo() . ($a->foo(...))() . ($b->foo(...))();
+                    }',
+                'output' => '<?php
+                    class A {
+                        public function renamed(): string { return "a"; }
+
+                        public function own(): Closure { return $this->renamed(...); }
+                    }
+
+                    final class B extends A {
+                    }
+
+                    function f(A $a, B $b): void {
+                        echo $a->renamed() . ($a->renamed(...))() . ($b->renamed(...))();
+                    }',
+                'migrations' => [
+                    'A::foo' => 'A::renamed',
                 ],
             ],
             'renameMethodThatAnInheritedMethodImplements' => [
@@ -1143,6 +1471,31 @@ public static function bar() : int { return 1; }
                     }',
                 'migrations' => [
                     'Ns\A::foo' => 'Ns\A::renamed',
+                ],
+            ],
+            'renamePrivateMethodToTheNameOfAMethodOfTheChildClass' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        private function foo(): void {}
+                    }
+
+                    class B extends A {
+                        public function bar(): void {}
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        private function bar(): void {}
+                    }
+
+                    class B extends A {
+                        public function bar(): void {}
+                    }',
+                'migrations' => [
+                    'Ns\A::foo' => 'Ns\A::bar',
                 ],
             ],
             'renameMethodThatATraitImplements' => [

@@ -8,7 +8,7 @@ use PhpParser;
 use PhpParser\NodeTraverser;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
+use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\PhpVisitor\YieldTypeCollector;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Type;
@@ -19,341 +19,167 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
-use function array_map;
-use function array_merge;
-use function in_array;
-use function is_array;
-
 /**
- * A class for analysing a given method call's effects in relation to $this/self and also looking at return types
+ * Finds what the analysed body of a function returns and yields. The return and yield expressions without a type are
+ * the ones the analysis did not get to: they never run, unless a part of the body could not be analysed.
  *
  * @internal
  */
 final class ReturnTypeCollector
 {
     /**
-     * Gets the return types from a list of statements
+     * The types of the return statements, and a never for each statement that ends the function without returning
      *
-     * @param  array<PhpParser\Node>     $stmts
-     * @param  list<Union>               $yield_types
-     * @return list<Union>               a list of return types
-     * @psalm-suppress ComplexMethod to be refactored
+     * psalm/plugin-phpunit calls it too, with the codebase first.
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @param list<Union> $yield_types gets a type for each yield
+     * @param bool $has_unanalyzed_code whether a return or yield without a type may run
+     * @return list<Union>
      */
     public static function getReturnTypes(
-        Codebase $codebase,
+        Codebase $_codebase,
         NodeDataProvider $nodes,
         array $stmts,
         array &$yield_types,
-        bool $collapse_types = false,
         bool $collect_yields = true,
+        bool $has_unanalyzed_code = true,
     ): array {
+        if ($collect_yields) {
+            $collector = new YieldTypeCollector($nodes, $has_unanalyzed_code);
+            (new NodeTraverser($collector))->traverse($stmts);
+            $yield_types = [...$yield_types, ...$collector->getYieldTypes()];
+        }
+
         $return_types = [];
+        $has_unreached_return = false;
 
-        foreach ($stmts as $stmt) {
-            if ($collect_yields && $stmt instanceof PhpParser\Node\Stmt) {
-                $yield_types = array_merge($yield_types, self::getYieldTypes($stmt, $nodes));
-            }
+        self::collectReturnTypes($nodes, $stmts, $has_unanalyzed_code, $return_types, $has_unreached_return);
 
-            if ($stmt instanceof PhpParser\Node\Stmt\Return_) {
-                if (!$stmt->expr) {
-                    $return_types[] = Type::getVoid();
-                } elseif ($stmt_type = $nodes->getType($stmt)) {
-                    $return_types[] = $stmt_type;
-                } elseif ($stmt->expr instanceof PhpParser\Node\Scalar\String_) {
-                    $return_types[] = Type::getString();
-                } elseif ($stmt->expr instanceof PhpParser\Node\Scalar\Int_) {
-                    $return_types[] = Type::getInt();
-                } elseif ($stmt->expr instanceof PhpParser\Node\Expr\ConstFetch) {
-                    if ((string)$stmt->expr->name === 'true') {
-                        $return_types[] = Type::getTrue();
-                    } elseif ((string)$stmt->expr->name === 'false') {
-                        $return_types[] = Type::getFalse();
-                    } elseif ((string)$stmt->expr->name === 'null') {
-                        $return_types[] = Type::getNull();
-                    }
-                } else {
-                    $return_types[] = Type::getMixed();
-                }
-
-                break;
-            }
-
-            if ($stmt instanceof PhpParser\Node\Stmt\Break_
-                || $stmt instanceof PhpParser\Node\Stmt\Continue_
-            ) {
-                break;
-            }
-
-            if ($stmt instanceof PhpParser\Node\Stmt\Expression) {
-                if ($stmt->expr instanceof PhpParser\Node\Expr\Exit_
-                    || $stmt->expr instanceof PhpParser\Node\Expr\Throw_) {
-                    $return_types[] = Type::getNever();
-
-                    break;
-                }
-
-                if ($stmt->expr instanceof PhpParser\Node\Expr\FuncCall
-                    || $stmt->expr instanceof PhpParser\Node\Expr\MethodCall
-                    || $stmt->expr instanceof PhpParser\Node\Expr\NullsafeMethodCall
-                    || $stmt->expr instanceof PhpParser\Node\Expr\StaticCall) {
-                    $stmt_type = $nodes->getType($stmt->expr);
-                    if ($stmt_type && ($stmt_type->isNever() || $stmt_type->explicit_never)) {
-                        $return_types[] = Type::getNever();
-
-                        break;
-                    }
-                }
-
-                if ($stmt->expr instanceof PhpParser\Node\Expr\Assign) {
-                    $return_types = [
-                        ...$return_types,
-                        ...self::getReturnTypes(
-                            $codebase,
-                            $nodes,
-                            [$stmt->expr->expr],
-                            $yield_types,
-                            false,
-                            $collect_yields,
-                        ),
-                    ];
-                }
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\If_) {
-                $return_types = [
-                    ...$return_types,
-                    ...self::getReturnTypes(
-                        $codebase,
-                        $nodes,
-                        $stmt->stmts,
-                        $yield_types,
-                        false,
-                        $collect_yields,
-                    ),
-                ];
-
-                foreach ($stmt->elseifs as $elseif) {
-                    if ($collect_yields) {
-                        $yield_types = array_merge($yield_types, self::getYieldTypes($elseif, $nodes));
-                    }
-
-                    $return_types = [
-                        ...$return_types,
-                        ...self::getReturnTypes(
-                            $codebase,
-                            $nodes,
-                            $elseif->stmts,
-                            $yield_types,
-                            false,
-                            $collect_yields,
-                        ),
-                    ];
-                }
-
-                if ($stmt->else) {
-                    $return_types = [
-                        ...$return_types,
-                        ...self::getReturnTypes(
-                            $codebase,
-                            $nodes,
-                            $stmt->else->stmts,
-                            $yield_types,
-                            false,
-                            $collect_yields,
-                        ),
-                    ];
-                }
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\TryCatch) {
-                $return_types = [
-                    ...$return_types,
-                    ...self::getReturnTypes(
-                        $codebase,
-                        $nodes,
-                        $stmt->stmts,
-                        $yield_types,
-                        false,
-                        $collect_yields,
-                    ),
-                ];
-
-                foreach ($stmt->catches as $catch) {
-                    $return_types = [
-                        ...$return_types,
-                        ...self::getReturnTypes(
-                            $codebase,
-                            $nodes,
-                            $catch->stmts,
-                            $yield_types,
-                            false,
-                            $collect_yields,
-                        ),
-                    ];
-                }
-
-                if ($stmt->finally) {
-                    $return_types = [
-                        ...$return_types,
-                        ...self::getReturnTypes(
-                            $codebase,
-                            $nodes,
-                            $stmt->finally->stmts,
-                            $yield_types,
-                            false,
-                            $collect_yields,
-                        ),
-                    ];
-                }
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\For_
-                || $stmt instanceof PhpParser\Node\Stmt\Foreach_
-                || $stmt instanceof PhpParser\Node\Stmt\While_
-                || $stmt instanceof PhpParser\Node\Stmt\Do_
-                || $stmt instanceof PhpParser\Node\Stmt\Block
-            ) {
-                $return_types = [
-                    ...$return_types,
-                    ...self::getReturnTypes(
-                        $codebase,
-                        $nodes,
-                        $stmt->stmts,
-                        $yield_types,
-                        false,
-                        $collect_yields,
-                    ),
-                ];
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\Switch_) {
-                foreach ($stmt->cases as $case) {
-                    if ($collect_yields) {
-                        $yield_types = array_merge($yield_types, self::getYieldTypes($case, $nodes));
-                    }
-
-                    $return_types = [
-                        ...$return_types,
-                        ...self::getReturnTypes(
-                            $codebase,
-                            $nodes,
-                            $case->stmts,
-                            $yield_types,
-                            false,
-                            $collect_yields,
-                        ),
-                    ];
-                }
-            }
-        }
-
-        // if we're at the top level and we're not ending in a return, make sure to add possible null
-        if ($collapse_types) {
-            // if it's a generator, boil everything down to a single generator return type
-            if ($yield_types) {
-                $yield_types = self::processYieldTypes(
-                    $codebase,
-                    $return_types,
-                    $yield_types,
-                    in_array(
-                        ScopeAnalyzer::ACTION_NONE,
-                        ScopeAnalyzer::getControlActions($stmts, $nodes, [], true, true),
-                        true,
-                    ),
-                );
-            }
-        }
-
-        return $return_types;
+        return $return_types === [] && $has_unreached_return ? [Type::getNever()] : $return_types;
     }
 
     /**
-     * @param  list<Union>           $return_types
-     * @param  non-empty-list<Union> $yield_types
-     * @param  bool                  $end_is_reached whether the generator can end without a return statement
-     * @return non-empty-list<Union>
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @param list<Union>                $return_types
      */
-    private static function processYieldTypes(
+    private static function collectReturnTypes(
+        NodeDataProvider $nodes,
+        array $stmts,
+        bool $has_unanalyzed_code,
+        array &$return_types,
+        bool &$has_unreached_return,
+    ): void {
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\Return_) {
+                $return_type = $nodes->getType($stmt)
+                    ?? ($has_unanalyzed_code ? self::getUnanalyzedReturnType($stmt) : null);
+
+                if ($return_type !== null) {
+                    $return_types[] = $return_type;
+                } else {
+                    $has_unreached_return = true;
+                }
+            } elseif ($stmt instanceof PhpParser\Node\Stmt\Expression) {
+                $expr_type = $nodes->getType($stmt->expr);
+
+                $never_returns = $expr_type !== null
+                    ? ScopeAnalyzer::neverReturns($expr_type)
+                    : $has_unanalyzed_code
+                        && ($stmt->expr instanceof PhpParser\Node\Expr\Exit_
+                            || $stmt->expr instanceof PhpParser\Node\Expr\Throw_);
+
+                // a call that may not return (`void|never`) makes the caller one too
+                if ($never_returns
+                    || ($expr_type?->explicit_never && $stmt->expr instanceof PhpParser\Node\Expr\CallLike)
+                ) {
+                    $return_types[] = Type::getNever();
+                }
+            } else {
+                self::collectReturnTypes(
+                    $nodes,
+                    StatementsAnalyzer::getNestedStatements($stmt),
+                    $has_unanalyzed_code,
+                    $return_types,
+                    $has_unreached_return,
+                );
+            }
+        }
+    }
+
+    private static function getUnanalyzedReturnType(PhpParser\Node\Stmt\Return_ $stmt): Union
+    {
+        return match (true) {
+            $stmt->expr === null => Type::getVoid(),
+            $stmt->expr instanceof PhpParser\Node\Scalar\String_ => Type::getString(),
+            $stmt->expr instanceof PhpParser\Node\Scalar\Int_ => Type::getInt(),
+            $stmt->expr instanceof PhpParser\Node\Expr\ConstFetch => match ($stmt->expr->name->toLowerString()) {
+                'true' => Type::getTrue(),
+                'false' => Type::getFalse(),
+                'null' => Type::getNull(),
+                default => Type::getMixed(),
+            },
+            default => Type::getMixed(),
+        };
+    }
+
+    /**
+     * What calling a generator function returns
+     *
+     * @param list<Union> $return_types
+     * @param list<Union> $yield_types
+     * @param bool $end_is_reached whether the generator can end without a return statement
+     */
+    public static function getGeneratorType(
         Codebase $codebase,
         array $return_types,
         array $yield_types,
         bool $end_is_reached,
-    ): array {
+    ): Union {
         $key_type = null;
         $value_type = null;
 
-        $yield_type = Type::combineUnionTypeArray($yield_types, null);
-
-        foreach ($yield_type->getAtomicTypes() as $type) {
+        foreach ($yield_types ? Type::combineUnionTypeArray($yield_types, null)->getAtomicTypes() : [] as $type) {
             if ($type instanceof TKeyedArray) {
                 $type = $type->getGenericArrayType();
             }
 
             if ($type instanceof TArray) {
                 [$key_type_param, $value_type_param] = $type->type_params;
-
-                $key_type = Type::combineUnionTypes($key_type_param, $key_type);
-                $value_type = Type::combineUnionTypes($value_type_param, $value_type);
-            } elseif ($type instanceof TIterable
-                || $type instanceof TNamedObject
-            ) {
-                ForeachAnalyzer::getKeyValueParamsForTraversableObject(
-                    $type,
-                    $codebase,
-                    $key_type,
-                    $value_type,
-                );
+            } elseif ($type instanceof TIterable || $type instanceof TNamedObject) {
+                [$key_type_param, $value_type_param] = $codebase->getKeyValueParamsForTraversableObject($type);
+            } else {
+                continue;
             }
+
+            $key_type = Type::combineUnionTypes($key_type_param, $key_type);
+            $value_type = Type::combineUnionTypes($value_type_param, $value_type);
         }
 
         // a generator that ends without a value returns null from getReturn(), one that never ends nothing
-        $return_types = array_map(
-            static fn(Union $type): Union => $type->isVoid() ? Type::getNull() : $type,
-            $return_types,
-        );
+        foreach ($return_types as $i => $return_type) {
+            if ($return_type->isVoid()) {
+                $return_types[$i] = Type::getNull();
+            }
+        }
 
         if ($end_is_reached) {
             $return_types[] = Type::getNull();
         }
 
-        return [
-            new Union([
-                new TGenericObject(
-                    'Generator',
-                    [
-                        $key_type ?? Type::getMixed(),
-                        $value_type ?? Type::getMixed(),
-                        Type::getMixed(),
-                        $return_types ? Type::combineUnionTypeArray($return_types, null) : Type::getNever(),
-                    ],
-                ),
-            ]),
-        ];
-    }
+        // `return; yield;` makes a generator that yields nothing
+        $unknown_type = $yield_types !== [] ? Type::getMixed() : Type::getNever();
 
-    /**
-     * Gets the types yielded by the expressions of a statement, not by the statements nested in it
-     *
-     * @return list<Union>
-     */
-    private static function getYieldTypes(PhpParser\Node\Stmt $stmt, NodeDataProvider $nodes): array
-    {
-        $exprs = [];
-
-        foreach ($stmt->getSubNodeNames() as $name) {
-            /** @var array<PhpParser\Node|null>|PhpParser\Node|scalar|null $sub_nodes */
-            $sub_nodes = $stmt->$name;
-
-            foreach (is_array($sub_nodes) ? $sub_nodes : [$sub_nodes] as $sub_node) {
-                if ($sub_node instanceof PhpParser\Node && !$sub_node instanceof PhpParser\Node\Stmt) {
-                    $exprs[] = $sub_node;
-                }
-            }
-        }
-
-        if (!$exprs) {
-            return [];
-        }
-
-        $collector = new YieldTypeCollector($nodes);
-        $traverser = new NodeTraverser();
-        $traverser->addVisitor(
-            $collector,
-        );
-        $traverser->traverse($exprs);
-
-        return $collector->getYieldTypes();
+        return new Union([
+            new TGenericObject(
+                'Generator',
+                [
+                    $key_type ?? $unknown_type,
+                    $value_type ?? $unknown_type,
+                    Type::getMixed(),
+                    $return_types !== [] ? Type::combineUnionTypeArray($return_types, null) : Type::getNever(),
+                ],
+            ),
+        ]);
     }
 }

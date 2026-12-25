@@ -45,6 +45,22 @@ final class MissingExtensionRequirementTest extends TestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testNothingIsReportedInAnInstanceofCheckWithoutAComposerJson(): void
+    {
+        $this->project_analyzer->getConfig()->declared_extensions = null;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile($file_path, '<?php
+            function f(object $o): int {
+                if (!$o instanceof ZipArchive) {
+                    return 0;
+                }
+                return ZipArchive::CREATE;
+            }');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testExtensionTheComposerJsonOfThePackageDeclares(): void
     {
         // the project declares ext-pdo and ext-sodium, not ext-mbstring

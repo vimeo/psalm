@@ -85,6 +85,30 @@ final class FileFilterAllowsTest extends BaseTestCase
         $this->assertTrue($filter->allows($listed_file, true));
     }
 
+    public function testReferencesWithALeadingBackslash(): void
+    {
+        $filter = FileFilter::loadFromArray(
+            [
+                'referencedClass' => [['name' => '\App\Foo'], ['name' => '\Lib\*']],
+                'referencedMethod' => [['name' => '\App\Foo::bar']],
+                'referencedFunction' => [['name' => '\App\baz'], ['name' => '\App\Foo::qux']],
+                'referencedProperty' => [['name' => '\App\Foo::$bar']],
+                'referencedConstant' => [['name' => '\App\Foo::BAR']],
+            ],
+            __DIR__,
+            true,
+        );
+
+        $this->assertTrue($filter->allowsClass('App\Foo'));
+        $this->assertTrue($filter->allowsClass('Lib\Foo'));
+        $this->assertFalse($filter->allowsClass('App\Lib\Foo'));
+        $this->assertTrue($filter->allowsMethod('app\foo::bar'));
+        $this->assertTrue($filter->allowsMethod('app\baz'));
+        $this->assertTrue($filter->allowsMethod('app\foo::qux'));
+        $this->assertTrue($filter->allowsProperty('App\Foo::$bar'));
+        $this->assertTrue($filter->allowsClassConstant('App\Foo::BAR'));
+    }
+
     /**
      * @psalm-pure
      */

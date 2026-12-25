@@ -148,6 +148,30 @@ final class ClassLoadOrderTest extends TestCase
         $this->analyzeFile('main.php', new Context());
     }
 
+    public function testUnqualifiedConstantOfANamespaceAnotherFileDeclaresIsNotTheGlobalOneTheFileDefines(): void
+    {
+        $this->addFile(
+            'lib.php',
+            '<?php
+                namespace Ns;
+
+                const VALUE = 1;',
+        );
+        $this->addFile(
+            'main.php',
+            '<?php
+                namespace Ns;
+
+                define("VALUE", "global");
+
+                /** @psalm-check-type-exact $value = 1 */
+                $value = VALUE;',
+        );
+
+        $this->expectNotToPerformAssertions();
+        $this->analyzeFile('main.php', new Context());
+    }
+
     public function testUnqualifiedConstantOfANamespaceAnotherFileDeclaresIsNotTheGlobalOneDeclaredFurtherDown(): void
     {
         $this->addFile(
@@ -258,6 +282,18 @@ final class ClassLoadOrderTest extends TestCase
 
                     const PHP_EOL = "x";',
             ],
+            'deferredReferenceFallsBackToTheGlobalConstantTheFileDeclared' => [
+                'code' => '<?php
+                    namespace App;
+
+                    define("STATE", "global");
+
+                    echo STATE;
+
+                    const STATE = "app";',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+            ],
             'constantDefinedFurtherDownALoopBody' => [
                 'code' => '<?php
                     /** @var list<string> $argv */
@@ -308,6 +344,14 @@ final class ClassLoadOrderTest extends TestCase
                         }
                         define("A", 1);
                     }',
+            ],
+            'constantOfANamespaceWrittenInAnotherCase' => [
+                'code' => '<?php
+                    namespace App\Config;
+
+                    const LIMIT = 1;
+
+                    echo \APP\config\LIMIT;',
             ],
             'deferredReferenceDefinedWithDefine' => [
                 'code' => '<?php
@@ -656,6 +700,33 @@ final class ClassLoadOrderTest extends TestCase
                     }',
                 'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30 - Const B\\VALUE is used before its declaration',
             ],
+            'invalidDeferredReferenceToAGlobalConstantOfTheNameOfAnImportedOne' => [
+                'code' => '<?php
+                    namespace Lib {
+                        const FOO = 1;
+                    }
+
+                    namespace App {
+                        use const Lib\FOO;
+
+                        echo FOO;
+                        echo \FOO;
+                    }
+
+                    namespace {
+                        const FOO = 2;
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:30 - Const FOO is used before its declaration',
+            ],
+            'invalidDeferredReferenceAfterTheOtherConstantsOfTheFile' => [
+                'code' => '<?php
+                    const A = 1;
+                    echo A;
+                    const B = 2;
+                    echo B . C;
+                    const C = 3;',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Const C is used before its declaration',
+            ],
             'invalidDeferredReferenceInStaticPropertyFetch' => [
                 'code' => '<?php
                     class B {
@@ -738,6 +809,36 @@ final class ClassLoadOrderTest extends TestCase
 
                     const A = 5;',
                 'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:26 - Const A is used before its declaration',
+            ],
+            'invalidDeferredFetchOfAConstantWhoseNameDiffersOnlyInCase' => [
+                'code' => '<?php
+                    const LIMIT = 1;
+
+                    echo LIMIT;
+                    echo limit;
+
+                    const limit = 2;',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:26 - Const limit is used before its declaration',
+            ],
+            'invalidDeferredFetchOfAConstantWhoseNameDiffersOnlyInCaseWithDefine' => [
+                'code' => '<?php
+                    define("LIMIT", 1);
+
+                    echo LIMIT;
+                    echo limit;
+
+                    define("limit", 2);',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:26 - Const limit is used before its declaration',
+            ],
+            'invalidDeferredFetchOfAConstantDefinedInALoopUnderANameOfAnotherCase' => [
+                'code' => '<?php
+                    foreach ([1, 2] as $_) {
+                        define("LIMIT", 1);
+                        echo limit;
+                    }
+
+                    const limit = 2;',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30 - Const limit is used before its declaration',
             ],
             'invalidDeferredGlobalConstantFetchFromNamespace' => [
                 'code' => '<?php
