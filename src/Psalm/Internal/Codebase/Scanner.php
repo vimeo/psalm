@@ -350,6 +350,14 @@ final class Scanner
     /**
      * @psalm-mutation-free
      */
+    public function hasClassLikeFilePath(string $fq_classlike_name_lc): bool
+    {
+        return isset($this->classlike_files[$fq_classlike_name_lc]);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
     public function getClassLikeFilePath(string $fq_classlike_name_lc): string
     {
         if (!isset($this->classlike_files[$fq_classlike_name_lc])) {
