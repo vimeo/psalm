@@ -86,7 +86,7 @@ final class NamespaceMoveTest extends DeferredAnalyzerTestCase
         $this->addFile($dependency_path, '<?php namespace Ns1; class Dependency {}');
 
         $file_path = self::$src_dir_path . 'somefile.php';
-        $this->addFile($file_path, '<?php namespace Ns1; class A {} function f(Dependency $_): void {}');
+        $this->addFile($file_path, '<?php namespace Ns1; class A { public function f(Dependency $_): void {} }');
         $this->project_analyzer->refactorCodeAfterCompletion(['Ns1\*' => 'Ns2\*']);
 
         $this->analyzeFile($file_path, new Context());
