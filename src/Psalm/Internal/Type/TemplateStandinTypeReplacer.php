@@ -163,6 +163,23 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
+     * Leaves out the bounds that other atoms of the union found in a way that wins over theirs
+     *
+     * @param array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources
+     * @param array<string, array<string, list<array{Atomic, TemplateBound, int, list<Atomic>}>>> $repeated_bounds
+     */
+    private static function dropBoundsOfOtherAlternatives(
+        Codebase $codebase,
+        TemplateResult $template_result,
+        array $bound_sources,
+        array $repeated_bounds,
+    ): void {
+        self::markBoundsWithDeeperAlternative($template_result, $bound_sources, $repeated_bounds);
+
+        self::dropEqualityBoundsSubsumedByCovariantBounds($codebase, $template_result, $bound_sources, $repeated_bounds);
+    }
+
+    /**
      * Records which union atom (its standin-replaced atomics) found again each lower bound repeated after the first
      * $repeated_count, with the depth of the bound, or $depth
      *
@@ -754,9 +771,7 @@ final class TemplateStandinTypeReplacer
             self::keepBoundsBesideContainers($template_result, $bound_sources, $repeated_bounds, $depth);
         }
 
-        self::markBoundsWithDeeperAlternative($template_result, $bound_sources, $repeated_bounds);
-
-        self::dropEqualityBoundsSubsumedByCovariantBounds($codebase, $template_result, $bound_sources, $repeated_bounds);
+        self::dropBoundsOfOtherAlternatives($codebase, $template_result, $bound_sources, $repeated_bounds);
 
         // the result keeps the parent nodes: this also runs on argument types, whose data flow must survive
         if ($replace) {
