@@ -29,8 +29,10 @@ use function getenv;
 use function getmypid;
 use function glob;
 use function in_array;
+use function is_link;
 use function json_decode;
 use function json_encode;
+use function link;
 use function ltrim;
 use function microtime;
 use function mkdir;
@@ -663,7 +665,15 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             ['--init', 'src', '3', '--error-level=3'],
             'Give the level of --init once: as its second argument or with --error-level',
         ];
+        yield 'a value of one of several' => [
+            ['--init=3', '--init', '--error-level=5'],
+            '--init takes no value: use psalm --init [source_dir] [--error-level=LEVEL]',
+        ];
         yield 'force without init' => [['--force'], '--force needs --init'];
+        yield 'two roots' => [
+            ['--init', '--error-level=3', '--root=src', '--root=src'],
+            'Only one --root can be given',
+        ];
     }
 
     #[DataProvider('provideConfigNames')]
@@ -710,26 +720,108 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         yield 'psalm.dist.xml' => ['psalm.dist.xml'];
     }
 
-    public function testInitPicksTheLevelWhenItReplacesAConfig(): void
+    #[DataProvider('provideConfigNames')]
+    public function testInitPicksTheLevelWhenItReplacesAConfig(string $name): void
+    {
+        $config = self::$tmpDir . '/' . $name;
+        file_put_contents($config, 'old');
+
+        try {
+            $output = $this->runPsalm(['--init', '--force'], self::$tmpDir, false, false)['STDOUT'];
+            $contents = (string) file_get_contents($config);
+        } finally {
+            unlink($config);
+        }
+
+        $this->assertStringContainsString('Created ' . $name . ' with errorLevel ', $output);
+        $this->assertStringContainsString('(picked from the issues found', $output);
+        $this->assertStringContainsString('<projectFiles>', $contents);
+        $this->assertFileDoesNotExist(self::$tmpDir . '/psalm.xml');
+    }
+
+    public function testInitDoesNotTakeAValueOfForceForConsent(): void
     {
         file_put_contents(self::$tmpDir . '/psalm.xml', 'old');
 
-        $output = $this->runPsalm(['--init', '--force'], self::$tmpDir, false, false)['STDOUT'];
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--init', '--error-level=3', '--force=false'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
 
-        $this->assertStringContainsString('(picked from the issues found', $output);
-        $this->assertStringContainsString('<projectFiles>', (string) file_get_contents(self::$tmpDir . '/psalm.xml'));
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertStringContainsString('--force takes no value' . PHP_EOL, $process->getErrorOutput());
+        $this->assertSame('old', file_get_contents(self::$tmpDir . '/psalm.xml'));
+    }
+
+    public function testInitKeepsAConfigThatAppearsDuringTheAnalysis(): void
+    {
+        // the class loader is asked for the class while Psalm scans the file that uses it
+        $project_dir = self::createNestedProject(<<<'PHP'
+            return new class extends Composer\Autoload\ClassLoader {
+                public function findFile($class)
+                {
+                    if ($class === 'MissingClass') {
+                        file_put_contents(dirname(__DIR__) . '/psalm.xml.dist', 'new');
+                    }
+                    return parent::findFile($class);
+                }
+            };
+            PHP);
+        file_put_contents($project_dir . '/src/a.php', '<?php new MissingClass();');
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--init', '--no-cache', '--threads=1'],
+            $project_dir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertStringContainsString('Scanning files', $process->getErrorOutput());
+        $this->assertStringContainsString('psalm.xml.dist already exists', $process->getErrorOutput());
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertSame('new', file_get_contents($project_dir . '/psalm.xml.dist'));
+        $this->assertFileDoesNotExist($project_dir . '/psalm.xml');
+    }
+
+    public function testInitReplacesAConfigAtOnce(): void
+    {
+        $project_dir = self::createNestedProject('return $loader;');
+        file_put_contents($project_dir . '/psalm.xml', 'old');
+        // another name of the same file: it would show a write into it
+        link($project_dir . '/psalm.xml', $project_dir . '/old.xml');
+
+        $this->runPsalm(['--init', '--error-level=3', '--force'], $project_dir, false, false);
+
+        $this->assertSame('old', file_get_contents($project_dir . '/old.xml'));
+        $this->assertStringContainsString(
+            'errorLevel="3"',
+            (string) file_get_contents($project_dir . '/psalm.xml'),
+        );
+    }
+
+    public function testInitReplacesTheConfigALinkPointsTo(): void
+    {
+        $project_dir = self::createNestedProject('return $loader;');
+        mkdir($project_dir . '/config');
+        file_put_contents($project_dir . '/config/shared.xml', 'old');
+        if (!@symlink('config/shared.xml', $project_dir . '/psalm.xml')) {
+            $this->markTestSkipped('Cannot create a symlink');
+        }
+
+        $this->runPsalm(['--init', '--error-level=3', '--force'], $project_dir, false, false);
+
+        $this->assertTrue(is_link($project_dir . '/psalm.xml'));
+        $this->assertStringContainsString(
+            'errorLevel="3"',
+            (string) file_get_contents($project_dir . '/config/shared.xml'),
+        );
     }
 
     public function testInitIgnoresTheConfigOfAParentDirectory(): void
     {
-        $project_dir = self::$tmpDir . '/src/project';
-        mkdir($project_dir . '/src', 0777, true);
-        mkdir($project_dir . '/vendor');
-        file_put_contents($project_dir . '/composer.json', '{}');
-        file_put_contents(
-            $project_dir . '/vendor/autoload.php',
-            '<?php return require ' . var_export(self::$tmpDir . '/vendor/autoload.php', true) . ';',
-        );
+        $project_dir = self::createNestedProject('return $loader;');
         file_put_contents(self::$tmpDir . '/psalm.xml', 'parent');
 
         $process = self::newProcess(
@@ -742,6 +834,25 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
         $this->assertFileExists($project_dir . '/psalm.xml');
         $this->assertSame('parent', file_get_contents(self::$tmpDir . '/psalm.xml'));
+    }
+
+    /**
+     * @param string $autoload_code the end of its vendor/autoload.php, after $loader is set
+     * @return string a project in the src directory, which tearDown() removes
+     */
+    private static function createNestedProject(string $autoload_code): string
+    {
+        $project_dir = self::$tmpDir . '/src/project';
+        mkdir($project_dir . '/src', 0777, true);
+        mkdir($project_dir . '/vendor');
+        file_put_contents($project_dir . '/composer.json', '{}');
+        file_put_contents(
+            $project_dir . '/vendor/autoload.php',
+            '<?php $loader = require ' . var_export(self::$tmpDir . '/vendor/autoload.php', true) . ";\n"
+                . $autoload_code,
+        );
+
+        return $project_dir;
     }
 
     public function testInitCiReportsADirectoryItCannotCreate(): void
