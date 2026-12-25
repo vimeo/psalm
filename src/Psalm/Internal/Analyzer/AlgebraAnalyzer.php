@@ -249,7 +249,7 @@ final class AlgebraAnalyzer
 
     /**
      * These assertions don't say which pattern or array they were made from: two equal ones are not the same condition.
-     * Nor does a `defined()` check, which says nothing of the value, tell which file it guards
+     * Nor does one that says nothing of the value, such as that of a `defined()` guard each included file repeats
      *
      * @psalm-pure
      */
