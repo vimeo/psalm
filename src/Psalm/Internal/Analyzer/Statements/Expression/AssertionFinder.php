@@ -1340,7 +1340,7 @@ final class AssertionFinder
             $expr,
             $negate,
             $first_arg !== null
-                ? self::getNullCoalescedVarId($first_arg->value, $this_class_name, $source)
+                ? self::getNullCoalescedOrNullsafeVarId($first_arg->value, $this_class_name, $source)
                 : null,
             $first_arg?->value,
             $this_class_name,
@@ -3262,6 +3262,27 @@ final class AssertionFinder
         }
 
         return ExpressionIdentifier::getExtendedVarId($expr->left, $this_class_name, $source);
+    }
+
+    /**
+     * The id of `$a` for `$a ?? null`, and of `$a->b` for `$a?->b`, which is null where `$a->b ?? null` is. Not when
+     * the class an `instanceof` compares with is given by an expression, which may write the receiver after the fetch
+     */
+    private static function getNullCoalescedOrNullsafeVarId(
+        PhpParser\Node\Expr $expr,
+        ?string $this_class_name,
+        FileSource $source,
+        PhpParser\Node\Expr|PhpParser\Node\Name|null $instanceof_class = null,
+    ): ?string {
+        if (!$expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch) {
+            return self::getNullCoalescedVarId($expr, $this_class_name, $source);
+        }
+
+        return $instanceof_class === null
+            || $instanceof_class instanceof PhpParser\Node\Name
+            || $instanceof_class instanceof PhpParser\Node\Expr\Variable
+            ? self::getNullsafeChainVarId($expr, $this_class_name, $source)
+            : null;
     }
 
     /**
@@ -6308,10 +6329,11 @@ final class AssertionFinder
                         }
                     }
                 }
-            } elseif (($coalesced_var_name = self::getNullCoalescedVarId(
+            } elseif (($coalesced_var_name = self::getNullCoalescedOrNullsafeVarId(
                 $conditional->expr,
                 $this_class_name,
                 $source,
+                $conditional->class,
             )) !== null
                 && ($coalesced_assertions = self::getNullCoalescedAssertions(
                     $source instanceof StatementsAnalyzer ? $source->node_data->getType($conditional->expr) : null,
