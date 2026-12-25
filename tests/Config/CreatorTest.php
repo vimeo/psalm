@@ -18,6 +18,7 @@ use Psalm\Issue\MixedAssignment;
 use Psalm\Issue\RedundantCast;
 use Psalm\Plugin\PluginInitConfig;
 use Psalm\Tests\Config\Plugin\TestPluginIssueWithItsOwnName;
+use Psalm\Tests\TemporaryDirectory;
 
 use function array_fill;
 use function array_reverse;
@@ -88,7 +89,8 @@ final class CreatorTest extends TestCase
 
     public function testAPluginDoesNotReplaceTheSourceDirectoryGiven(): void
     {
-        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm_creator_', true);
+        // a real path: on Windows realpath() of a link keeps the short names (`RUNNER~1`) in its target
+        $dir = TemporaryDirectory::create('psalm_creator_');
         mkdir($dir . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'cache', 0777, true);
         mkdir($dir . DIRECTORY_SEPARATOR . 'app');
         $link = $dir . DIRECTORY_SEPARATOR . 'link';
