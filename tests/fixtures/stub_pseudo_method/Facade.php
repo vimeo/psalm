@@ -15,4 +15,14 @@ abstract class Facade
     {
         return null;
     }
+
+    public static function inherited(): string
+    {
+        return '';
+    }
+
+    public function inheritedOnInstance(): string
+    {
+        return '';
+    }
 }
