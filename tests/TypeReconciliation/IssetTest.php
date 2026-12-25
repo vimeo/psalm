@@ -358,6 +358,34 @@ final class IssetTest extends TestCase
             ],
         ];
 
+        yield 'offsetSetOrMissingKeepsAGenericArrayPossiblyEmpty' => [
+            'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function firstKey(array $a): ?string {
+                        if (isset($a["x"]) || !array_key_exists("x", $a)) {
+                            /** @psalm-check-type-exact $a = array<string, int> */;
+                            $k = array_key_first($a);
+                            /** @psalm-check-type-exact $k = null|string */;
+                            return $k;
+                        }
+
+                        return null;
+                    }
+
+                    /** @param array<string, int> $a */
+                    function reversed(array $a): ?string {
+                        if (!array_key_exists("x", $a) || isset($a["x"])) {
+                            /** @psalm-check-type-exact $a = array<string, int> */;
+                            return array_key_first($a);
+                        }
+
+                        return null;
+                    }',
+            'expected_issues' => [
+                'RedundantConditionGivenDocblockType 16:59: Docblock-defined type int for $a[\'x\'] is always isset',
+            ],
+        ];
+
         yield 'coalesceToNullComparedWithNullNarrowsTheCoalescedOffset' => [
             'code' => '<?php
                     final class Item {
