@@ -629,13 +629,13 @@ final class OverlayCommandEndToEndTest extends OverlayEndToEndTestCase
         $this->assertMatchesRegularExpression('/^(Z.*)?$/', $state);
     }
 
-    public function testNotModelledListsThePlugins(): void
+    public function testPluginsWithUnknownReadsAreListed(): void
     {
         $this->writeSlowProject();
-        // Psalm enables the plugin of a library the project requires
+        // Psalm enables the plugin of a library the project requires, here one that does not declare what it reads
         file_put_contents($this->project . '/composer.json', str_replace(
             '{"autoload"',
-            '{"require-dev": {"phpunit/phpunit": "*"}, "autoload"',
+            '{"require": {"doctrine/collections": "*"}, "autoload"',
             (string) file_get_contents($this->project . '/composer.json'),
         ));
         file_put_contents($this->project . '/psalm.xml', str_replace(
@@ -656,20 +656,20 @@ final class OverlayCommandEndToEndTest extends OverlayEndToEndTestCase
         $options = ['--plugin=OptionPlugin.php'];
         $this->recordReferences($options);
         $debug = ['PSALM_OVERLAY_DEBUG' => '1'];
-        $plugins = ['ConfigPlugin.php', 'OptionPlugin.php', 'psalm/phpunit'];
+        $plugins = ['ConfigPlugin.php', 'OptionPlugin.php', 'weirdan/doctrine'];
 
         $body = ['src/UseFn.php' => str_replace('helper(1)', 'helper(2)', self::USE_FN)];
         [$code, $envelope] = $this->overlay($body, $debug, false, $options);
-        $this->assertSame([0, $plugins], [$code, $envelope['not_modelled'] ?? null]);
+        $this->assertSame([0, $plugins], [$code, $envelope['plugins_with_unknown_reads'] ?? null]);
 
         [$code, $envelope] = $this->overlay($body, $debug, true, $options);
-        $this->assertSame([0, [], $plugins], [$code, $envelope['not_checked'], $envelope['not_modelled'] ?? null]);
+        $this->assertSame([0, [], $plugins], [$code, $envelope['not_checked'], $envelope['plugins_with_unknown_reads'] ?? null]);
 
         // a new signature of an autoloaded function takes a new process
         $signature = ['src/functions.php' => str_replace('int $i', 'int $i, int $j = 0', self::slowFunctions('int'))];
         [$code, $envelope, $stderr] = $this->overlay($signature, $debug, false, $options);
         $this->assertStringContainsString('"strategy":"S3-fresh"', $stderr);
-        $this->assertSame([0, $plugins], [$code, $envelope['not_modelled'] ?? null]);
+        $this->assertSame([0, $plugins], [$code, $envelope['plugins_with_unknown_reads'] ?? null]);
     }
 
     public function testAFileAPluginReadsCannotBeOverlaidAndItsChangeOutdatesTheRecording(): void
