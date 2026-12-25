@@ -15254,6 +15254,29 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'Property Tags::$tags does not have a declared type - consider list<array{a: int, b: string}>|null',
             ],
+            'missingPropertyTypeOfAListOfTwoRowsOf60KeysIsAListOfTheRow' => [
+                'code' => '<?php
+                    final class Tags {
+                        private $tags = [' . str_repeat('[' . implode(', ', array_map(static fn(int $i): string => "\"c$i\" => $i", range(0, 59))) . '], ', 2) . '];
+
+                        public function reset(): void {
+                            $this->tags = null;
+                        }
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider list<array{c0: int',
+            ],
+            'missingPropertyTypeOfNestedListsNamesThem' => [
+                'code' => '<?php
+                    final class Tags {
+                        private $tags = null;
+
+                        /** @param list<list<list<list<list<list<list<int>>>>>>> $tags */
+                        public function set(array $tags): void {
+                            $this->tags = $tags;
+                        }
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider list<list<list<list<list<list<list<int>>>>>>>|null',
+            ],
             'missingPropertyTypeOfABigShapeIsAnArrayOfItsValues' => [
                 'code' => '<?php
                     final class Tags {
