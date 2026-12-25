@@ -30,7 +30,10 @@ use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\VirtualArg;
 use Psalm\Storage\Assertion;
 use Psalm\Type;
+use Psalm\Type\Atomic\TEmptyMixed;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
@@ -944,7 +947,7 @@ final class IfAnalyzer
 
     /**
      * The type of an item first read in the statement when its branches only checked part of its mixed type: the
-     * atoms of the merged type the item already had before the statement
+     * atoms of the merged type the item already had before the statement, and those its narrowed mixed doesn't cover
      *
      * @param array<string, Union> $pre_statement_vars
      * @psalm-capabilities read-props|write-this-props|write-refs
@@ -969,10 +972,25 @@ final class IfAnalyzer
             return null;
         }
 
-        $types = array_intersect_key($type->getAtomicTypes(), $type_before->getAtomicTypes());
+        $atomic_types = $type->getAtomicTypes();
+        $atomic_types_before = $type_before->getAtomicTypes();
+        $types = array_intersect_key($atomic_types, $atomic_types_before);
 
-        if ($types === []) {
+        if (!isset($types['mixed'], $atomic_types_before['mixed'])) {
             return null;
+        }
+
+        $mixed = $types['mixed'];
+
+        // a mixed the statement narrowed to an empty or a non-empty one may not cover what the branches checked for
+        if ($mixed::class !== $atomic_types_before['mixed']::class) {
+            foreach (array_diff_key($atomic_types, $types) as $key => $atomic) {
+                if ($mixed instanceof TEmptyMixed && !$atomic->isFalsy()) {
+                    $types[$key] = $atomic;
+                } elseif ($mixed instanceof TNonEmptyMixed && !$atomic->isTruthy()) {
+                    $types['mixed'] = new TMixed();
+                }
+            }
         }
 
         return $type->setTypes($types);
