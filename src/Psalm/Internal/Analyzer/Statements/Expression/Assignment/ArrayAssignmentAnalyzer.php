@@ -305,7 +305,7 @@ final class ArrayAssignmentAnalyzer
 
         $key_values = self::getDimKeyValues($statements_analyzer, $current_dim);
 
-        if ($key_values) {
+        if ($key_values !== []) {
             $new_child_type = self::updateTypeWithKeyValues(
                 $codebase,
                 $root_type,
@@ -1054,7 +1054,7 @@ final class ArrayAssignmentAnalyzer
 
             if (count($key_values) === 1) {
                 $array_type = self::setItemOfKey($codebase, $array_type, $key_values[0], $item_type);
-            } elseif ($key_values) {
+            } elseif ($key_values !== []) {
                 $array_type = self::updateTypeWithKeyValues($codebase, $array_type, $item_type, $key_values);
             } else {
                 // the key the item is under, as an assignment to it has it
@@ -1117,7 +1117,7 @@ final class ArrayAssignmentAnalyzer
                         $graph->addPath(
                             $item_node,
                             $array_node,
-                            $key_values
+                            $key_values !== []
                                 ? 'arrayvalue-assignment-\'' . $key_values[0]->value . '\''
                                 : 'arrayvalue-assignment',
                         );
@@ -1275,7 +1275,7 @@ final class ArrayAssignmentAnalyzer
         Codebase $codebase,
         bool $replaces = false,
     ): ?Union {
-        if ($keys) {
+        if ($keys !== []) {
             $new_item_type = self::addToItemsUnderKeys($item_type, $keys, $type, $codebase);
         } else {
             $new_item_type = $replaces ? $type : Type::combineUnionTypes($item_type, $type, $codebase);
@@ -2478,7 +2478,7 @@ final class ArrayAssignmentAnalyzer
                         new CodeLocation($statements_analyzer, $expr->var),
                         $removed_taints,
                     );
-                } elseif ($key_values) {
+                } elseif ($key_values !== []) {
                     $value_graph->addPath(
                         $child_parent_node,
                         $parent_node,
@@ -3597,7 +3597,7 @@ final class ArrayAssignmentAnalyzer
             return Type::getNull();
         }
 
-        if (!$key_values) {
+        if ($key_values === []) {
             return $item_type;
         }
 
@@ -3649,7 +3649,7 @@ final class ArrayAssignmentAnalyzer
     ): Union {
         $key_values = self::getDimKeyValues($statements_analyzer, $current_dim);
 
-        if ($key_values) {
+        if ($key_values !== []) {
             return self::updateTypeWithKeyValues(
                 $codebase,
                 $child_stmt_type,
@@ -4324,7 +4324,9 @@ final class ArrayAssignmentAnalyzer
                 static fn(TLiteralInt|TLiteralString $key_value): int|string => $key_value->value,
                 self::getLiteralKeyValues($key_type),
             );
-            $keys = $literal_keys ?: self::getItemKeysOfType($codebase, $array_type, $key_type);
+            $keys = $literal_keys !== []
+                ? $literal_keys
+                : self::getItemKeysOfType($codebase, $array_type, $key_type);
             $holds_item = false;
 
             foreach ($keys as $key) {

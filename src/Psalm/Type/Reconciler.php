@@ -194,7 +194,7 @@ class Reconciler
         ?CodeLocation $code_location = null,
         bool $negated = false,
     ): array {
-        if (!$new_types) {
+        if ($new_types === []) {
             return [$existing_types, $existing_references];
         }
 
@@ -1325,7 +1325,7 @@ class Reconciler
             }
         }
 
-        if (!$empty_string_exclusions_after_it) {
+        if ($empty_string_exclusions_after_it === []) {
             return $new_type_parts;
         }
 
@@ -1562,7 +1562,7 @@ class Reconciler
             }
 
             // after the array's own assertions: the offsets of the active ones stay where they are
-            if ($array_assertions) {
+            if ($array_assertions !== []) {
                 $new_types[$array_key] = array_merge($new_types[$array_key] ?? [], $array_assertions);
             }
         }
@@ -1654,7 +1654,7 @@ class Reconciler
                             break;
                         }
 
-                        if (!$key_parts) {
+                        if ($key_parts === []) {
                             break;
                         }
 
@@ -2038,7 +2038,7 @@ class Reconciler
             }
         }
 
-        return $value_types ? Type::combineUnionTypeArray($value_types, null) : Type::getNever();
+        return $value_types !== [] ? Type::combineUnionTypeArray($value_types, null) : Type::getNever();
     }
 
     /**
@@ -2611,7 +2611,7 @@ class Reconciler
                             }
                         }
 
-                        if ($literal_keys) {
+                        if ($literal_keys !== []) {
                             $lookup_keys = $literal_keys;
                         }
                     }
@@ -3844,7 +3844,7 @@ class Reconciler
                 $properties = $atomic_type->properties;
                 unset($properties[$offset->value]);
 
-                if ($properties) {
+                if ($properties !== []) {
                     $atomic_type = $atomic_type->setProperties($properties);
                 } else {
                     $atomic_type = new TArray([new Union([new TNever()]), new Union([new TNever()])]);
@@ -4189,7 +4189,7 @@ class Reconciler
                 } elseif ($property->possibly_undefined) {
                     $properties = $shape->properties;
                     unset($properties[$offset]);
-                    $shapes[] = $properties ? $shape->setProperties($properties) : Type::getEmptyArrayAtomic();
+                    $shapes[] = $properties !== [] ? $shape->setProperties($properties) : Type::getEmptyArrayAtomic();
                 }
                 continue;
             }
@@ -4215,7 +4215,7 @@ class Reconciler
         $new_base_type = $base_type->getBuilder();
         $new_base_type->removeType('array');
 
-        if ($shapes) {
+        if ($shapes !== []) {
             foreach (TypeCombiner::combine($shapes, $codebase)->getAtomicTypes() as $atomic_type) {
                 $new_base_type->addType($atomic_type);
             }
@@ -4648,7 +4648,7 @@ class Reconciler
 
         $non_null_types = self::withoutNull($result_type);
 
-        if ($non_null_types) {
+        if ($non_null_types !== []) {
             return $result_type->setTypes($non_null_types)->setPossiblyUndefined($offset_type->possibly_undefined);
         }
 
@@ -4773,7 +4773,7 @@ class Reconciler
             if ($result_type->isNullable() && !self::mayHoldNull($base_atomic_type->properties[$property_name])) {
                 $non_null_types = self::withoutNull($result_type);
 
-                if (!$non_null_types) {
+                if ($non_null_types === []) {
                     $new_atomic_types[] = $base_atomic_type;
 
                     continue;

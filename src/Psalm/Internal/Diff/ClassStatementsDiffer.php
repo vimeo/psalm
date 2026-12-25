@@ -206,6 +206,6 @@ final class ClassStatementsDiffer extends AstDiffer
     {
         $comments = $stmt->getComments();
 
-        return $comments ? $comments[0]->getStartFilePos() : (int) $stmt->getAttribute('startFilePos');
+        return $comments !== [] ? $comments[0]->getStartFilePos() : (int) $stmt->getAttribute('startFilePos');
     }
 }

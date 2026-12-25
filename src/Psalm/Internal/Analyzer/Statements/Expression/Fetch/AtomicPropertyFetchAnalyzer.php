@@ -1054,7 +1054,7 @@ final class AtomicPropertyFetchAnalyzer
             $property_class_storage->template_types ?: [],
         );
 
-        if ($template_types) {
+        if ($template_types !== []) {
             // what the class passes to the declaring class (`@extends Base<list<U>>`), with the arguments of the
             // object for its own templates
             $lhs_template_types = [];
