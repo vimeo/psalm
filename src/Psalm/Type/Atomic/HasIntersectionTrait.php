@@ -53,6 +53,24 @@ trait HasIntersectionTrait
     }
 
     /**
+     * The ids of the intersected types, and the key of a callable-object: its id abbreviates long literal strings
+     *
+     * @psalm-mutation-free
+     */
+    protected function getIntersectionTypesKey(): string
+    {
+        return implode(
+            '&',
+            array_map(
+                static fn(Atomic $extra_type): string => $extra_type instanceof TCallableObject
+                    ? $extra_type->getKey()
+                    : $extra_type->getId(),
+                $this->extra_types,
+            ),
+        );
+    }
+
+    /**
      * The intersected types are compared in order, like the ids that Union::equals() compares when they are cached,
      * and by key like the atomic types of a union
      *
@@ -63,6 +81,10 @@ trait HasIntersectionTrait
     {
         if (count($this->extra_types) !== count($other_types)) {
             return false;
+        }
+
+        if ($other_types === []) {
+            return true;
         }
 
         $other_types = array_values($other_types);
@@ -81,7 +103,7 @@ trait HasIntersectionTrait
     /**
      * @param  array<lowercase-string, string> $aliased_classes
      */
-    private function getNamespacedIntersectionTypes(
+    protected function getNamespacedIntersectionTypes(
         ?string $namespace,
         array $aliased_classes,
         ?string $this_class,
@@ -133,6 +155,7 @@ trait HasIntersectionTrait
         if ($types === $this->extra_types) {
             return $this;
         }
+        $types = self::flattenIntersectionTypes($types);
         $cloned = clone $this;
         $cloned->extra_types = $types;
         return $cloned;
@@ -147,6 +170,33 @@ trait HasIntersectionTrait
     }
 
     /**
+     * The callable this type is intersected with, as in `object{a: int}&callable-object`: one with a signature if any
+     *
+     * @internal
+     */
+    public function getCallableMember(): TCallableObject|TClosure|null
+    {
+        $callable_member = null;
+
+        foreach ($this->extra_types as $extra_type) {
+            if ($extra_type instanceof TClosure
+                || ($extra_type instanceof TCallableObject && $extra_type->callable !== null)
+            ) {
+                return $extra_type;
+            }
+
+            if ($extra_type instanceof TCallableObject) {
+                $callable_member = $extra_type;
+            }
+        }
+
+        return $callable_member;
+    }
+
+    /**
+     * The intersected types once their templates are replaced, null if none changes: a template that says nothing more
+     * of an object, as one that stands for `object` or `mixed`, is left out
+     *
      * @return array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>|null
      */
     protected function replaceIntersectionTemplateTypesWithArgTypes(
@@ -163,16 +213,24 @@ trait HasIntersectionTrait
             if ($extra_type instanceof TTemplateParam
                 && isset($template_result->lower_bounds[$extra_type->param_name][$extra_type->defining_class])
             ) {
-                $template_type = TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
+                $template_type = TemplateStandinTypeReplacer::getReadTypeFromBounds(
                     $template_result->lower_bounds[$extra_type->param_name][$extra_type->defining_class],
                     $codebase,
                 );
 
                 foreach ($template_type->getAtomicTypes() as $template_type_part) {
-                    if ($template_type_part instanceof TNamedObject) {
+                    if ($template_type_part instanceof TNamedObject
+                        || $template_type_part instanceof TTemplateParam
+                        || ($template_type->isSingleAtomic()
+                            && ($template_type_part instanceof TIterable
+                                || $template_type_part instanceof TObjectWithProperties
+                                || $template_type_part instanceof TCallableObject))
+                    ) {
                         $new_types[$template_type_part->getKey()] = $template_type_part;
-                    } elseif ($template_type_part instanceof TTemplateParam) {
-                        $new_types[$template_type_part->getKey()] = $template_type_part;
+                    } elseif (!$template_type_part instanceof TObject
+                        && !TemplateStandinTypeReplacer::canOnlyBeIntersectedWithAnObject($template_type_part, [])
+                    ) {
+                        $new_types[$extra_type->getKey()] = $extra_type;
                     }
                 }
             } else {
@@ -181,7 +239,37 @@ trait HasIntersectionTrait
             }
         }
 
+        $new_types = self::flattenIntersectionTypes($new_types);
+
         return $new_types === $this->extra_types ? null : $new_types;
+    }
+
+    /**
+     * `A&B` as a member of an intersection is two members: replacing one that is a template keeps the other
+     *
+     * @param array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $types
+     * @return array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>
+     * @psalm-pure
+     */
+    private static function flattenIntersectionTypes(array $types): array
+    {
+        $flat_types = [];
+
+        foreach ($types as $key => $type) {
+            if ($type->extra_types === []) {
+                $flat_types[$key] = $type;
+                continue;
+            }
+
+            $first_type = $type->setIntersectionTypes([]);
+            $flat_types[$first_type->getKey()] = $first_type;
+
+            foreach (self::flattenIntersectionTypes($type->extra_types) as $extra_key => $extra_type) {
+                $flat_types[$extra_key] = $extra_type;
+            }
+        }
+
+        return $flat_types;
     }
 
     /**

@@ -13,9 +13,14 @@ use PhpParser\Node\Name;
 use PhpParser\Node\Scalar\InterpolatedString;
 use PhpParser\Node\Scalar\String_;
 use Psalm\CodeLocation;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Type\LiteralCast;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
@@ -26,6 +31,8 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
+use function array_filter;
+use function array_keys;
 use function array_values;
 use function count;
 use function dirname;
@@ -35,9 +42,9 @@ use function ltrim;
 use function preg_match_all;
 use function preg_split;
 use function sprintf;
+use function str_contains;
 use function str_starts_with;
 use function strlen;
-use function strpos;
 use function strtolower;
 use function substr;
 
@@ -60,11 +67,15 @@ use const PREG_SET_ORDER;
  * - `prepare`: the same, but the values of the placeholders are given later to the statement the call returns, by
  *   `execute` (`params`) and `bind` (`value` under the placeholder `key`, `base` being the number of the first
  *   positional placeholder, or the values given from `values` on, in the order of the placeholders);
+ * - `reprepare`: the same as `prepare`, for the statement given to `statement` (or the object the method is called on)
+ *   instead of one the call returns: the statement forgets the query it held;
  * - `insert` and `update`: store the values of the array given to `data`, under its keys, in the columns of the table
  *   given to `table`; under integer keys, which name no column, it holds rows (`[$row]`, a list of rows), each storing
  *   its values in the columns of its own keys;
  * - `fetch`: what the call returns is from the rows the result given to `from` (or the object the method is called on)
- *   holds, as `result` says.
+ *   holds, as `result` says;
+ * - `bind_result`: the variables given from `values` on take the columns of the rows `from` (or the object the method
+ *   is called on) holds, in their order.
  *
  * A prepared statement is named by a literal given to `name` (pgsql), or else is the statement the call returns, that
  * the variables it is assigned to keep (see recordAssignment()). The values given to a statement the analysis can't
@@ -73,7 +84,7 @@ use const PREG_SET_ORDER;
  * @psalm-import-type Write from SqlStatement
  * @psalm-import-type Read from SqlStatement
  * @psalm-type Spec = array{
- *     0: 'query'|'prepare'|'execute'|'bind'|'insert'|'update'|'select'|'fetch',
+ *     0: 'query'|'prepare'|'reprepare'|'execute'|'bind'|'insert'|'update'|'select'|'fetch'|'bind_result',
  *     sql?: int,
  *     params?: int,
  *     statement?: int,
@@ -188,13 +199,8 @@ final class DatabaseTaints
                 $word = substr($word, 3);
             }
 
-            if ($word[0] === '$') {
-                $offset = null;
-                foreach ($storage->params as $i => $param) {
-                    if ($param->name === substr($word, 1)) {
-                        $offset = $i;
-                    }
-                }
+            if (str_starts_with($word, '$')) {
+                $offset = $storage->getParamOffset(substr($word, 1));
 
                 if ($offset === null) {
                     return '@psalm-database-' . $kind . ' names ' . $word . ', which is not a parameter';
@@ -259,7 +265,7 @@ final class DatabaseTaints
      *
      * @param list<Spec> $specs
      * @param array<array-key, Arg> $args
-     * @param ?Union $receiver_type the object the method is called on
+     * @param ?Expr $receiver the object the method is called on
      */
     public static function taintCall(
         StatementsAnalyzer $statements_analyzer,
@@ -269,37 +275,42 @@ final class DatabaseTaints
         array $args,
         CodeLocation $call_location,
         Union $return_type,
-        ?Union $receiver_type = null,
+        ?Context $context,
+        ?Expr $receiver = null,
     ): Union {
-        // the annotations of a function-like say what it stores and reads, wherever its queries come from
-        $source = $statements_analyzer->getSource();
-        if ($specs === []
-            || ($source instanceof FunctionLikeAnalyzer
-                && $source->getFunctionLikeStorage($statements_analyzer)->database_calls !== [])
-        ) {
+        if ($specs === [] || self::isInAnnotatedBody($statements_analyzer)) {
             return $return_type;
         }
 
-        $args_by_param = self::getArgsByParam($storage, $args);
+        $args_by_param = self::getArgsByParam($specs, $storage, $args);
 
         if ($args_by_param === null) {
             return $return_type;
         }
 
+        $receiver_type = $receiver === null ? null : $statements_analyzer->node_data->getType($receiver);
+
         foreach ($specs as $spec) {
             // pg_query($query) and pg_query($connection, $query)
             if (isset($spec['optional_first']) && count($args) < $spec['optional_first']) {
+                // how many arguments an unpacked one gives isn't known, nor then whether the first one is left out
+                if (array_filter($args, static fn(Arg $arg): bool => $arg->unpack) !== []) {
+                    continue;
+                }
+
                 $spec = self::shiftOffsets($spec);
             }
 
             $return_type = match ($spec[0]) {
-                'query', 'prepare' => self::taintQuery(
+                'query', 'prepare', 'reprepare' => self::taintQuery(
                     $statements_analyzer,
                     $graph,
                     $spec,
                     $args_by_param,
                     $call_location,
                     $return_type,
+                    $context,
+                    $receiver,
                 ),
                 'execute', 'bind' => self::taintStatementValues(
                     $statements_analyzer,
@@ -335,10 +346,43 @@ final class DatabaseTaints
                     $return_type,
                     $receiver_type,
                 ),
+                'bind_result' => self::taintBoundResults(
+                    $statements_analyzer,
+                    $graph,
+                    $spec,
+                    $args_by_param,
+                    $return_type,
+                    $receiver_type,
+                ),
             };
         }
 
         return $return_type;
+    }
+
+    /**
+     * Whether the code is in the body of a function-like with annotations, or of a closure created there: they say what
+     * it stores and reads, wherever its queries come from
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isInAnnotatedBody(StatementsAnalyzer $statements_analyzer): bool
+    {
+        $source = $statements_analyzer->getSource();
+
+        while ($source instanceof FunctionLikeAnalyzer) {
+            if ($source->getStorage()->database_calls !== []) {
+                return true;
+            }
+
+            $source = $source instanceof ClosureAnalyzer ? $source->getSource() : null;
+
+            if ($source instanceof StatementsAnalyzer) {
+                $source = $source->getSource();
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -366,10 +410,13 @@ final class DatabaseTaints
         array $args,
         CodeLocation $call_location,
         Union $return_type,
+        ?Context $context,
+        ?Expr $receiver,
     ): Union {
         $sql_arg = isset($spec['sql']) ? ($args[$spec['sql']][0] ?? null) : null;
 
-        if ($sql_arg === null) {
+        // `new mysqli_stmt($connection, null)` prepares nothing
+        if ($sql_arg === null || $statements_analyzer->node_data->getType($sql_arg->value)?->isNull()) {
             return $return_type;
         }
 
@@ -387,27 +434,24 @@ final class DatabaseTaints
 
         $statement = self::getStatementNode($statements_analyzer, $graph, $spec, $args, $call_location);
 
-        // a query that can't be parsed can store and read anything: any column, and the rows of any table as a
-        // `SELECT *` reads them
-
-        if (isset($spec['params'])) {
-            foreach ($args[$spec['params']] ?? [] as $params_arg) {
-                self::addPathsFromArg($statements_analyzer, $graph, $params_arg, $statement, '=');
-            }
-        }
-
-        if (isset($spec['readonly'])) {
-            // what the analysis can't parse only reads
-            $parsed = $parsed === null ? null : ['writes' => [], 'reads' => $parsed['reads']];
-        }
+        self::addPlaceholderValues(
+            $statements_analyzer,
+            $graph,
+            $args[$spec['params'] ?? -1] ?? [],
+            false,
+            $statement,
+            $call_location,
+        );
 
         if ($parsed === null) {
+            // a query that can't be parsed can store and read anything: any column, and the rows of any table as a
+            // `SELECT *` reads them
             $parsed = [
-                'writes' => isset($spec['readonly']) ? [] : [[
+                'writes' => [[
                     'table' => null,
                     'column' => null,
                     'value' => [
-                        'holes' => self::getAllHoles($holes),
+                        'holes' => array_keys($holes),
                         'placeholders' => [null],
                         'columns' => [[null, null]],
                     ],
@@ -421,7 +465,8 @@ final class DatabaseTaints
             ];
         }
 
-        foreach ($parsed['writes'] as $offset => $write) {
+        // what the analysis can't parse only reads either
+        foreach (isset($spec['readonly']) ? [] : $parsed['writes'] as $offset => $write) {
             $write_node = DataFlowNode::getForAssignment('database write #' . $offset, $call_location);
 
             if (!self::addPathsFromValue(
@@ -441,7 +486,7 @@ final class DatabaseTaints
 
         $result = $spec['result'] ?? 'result';
         // a prepared statement is given values later, even if it selects nothing
-        if ($result === 'none' || ($parsed['reads'] === [] && ($spec[0] !== 'prepare' || isset($spec['name'])))) {
+        if ($result === 'none' || ($parsed['reads'] === [] && ($spec[0] === 'query' || isset($spec['name'])))) {
             return $return_type;
         }
 
@@ -514,8 +559,18 @@ final class DatabaseTaints
             return $return_type;
         }
 
-        if ($spec[0] === 'prepare') {
+        if ($spec[0] !== 'query') {
             $graph->addDatabaseStatements($result_node, [$statement->id => $statement]);
+        }
+
+        if ($spec[0] === 'reprepare') {
+            $statement_expr = isset($spec['statement']) ? ($args[$spec['statement']][0] ?? null)?->value : $receiver;
+
+            if ($statement_expr !== null && $context !== null) {
+                NativeClassTaintAnalyzer::replaceObject($statements_analyzer, $statement_expr, $context, $result_node);
+            }
+
+            return $return_type;
         }
 
         return $return_type->addParentNodes([$result_node->id => $result_node]);
@@ -559,32 +614,37 @@ final class DatabaseTaints
                 $receiver_type,
             );
         }
+
         $has_values = false;
 
         if ($spec[0] === 'execute') {
-            foreach ($args[$spec['params'] ?? -1] ?? [] as $params_arg) {
-                $has_values = self::addPathsFromArg($statements_analyzer, $graph, $params_arg, $values_node, '=')
-                    || $has_values;
-            }
+            $has_values = self::addPlaceholderValues(
+                $statements_analyzer,
+                $graph,
+                $args[$spec['params'] ?? -1] ?? [],
+                false,
+                $values_node,
+                $call_location,
+            );
         } elseif (isset($spec['values'])) {
-            // the values of the placeholders in their order (mysqli_stmt::bind_param())
-            $position = 0;
+            // the values of the placeholders in their order (mysqli_stmt::bind_param()), and what is unpacked before
+            $value_args = [];
             foreach ($args as $offset => $param_args) {
-                if ($offset < $spec['values']) {
-                    continue;
-                }
-
-                foreach ($param_args as $arg) {
-                    $value_node = DataFlowNode::getForAssignment('database parameter ' . $position, $call_location);
-                    if (self::addPathsFromArg($statements_analyzer, $graph, $arg, $value_node, '=')) {
-                        $graph->addNode($value_node);
-                        $graph->addPath($value_node, $values_node, 'arrayvalue-assignment-\'' . $position . '\'');
-                        $has_values = true;
+                foreach ($param_args as $index => $arg) {
+                    if ($offset >= $spec['values'] || $arg->unpack) {
+                        $value_args[$offset - $spec['values'] + $index] = $arg;
                     }
-
-                    $position++;
                 }
             }
+
+            $has_values = self::addPlaceholderValues(
+                $statements_analyzer,
+                $graph,
+                $value_args,
+                true,
+                $values_node,
+                $call_location,
+            );
         } else {
             $key_arg = $args[$spec['key'] ?? -1][0] ?? null;
             $key_type = $key_arg === null ? null : $statements_analyzer->node_data->getType($key_arg->value);
@@ -649,22 +709,26 @@ final class DatabaseTaints
         foreach ($args[$spec['data'] ?? -1] ?? [] as $data_arg) {
             $data_node = DataFlowNode::getForAssignment('database data', $call_location);
 
-            if (!self::addPathsFromArg($statements_analyzer, $graph, $data_arg, $data_node, '=')) {
+            // what is given to the parameter is each of the values unpacked
+            $path = $data_arg->unpack ? 'arrayvalue-fetch' : '=';
+            if (!self::addPathsFromArg($statements_analyzer, $graph, $data_arg, $data_node, $path)) {
                 continue;
             }
 
-            $graph->addNode($data_node);
-
+            $data_type = $statements_analyzer->node_data->getType($data_arg->value);
             if ($data_arg->unpack) {
-                // what is given to the parameter is one of the values unpacked
-                self::addColumnWrite($graph, $table, null, $data_node, 'arrayvalue-fetch', $call_location);
-                continue;
+                $atomic = $data_type !== null && $data_type->isSingleAtomic() ? $data_type->getSingleAtomic() : null;
+                $data_type = match (true) {
+                    $atomic instanceof TKeyedArray => $atomic->getGenericValueType(),
+                    $atomic instanceof TArray => $atomic->type_params[1],
+                    default => null,
+                };
             }
 
             self::addDataWrites(
                 $graph,
                 $table,
-                $statements_analyzer->node_data->getType($data_arg->value),
+                $data_type,
                 $data_node,
                 $call_location,
                 false,
@@ -835,6 +899,81 @@ final class DatabaseTaints
     }
 
     /**
+     * The node of what the call of $function_id leaves in $arg, given to its by-reference parameter at $param_offset,
+     * if it is a variable bound to a column (see taintBoundResults(), which connects it to the rows)
+     */
+    public static function getBoundResultNode(
+        StatementsAnalyzer $statements_analyzer,
+        string $function_id,
+        Arg $arg,
+        int $param_offset,
+    ): ?DataFlowNode {
+        foreach (self::getSpecs($function_id, null) as $spec) {
+            if ($spec[0] === 'bind_result' && $param_offset >= ($spec['values'] ?? 0)) {
+                return DataFlowNode::getForAssignment(
+                    'database bound result',
+                    new CodeLocation($statements_analyzer, $arg->value),
+                );
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The columns the variables bound to the result of a statement take from its rows (mysqli_stmt::bind_result())
+     *
+     * @param Spec $spec
+     * @param array<int, list<Arg>> $args
+     */
+    private static function taintBoundResults(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        array $spec,
+        array $args,
+        Union $return_type,
+        ?Union $receiver_type,
+    ): Union {
+        $from_type = isset($spec['from'])
+            ? self::getArgType($statements_analyzer, $args[$spec['from']][0] ?? null)
+            : $receiver_type;
+
+        foreach ($args as $offset => $param_args) {
+            foreach ($param_args as $index => $arg) {
+                $position = $offset - ($spec['values'] ?? 0) + $index;
+
+                if ($position < 0) {
+                    continue;
+                }
+
+                $location = new CodeLocation($statements_analyzer, $arg->value);
+                $bound_node = DataFlowNode::getForAssignment('database bound result', $location);
+                $graph->addNode($bound_node);
+
+                $column_node = $bound_node;
+                if ($arg->unpack && $position !== 0) {
+                    // the variables unpacked after others take columns at positions their keys don't tell
+                    $column_node = DataFlowNode::getForAssignment('database bound column', $location);
+                    $graph->addNode($column_node);
+                    $graph->addPath($column_node, $bound_node, 'arrayvalue-assignment');
+                }
+
+                $path = match (true) {
+                    !$arg->unpack => 'arrayvalue-fetch-\'' . $position . '\'',
+                    $position === 0 => '=',
+                    default => 'arrayvalue-fetch',
+                };
+
+                foreach ($from_type->parent_nodes ?? [] as $parent_node) {
+                    $graph->addPath($parent_node, $column_node, $path);
+                }
+            }
+        }
+
+        return $return_type;
+    }
+
+    /**
      * Stores what flows into $write in the column of the table, and in the rows of the table under the column's name
      *
      * @psalm-capabilities read-props|write-props
@@ -843,15 +982,10 @@ final class DatabaseTaints
     {
         TaintStore::addWrite($graph, self::STORE, [self::getName($table, $column)], $write, '=');
 
-        $rows = [$table === null ? [false, ''] : [true, $table]];
+        $rows = [self::getRowsName($table)];
 
-        if ($column === null) {
-            TaintStore::addWrite($graph, self::ROWS_STORE, $rows, $write, 'arrayvalue-assignment');
-
-            return;
-        }
-
-        TaintStore::addWrite($graph, self::ROWS_STORE, $rows, $write, 'arrayvalue-assignment-' . self::getKey($column));
+        $path = 'arrayvalue-assignment' . ($column === null ? '' : '-' . self::getKey($column));
+        TaintStore::addWrite($graph, self::ROWS_STORE, $rows, $write, $path);
     }
 
     /**
@@ -891,7 +1025,7 @@ final class DatabaseTaints
     ): void {
         $names = [];
         foreach ($tables as $table) {
-            $names[] = $table === null ? [false, ''] : [true, $table];
+            $names[] = self::getRowsName($table);
         }
 
         $named_node = DataFlowNode::getForAssignment($label . ' by name', $call_location);
@@ -976,17 +1110,9 @@ final class DatabaseTaints
         array $args,
         CodeLocation $call_location,
     ): DataFlowNode {
-        if (isset($spec['name'])) {
-            $name_type = self::getArgType($statements_analyzer, $args[$spec['name']][0] ?? null);
-            if ($name_type !== null && $name_type->isSingleStringLiteral()) {
-                $node = DataFlowNode::getForPropertyFetch(
-                    self::STORE . ' statement ' . $name_type->getSingleStringLiteral()->value,
-                );
-                $graph->addNode($node);
-                $graph->addSharedState($node);
-
-                return $node;
-            }
+        $name = self::getLiteralString($statements_analyzer, $args[$spec['name'] ?? -1][0] ?? null);
+        if ($name !== null) {
+            return self::getSharedNode($graph, 'statement ' . $name);
         }
 
         $node = DataFlowNode::getForAssignment('database statement', $call_location);
@@ -1007,22 +1133,27 @@ final class DatabaseTaints
         array $spec,
         array $args,
     ): DataFlowNode {
-        $name_type = self::getArgType($statements_analyzer, $args[$spec['name'] ?? -1][0] ?? null);
-        $name = $name_type !== null && $name_type->isSingleStringLiteral()
-            ? $name_type->getSingleStringLiteral()->value
-            : '*';
-
-        $node = DataFlowNode::getForPropertyFetch(self::STORE . ' rows of statement ' . $name);
-        $graph->addNode($node);
-        $graph->addSharedState($node);
+        $name = self::getLiteralString($statements_analyzer, $args[$spec['name'] ?? -1][0] ?? null) ?? '*';
+        $node = self::getSharedNode($graph, 'rows of statement ' . $name);
 
         if ($name !== '*') {
             // a statement executed by a name the analysis doesn't know can be this one
-            $all_node = DataFlowNode::getForPropertyFetch(self::STORE . ' rows of statement *');
-            $graph->addNode($all_node);
-            $graph->addSharedState($all_node);
-            $graph->addPath($node, $all_node, '=');
+            $graph->addPath($node, self::getSharedNode($graph, 'rows of statement *'), '=');
         }
+
+        return $node;
+    }
+
+    /**
+     * The node of what the calls naming a statement share, wherever they are
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function getSharedNode(TaintFlowGraph $graph, string $name): DataFlowNode
+    {
+        $node = DataFlowNode::getForPropertyFetch(self::STORE . ' ' . $name);
+        $graph->addNode($node);
+        $graph->addSharedState($node);
 
         return $node;
     }
@@ -1042,16 +1173,12 @@ final class DatabaseTaints
         ?Union $receiver_type,
     ): array {
         if (isset($spec['name'])) {
-            $name_type = self::getArgType($statements_analyzer, $args[$spec['name']][0] ?? null);
-            if ($name_type === null || !$name_type->isSingleStringLiteral()) {
+            $name = self::getLiteralString($statements_analyzer, $args[$spec['name']][0] ?? null);
+            if ($name === null) {
                 return [];
             }
 
-            $node = DataFlowNode::getForPropertyFetch(
-                self::STORE . ' statement ' . $name_type->getSingleStringLiteral()->value,
-            );
-            $graph->addNode($node);
-            $graph->addSharedState($node);
+            $node = self::getSharedNode($graph, 'statement ' . $name);
 
             return [$node->id => $node];
         }
@@ -1061,6 +1188,46 @@ final class DatabaseTaints
             : $receiver_type;
 
         return $statement_type === null ? [] : $graph->getDatabaseStatements($statement_type->parent_nodes);
+    }
+
+    /**
+     * Connects the values of placeholders to $node, which holds them under the name or the position of each
+     *
+     * @param array<int, Arg> $args arrays of values, or with $are_values the values by the position of the placeholder
+     * @return bool whether anything flows from the arguments
+     */
+    private static function addPlaceholderValues(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        array $args,
+        bool $are_values,
+        DataFlowNode $node,
+        CodeLocation $call_location,
+    ): bool {
+        $has_values = false;
+
+        foreach ($args as $position => $arg) {
+            [$arg_path, $value_path] = match (true) {
+                // values unpacked with or after other arguments are at positions not known, else at their keys
+                $arg->unpack && $position !== 0 => ['arrayvalue-fetch', 'arrayvalue-assignment'],
+                $are_values && !$arg->unpack => ['=', 'arrayvalue-assignment-\'' . $position . '\''],
+                default => ['=', null],
+            };
+
+            $value_node = $value_path === null
+                ? $node
+                : DataFlowNode::getForAssignment('database parameter ' . $position, $call_location);
+
+            if (self::addPathsFromArg($statements_analyzer, $graph, $arg, $value_node, $arg_path)) {
+                $has_values = true;
+
+                if ($value_path !== null) {
+                    $graph->addPath($value_node, $node, $value_path);
+                }
+            }
+        }
+
+        return $has_values;
     }
 
     /**
@@ -1111,6 +1278,7 @@ final class DatabaseTaints
 
             $parsed = SqlStatement::parse($atomic_type->value);
 
+            /** @psalm-suppress LooseEqualityComparison the same reads, compared by value */
             if ($parsed === null || ($reads !== null && $parsed['reads'] != $reads)) {
                 return null;
             }
@@ -1118,7 +1286,7 @@ final class DatabaseTaints
             $reads = $parsed['reads'];
 
             foreach ($parsed['writes'] as $write) {
-                if (!in_array($write, $writes)) {
+                if (!in_array($write, $writes, false)) {
                     $writes[] = $write;
                 }
             }
@@ -1161,7 +1329,11 @@ final class DatabaseTaints
         }
 
         if ($expr instanceof FuncCall && $expr->name instanceof Name && !$expr->isFirstClassCallable()
-            && TaintStore::getCalledFunctionId($statements_analyzer, $expr->name) === 'sprintf'
+            && $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                $expr->name,
+                $statements_analyzer,
+                ['sprintf'],
+            ) !== null
         ) {
             $text = self::getSprintfText($statements_analyzer, $expr->getArgs(), $holes);
             if ($text !== null) {
@@ -1236,11 +1408,14 @@ final class DatabaseTaints
             }
 
             $argument_type = $statements_analyzer->node_data->getType($argument->value);
-            if ($argument_type !== null && $argument_type->isSingleLiteral()) {
-                $text .= sprintf('%' . $flags . $width . $precision . $type, $argument_type->getSingleLiteral()->value);
+            $literal = $argument_type !== null && $argument_type->isSingleLiteral()
+                ? self::getSprintfValue($type, $argument_type->getSingleLiteral()->value)
+                : null;
+            if ($literal !== null) {
+                $text .= sprintf('%' . $flags . $width . $precision . $type, $literal);
             } elseif ($type === 's' && $flags === '' && $width === '' && $precision === '') {
                 $text .= self::getText($statements_analyzer, $argument->value, $holes);
-            } elseif ($type !== 'c' && $type !== 's' && strpos($flags, '\'') === false) {
+            } elseif ($type !== 'c' && $type !== 's' && !str_contains($flags, '\'')) {
                 $holes[] = $argument->value;
                 $text .= SqlStatement::HOLE_MARKER . (count($holes) - 1) . SqlStatement::HOLE_MARKER;
             } else {
@@ -1250,6 +1425,20 @@ final class DatabaseTaints
         }
 
         return $text . substr($format, $offset);
+    }
+
+    /**
+     * What a conversion of sprintf() formats for a literal, or null if it depends on the platform (`%d` of `INF`)
+     *
+     * @psalm-pure
+     */
+    private static function getSprintfValue(string $specifier, int|float|string $value): int|float|string|null
+    {
+        return match ($specifier) {
+            'b', 'c', 'd', 'o', 'u', 'x', 'X' => LiteralCast::toInt($value),
+            's' => LiteralCast::toString($value),
+            default => $value,
+        };
     }
 
     /**
@@ -1283,21 +1472,6 @@ final class DatabaseTaints
     }
 
     /**
-     * @param list<Expr> $holes
-     * @return list<int>
-     * @psalm-pure
-     */
-    private static function getAllHoles(array $holes): array
-    {
-        $numbers = [];
-        foreach ($holes as $number => $_) {
-            $numbers[] = $number;
-        }
-
-        return $numbers;
-    }
-
-    /**
      * The name of the column in the store: exact, or the start of the names of the columns of the table, or of all
      *
      * @return array{bool, string}
@@ -1317,20 +1491,38 @@ final class DatabaseTaints
     }
 
     /**
+     * The name of the rows of the table in their store: exact, or the start of the names of all tables
+     *
+     * @return array{bool, string}
+     * @psalm-pure
+     */
+    private static function getRowsName(?string $table): array
+    {
+        return $table === null ? [false, ''] : [true, $table];
+    }
+
+    /**
      * @psalm-capabilities read-props
      */
     private static function getTableName(StatementsAnalyzer $statements_analyzer, ?Arg $arg): ?string
     {
-        $type = self::getArgType($statements_analyzer, $arg);
+        $name = self::getLiteralString($statements_analyzer, $arg);
 
-        if ($type === null || !$type->isSingleStringLiteral()) {
+        if ($name === null) {
             return null;
         }
 
-        $parsed = SqlStatement::parse('SELECT x FROM ' . $type->getSingleStringLiteral()->value);
-        $column = $parsed['reads'][0]['value']['columns'][0] ?? null;
+        return SqlStatement::parse('SELECT x FROM ' . $name)['reads'][0]['value']['columns'][0][0] ?? null;
+    }
 
-        return $column === null ? null : $column[0];
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function getLiteralString(StatementsAnalyzer $statements_analyzer, ?Arg $arg): ?string
+    {
+        $type = self::getArgType($statements_analyzer, $arg);
+
+        return $type !== null && $type->isSingleStringLiteral() ? $type->getSingleStringLiteral()->value : null;
     }
 
     /**
@@ -1342,25 +1534,43 @@ final class DatabaseTaints
     }
 
     /**
-     * The arguments given to each parameter, by offset: positional only when the parameters aren't known
+     * The arguments given to each parameter, by offset, or null for a named argument when the parameters aren't known.
+     * What an argument unpacked before the variadic parameter gives to each parameter isn't known: the arguments end
+     * there, with it only if it goes on into the values of placeholders.
      *
+     * @param list<Spec> $specs
      * @param array<array-key, Arg> $args
      * @return array<int, list<Arg>>|null
      * @psalm-capabilities read-props
      */
-    private static function getArgsByParam(?FunctionLikeStorage $storage, array $args): ?array
+    private static function getArgsByParam(array $specs, ?FunctionLikeStorage $storage, array $args): ?array
     {
-        if ($storage !== null) {
-            return TaintStore::getArgsByParam($storage, $args);
-        }
+        $params = $storage->params ?? [];
+        // where the variadic parameter of a builtin is, even if its parameters aren't known
+        $values_offset = $specs[0]['values'] ?? null;
 
         $by_param = [];
-        foreach ($args as $offset => $arg) {
-            if ($arg->name !== null || $arg->unpack || !is_int($offset)) {
+        foreach (array_values($args) as $index => $arg) {
+            $offset = ArgumentsAnalyzer::getParamOffsetOfArg($params, $arg, $index);
+
+            if ($offset === null && $arg->name !== null) {
                 return null;
             }
 
-            $by_param[$offset] = [$arg];
+            $offset ??= $index;
+
+            if ($arg->unpack
+                && !(isset($params[$offset]) && $params[$offset]->is_variadic)
+                && ($values_offset === null || $offset < $values_offset)
+            ) {
+                if ($values_offset !== null) {
+                    $by_param[$offset][] = $arg;
+                }
+
+                return $by_param;
+            }
+
+            $by_param[$offset][] = $arg;
         }
 
         return $by_param;

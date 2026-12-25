@@ -13,6 +13,9 @@ use Psalm\Exception\ConfigCreationException;
 use Psalm\Exception\ConfigException;
 use Psalm\Exception\ConfigNotFoundException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Cli\LanguageServer;
+use Psalm\Internal\Cli\Mcp;
+use Psalm\Internal\Cli\OverlayExitGuard;
 use Psalm\Internal\Cli\Psalm;
 use Psalm\Internal\Cli\Psalter;
 use Psalm\Internal\Cli\Refactor;
@@ -34,8 +37,11 @@ use UnexpectedValueException;
 
 use function array_filter;
 use function array_key_exists;
+use function array_keys;
 use function array_slice;
 use function assert;
+use function basename;
+use function class_exists;
 use function count;
 use function ctype_digit;
 use function define;
@@ -46,10 +52,12 @@ use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
 use function fwrite;
+use function get_include_path;
 use function getcwd;
 use function getenv;
 use function implode;
 use function in_array;
+use function ini_get_all;
 use function ini_set;
 use function is_array;
 use function is_dir;
@@ -61,6 +69,9 @@ use function preg_match;
 use function preg_replace;
 use function preg_split;
 use function realpath;
+use function restore_error_handler;
+use function set_error_handler;
+use function set_include_path;
 use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
@@ -77,6 +88,7 @@ use function trim;
 
 use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
+use const PATH_SEPARATOR;
 use const PHP_EOL;
 use const PHP_VERSION;
 use const PHP_VERSION_ID;
@@ -90,6 +102,13 @@ use const STDOUT;
 final class CliUtils
 {
     private static ?string $stdin_contents = null;
+
+    /**
+     * The values of the ini settings the autoloaders changed, from before they ran
+     *
+     * @var array<string, ?string>
+     */
+    private static array $ini_settings_before_autoloaders = [];
 
     /** @return list<ClassLoader> */
     public static function requireAutoloaders(
@@ -126,8 +145,11 @@ final class CliUtils
             // therefore that's not an issue here
             // unless there's a different composer.json path, but that means a different autoload_root iteration too
             // fix https://github.com/vimeo/psalm/issues/7381
-            $vendor_autoload_file =
-                $autoload_root . DIRECTORY_SEPARATOR . $vendor_dir . DIRECTORY_SEPARATOR . 'autoload.php';
+            // $vendor_dir is the one of the project: Psalm's own packages are not in it
+            $vendor_autoload_file = self::makeAbsolute(
+                $autoload_root === $current_dir ? $vendor_dir : 'vendor',
+                $autoload_root,
+            ) . DIRECTORY_SEPARATOR . 'autoload.php';
 
             // note: don't realpath $vendor_autoload_file, or phar version will fail
             if (file_exists($vendor_autoload_file)) {
@@ -164,14 +186,12 @@ final class CliUtils
 
         $autoloaders = [];
         foreach ($autoload_files as $file) {
-            /**
-             * @psalm-suppress UnresolvableInclude
-             * @var mixed
-             */
-            $autoloader = ErrorHandler::runWithExceptionsSuppressed(static fn(): mixed => require_once $file);
+            $autoloader = ErrorHandler::runProjectCode(
+                'loading the autoloader ' . $file,
+                static fn(): ?ClassLoader => self::requireComposerAutoloader($file),
+            );
 
-            if ($autoloader instanceof ClassLoader
-            ) {
+            if ($autoloader !== null) {
                 $autoloaders []= $autoloader;
             }
         }
@@ -200,6 +220,100 @@ final class CliUtils
     }
 
     /**
+     * Requires an autoloader without the platform check of Composer: Psalm analyses the project, it doesn't run it,
+     * so the PHP it runs on doesn't have to satisfy the requirements of the project
+     *
+     * @psalm-suppress UnresolvableInclude
+     */
+    private static function requireComposerAutoloader(string $file): ?ClassLoader
+    {
+        $is_platform_check = static fn(string $path): bool => basename($path) === 'platform_check.php'
+            && basename(dirname($path)) === 'composer';
+
+        // before Composer 2.8, the check triggers an error, and the autoloader is set up once it's handled; PHP
+        // handles other errors, as it does while exceptions are suppressed
+        set_error_handler(static fn(int $code, string $message, string $path = ''): bool => $is_platform_check($path));
+
+        try {
+            /** @var mixed */
+            $autoloader = ErrorHandler::runWithExceptionsSuppressed(static fn(): mixed => require_once $file);
+
+            return $autoloader instanceof ClassLoader ? $autoloader : null;
+        } catch (RuntimeException $e) {
+            if (!$is_platform_check($e->getFile())) {
+                throw $e;
+            }
+
+            // since Composer 2.8, the check throws before the autoloader is set up
+            return ErrorHandler::runWithExceptionsSuppressed(
+                static fn(): ClassLoader => self::loadComposerAutoloaderMaps(dirname($file)),
+            );
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /**
+     * Sets up the autoloader of a vendor directory from the maps Composer generated, as Composer does
+     *
+     * @psalm-suppress UnresolvableInclude
+     */
+    private static function loadComposerAutoloaderMaps(string $vendor_dir): ClassLoader
+    {
+        $composer_dir = $vendor_dir . DIRECTORY_SEPARATOR . 'composer' . DIRECTORY_SEPARATOR;
+
+        if (!class_exists(ClassLoader::class, false)) {
+            require_once $composer_dir . 'ClassLoader.php';
+        }
+
+        $loader = new ClassLoader($vendor_dir);
+
+        // the paths of the `include-path` config, which Composer puts before the current include path
+        if (file_exists($composer_dir . 'include_paths.php')) {
+            /** @var list<string> */
+            $include_paths = require $composer_dir . 'include_paths.php';
+            $include_paths[] = get_include_path();
+            set_include_path(implode(PATH_SEPARATOR, $include_paths));
+        }
+
+        /** @var array<string, list<string>|string> */
+        $namespaces = require $composer_dir . 'autoload_namespaces.php';
+        foreach ($namespaces as $prefix => $paths) {
+            $loader->set($prefix, $paths);
+        }
+
+        /** @var array<string, list<string>|string> */
+        $psr4 = require $composer_dir . 'autoload_psr4.php';
+        foreach ($psr4 as $prefix => $paths) {
+            $loader->setPsr4($prefix, $paths);
+        }
+
+        /** @var array<string, string> */
+        $class_map = require $composer_dir . 'autoload_classmap.php';
+        $loader->addClassMap($class_map);
+
+        $loader->register(true);
+
+        if (file_exists($composer_dir . 'autoload_files.php')) {
+            /** @var array<string, string> */
+            $files = require $composer_dir . 'autoload_files.php';
+            foreach ($files as $file_identifier => $file) {
+                // the identifier is the same in every vendor directory, so a file another autoloader required is
+                // not required again
+                /** @var array<string, bool> */
+                $required_files = $GLOBALS['__composer_autoload_files'] ?? [];
+                if (empty($required_files[$file_identifier])) {
+                    $required_files[$file_identifier] = true;
+                    $GLOBALS['__composer_autoload_files'] = $required_files;
+                    require $file;
+                }
+            }
+        }
+
+        return $loader;
+    }
+
+    /**
      * The message of a -r/--root path that doesn't exist: a relative path is shown as it is resolved from the
      * current directory, an absolute one as it was given
      *
@@ -207,12 +321,21 @@ final class CliUtils
      */
     public static function getRootDirectoryNotFoundMessage(string $current_dir, string $root): string
     {
-        // runs before the autoloader is required, so symfony's Path isn't available
-        $is_absolute = str_starts_with($root, '/')
-            || str_starts_with($root, DIRECTORY_SEPARATOR)
-            || preg_match('/^[A-Za-z]:[\\\\\/]/', $root) === 1;
+        return 'Could not locate root directory ' . self::makeAbsolute($root, $current_dir);
+    }
 
-        return 'Could not locate root directory ' . ($is_absolute ? $root : $current_dir . DIRECTORY_SEPARATOR . $root);
+    /**
+     * Runs before the autoloader is required, so symfony's Path isn't available
+     *
+     * @psalm-pure
+     */
+    public static function makeAbsolute(string $path, string $base_dir): string
+    {
+        $is_absolute = str_starts_with($path, '/')
+            || str_starts_with($path, DIRECTORY_SEPARATOR)
+            || preg_match('/^[A-Za-z]:[\\\\\/]/', $path) === 1;
+
+        return $is_absolute ? $path : $base_dir . DIRECTORY_SEPARATOR . $path;
     }
 
     /**
@@ -227,6 +350,11 @@ final class CliUtils
         }
 
         $current_dir = $cwd;
+
+        if (isset($options['r']) && is_array($options['r'])) {
+            fwrite(STDERR, 'Only one --root can be given' . PHP_EOL);
+            exit(1);
+        }
 
         if (isset($options['r']) && is_string($options['r'])) {
             $root_path = realpath($options['r']);
@@ -272,7 +400,9 @@ final class CliUtils
         string $vendor_dir,
         bool $project_autoloader_required = true,
     ): array {
-        return $include_collector->runAndCollect(
+        $ini_settings_before = ini_get_all(null, false);
+
+        $autoloaders = $include_collector->runAndCollect(
             /** @return list<ClassLoader> */
             static fn(): array => self::requireAutoloaders(
                 $current_dir,
@@ -281,6 +411,24 @@ final class CliUtils
                 $project_autoloader_required,
             ),
         );
+
+        $ini_settings_after = ini_get_all(null, false);
+
+        if ($ini_settings_before !== false && $ini_settings_after !== false) {
+            // swoole/library, for example, enables the library of ext-swoole, which then declares its functions too
+            foreach (array_keys($ini_settings_after) as $name) {
+                if (array_key_exists($name, $ini_settings_before)
+                    && $ini_settings_after[$name] !== $ini_settings_before[$name]
+                    && !array_key_exists($name, self::$ini_settings_before_autoloaders)
+                ) {
+                    self::$ini_settings_before_autoloaders[(string) $name] = is_string($ini_settings_before[$name])
+                        ? $ini_settings_before[$name]
+                        : null;
+                }
+            }
+        }
+
+        return $autoloaders;
     }
 
     /**
@@ -289,6 +437,7 @@ final class CliUtils
     public static function createRestarter(string $prefix, bool $disable_grpc = true): PsalmRestarter
     {
         $ini_handler = new PsalmRestarter($prefix);
+        $ini_handler->restoreIniSettings(self::$ini_settings_before_autoloaders);
         if ($disable_grpc) {
             $ini_handler->disableExtension('grpc');
         }
@@ -306,14 +455,17 @@ final class CliUtils
     }
 
     /**
+     * The vendor directory of the project: an absolute path, or one relative to $current_dir
+     *
      * @psalm-suppress MixedAssignment
      */
     public static function getVendorDir(string $current_dir): string
     {
+        $vendor_dir = Composer::getVendorDirFromEnvironment();
         $composer_json_path = Composer::getJsonFilePath($current_dir);
 
         if (!file_exists($composer_json_path)) {
-            return 'vendor';
+            return $vendor_dir ?? 'vendor';
         }
         try {
             $composer_file_contents = file_get_contents($composer_json_path);
@@ -333,6 +485,10 @@ final class CliUtils
                 'Invalid composer.json at ' . $composer_json_path . "\n",
             );
             exit(1);
+        }
+
+        if ($vendor_dir !== null) {
+            return $vendor_dir;
         }
 
         if (isset($composer_json['config'])
@@ -374,6 +530,20 @@ final class CliUtils
     public static function getOptions(array $args, array $short_options, array $long_options): array
     {
         return self::chosenByOperator(self::parseOptions($args, $short_options, $long_options)[0]);
+    }
+
+    /**
+     * The arguments that are neither options nor their values, e.g. `src` and `3` in `--init -r project src 3`
+     *
+     * @param list<string> $args the arguments, without the script name
+     * @param list<string> $short_options in the format of getopt(), one option per item, e.g. "c:"
+     * @param list<string> $long_options in the format of getopt()
+     * @return list<string>
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function getOperands(array $args, array $short_options, array $long_options): array
+    {
+        return self::chosenByOperator(self::parseOptions($args, $short_options, $long_options)[3]);
     }
 
     /**
@@ -425,10 +595,10 @@ final class CliUtils
      * @param list<string> $args
      * @param list<string> $short_options
      * @param list<string> $long_options
-     * @return array{array<string, false|list<false|string>|string>, list<string>, list<string>} the options like
-     *      getopt() returns them, the options that aren't in $short_options and $long_options, like "-z", and
-     *      the options that require a value but were given an empty one or none, like "--threads=" or a
-     *      trailing "--threads"
+     * @return array{array<string, false|list<false|string>|string>, list<string>, list<string>, list<string>} the
+     *      options like getopt() returns them, the options that aren't in $short_options and $long_options, like
+     *      "-z", the options that require a value but were given an empty one or none, like "--threads=" or a
+     *      trailing "--threads", and the arguments that are neither options nor their values
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function parseOptions(array $args, array $short_options, array $long_options): array
@@ -436,15 +606,18 @@ final class CliUtils
         $options = [];
         $unrecognised = [];
         $empty = [];
+        $operands = [];
 
         for ($i = 0, $count = count($args); $i < $count; ++$i) {
             $arg = $args[$i];
 
             if ($arg === '--') {
+                $operands = [...$operands, ...array_slice($args, $i + 1)];
                 break;
             }
 
             if ($arg === '' || $arg === '-' || $arg[0] !== '-') {
+                $operands[] = $arg;
                 continue;
             }
 
@@ -513,7 +686,7 @@ final class CliUtils
             }
         }
 
-        return [$options, $unrecognised, $empty];
+        return [$options, $unrecognised, $empty, $operands];
     }
 
     /**
@@ -558,8 +731,9 @@ final class CliUtils
      * the config, plugins and autoloaders it loads, the Shepherd and language client addresses it
      * connects to, and the symbols psalm-refactor moves; Psalm prints them back to that person. Psalm
      * is meant to act on them: they aren't input from a third party, like the paths read from STDIN
-     * (see getPathsToCheckFromStdin()). The other kinds of taint stay, so that an argument still has
-     * to be escaped for a shell, for example.
+     * (see getPathsToCheckFromStdin()). An overlay request is the operator's too, wherever it is read
+     * from. The other kinds of taint stay, so that an argument still has to be escaped for a shell,
+     * for example.
      *
      * @template T of array|string|false
      * @param T $arguments
@@ -629,7 +803,7 @@ final class CliUtils
             $input_is_f_paths = true;
         } else {
             $input_paths = self::getRawCliArguments();
-            if (!$input_paths) {
+            if ($input_paths === []) {
                 return null;
             }
             $input_is_f_paths = false;
@@ -685,7 +859,13 @@ final class CliUtils
                 $ignored_arguments = ['config', 'printer', 'root'];
 
                 // the value of an option that requires one follows it, as in `--threads 4`
-                $long_options = [...Psalm::LONG_OPTIONS, ...Psalter::LONG_OPTIONS, ...Refactor::LONG_OPTIONS];
+                $long_options = [
+                    ...Psalm::LONG_OPTIONS,
+                    ...Psalter::LONG_OPTIONS,
+                    ...Refactor::LONG_OPTIONS,
+                    ...LanguageServer::LONG_OPTIONS,
+                    ...Mcp::LONG_OPTIONS,
+                ];
                 foreach ($long_options as $long_option) {
                     if (str_ends_with($long_option, ':') && !str_ends_with($long_option, '::')) {
                         $ignored_arguments[] = substr($long_option, 0, -1);
@@ -733,7 +913,7 @@ final class CliUtils
             $paths_to_check[] = $path_to_check;
         }
 
-        if (!$paths_to_check) {
+        if ($paths_to_check === []) {
             $paths_to_check = null;
         }
 
@@ -799,7 +979,7 @@ final class CliUtils
                 } catch (ConfigNotFoundException $e) {
                     if (!$create_if_non_existent) {
                         // compact is also the default format under an AI agent, which needs the hint as much
-                        if (in_array($output_format, [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM])
+                        if (in_array($output_format, [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM], true)
                             || ($output_format === Report::TYPE_COMPACT && self::runningUnderAiAgent())
                         ) {
                             fwrite(
@@ -820,11 +1000,13 @@ final class CliUtils
                     );
                 }
             }
-        } catch (ConfigException | ConfigCreationException $e) {
+        } catch (ConfigException | ConfigCreationException | UnexpectedValueException $e) {
+            // Config throws an UnexpectedValueException if it can't read the composer.json of the project
             fwrite(
                 STDERR,
                 $e->getMessage() . PHP_EOL,
             );
+            OverlayExitGuard::explain($e->getMessage());
             exit(1);
         } finally {
             Config::setAddCommandLinePaths(false);
@@ -890,6 +1072,14 @@ final class CliUtils
         file_put_contents($config_file, $amended_config_file_contents);
     }
 
+    public static function rejectSeveralConfigs(array $options): void
+    {
+        if (isset($options['c']) && is_array($options['c'])) {
+            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
+            exit(1);
+        }
+    }
+
     public static function getPathToConfig(array $options): ?string
     {
         $path_to_config = isset($options['c']) && is_string($options['c']) ? realpath($options['c']) : null;
@@ -903,12 +1093,11 @@ final class CliUtils
 
     /**
      * @param array<string,string|false|list<mixed>> $options
-     * @throws ConfigException
      */
-    public static function setMemoryLimit(array $options, string $display_error = 'stderr'): void
+    public static function setMemoryLimit(array $options): void
     {
         if (!array_key_exists('use-ini-defaults', $options)) {
-            ini_set('display_errors', $display_error);
+            ini_set('display_errors', 'stderr');
             ini_set('display_startup_errors', '1');
 
             $memoryLimit = '-1';
@@ -917,7 +1106,9 @@ final class CliUtils
                 $memoryLimit = $options['memory-limit'];
 
                 if (!is_scalar($memoryLimit)) {
-                    throw new ConfigException('Invalid memory limit specified.');
+                    // runs before the autoloader is required, so an exception of Psalm can't be thrown
+                    fwrite(STDERR, 'Only one --memory-limit can be given' . PHP_EOL);
+                    exit(1);
                 }
             }
 
@@ -1019,7 +1210,11 @@ final class CliUtils
         $threads = Psalm::getThreads($options, $config, false);
         $scan_threads = Psalm::getThreads($options, $config, true);
 
-        Preloader::preload($threads, $scan_threads);
+        $progress = self::getAlterProgress($options, $in_ci);
+
+        foreach ($config->config_warnings as $warning) {
+            $progress->warning($warning);
+        }
 
         $project_analyzer = new ProjectAnalyzer(
             $config,
@@ -1028,7 +1223,7 @@ final class CliUtils
             [],
             $threads,
             $scan_threads,
-            self::getAlterProgress($options, $in_ci),
+            $progress,
         );
 
         if (array_key_exists('debug-by-line', $options)) {
@@ -1042,6 +1237,16 @@ final class CliUtils
         self::initPhpVersion($options, $config, $project_analyzer);
 
         return $project_analyzer;
+    }
+
+    /**
+     * The notices of the configuration, on STDERR where STDOUT carries a protocol
+     */
+    public static function printConfigWarningsToStderr(Config $config): void
+    {
+        foreach ($config->config_warnings as $warning) {
+            fwrite(STDERR, 'Warning: ' . $warning . PHP_EOL);
+        }
     }
 
     /**
@@ -1253,16 +1458,16 @@ final class CliUtils
 
         $missing_extensions = array_filter(
             $required_extensions,
-            static fn(string $ext) => !extension_loaded($ext),
+            static fn(string $ext): bool => !extension_loaded($ext),
         );
 
-        if ($missing_extensions) {
+        if ($missing_extensions !== []) {
             $issues[] = 'Psalm requires the following PHP extensions to be installed: '
                         . implode(', ', $missing_extensions)
                         . '.';
         }
 
-        if ($issues) {
+        if ($issues !== []) {
             fwrite(
                 STDERR,
                 'Psalm has detected issues in your platform:' . PHP_EOL . PHP_EOL

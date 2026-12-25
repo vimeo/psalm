@@ -8,8 +8,8 @@ A stricter level (lower number) reports more issues as errors. A more lenient le
 
 | Level | Strictness | What changes compared to the level above |
 |-------|-----------|-------------------------------|
-| 1 (strictest) | Everything is an error | Adds `Mixed*` issues, `LessSpecificReturnType` as errors |
-| **2 (default)** | Most issues | `Mixed*` demoted to info |
+| 1 (strictest) | Everything is an error | Adds `Mixed*` issues, `LessSpecificReturnType`, `MissingStrictParameter`, `LooseEqualityComparison` as errors |
+| **2 (default)** | Most issues | `Mixed*`, `MissingStrictParameter`, `LooseEqualityComparison` demoted to info |
 | 3 | Moderate | `Deprecated*`, `MissingParamType`, `PropertyNotSetInConstructor` demoted to info |
 | 4 | Lenient | `Possibly*` issues demoted to info |
 | 5 | More lenient | `InvalidScalarArgument`, `RedundantCondition`, `TooManyArguments` demoted to info |
@@ -95,6 +95,7 @@ These issues have very low false-positive rates and indicate definite problems. 
  - [ParentNotFound](issues/ParentNotFound.md)
  - [ParseError](issues/ParseError.md)
  - [TooFewArguments](issues/TooFewArguments.md)
+ - [UnanalyzedCode](issues/UnanalyzedCode.md)
  - [UndefinedAttributeClass](issues/UndefinedAttributeClass.md)
  - [UndefinedClass](issues/UndefinedClass.md)
  - [UndefinedConstant](issues/UndefinedConstant.md)
@@ -111,6 +112,7 @@ These issues have very low false-positive rates and indicate definite problems. 
  - [UnresolvableConstant](issues/UnresolvableConstant.md)
  - [UnsupportedPropertyReferenceUsage](issues/UnsupportedPropertyReferenceUsage.md)
  - [UnusedBaselineEntry](issues/UnusedBaselineEntry.md)
+ - [UnusedExpression](issues/UnusedExpression.md)
  - [UnusedFunctionCall](issues/UnusedFunctionCall.md)
  - [UnusedIssueHandlerSuppression](issues/UnusedIssueHandlerSuppression.md)
  - [UnusedMethodCall](issues/UnusedMethodCall.md)
@@ -118,12 +120,15 @@ These issues have very low false-positive rates and indicate definite problems. 
 
 At the default level (2), these are reported as info. Set `errorLevel="1"` to treat them as errors.
 
+ - [DynamicPropertyAssignment](issues/DynamicPropertyAssignment.md)
  - [ImmutableDependency](issues/ImmutableDependency.md)
  - [IncompatibleTypeParameters](issues/IncompatibleTypeParameters.md)
  - [IntMaskComparison](issues/IntMaskComparison.md)
  - [InvalidClassConstantType](issues/InvalidClassConstantType.md)
  - [LessSpecificClassConstantType](issues/LessSpecificClassConstantType.md)
  - [LessSpecificReturnType](issues/LessSpecificReturnType.md)
+ - [LooseEqualityComparison](issues/LooseEqualityComparison.md)
+ - [MissingStrictParameter](issues/MissingStrictParameter.md)
  - [MixedArgument](issues/MixedArgument.md)
  - [MixedArgumentTypeCoercion](issues/MixedArgumentTypeCoercion.md)
  - [MixedArrayAccess](issues/MixedArrayAccess.md)
@@ -176,6 +181,8 @@ These issues become info (non-blocking) at level 3 and higher.
  - [MissingParamType](issues/MissingParamType.md)
  - [MissingPropertyType](issues/MissingPropertyType.md)
  - [MissingReturnType](issues/MissingReturnType.md)
+ - [MissingTypeArguments](issues/MissingTypeArguments.md)
+ - [NoValueGivenDocblockType](issues/NoValueGivenDocblockType.md)
  - [NullOperand](issues/NullOperand.md)
  - [PrivateFinalMethod](issues/PrivateFinalMethod.md)
  - [PropertyNotSetInConstructor](issues/PropertyNotSetInConstructor.md)
@@ -358,14 +365,18 @@ These issues become info (non-blocking) at level 8.
 
 These issues are only reported when their corresponding feature is enabled (e.g., `--taint-analysis` for Tainted* issues, `--find-unused-code` for Unused* issues). When enabled, they are always treated as errors.
 
+ - [AssertTypeMismatch](issues/AssertTypeMismatch.md)
+ - [ErrorCommentMismatch](issues/ErrorCommentMismatch.md)
  - [LiteralKeyUnshapedArray](issues/LiteralKeyUnshapedArray.md)
  - [MissingAbstractPureAnnotation](issues/MissingAbstractPureAnnotation.md)
  - [MissingImmutableAnnotation](issues/MissingImmutableAnnotation.md)
  - [MissingInterfaceImmutableAnnotation](issues/MissingInterfaceImmutableAnnotation.md)
+ - [MissingIterableValueType](issues/MissingIterableValueType.md)
  - [MissingOverrideAttribute](issues/MissingOverrideAttribute.md)
  - [MissingPureAnnotation](issues/MissingPureAnnotation.md)
  - [PossiblyUndefinedIntArrayOffset](issues/PossiblyUndefinedIntArrayOffset.md)
  - [PossiblyUndefinedStringArrayOffset](issues/PossiblyUndefinedStringArrayOffset.md)
+ - [PossiblyUndefinedStringOffset](issues/PossiblyUndefinedStringOffset.md)
  - [PossiblyUnusedMethod](issues/PossiblyUnusedMethod.md)
  - [PossiblyUnusedParam](issues/PossiblyUnusedParam.md)
  - [PossiblyUnusedProperty](issues/PossiblyUnusedProperty.md)
@@ -376,6 +387,7 @@ These issues are only reported when their corresponding feature is enabled (e.g.
  - [TaintedEval](issues/TaintedEval.md)
  - [TaintedExtract](issues/TaintedExtract.md)
  - [TaintedFile](issues/TaintedFile.md)
+ - [TaintedHardcodedSecret](issues/TaintedHardcodedSecret.md)
  - [TaintedHeader](issues/TaintedHeader.md)
  - [TaintedHtml](issues/TaintedHtml.md)
  - [TaintedHtmlAttribute](issues/TaintedHtmlAttribute.md)
@@ -384,11 +396,13 @@ These issues are only reported when their corresponding feature is enabled (e.g.
  - [TaintedLdap](issues/TaintedLdap.md)
  - [TaintedLlmPrompt](issues/TaintedLlmPrompt.md)
  - [TaintedNosql](issues/TaintedNosql.md)
+ - [TaintedPii](issues/TaintedPii.md)
  - [TaintedRedirect](issues/TaintedRedirect.md)
  - [TaintedSSRF](issues/TaintedSSRF.md)
  - [TaintedShell](issues/TaintedShell.md)
  - [TaintedSleep](issues/TaintedSleep.md)
  - [TaintedSql](issues/TaintedSql.md)
+ - [TaintedStackTrace](issues/TaintedStackTrace.md)
  - [TaintedSystemSecret](issues/TaintedSystemSecret.md)
  - [TaintedTextWithQuotes](issues/TaintedTextWithQuotes.md)
  - [TaintedTimingComparison](issues/TaintedTimingComparison.md)
@@ -399,6 +413,7 @@ These issues are only reported when their corresponding feature is enabled (e.g.
  - [TaintedUserSecret](issues/TaintedUserSecret.md)
  - [TaintedXpath](issues/TaintedXpath.md)
  - [UncaughtThrowInGlobalScope](issues/UncaughtThrowInGlobalScope.md)
+ - [UncheckedTest](issues/UncheckedTest.md)
  - [UnevaluatedCode](issues/UnevaluatedCode.md)
  - [UnnecessaryVarAnnotation](issues/UnnecessaryVarAnnotation.md)
  - [UnusedClass](issues/UnusedClass.md)

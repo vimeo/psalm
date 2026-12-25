@@ -275,6 +275,29 @@ final class IntRangeTest extends TestCase
                         return "";
                     }',
             ],
+            'comparisonWithPhpIntMaxAndMinConstantsKeepsTheNonIntTypes' => [
+                'code' => '<?php
+                    /** @param int|string $value */
+                    function f($value): string {
+                        if ($value > PHP_INT_MAX || $value < PHP_INT_MIN) {
+                            return $value;
+                        }
+
+                        return "";
+                    }',
+            ],
+            'comparisonWithANamespacedConstantNamedPhpIntMaxNarrows' => [
+                'code' => '<?php
+                    namespace Limits;
+
+                    const PHP_INT_MAX = 5;
+
+                    function f(int $i): void {
+                        if ($i <= PHP_INT_MAX) {
+                            /** @psalm-check-type-exact $i = int<min, 5> */;
+                        }
+                    }',
+            ],
             'randOfUnboundedIntsIsInt' => [
                 'code' => '<?php
                     function getInt(): int{return 0;}
@@ -562,6 +585,7 @@ final class IntRangeTest extends TestCase
                     $mixed = 1;
                     /** @var int<min, -3> $negativeRange */
                     $negativeRange = -5;
+                    /** @var int $anything */
                     $anything = rand();
 
                     $a = $positive % -5;
@@ -577,6 +601,34 @@ final class IntRangeTest extends TestCase
                     '$d===' => 'int<-4, 4>',
                     '$e===' => 'int<0, max>',
                     '$f===' => 'int<min, 0>',
+                ],
+            ],
+            'modIsLessThanTheLargestDivisor' => [
+                'code' => '<?php
+                    /** @var int $anything */
+                    $anything = 7;
+                    /** @var int<min, 0> $negative */
+                    $negative = -7;
+                    /** @var int<1, 10> $divisor */
+                    $divisor = 5;
+                    /** @var int<-10, -1> $negativeDivisor */
+                    $negativeDivisor = -5;
+                    /** @var int<min, -1> $unboundedDivisor */
+                    $unboundedDivisor = -5;
+
+                    $a = $anything % $divisor;
+                    $b = $negative % $divisor;
+                    $c = $anything % $negativeDivisor;
+                    $d = $anything % $unboundedDivisor;
+                    $e = $anything % (-9223372036854775807 - 1);
+                    $f = $anything % 1;',
+                'assertions' => [
+                    '$a===' => 'int<-9, 9>',
+                    '$b===' => 'int<-9, 0>',
+                    '$c===' => 'int<-9, 9>',
+                    '$d===' => 'int',
+                    '$e===' => 'int<-9223372036854775807, 9223372036854775807>',
+                    '$f===' => 'int<0, 0>',
                 ],
             ],
             'pow' => [
@@ -1728,6 +1780,50 @@ final class IntRangeTest extends TestCase
                         }
                     }',
             ],
+            'intRangeBoundComparisonWithACallNarrowsTheVariable' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function f(array $names): array {
+                        $attrs = ["surname", "firstname", "middlename", "prefix", "suffix"];
+                        $pairs = [];
+
+                        for ($i = 0; $i < min(count($names), count($attrs)); $i++) {
+                            $pairs[$attrs[$i]] = $names[$i];
+                        }
+
+                        $k = rand(0, 10);
+                        if (rand(0, 5) > $k) {
+                            $smaller = $k;
+                        } else {
+                            $smaller = null;
+                        }
+
+                        return [$pairs, $smaller];
+                    }
+
+                    $k = rand(0, 10);
+                    $bounded = $k < min(rand(0, 3), 7) ? $k : null;',
+                'assertions' => [
+                    '$bounded===' => 'int<0, 2>|null',
+                ],
+            ],
+            'intRangeBoundComparisonIgnoresACallThatWritesTheVariable' => [
+                'code' => '<?php
+                    /** @return int<0, 5> */
+                    function change(int &$n): int {
+                        $n = 100;
+                        return 5;
+                    }
+
+                    $j = rand(0, 10);
+                    $bounded = $j < change($j) ? $j : null;
+                    $k = rand(0, 10);
+                    $assigned = $k < ($k = rand(0, 5)) ? $k : null;',
+                'assertions' => [
+                    '$bounded===' => 'int|null',
+                    '$assigned===' => 'int<0, 5>|null',
+                ],
+            ],
             'intRangeBoundComparisonIgnoresOperandsThatAreNotPlainVariables' => [
                 'code' => '<?php
                     /**
@@ -1975,6 +2071,105 @@ final class IntRangeTest extends TestCase
                     $j = 0;
 
                     echo $_arr[$j];',
+            ],
+            'incrementedIntBelowPhpIntMaxIsContainedInARangeUpToPhpIntMax' => [
+                'code' => '<?php
+                    /** @param int<2, 9223372036854775807> $i */
+                    function takes(int $i): void { echo $i; }
+
+                    function review(int $revision): void {
+                        if ($revision < 1 || $revision >= PHP_INT_MAX) {
+                            return;
+                        }
+                        takes($revision + 1);
+                    }',
+            ],
+            'intRangeContainedInARangeUpToPhpIntMaxWithoutALowerBound' => [
+                'code' => '<?php
+                    /** @param int<min, 9223372036854775807> $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<3, 4> $i */
+                    function give(int $i): void { takes($i); }',
+            ],
+            'intRangeContainedInARangeFromPhpIntMinWithoutAnUpperBound' => [
+                'code' => '<?php
+                    /** @param int<-9223372036854775808, max> $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<3, 4> $i */
+                    function give(int $i): void { takes($i); }',
+            ],
+            'intRangeContainedInARangeFromPhpIntMin' => [
+                'code' => '<?php
+                    /** @param int<-9223372036854775808, 10> $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<3, 4> $i */
+                    function give(int $i): void { takes($i); }',
+            ],
+            'intRangeWithoutALowerBoundContainedInARangeFromPhpIntMin' => [
+                'code' => '<?php
+                    /** @param int<-9223372036854775808, 10> $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<min, 4> $i */
+                    function give(int $i): void { takes($i); }',
+            ],
+            'intRangeWithoutAnUpperBoundContainedInARangeUpToPhpIntMax' => [
+                'code' => '<?php
+                    /** @param int<3, 9223372036854775807> $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<4, max> $i */
+                    function give(int $i): void { takes($i); }',
+            ],
+            'intContainedInARangeFromPhpIntMinToPhpIntMax' => [
+                'code' => '<?php
+                    /** @param int<-9223372036854775808, 9223372036854775807> $i */
+                    function takes(int $i): void { echo $i; }
+
+                    function give(int $i): void { takes($i); }',
+            ],
+            'unorderedLiteralsContainAnIntRange' => [
+                'code' => '<?php
+                    /** @param 5|3|1|4|2|9 $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<2, 5> $i */
+                    function give(int $i): void { takes($i); }',
+            ],
+            'intRangeContainedInLiteralsUpToPhpIntMax' => [
+                'code' => '<?php
+                    /** @param 9223372036854775806|9223372036854775807 $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<9223372036854775806, 9223372036854775807> $i */
+                    function give(int $i): void { takes($i); }',
+            ],
+            'intRangeWithoutAnUpperBoundContainedInPhpIntMax' => [
+                'code' => '<?php
+                    /** @param 0|9223372036854775807 $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<9223372036854775807, max> $i */
+                    function give(int $i): void { takes($i); }',
+            ],
+            'intRangeContainedInLiteralsFromPhpIntMin' => [
+                'code' => '<?php
+                    /** @param -9223372036854775808|-9223372036854775807 $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<-9223372036854775808, -9223372036854775807> $i */
+                    function give(int $i): void { takes($i); }',
+            ],
+            'intRangeWithoutALowerBoundContainedInPhpIntMin' => [
+                'code' => '<?php
+                    /** @param 0|-9223372036854775808 $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<min, -9223372036854775808> $i */
+                    function give(int $i): void { takes($i); }',
             ],
             'modulo' => [
                 'code' => '<?php
@@ -2442,7 +2637,7 @@ final class IntRangeTest extends TestCase
             ],
             'rangeOverflow' => [
                 'code' => '<?php
-                    $i = (int)ceil(1);
+                    $i = rand(0, 1) ? (int)ceil(1) : "a";
                     if ($i <= 9223372036854775807) {
                         $z = $i;
                     } else {
@@ -2450,7 +2645,7 @@ final class IntRangeTest extends TestCase
                     }
                 ',
                 'assertions' => [
-                    '$z' => 'int<min, 9223372036854775807>|null',
+                    '$z' => 'int|null|string',
                 ],
             ],
         ];
@@ -2474,7 +2669,7 @@ final class IntRangeTest extends TestCase
                             if (is_float($sum)) {}
                         }
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'negatedFloatCheckOnBoundedAdditionIsRedundant' => [
                 'code' => '<?php
@@ -2485,7 +2680,7 @@ final class IntRangeTest extends TestCase
                         $sum = getSmall() + getSmall();
                         if (!is_float($sum)) {}
                     }',
-                'error_message' => 'RedundantCondition',
+                'error_message' => 'RedundantConditionGivenDocblockType',
             ],
             'truthinessOfIntRangesWithGapsAndNullIsRisky' => [
                 'code' => '<?php
@@ -2502,6 +2697,38 @@ final class IntRangeTest extends TestCase
                         if ($a) {}
                     }',
                 'error_message' => 'RiskyTruthyFalsyComparison',
+            ],
+            'comparisonOfAnIntWithPhpIntMaxIsRedundant' => [
+                'code' => '<?php
+                    final class C {
+                        public int $i = 0;
+                    }
+
+                    function f(C $c): void {
+                        assert($c->i <= PHP_INT_MAX);
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - Type int for $c->i is always <= 9223372036854775807',
+            ],
+            'comparisonOfAnIntWithPhpIntMinIsRedundant' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        if (PHP_INT_MIN <= $i) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - Type int for $i is always >= -9223372036854775808',
+            ],
+            'comparisonOfAnIntWithTheValueOfPhpIntMaxIsRedundant' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        if ($i <= 9223372036854775807) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - Type int for $i is always <= 9223372036854775807',
+            ],
+            'comparisonOfAnIntGreaterThanPhpIntMaxIsImpossible' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        if ($i > PHP_INT_MAX) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - Type int for $i is never > 9223372036854775807',
             ],
             'checkInsideAnOrOfRangesIsRedundant' => [
                 'code' => '<?php
@@ -2557,7 +2784,7 @@ final class IntRangeTest extends TestCase
                         }
                         return $s;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'negationOfABoundedSumCannotOverflowToFloat' => [
                 'code' => '<?php
@@ -2571,7 +2798,7 @@ final class IntRangeTest extends TestCase
                         }
                         return $s;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'negationOfANonNegativeIntCannotOverflowToFloat' => [
                 'code' => '<?php
@@ -2583,7 +2810,7 @@ final class IntRangeTest extends TestCase
                         }
                         return $t;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'negationOfALowerBoundedIntCannotOverflowToFloat' => [
                 'code' => '<?php
@@ -2595,7 +2822,7 @@ final class IntRangeTest extends TestCase
                         }
                         return $t;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'unaryPlusOfAnIntCannotOverflowToFloat' => [
                 'code' => '<?php
@@ -2621,7 +2848,7 @@ final class IntRangeTest extends TestCase
                         }
                         return $p;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'powOfABoundNotOverflowingCannotOverflowToFloat' => [
                 'code' => '<?php
@@ -2633,7 +2860,7 @@ final class IntRangeTest extends TestCase
                         }
                         return $p;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'oddPowOfABoundedNegativeIntRangeCannotOverflowToFloat' => [
                 'code' => '<?php
@@ -2645,7 +2872,7 @@ final class IntRangeTest extends TestCase
                         }
                         return $p;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'evenPowOfABoundedIntRangeOfBothSignsCannotOverflowToFloat' => [
                 'code' => '<?php
@@ -2657,7 +2884,7 @@ final class IntRangeTest extends TestCase
                         }
                         return $p;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'powWithAnExponentOfOneCannotOverflowToFloat' => [
                 'code' => '<?php
@@ -2669,7 +2896,7 @@ final class IntRangeTest extends TestCase
                         }
                         return $p;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'powFunctionWithAnExponentOfOneCannotOverflowToFloat' => [
                 'code' => '<?php
@@ -2681,7 +2908,7 @@ final class IntRangeTest extends TestCase
                         }
                         return $p;
                     }',
-                'error_message' => 'TypeDoesNotContainType',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'castOfANegatedLowerBoundedIntIsRedundant' => [
                 'code' => '<?php
@@ -2689,7 +2916,7 @@ final class IntRangeTest extends TestCase
                     function f(int $i): int {
                         return (int) -$i;
                     }',
-                'error_message' => 'RedundantCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Redundant cast',
+                'error_message' => 'RedundantCastGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Redundant cast',
             ],
             'castOfASubtractionFromAPositiveIntIsRedundant' => [
                 'code' => '<?php
@@ -2697,7 +2924,7 @@ final class IntRangeTest extends TestCase
                     function f(int $n): int {
                         return (int) ($n - 1);
                     }',
-                'error_message' => 'RedundantCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Redundant cast',
+                'error_message' => 'RedundantCastGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Redundant cast',
             ],
             'castOfAnAdditionToANonPositiveIntIsRedundant' => [
                 'code' => '<?php
@@ -2705,7 +2932,7 @@ final class IntRangeTest extends TestCase
                     function f(int $n): int {
                         return (int) ($n + 1);
                     }',
-                'error_message' => 'RedundantCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Redundant cast',
+                'error_message' => 'RedundantCastGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Redundant cast',
             ],
             'castOfASumOfAPositiveAndANegativeIntIsRedundant' => [
                 'code' => '<?php
@@ -2716,7 +2943,7 @@ final class IntRangeTest extends TestCase
                     function f(int $a, int $b): int {
                         return (int) ($a + $b);
                     }',
-                'error_message' => 'RedundantCast',
+                'error_message' => 'RedundantCastGivenDocblockType',
             ],
             'castOfAProductOfANonNegativeIntAndABitIsRedundant' => [
                 'code' => '<?php
@@ -2727,7 +2954,7 @@ final class IntRangeTest extends TestCase
                     function f(int $a, int $b): int {
                         return (int) ($a * $b);
                     }',
-                'error_message' => 'RedundantCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Redundant cast',
+                'error_message' => 'RedundantCastGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Redundant cast',
             ],
             'evenPowerOfANonNegativeIntIsNotPositive' => [
                 'code' => '<?php
@@ -2739,7 +2966,34 @@ final class IntRangeTest extends TestCase
                     function shareOfSquaredLength(string $text): int {
                         return share(strlen($text) ** 2);
                     }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:38 - Argument 1 of share expects int<1, max>, but parent type int<0, max> provided',
+            ],
+            'intRangeOneAboveLiteralsIsNotContained' => [
+                'code' => '<?php
+                    /** @param 1|2|3|4 $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<1, 5> $i */
+                    function give(int $i): void { takes($i); }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'intRangeUpToPhpIntMaxIsNotContainedInPhpIntMax' => [
+                'code' => '<?php
+                    /** @param 0|9223372036854775807 $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<9223372036854775806, 9223372036854775807> $i */
+                    function give(int $i): void { takes($i); }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'intRangeFromPhpIntMinIsNotContainedInPhpIntMin' => [
+                'code' => '<?php
+                    /** @param 0|-9223372036854775808 $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<-9223372036854775808, -9223372036854775807> $i */
+                    function give(int $i): void { takes($i); }',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'comparisonBelowTheRangeNamesLessThan' => [
                 'code' => '<?php
@@ -2876,12 +3130,116 @@ final class IntRangeTest extends TestCase
                     /**
                      * @param int<1,12> $a
                      * @return int<-1, 11>
-                     * @psalm-suppress InvalidReturnStatement
+                     * @psalm-suppress LessSpecificReturnStatement
                      */
                     function scope(int $a){
                         return $a;
                     }',
-                'error_message' => 'InvalidReturnType',
+                'error_message' => 'MoreSpecificReturnType',
+            ],
+            'disjointIntRangeReturned' => [
+                'code' => '<?php
+                    /**
+                     * @param int<-5, 0> $a
+                     * @return positive-int
+                     */
+                    function scope(int $a): int {
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'intRangeAssignedToAPropertyOfAnOverlappingRange' => [
+                'code' => '<?php
+                    final class Page {
+                        /** @var positive-int */
+                        public int $size = 10;
+                    }
+
+                    /** @param list<string> $items */
+                    function resize(Page $page, array $items): void {
+                        $page->size = count($items);
+                    }',
+                'error_message' => 'PropertyTypeCoercion',
+            ],
+            'intRangeAssignedToAPropertyOfADisjointRange' => [
+                'code' => '<?php
+                    final class Page {
+                        /** @var positive-int */
+                        public int $size = 10;
+                    }
+
+                    /** @param int<-5, 0> $size */
+                    function resize(Page $page, int $size): void {
+                        $page->size = $size;
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'intRangeForADisjointRange' => [
+                'code' => '<?php
+                    /** @param positive-int $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<-5, 0> $i */
+                    function give(int $i): void { takes($i); }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'intRangeForLiteralsOutsideOfIt' => [
+                'code' => '<?php
+                    /** @param 1|2 $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<3, 9> $i */
+                    function give(int $i): void { takes($i); }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'intRangeOrStringForAnOverlappingRange' => [
+                'code' => '<?php
+                    /** @param positive-int $i */
+                    function takes($i): void { echo $i; }
+
+                    /** @param int<0, max>|string $i */
+                    function give($i): void { takes($i); }',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'returnTypeOfAnOverrideOverlappingTheInheritedRange' => [
+                'code' => '<?php
+                    interface Sized {
+                        /** @return positive-int */
+                        public function size(): int;
+                    }
+
+                    final class Items implements Sized {
+                        /** @return int<0, max> */
+                        public function size(): int { return 0; }
+                    }',
+                'error_message' => 'LessSpecificImplementedReturnType',
+            ],
+            'arrayKeyOffsetOfAnUnsealedShapeWithLiteralStringKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x: string, ...<literal-string, string>} $names
+                     * @param array-key $key
+                     */
+                    function name(array $names, $key): string { return $names[$key]; }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'literalIntOffsetOfAShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array{0: string, 1: string} $names
+                     * @param literal-int $i
+                     */
+                    function name(array $names, int $i): string { return $names[$i]; }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'intRangeOffsetOverlappingTheKeysOfAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array<positive-int, string> $names
+                     * @param int<0, max> $i
+                     */
+                    function name(array $names, int $i): string { return $names[$i]; }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
             ],
             'assertOutOfRange' => [
                 'code' => '<?php

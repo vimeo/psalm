@@ -13,6 +13,7 @@ use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TCallableString;
+use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TEmptyNumeric;
 use Psalm\Type\Atomic\TEmptyScalar;
@@ -22,20 +23,26 @@ use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyScalar;
+use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TNumericString;
+use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
+use function array_any;
+use function array_push;
+use function array_slice;
 use function array_values;
 
 /**
@@ -82,22 +89,24 @@ final class AtomicParts
                     : null;
             }
 
-            $string_and_array = [
-                new TCallableString($from_docblock),
-                Atomic::create('callable-array', null, [], [], null, null, null, $from_docblock),
-            ];
+            $parts = self::splitCallable($type);
 
             // as with a class, whether a Traversable may be invokable is up to the comparators
-            return $other instanceof TIterable
-                ? $string_and_array
-                : [
-                    ...$string_and_array,
-                    new TCallableObject(
-                        $from_docblock,
-                        $type->params !== null || $type->return_type !== null ? $type : null,
-                    ),
-                ];
+            return $other instanceof TIterable ? [$parts[0], $parts[1]] : $parts;
         }
+
+        return self::getKindParts($type);
+    }
+
+    /**
+     * The parts of a type that stands for several kinds: numeric, array-key and the scalars
+     *
+     * @return non-empty-list<Atomic>|null
+     * @psalm-pure
+     */
+    public static function getKindParts(Atomic $type): ?array
+    {
+        $from_docblock = $type->from_docblock;
 
         return match ($type::class) {
             TNumeric::class => [
@@ -149,26 +158,6 @@ final class AtomicParts
             ],
             default => null,
         };
-    }
-
-    /**
-     * The parts of a scalar that are of one kind, as a runtime check proves them (not docblock-only)
-     *
-     * @param class-string<TInt>|class-string<TFloat>|class-string<TString>|class-string<TBool> $kind
-     * @return list<Atomic>
-     * @psalm-pure
-     */
-    public static function getScalarPartsOfKind(TScalar $type, string $kind): array
-    {
-        $parts = [];
-
-        foreach (self::getScalarParts($type) ?? [] as $part) {
-            if ($part instanceof $kind) {
-                $parts[] = $part->setFromDocblock(false);
-            }
-        }
-
-        return $parts;
     }
 
     /**
@@ -225,6 +214,142 @@ final class AtomicParts
     }
 
     /**
+     * The types of a union, with each type that stands for several kinds replaced by them: an array-key by an int
+     * and a string, a numeric or a scalar by each kind of value it may be. With $template_bounds, a template bounded by
+     * one of these types is replaced by the kinds of its bound too
+     *
+     * @param non-empty-array<string, Atomic> $types
+     * @return non-empty-array<string, Atomic>
+     * @psalm-pure
+     */
+    public static function splitKinds(array $types, bool $template_bounds = false): array
+    {
+        $split_types = null;
+        $index = 0;
+
+        foreach ($types as $key => $type) {
+            $parts = self::getKindParts(
+                $template_bounds && $type instanceof TTemplateParam && $type->as->isSingleAtomic()
+                    ? $type->as->getSingleAtomic()
+                    : $type,
+            );
+
+            if ($parts !== null) {
+                // the types before the first one that splits are kept as they are
+                $split_types ??= array_slice($types, 0, $index, true);
+
+                foreach ($parts as $part) {
+                    $split_types[$part->getKey()] = $part;
+                }
+            } elseif ($split_types !== null) {
+                $split_types[$key] = $type;
+            }
+
+            $index++;
+        }
+
+        return $split_types ?? $types;
+    }
+
+    /**
+     * The types of a union, with each iterable and callable replaced by the array and the other types it may be. Next
+     * to an array a callable stays whole, so that the offsets of that array are not reported as missing from the
+     * callable.
+     *
+     * @param non-empty-array<string, Atomic> $types
+     * @return non-empty-array<string, Atomic>
+     */
+    public static function splitIterablesAndCallables(array $types, Codebase $codebase): array
+    {
+        $types = self::splitIterables($types, $codebase);
+
+        if (isset($types['array'])) {
+            return $types;
+        }
+
+        $split_types = [];
+
+        foreach ($types as $key => $type) {
+            if (!$type instanceof TCallable) {
+                $split_types[$key] = $type;
+
+                continue;
+            }
+
+            foreach (self::splitCallable($type) as $part) {
+                $split_types[$part->getKey()] = $part;
+            }
+        }
+
+        return $split_types;
+    }
+
+    /**
+     * The atomic types, with each callable replaced by the string, the array and the object it may be
+     *
+     * @param array<Atomic> $types
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    public static function splitCallables(array $types): array
+    {
+        $split_types = [];
+
+        foreach ($types as $type) {
+            if ($type instanceof TCallable) {
+                array_push($split_types, ...self::splitCallable($type));
+            } else {
+                $split_types[] = $type;
+            }
+        }
+
+        return $split_types;
+    }
+
+    /**
+     * The string, the array and the object a callable may be
+     *
+     * @return array{TCallableString, Atomic, TCallableObject}
+     * @psalm-pure
+     */
+    public static function splitCallable(TCallable $type): array
+    {
+        $from_docblock = $type->from_docblock;
+
+        return [
+            new TCallableString($from_docblock),
+            TKeyedArray::makeCallable([
+                new Union([new TClassString(from_docblock: $from_docblock), new TObject($from_docblock)]),
+                new Union([new TNonEmptyString($from_docblock)]),
+            ], from_docblock: $from_docblock),
+            new TCallableObject(
+                $from_docblock,
+                $type->params !== null
+                    || $type->return_type !== null
+                    || $type->purity->getId() !== Type::getImpure()->getId()
+                    ? $type
+                    : null,
+            ),
+        ];
+    }
+
+    /**
+     * Whether an iterable can't be an array, as it is intersected with an object or a template of objects
+     *
+     * @psalm-pure
+     */
+    public static function isTraversableOnly(TIterable $type): bool
+    {
+        return array_any(
+            $type->extra_types,
+            static fn(Atomic $extra): bool => $extra instanceof TNamedObject
+                || $extra instanceof TObject
+                || ($extra instanceof TTemplateParam
+                    && $extra->as->isObjectType()),
+        );
+    }
+
+    /**
      * The array and the Traversable an iterable may be
      *
      * @return non-empty-list<Atomic>
@@ -234,8 +359,7 @@ final class AtomicParts
         $from_docblock = $type->from_docblock;
         $traversable = self::getTraversable($type);
 
-        // an iterable intersected with another type is an object
-        if ($type->extra_types) {
+        if (self::isTraversableOnly($type)) {
             return [$traversable];
         }
 
@@ -274,6 +398,6 @@ final class AtomicParts
             }
         }
 
-        return $array_keys ? TypeCombiner::combine($array_keys) : null;
+        return $array_keys !== [] ? TypeCombiner::combine($array_keys) : null;
     }
 }

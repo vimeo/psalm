@@ -73,7 +73,7 @@ final class ExitAnalyzer
                     $statements_analyzer->taint_flow_graph,
                     'exit',
                     0,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 );
             }
 
@@ -83,7 +83,7 @@ final class ExitAnalyzer
                     false,
                 );
 
-                if (ArgumentAnalyzer::verifyType(
+                ArgumentAnalyzer::verifyType(
                     $statements_analyzer,
                     $expr_type,
                     new Union([new TInt(), new TString()]),
@@ -91,19 +91,17 @@ final class ExitAnalyzer
                     'exit',
                     null,
                     0,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt->expr),
+                    new CodeLocation($statements_analyzer, $stmt->expr),
                     $stmt->expr,
                     $context,
                     null,
                     $exit_param,
-                    false,
+                    null,
                     null,
                     true,
                     true,
                     new CodeLocation($statements_analyzer, $stmt),
-                ) === false) {
-                    return false;
-                }
+                );
             }
 
             $context->inside_call = false;

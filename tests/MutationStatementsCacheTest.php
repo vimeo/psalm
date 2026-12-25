@@ -201,7 +201,7 @@ final class MutationStatementsCacheTest extends TestCase
 
         RuntimeCaches::clearAll();
 
-        $this->parser_cache = new CountingParserCacheProvider($this->testConfig, '');
+        $this->parser_cache = new CountingParserCacheProvider($this->testConfig);
         $this->project_analyzer = new ProjectAnalyzer(
             $this->testConfig,
             new Providers($this->file_provider, $this->parser_cache),

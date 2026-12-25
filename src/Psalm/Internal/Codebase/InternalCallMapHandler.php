@@ -7,6 +7,10 @@ namespace Psalm\Internal\Codebase;
 use PhpParser;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArrayFunctionArgumentsAnalyzer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -14,17 +18,19 @@ use Psalm\NodeTypeProvider;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
-use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
-use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use ReflectionFunction;
 use UnexpectedValueException;
 
-use function array_key_first;
+use function array_any;
+use function array_filter;
+use function array_find;
+use function array_map;
 use function array_search;
-use function arsort;
+use function array_slice;
+use function array_unshift;
 use function assert;
 use function count;
 use function dirname;
@@ -33,6 +39,7 @@ use function fclose;
 use function fgets;
 use function fopen;
 use function function_exists;
+use function in_array;
 use function intdiv;
 use function is_int;
 use function is_string;
@@ -84,8 +91,10 @@ final class InternalCallMapHandler
     /** see keepsStateBetweenCalls() */
     private const STATEFUL_FUNCTIONS = ['strtok' => true, 'inflate_add' => true];
 
-    private static ?int $loaded_php_major_version = null;
-    private static ?int $loaded_php_minor_version = null;
+    private const MAX_UNPACKED_LENGTH_VARIANTS = 16;
+
+    /** The PHP version of $call_map, without its patch number: 804 for PHP 8.4 */
+    private static ?int $loaded_php_version = null;
 
     /**
      * @var non-empty-array<lowercase-string, array<int|string,string>>|null
@@ -103,11 +112,12 @@ final class InternalCallMapHandler
     private static ?array $taint_sink_map = null;
 
     /**
-     * The extension of each function and method, and of each class, of the callmaps loaded, by version
+     * The extension of each function (`strlen`) and class (`pdo::`) by the callmap version (e.g. 80) it applies from,
+     * null from one that lacks the symbol
      *
-     * @var array<int, array{array<string, string>, array<string, string>}>
+     * @var array<string, array<int, string|null>>|null
      */
-    private static array $extensions = [];
+    private static ?array $extensions = null;
 
     /** @var array<lowercase-string, list<string>>|null */
     private static ?array $newest_param_names = null;
@@ -161,7 +171,6 @@ final class InternalCallMapHandler
             $possible_callables,
             $args,
             $nodes,
-            $method_id,
         );
     }
 
@@ -174,143 +183,308 @@ final class InternalCallMapHandler
         array $callables,
         array $args,
         ?NodeTypeProvider $nodes,
-        string $method_id,
     ): TCallable {
         if (count($callables) === 1) {
             return $callables[0];
         }
 
-        $matching_param_count_callable = null;
-        $matching_coerced_param_count_callable = null;
+        if ($args === []) {
+            // the arguments may not be known: `max(...)` takes any number of them, not only an array
+            return array_find(
+                $callables,
+                static function (TCallable $callable): bool {
+                    $params = $callable->params ?? [];
 
-        foreach ($callables as $possible_callable) {
-            $possible_function_params = $possible_callable->params;
+                    return $params === []
+                        || $params[0]->is_optional
+                        || $params[count($params) - 1]->is_variadic;
+                },
+            ) ?? $callables[0];
+        }
 
-            assert($possible_function_params !== null);
+        // a sealed list unpacked as an argument stands for the values it holds
+        $unpacked_values = [];
 
-            $all_args_match = true;
-            $type_coerced = false;
-
-            $last_param = count($possible_function_params)
-                ? $possible_function_params[count($possible_function_params) - 1]
+        foreach ($args as $argument_offset => $arg) {
+            $values = $arg->unpack && $arg->name === null && $nodes
+                ? ArgumentsAnalyzer::getUnpackedValues($codebase, $nodes->getType($arg->value))
                 : null;
 
-            $mandatory_param_count = count($possible_function_params);
-
-            foreach ($possible_function_params as $i => $possible_function_param) {
-                if ($possible_function_param->is_optional) {
-                    $mandatory_param_count = $i;
-                    break;
-                }
+            if ($values !== null) {
+                $unpacked_values[$argument_offset] = $values;
             }
-
-            if ($mandatory_param_count > count($args) && !($last_param && $last_param->is_variadic)) {
-                continue;
-            }
-
-            foreach ($args as $argument_offset => $arg) {
-                if ($arg->name !== null) {
-                    // a named argument is matched with the parameter of that name
-                    $function_param = null;
-
-                    foreach ($possible_function_params as $candidate_param) {
-                        if ($candidate_param->name === $arg->name->name) {
-                            $function_param = $candidate_param;
-                            break;
-                        }
-                    }
-
-                    // a variadic parameter of a builtin doesn't take unknown named arguments
-                    if ($function_param === null) {
-                        $all_args_match = false;
-                        break;
-                    }
-                } elseif ($argument_offset >= count($possible_function_params)) {
-                    if (!$last_param || !$last_param->is_variadic) {
-                        $all_args_match = false;
-                        break;
-                    }
-
-                    $function_param = $last_param;
-                } else {
-                    $function_param = $possible_function_params[$argument_offset];
-                }
-
-                $param_type = $function_param->type;
-
-                if (!$param_type) {
-                    continue;
-                }
-
-                if (!$nodes
-                    || !($arg_type = $nodes->getType($arg->value))
-                ) {
-                    continue;
-                }
-
-                if ($arg_type->hasMixed()) {
-                    continue;
-                }
-
-                if ($arg->unpack && !$function_param->is_variadic) {
-                    if ($arg_type->hasArray()) {
-                        /**
-                         * @var TArray|TKeyedArray
-                         */
-                        $array_atomic_type = $arg_type->getArray();
-
-                        if ($array_atomic_type instanceof TKeyedArray) {
-                            $arg_type = $array_atomic_type->getGenericValueType();
-                        } else {
-                            $arg_type = $array_atomic_type->type_params[1];
-                        }
-                    }
-                }
-
-                $arg_result = new TypeComparisonResult();
-
-                if (UnionTypeComparator::isContainedBy(
-                    $codebase,
-                    $arg_type,
-                    $param_type,
-                    true,
-                    true,
-                    $arg_result,
-                ) || $arg_result->type_coerced) {
-                    if ($arg_result->type_coerced) {
-                        $type_coerced = true;
-                    }
-
-                    continue;
-                }
-
-                $all_args_match = false;
-                break;
-            }
-
-            if (count($args) === count($possible_function_params)) {
-                $matching_param_count_callable = $possible_callable;
-            }
-
-            if ($all_args_match && (!$type_coerced || $method_id === 'max' || $method_id === 'min')) {
-                return $possible_callable;
-            }
-
-            if ($all_args_match) {
-                $matching_coerced_param_count_callable = $possible_callable;
-            }
-        }
-
-        if ($matching_coerced_param_count_callable) {
-            return $matching_coerced_param_count_callable;
-        }
-
-        if ($matching_param_count_callable) {
-            return $matching_param_count_callable;
         }
 
         // if we don't succeed in finding a match, set to the first possible and wait for issues below
-        return $callables[0];
+        $callable = self::findMatchingCallable($codebase, $callables, $args, $nodes, $unpacked_values)
+            ?? $callables[0];
+
+        // a list whose last items may be missing gives an argument list of each length, and the function returns
+        // what the signature matching each of them returns
+        foreach (self::getUnpackedValuesOfEachLength($unpacked_values) as $values_of_a_length) {
+            $matching_callable = self::findMatchingCallable(
+                $codebase,
+                $callables,
+                $args,
+                $nodes,
+                $values_of_a_length,
+            );
+
+            if ($matching_callable !== null && $matching_callable !== $callable) {
+                $callable = $callable->replace(
+                    $callable->params,
+                    Type::combineUnionTypes($callable->return_type, $matching_callable->return_type, $codebase),
+                );
+            }
+        }
+
+        return $callable;
+    }
+
+    /**
+     * @param array<int, list<Union>> $unpacked_values
+     * @return list<array<int, list<Union>>>
+     * @psalm-capabilities read-props
+     */
+    private static function getUnpackedValuesOfEachLength(array $unpacked_values): array
+    {
+        $variants = [[]];
+
+        foreach ($unpacked_values as $argument_offset => $values) {
+            $lengths = [];
+
+            foreach ($values as $value_index => $value) {
+                if ($value->possibly_undefined) {
+                    $lengths[] = $value_index;
+                }
+            }
+
+            $lengths[] = count($values);
+
+            if (count($variants) * count($lengths) > self::MAX_UNPACKED_LENGTH_VARIANTS) {
+                Perf\Collector::cap('callmap.unpacked_length_variants');
+
+                return [];
+            }
+
+            $new_variants = [];
+
+            foreach ($variants as $variant) {
+                foreach ($lengths as $length) {
+                    $variant[$argument_offset] = array_map(
+                        static fn(Union $value): Union => $value->setPossiblyUndefined(false),
+                        array_slice($values, 0, $length),
+                    );
+                    $new_variants[] = $variant;
+                }
+            }
+
+            $variants = $new_variants;
+        }
+
+        return count($variants) > 1 ? $variants : [];
+    }
+
+    /**
+     * The values the arguments pass, each with the offset or the name of the parameter it is bound to, as the
+     * validation of the arguments binds them. The type is null when it is not known.
+     *
+     * @param  list<PhpParser\Node\Arg>  $args
+     * @param  array<int, list<Union>>  $unpacked_values
+     * @return list<array{int|string, ?Union}>
+     */
+    private static function getPassedValues(
+        Codebase $codebase,
+        array $args,
+        ?NodeTypeProvider $nodes,
+        array $unpacked_values,
+    ): array {
+        $passed_values = [];
+
+        foreach ($args as $argument_offset => $arg) {
+            if (isset($unpacked_values[$argument_offset])) {
+                foreach ($unpacked_values[$argument_offset] as $value_type) {
+                    $passed_values[] = [count($passed_values), $value_type];
+                }
+
+                continue;
+            }
+
+            $arg_type = $nodes?->getType($arg->value);
+
+            if ($arg_type && $arg->unpack) {
+                $arg_type = ArrayFunctionArgumentsAnalyzer::getUnpackedValueType(
+                    $codebase,
+                    ArrayAnalyzer::getUnpackedType($codebase, $arg_type),
+                );
+            }
+
+            $passed_values[] = [
+                $arg->name->name ?? count($passed_values),
+                $arg_type?->setPossiblyUndefined(false),
+            ];
+        }
+
+        return $passed_values;
+    }
+
+    /**
+     * The signature the arguments match, else the signatures taking a part of their values combined in one, else one
+     * with as many parameters
+     *
+     * @param  non-empty-list<TCallable>  $callables
+     * @param  list<PhpParser\Node\Arg>  $args
+     * @param  array<int, list<Union>>  $unpacked_values
+     */
+    private static function findMatchingCallable(
+        Codebase $codebase,
+        array $callables,
+        array $args,
+        ?NodeTypeProvider $nodes,
+        array $unpacked_values,
+    ): ?TCallable {
+        $passed_values = self::getPassedValues($codebase, $args, $nodes, $unpacked_values);
+
+        $definite_value_count = count(array_filter(
+            $passed_values,
+            static fn(array $value): bool => !$value[1]?->possibly_undefined,
+        ));
+
+        $has_unknown_count = array_any(
+            $args,
+            static fn(PhpParser\Node\Arg $arg, int $offset): bool => $arg->unpack
+                && !isset($unpacked_values[$offset]),
+        );
+
+        $same_count_callable = null;
+        $possible_callables = [];
+
+        foreach ($callables as $callable) {
+            $params = $callable->params;
+            assert($params !== null);
+
+            $last_param = $params[count($params) - 1] ?? null;
+            $variadic_param = $last_param?->is_variadic ? $last_param : null;
+
+            $mandatory_param_count = 0;
+            foreach ($params as $param) {
+                if ($param->is_optional || $param->is_variadic) {
+                    break;
+                }
+                $mandatory_param_count++;
+            }
+
+            if ($mandatory_param_count > $definite_value_count && !$has_unknown_count) {
+                continue;
+            }
+
+            if (count($passed_values) === count($params)) {
+                $same_count_callable = $callable;
+            }
+
+            $only_coerced = true;
+            $split_params = [];
+
+            foreach ($passed_values as $value_index => [$param_key, $value_type]) {
+                // a variadic parameter of a builtin doesn't take unknown named arguments
+                $param = is_string($param_key)
+                    ? array_find($params, static fn(FunctionLikeParameter $param): bool => $param->name === $param_key)
+                    : $params[$param_key] ?? $variadic_param;
+
+                if ($param === null) {
+                    continue 2;
+                }
+
+                if (!$param->type || !$value_type || $value_type->hasMixed()) {
+                    continue;
+                }
+
+                // an optional parameter takes a value that may be undefined
+                $param_type = $param->is_optional ? $param->type->setPossiblyUndefined(true) : $param->type;
+                $comparison_result = new TypeComparisonResult();
+
+                if (UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    $value_type,
+                    $param_type,
+                    true,
+                    true,
+                    $comparison_result,
+                )) {
+                    continue;
+                }
+
+                if (!$comparison_result->type_coerced) {
+                    // `0|array` has a part `array` takes, `bool` has one `false` is
+                    if (!UnionTypeComparator::canBeContainedBy($codebase, $value_type, $param_type, true)
+                        && !UnionTypeComparator::canBeContainedBy($codebase, $param->type, $value_type, true)
+                    ) {
+                        continue 2;
+                    }
+
+                    $only_coerced = false;
+                }
+
+                $split_params[$value_index] = $param;
+            }
+
+            if ($split_params === []) {
+                return $callable;
+            }
+
+            // the first gives the combined signature its parameters
+            if ($only_coerced) {
+                array_unshift($possible_callables, [$callable, $split_params]);
+            } else {
+                $possible_callables[] = [$callable, $split_params];
+            }
+        }
+
+        return $possible_callables === []
+            ? $same_count_callable
+            : self::combineCallables($codebase, $possible_callables);
+    }
+
+    /**
+     * The signature of a call whose values go to one of several signatures: it returns what any of them does
+     *
+     * @param non-empty-list<array{TCallable, non-empty-array<int, FunctionLikeParameter>}> $callables each with its
+     *     parameters taking only a part of a value, by the offset of the value
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function combineCallables(Codebase $codebase, array $callables): TCallable
+    {
+        [$first_callable, $first_split_params] = $callables[0];
+
+        if (count($callables) === 1) {
+            return $first_callable;
+        }
+
+        $return_type = null;
+        $param_type = null;
+        $split_values = [];
+
+        foreach ($callables as [$callable, $split_params]) {
+            $return_type = Type::combineUnionTypes($return_type, $callable->return_type, $codebase);
+            $split_values += $split_params;
+
+            foreach ($split_params as $split_param) {
+                $param_type = Type::combineUnionTypes($param_type, $split_param->type, $codebase);
+            }
+        }
+
+        $params = $first_callable->params ?? [];
+
+        // with several values split, a combination of their parts may match no signature
+        if (count($split_values) === 1) {
+            foreach ($params as $offset => $param) {
+                if (in_array($param, $first_split_params, true)) {
+                    $params[$offset] = $param->setType($param_type);
+                }
+            }
+        }
+
+        return $first_callable->replace($params, $return_type);
     }
 
     /**
@@ -330,27 +504,19 @@ final class InternalCallMapHandler
             return null;
         }
 
-        $call_map_functions = [];
-        $call_map_functions[] = $call_map[$call_map_key];
-
-        for ($i = 1; $i < 10; ++$i) {
-            if (!isset($call_map[$call_map_key . '\'' . $i])) {
-                break;
-            }
-
-            $call_map_functions[] = $call_map[$call_map_key . '\'' . $i];
-        }
-
         $possible_callables = [];
 
-        foreach ($call_map_functions as $call_map_function_args) {
+        // the other signatures of `max` are `max'1`, `max'2`...
+        $key = $call_map_key;
+
+        do {
+            $call_map_function_args = $call_map[$key];
             assert(isset($call_map_function_args[0]) || isset($call_map_function_args[-1]));
             $return_type = Type::parseString($call_map_function_args[0] ?? $call_map_function_args[-1]);
             unset($call_map_function_args[0], $call_map_function_args[-1], $call_map_function_args[-2]);
 
             $function_params = [];
-
-            $arg_offset = 0;
+            $sinks = self::$taint_sink_map[$key] ?? self::$taint_sink_map[$call_map_key] ?? [];
 
             /** @var array<string, string> $call_map_function_args */
             foreach ($call_map_function_args as $arg_name => $arg_type) {
@@ -358,7 +524,7 @@ final class InternalCallMapHandler
                 $optional = false;
                 $variadic = false;
 
-                if ($arg_name[0] === '&') {
+                if (str_starts_with($arg_name, '&')) {
                     $arg_name = substr($arg_name, 1);
                     $by_reference = true;
                 }
@@ -390,35 +556,23 @@ final class InternalCallMapHandler
                     $arg_name,
                     $by_reference,
                     $param_type,
-                    $param_type,
-                    null,
-                    null,
-                    $optional,
-                    false,
-                    $variadic,
+                    is_optional: $optional,
+                    is_variadic: $variadic,
+                    out_type: $out_type,
                 );
-
-                if ($out_type) {
-                    $function_param->out_type = $out_type;
-                }
 
                 if ($arg_name === 'haystack') {
                     $function_param->expect_variable = true;
                 }
 
-                if (isset(self::$taint_sink_map[$call_map_key][$arg_offset])) {
-                    $function_param->sinks = self::$taint_sink_map[$call_map_key][$arg_offset];
-                }
-
-                $function_param->signature_type = null;
+                $function_param->sinks = $sinks[count($function_params)] ?? 0;
 
                 $function_params[] = $function_param;
-
-                $arg_offset++;
             }
 
             $possible_callables[] = new TCallable($function_params, $return_type);
-        }
+            $key = $call_map_key . '\'' . count($possible_callables);
+        } while (isset($call_map[$key]));
 
         self::$call_map_callables[$call_map_key] = $possible_callables;
 
@@ -441,17 +595,16 @@ final class InternalCallMapHandler
     public static function getCallMap(): array
     {
         $codebase = ProjectAnalyzer::getInstance()->getCodebase();
-        $analyzer_major_version = $codebase->getMajorAnalysisPhpVersion();
-        $analyzer_minor_version = $codebase->getMinorAnalysisPhpVersion();
+        $analyzer_version = intdiv($codebase->analysis_php_version_id, 100);
 
-        if (self::$call_map !== null
-            && $analyzer_major_version === self::$loaded_php_major_version
-            && $analyzer_minor_version === self::$loaded_php_minor_version
-        ) {
+        if (self::$call_map !== null && $analyzer_version === self::$loaded_php_version) {
             return self::$call_map;
         }
 
-        $analyzer_version_int = self::getCallMapVersion($analyzer_major_version, $analyzer_minor_version);
+        $analyzer_version_int = self::getCallMapVersion(
+            $codebase->getMajorAnalysisPhpVersion(),
+            $codebase->getMinorAnalysisPhpVersion(),
+        );
 
         /** @var non-empty-array<lowercase-string, array<int|string, string>> */
         $call_map = require(dirname(__DIR__, 4) . "/dictionaries/CallMap_$analyzer_version_int.php");
@@ -460,10 +613,7 @@ final class InternalCallMapHandler
         // the callables of the CallMap of another version
         self::$call_map_callables = [];
 
-        assert(!empty(self::$call_map));
-
-        self::$loaded_php_major_version = $analyzer_major_version;
-        self::$loaded_php_minor_version = $analyzer_minor_version;
+        self::$loaded_php_version = $analyzer_version;
 
         /**
          * @var non-empty-array<string, non-empty-list<int>>
@@ -494,11 +644,9 @@ final class InternalCallMapHandler
      * composer.json allows ($lowest_composer_php_version_id, see Config::getLowestComposerPhpVersionIdOf()) to the
      * analysed one, as reflection names them (`mbstring`, `zend opcache`), each with the
      * lowest of these versions (as an id) it is part of. A symbol can move: `random_int()` is part of `standard` until
-     * PHP 8.1, of `random` from 8.2. A class belongs to the extension of most of its methods: some come from others
-     * (`PDO::sqliteCreateFunction()` from `pdo_sqlite`). The stub image of the analysed version may not build an
-     * extension yet (zmq for PHP 8.6): its symbols then take their extension from the nearest version whose image
-     * builds it. A symbol no callmap has (`zstd_compress()`) takes the extension of the stub of stubs/extensions
-     * declaring it.
+     * PHP 8.1, of `random` from 8.2. The stub image of the analysed version may not build an extension yet (zmq for
+     * PHP 8.6): its symbols then take their extension from the nearest version whose image builds it. A symbol no
+     * callmap has (`zstd_compress()`) takes the extension of the stub of stubs/extensions declaring it.
      *
      * @return array<string, int>
      */
@@ -522,7 +670,7 @@ final class InternalCallMapHandler
         );
 
         $key = strtolower(ltrim($function_or_class, '\\'));
-        $map = $is_class ? 1 : 0;
+        $symbol = $is_class ? $key . '::' : $key;
 
         $extensions = [];
         foreach (self::CALLMAP_VERSIONS as $version) {
@@ -530,14 +678,14 @@ final class InternalCallMapHandler
                 continue;
             }
 
-            $extension = self::getVersionExtensions($version)[$map][$key] ?? null;
+            $extension = self::getExtensionInVersion($symbol, $version);
             if ($extension === null && $version === $analysis_version) {
                 $index = (int) array_search($version, self::CALLMAP_VERSIONS, true);
                 for ($distance = 1; $extension === null && $distance < count(self::CALLMAP_VERSIONS); $distance++) {
                     foreach ([$index - $distance, $index + $distance] as $other_index) {
                         $other_version = self::CALLMAP_VERSIONS[$other_index] ?? null;
                         if ($other_version !== null) {
-                            $extension ??= self::getVersionExtensions($other_version)[$map][$key] ?? null;
+                            $extension ??= self::getExtensionInVersion($symbol, $other_version);
                         }
                     }
                 }
@@ -563,37 +711,24 @@ final class InternalCallMapHandler
         return $extensions;
     }
 
-    /**
-     * The extension of each function and method, and of each class, of the callmap of a version
-     *
-     * @return array{array<string, string>, array<string, string>}
-     * @psalm-suppress UnresolvableInclude
-     */
-    private static function getVersionExtensions(int $version): array
+    /** @param string $symbol a function (`strlen`) or a class (`pdo::`) */
+    private static function getExtensionInVersion(string $symbol, int $version): ?string
     {
-        if (isset(self::$extensions[$version])) {
-            return self::$extensions[$version];
+        if (self::$extensions === null) {
+            /** @var array<string, array<int, string|null>> */
+            self::$extensions = require(dirname(__DIR__, 4) . '/dictionaries/CallMapExtensions.php');
         }
 
-        /** @var array<string, string> $function_extensions */
-        $function_extensions = require(dirname(__DIR__, 4) . "/dictionaries/autogen/CallMapExtensions_$version.php");
-
-        $method_counts = [];
-        foreach ($function_extensions as $method_id => $extension) {
-            $separator = strpos($method_id, '::');
-            if ($separator !== false) {
-                $class = substr($method_id, 0, $separator);
-                $method_counts[$class][$extension] = ($method_counts[$class][$extension] ?? 0) + 1;
+        $extension = null;
+        foreach (self::$extensions[$symbol] ?? [] as $since => $extension_since) {
+            if ($since > $version) {
+                break;
             }
+
+            $extension = $extension_since;
         }
 
-        $class_extensions = [];
-        foreach ($method_counts as $class => $counts) {
-            arsort($counts);
-            $class_extensions[$class] = array_key_first($counts);
-        }
-
-        return self::$extensions[$version] = [$function_extensions, $class_extensions];
+        return $extension;
     }
 
     /** The reflected native or tentative return type, independent of analysis overrides. */
@@ -686,7 +821,11 @@ final class InternalCallMapHandler
 
             $callable_offset = null;
             if ($flow->kind === TaintFlowAnnotation::CALLABLE_ARGUMENTS) {
-                $callable_offset = self::getAnalysedParamOffset($function_id, (string) $flow->callable_param, $storage);
+                $callable_offset = self::getAnalysedParamOffset(
+                    $function_id,
+                    (string) $flow->callable_param,
+                    $storage->params,
+                );
                 if ($callable_offset === null) {
                     continue;
                 }
@@ -701,7 +840,7 @@ final class InternalCallMapHandler
                 $offset = self::getAnalysedParamOffset(
                     $function_id,
                     $returns ? substr($source, 0, -2) : $source,
-                    $storage,
+                    $storage->params,
                 );
                 if ($offset === null) {
                     continue;
@@ -723,25 +862,24 @@ final class InternalCallMapHandler
     }
 
     /**
-     * The offset of the parameter of the builtin $function_id the newest PHP version names $newest_name, or null if
-     * the analysed version has none (see getAnalysedParamName())
+     * The offset among $params, the parameters of the builtin $function_id in the analysed PHP version, of the one the
+     * newest PHP version names $newest_name, which the taint maps use: PHP 8.0 renamed many (count_chars($input) is
+     * count_chars($string) since), keeping their positions. Null if the analysed version has no such parameter.
      *
+     * @param array<int, FunctionLikeParameter> $params
      * @psalm-capabilities read-props|read-globals|write-globals|io
      */
-    private static function getAnalysedParamOffset(
-        string $function_id,
-        string $newest_name,
-        FunctionLikeStorage $storage,
-    ): ?int {
-        $name = self::getAnalysedParamName($function_id, $newest_name, $storage->params);
-
-        foreach ($storage->params as $offset => $param) {
-            if ($param->name === $name) {
+    private static function getAnalysedParamOffset(string $function_id, string $newest_name, array $params): ?int
+    {
+        foreach ($params as $offset => $param) {
+            if ($param->name === $newest_name) {
                 return $offset;
             }
         }
 
-        return null;
+        $offset = array_search($newest_name, self::getNewestParamNames($function_id), true);
+
+        return $offset !== false && isset($params[$offset]) ? $offset : null;
     }
 
     /**
@@ -774,12 +912,10 @@ final class InternalCallMapHandler
         foreach (self::$taint_flow_map[strtolower($function_id)] ?? [] as $key => $value) {
             // a parameter flows as an argument, or through the path its entry names
             [$param_name, $path_type] = is_int($key) ? [$value, 'arg'] : [$key, $value];
-            $param_name = self::getAnalysedParamName($function_id, $param_name, $params);
+            $offset = self::getAnalysedParamOffset($function_id, $param_name, $params);
 
-            foreach ($params as $offset => $param) {
-                if ($param->name === $param_name) {
-                    $flows[$offset] = DecodingCalls::getDeclaredPathType($function_id, $path_type);
-                }
+            if ($offset !== null) {
+                $flows[$offset] = DecodingCalls::getDeclaredPathType($function_id, $path_type);
             }
         }
 
@@ -787,24 +923,16 @@ final class InternalCallMapHandler
     }
 
     /**
-     * The name $params, the parameters of the builtin $function_id in the analysed PHP version, give the parameter the
-     * newest PHP version names $newest_name, which the taint maps use: PHP 8.0 renamed many (count_chars($input) is
-     * count_chars($string) since), keeping their positions. Null if the analysed version has no such parameter.
+     * The name the analysed PHP version gives the parameter (see getAnalysedParamOffset())
      *
      * @param array<int, FunctionLikeParameter> $params
      * @psalm-capabilities read-props|read-globals|write-globals|io
      */
     public static function getAnalysedParamName(string $function_id, string $newest_name, array $params): ?string
     {
-        foreach ($params as $param) {
-            if ($param->name === $newest_name) {
-                return $newest_name;
-            }
-        }
+        $offset = self::getAnalysedParamOffset($function_id, $newest_name, $params);
 
-        $offset = array_search($newest_name, self::getNewestParamNames($function_id), true);
-
-        return $offset !== false && isset($params[$offset]) ? $params[$offset]->name : null;
+        return $offset !== null ? $params[$offset]->name : null;
     }
 
     /**
@@ -937,7 +1065,9 @@ final class InternalCallMapHandler
             return null;
         }
 
-        $extension = self::getVersionExtensions($version)[0][$key] ?? '';
+        $separator = strpos($key, '::');
+        $symbol = $separator === false ? $key : substr($key, 0, $separator + 2);
+        $extension = self::getExtensionInVersion($symbol, $version) ?? '';
         if (!isset(self::PHP_SRC_EXTENSIONS[$extension])
             || $version <= (self::LATE_CALLMAP_EXTENSIONS[$extension] ?? 0)
         ) {
@@ -967,5 +1097,13 @@ final class InternalCallMapHandler
     public static function isNativeFunction(string $function_id): bool
     {
         return self::inCallMap($function_id) || self::getIntroducingPhpVersionId($function_id) !== null;
+    }
+
+    /**
+     * @psalm-capabilities write-globals
+     */
+    public static function clearCache(): void
+    {
+        self::$call_map_callables = [];
     }
 }

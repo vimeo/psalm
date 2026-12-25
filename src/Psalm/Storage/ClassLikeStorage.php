@@ -211,6 +211,10 @@ final class ClassLikeStorage implements HasAttributesInterface
 
     public bool $final_from_docblock = false;
 
+    /**
+     * Whether this process analysed a class using the trait. Only kept for plugins: Psalm reads what all the processes
+     * found, in Analyzer::$used_traits.
+     */
     public bool $trait_used = false;
 
     /**
@@ -435,6 +439,15 @@ final class ClassLikeStorage implements HasAttributesInterface
     public array $declared_pseudo_property_get_names = [];
 
     /**
+     * The taints a read of each property of the objects of the class is a source of, by name: those of its
+     * `@psalm-taint-source`, or else those of the property it overrides or implements (set by the populator)
+     *
+     * @internal
+     * @var array<string, int>
+     */
+    public array $property_taint_sources = [];
+
+    /**
      * @var array<string, string>
      */
     public array $declaring_property_ids = [];
@@ -522,7 +535,7 @@ final class ClassLikeStorage implements HasAttributesInterface
     /**
      * The lower bound of each type template that has one (`@template T super Cat`), as declared: a value of it fits
      * the template whatever type the template stands for, and a type argument of the template must be a supertype of
-     * it. The analysis reads the lower bounds expanded and validated, from the codebase's index of them.
+     * it. The analysis reads the lower bounds expanded, from the codebase's index of them.
      *
      * @see TypeTemplateLowerBounds
      * @see self::$template_lower_bounds for the lower bounds of purity templates
@@ -831,6 +844,10 @@ final class ClassLikeStorage implements HasAttributesInterface
      */
     public function getMixins(): array
     {
+        if ($this->namedMixins === [] && $this->templatedMixins === []) {
+            return [];
+        }
+
         $current_mixins = [...$this->namedMixins, ...$this->templatedMixins];
         $mixins = [];
 
@@ -847,6 +864,21 @@ final class ClassLikeStorage implements HasAttributesInterface
         }
 
         return $mixins;
+    }
+
+    /**
+     * @internal
+     * @return 'interface'|'trait'|'enum'|'class'
+     * @psalm-mutation-free
+     */
+    public function getKind(): string
+    {
+        return match (true) {
+            $this->is_interface => 'interface',
+            $this->is_trait => 'trait',
+            $this->is_enum => 'enum',
+            default => 'class',
+        };
     }
 
     /**

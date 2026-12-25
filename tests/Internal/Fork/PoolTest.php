@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Internal\Fork;
 
+use Amp\DeferredFuture;
 use Amp\Parallel\Worker\TaskFailureException;
 use Amp\Parallel\Worker\TaskFailureThrowable;
+use Amp\TimeoutCancellation;
 use Override;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
@@ -20,8 +22,11 @@ use RuntimeException;
 use function Amp\async;
 use function Amp\delay;
 use function array_fill;
+use function array_keys;
 use function bin2hex;
 use function extension_loaded;
+use function file_get_contents;
+use function file_put_contents;
 use function fread;
 use function fwrite;
 use function gc_collect_cycles;
@@ -38,6 +43,7 @@ use function strlen;
 use function substr;
 use function substr_count;
 use function sys_get_temp_dir;
+use function tempnam;
 use function touch;
 use function unlink;
 
@@ -80,13 +86,166 @@ final class PoolTest extends TestCase
         $pool = new Pool(2, 1000.0, new VoidProgress());
 
         $pids = [];
-        foreach ($pool->runAllThenKill(new ReportPidTask()) as $pid) {
-            $this->assertFalse(posix_kill($pid, 0), "worker $pid is still running while its result is unpacked");
-            $pids[] = $pid;
-        }
+        $pool->run(
+            [],
+            ThrowOnBoomTask::class,
+            final_task: new ReportPidTask(),
+            consume: function (WorkerResult $result) use (&$pids): void {
+                $this->assertFalse(posix_kill($result->pid, 0), "worker {$result->pid} is still running while its result is unpacked");
+                $pids[] = $result->pid;
+            },
+        );
 
         $this->assertCount(2, $pids);
         $this->assertNotContains(getmypid(), $pids);
+    }
+
+    public function testTheResultOfAWorkerIsConsumedWhileAnotherIsStillRunning(): void
+    {
+        $pool = new Pool(2, 1000.0, new VoidProgress());
+        /** @var DeferredFuture<true> $consumed */
+        $consumed = new DeferredFuture();
+        $done = [];
+        $merged = [];
+
+        $pool->run(
+            ['wait', 'quick'],
+            HandshakeTask::class,
+            static function (string $file) use (&$done): void {
+                $done[] = $file;
+            },
+            static fn(array $message): true => $message[0] === 'wait'
+                ? $consumed->getFuture()->await(new TimeoutCancellation(5))
+                : true,
+            new ReportPidTask(),
+            function (WorkerResult $result) use ($consumed, &$done, &$merged): void {
+                $this->assertFalse(posix_kill($result->pid, 0), 'the worker is gone before its result is unpacked');
+                $this->assertFalse($result->hadLivePredecessor);
+                $merged[] = $result->pid;
+
+                if (!$consumed->isComplete()) {
+                    $this->assertSame(['quick'], $done);
+                    $consumed->complete(true);
+                }
+            },
+        );
+
+        sort($done);
+        $this->assertSame(['quick', 'wait'], $done);
+        $this->assertCount(2, $merged);
+    }
+
+    public function testResultsAreConsumedInTheOrderTheyArrive(): void
+    {
+        $barrier = tempnam(sys_get_temp_dir(), 'psalm-worker-test-');
+        $this->assertIsString($barrier);
+        $pool = new Pool(2, 1000.0, new VoidProgress());
+        $started = [];
+        $merged = [];
+
+        try {
+            $pool->run(
+                ['quick', 'wait'],
+                HandshakeTask::class,
+                message_handler: static function (array $message) use ($barrier, &$started): true {
+                    [$file, $pid] = $message;
+                    $started[$file] = $pid;
+
+                    // the worker that was quick writes its result only after the other one
+                    $timeout = new TimeoutCancellation(5);
+                    while ($file === 'wait' && file_get_contents($barrier) !== 'waiting') {
+                        delay(0.01, cancellation: $timeout);
+                    }
+
+                    return true;
+                },
+                final_task: new ReportPidTask($barrier),
+                consume: static function (WorkerResult $result) use ($barrier, &$merged): void {
+                    $merged[] = $result->pid;
+                    file_put_contents($barrier, 'release');
+                },
+            );
+        } finally {
+            unlink($barrier);
+        }
+
+        $this->assertSame([$started['wait'], $started['quick']], $merged);
+    }
+
+    public function testAFailedTaskStopsThePoolBeforeStartingAnotherFile(): void
+    {
+        new TestConfig();
+        $pool = new Pool(2, 1000.0, new VoidProgress());
+        $started = [];
+        $slowStarted = new DeferredFuture();
+
+        try {
+            $pool->run(
+                ['slow', 'fail', 'next'],
+                HandshakeTask::class,
+                message_handler: static function (array $message) use (&$started, $slowStarted): true {
+                    [$file, $pid] = $message;
+                    $started[$file] = $pid;
+
+                    if ($file === 'slow') {
+                        $slowStarted->complete(true);
+
+                        return true;
+                    }
+
+                    return $file === 'fail'
+                        ? $slowStarted->getFuture()->await(new TimeoutCancellation(5))
+                        : true;
+                },
+            );
+            $this->fail('The failing task should have been reported');
+        } catch (TaskCrashedException $e) {
+            $this->assertSame('fail', $e->path);
+            $this->assertStringContainsString('RuntimeException: task failed', $e->getMessage());
+        }
+
+        // the two workers start their files at once, in either order
+        $this->assertEqualsCanonicalizing(['slow', 'fail'], array_keys($started));
+        foreach ($started as $pid) {
+            $this->assertFalse(posix_kill($pid, 0), "worker $pid is still running");
+        }
+    }
+
+    public function testAFailedTaskStopsThePoolAfterTheResultOfAnotherWorkerWasConsumed(): void
+    {
+        new TestConfig();
+        $pool = new Pool(2, 1000.0, new VoidProgress());
+        /** @var DeferredFuture<true> $consumed */
+        $consumed = new DeferredFuture();
+        $started = [];
+        $merged = [];
+
+        try {
+            $pool->run(
+                ['quick', 'fail'],
+                HandshakeTask::class,
+                message_handler: static function (array $message) use ($consumed, &$started): true {
+                    [$file, $pid] = $message;
+                    $started[$file] = $pid;
+
+                    return $file === 'fail' ? $consumed->getFuture()->await(new TimeoutCancellation(5)) : true;
+                },
+                final_task: new ReportPidTask(),
+                consume: static function (WorkerResult $result) use ($consumed, &$merged): void {
+                    $merged[] = $result->pid;
+                    $consumed->complete(true);
+                },
+            );
+            $this->fail('The failing task should have been reported');
+        } catch (TaskCrashedException $e) {
+            $this->assertSame('fail', $e->path);
+            $this->assertStringContainsString('RuntimeException: task failed', $e->getMessage());
+        }
+
+        $this->assertSame([$started['quick']], $merged);
+        foreach ($started as $pid) {
+            $this->assertFalse(posix_kill($pid, 0), "worker $pid is still running");
+        }
     }
 
     public function testResultsAreHandedBackAsTheyArrive(): void
@@ -95,11 +254,16 @@ final class PoolTest extends TestCase
         $pool = new Pool(3, 1000.0, new VoidProgress());
 
         $results = [];
-        foreach ($pool->runAllThenKill(new FirstOneFinishesTask($dir, 3)) as $result) {
-            // the other workers finish only once a first result is handed back
-            touch($dir . '/go');
-            $results[] = $result;
-        }
+        $pool->run(
+            [],
+            ThrowOnBoomTask::class,
+            final_task: new FirstOneFinishesTask($dir, 3),
+            consume: static function (string $result) use ($dir, &$results): void {
+                // the other workers finish only once a first result is handed back
+                touch($dir . '/go');
+                $results[] = $result;
+            },
+        );
 
         $this->assertSame(['first', 'waited', 'waited'], $results);
     }
@@ -110,21 +274,36 @@ final class PoolTest extends TestCase
         $pool = new Pool(2, 1000.0, new VoidProgress());
 
         $results = [];
-        foreach ($pool->runAllThenKill(new LargeResultTask($length)) as $result) {
-            $results[] = $result;
-        }
+        $pool->run(
+            [],
+            ThrowOnBoomTask::class,
+            final_task: new LargeResultTask($length),
+            consume: static function (string $result) use (&$results): void {
+                $results[] = $result;
+            },
+        );
 
         $this->assertSame([LargeResultTask::create($length), LargeResultTask::create($length)], $results);
     }
 
-    public function testTheWorkersAreGoneWhenTheCallerStopsEarly(): void
+    public function testTheWorkersAreGoneWhenTheConsumerFails(): void
     {
         $dir = $this->createTempDir();
         $pool = new Pool(3, 1000.0, new VoidProgress());
 
-        $results = $pool->runAllThenKill(new FirstOneFinishesTask($dir, 3));
-        $this->assertSame('first', $results->current());
-        unset($results);
+        try {
+            $pool->run(
+                [],
+                ThrowOnBoomTask::class,
+                final_task: new FirstOneFinishesTask($dir, 3),
+                consume: static function (string $result): never {
+                    throw new RuntimeException('can not merge ' . $result);
+                },
+            );
+            $this->fail('the failure was not thrown');
+        } catch (RuntimeException $e) {
+            $this->assertSame('can not merge first', $e->getMessage());
+        }
 
         // the futures of the workers that were killed while they waited fail, and must not be reported
         delay(0.1);
@@ -137,9 +316,14 @@ final class PoolTest extends TestCase
         $pool = new Pool(3, 1000.0, new VoidProgress());
 
         try {
-            foreach ($pool->runAllThenKill(new FirstOneFinishesTask($dir, 3, true)) as $_) {
-                $this->fail('a result was handed back');
-            }
+            $pool->run(
+                [],
+                ThrowOnBoomTask::class,
+                final_task: new FirstOneFinishesTask($dir, 3, true),
+                consume: function (): never {
+                    $this->fail('a result was handed back');
+                },
+            );
             $this->fail('the failure was not thrown');
         } catch (TaskFailureThrowable $e) {
             $this->assertSame('the first worker fails', $e->getOriginalMessage());
@@ -196,10 +380,10 @@ final class PoolTest extends TestCase
                 static function () use ($output): void {
                     fwrite($output, 'x');
                 },
+                final_task: new ReportPidTask(),
+                consume: static function (): void {
+                },
             );
-            foreach ($pool->runAllThenKill(new ReportPidTask()) as $_) {
-                // reads it all
-            }
 
             delay(0.1);
             EventLoop::cancel($reader);
@@ -259,7 +443,7 @@ final class PoolTest extends TestCase
         new TestConfig();
         $pool = new Pool(2, 1000.0, new VoidProgress());
 
-        // more tasks than workers, so that submit() waits for a free worker while one dies
+        // more tasks than workers, so that tasks are left when one dies
         $files = ['a', 'b', 'c', 'die'];
         for ($i = 0; $i < 36; ++$i) {
             $files[] = "f$i";

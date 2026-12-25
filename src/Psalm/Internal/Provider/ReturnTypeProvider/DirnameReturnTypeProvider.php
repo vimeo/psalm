@@ -86,13 +86,7 @@ final class DirnameReturnTypeProvider implements FunctionReturnTypeProviderInter
             $dir_level = $type->getSingleIntLiteral()->value;
         }
 
-        $evaled_path = IncludeAnalyzer::getPathTo(
-            $call_args[0]->value,
-            null,
-            null,
-            $statements_source->getFileName(),
-            $statements_source->getCodebase()->config,
-        );
+        $evaled_path = IncludeAnalyzer::getPathTo($call_args[0]->value, null, $statements_source->getFilePath());
 
         if ($evaled_path === null) {
             return $fallback_type;

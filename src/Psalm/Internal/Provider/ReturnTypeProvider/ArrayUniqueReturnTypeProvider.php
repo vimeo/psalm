@@ -5,19 +5,17 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
-use PhpParser\Node\Expr\ConstFetch;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
-use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\ArrayType;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type\Atomic;
-use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObject;
@@ -83,22 +81,11 @@ final class ArrayUniqueReturnTypeProvider implements FunctionReturnTypeProviderI
         }
 
         if ($flags_arg !== null) {
-            $flags_type = SimpleTypeInferer::infer(
-                $statements_source->getCodebase(),
-                $statements_source->node_data,
-                $flags_arg->value,
-                $statements_source->getAliases(),
+            $flags_type = SimpleTypeInferer::inferWithConstFallback(
                 $statements_source,
+                $flags_arg->value,
+                $event->getContext(),
             );
-
-            if (!$flags_type && $flags_arg->value instanceof ConstFetch) {
-                $flags_type = ConstFetchAnalyzer::getConstType(
-                    $statements_source,
-                    $flags_arg->value->name->toString(),
-                    true,
-                    $event->getContext(),
-                );
-            }
 
             if (!$flags_type
                 || !$flags_type->isSingleIntLiteral()
@@ -127,16 +114,14 @@ final class ArrayUniqueReturnTypeProvider implements FunctionReturnTypeProviderI
                 continue;
             }
 
-            if (!$array_atomic instanceof TArray && !$array_atomic instanceof TKeyedArray) {
+            $array = ArrayType::infer($array_atomic);
+
+            if (!$array) {
                 $other_values = true;
                 continue;
             }
 
-            $value_type = $array_atomic instanceof TKeyedArray
-                ? $array_atomic->getGenericValueType()
-                : $array_atomic->type_params[1];
-
-            foreach ($value_type->getAtomicTypes() as $value_atomic) {
+            foreach ($array->value->getAtomicTypes() as $value_atomic) {
                 if (self::isObjectWithoutToString($codebase, $value_atomic)) {
                     $bad_values[] = $value_atomic->getId();
                 } else {
@@ -145,7 +130,7 @@ final class ArrayUniqueReturnTypeProvider implements FunctionReturnTypeProviderI
             }
         }
 
-        if (!$bad_values) {
+        if ($bad_values === []) {
             return null;
         }
 

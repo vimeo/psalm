@@ -26,6 +26,7 @@ use Psalm\Type\Union;
 use function array_flip;
 use function array_intersect_key;
 use function count;
+use function str_starts_with;
 
 /**
  * The templates a callable type declares itself (`Closure<T>(T): T`).
@@ -371,8 +372,9 @@ final class CallableTemplates
 
         foreach ($storage->template_types ?? [] as $name => $bounds) {
             foreach ($bounds as $defining_class => $bound) {
-                // not the templates of its purity
-                if (Capabilities::isPurityType($bound)) {
+                // not the templates of its purity, nor those generated for a conditional return type, which the
+                // closure type has resolved
+                if (Capabilities::isPurityType($bound) || str_starts_with($name, 'TGeneratedFromParam')) {
                     continue;
                 }
 

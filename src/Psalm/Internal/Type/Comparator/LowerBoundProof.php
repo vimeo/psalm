@@ -9,9 +9,8 @@ use Psalm\Type\Union;
 
 /**
  * A comparison proving that a type contains a lower bound (`@template T super Cat`) whatever its templates stand for.
- * While one runs, the comparators read a template as containing only itself and what its own lower bound contains,
- * not what its upper bound allows, and leave out the coercions that are no subtyping: an int for a float, an object
- * with `__toString()` for a string, a literal string for a callable.
+ * While one runs, AtomicTypeComparator reads a template as containing only itself and what its own lower bound
+ * contains, not what its upper bound allows. A comparison that holds only by a coercion proves nothing.
  *
  * @internal
  */
@@ -23,9 +22,8 @@ final class LowerBoundProof
     private static int $depth = 0;
 
     /**
-     * A comparison that holds only by constraining a type variable (of an object created without type arguments)
-     * proves nothing: the comparison only records it. Nor does one of a callable taking by reference what it is
-     * called with by value, which fails while a proof runs (see CallableTypeComparator).
+     * A comparison that holds only by constraining a type variable (of an object created without type arguments) only
+     * records that constraint: it proves nothing either
      */
     public static function isContainedBy(Codebase $codebase, Union $input_type, Union $container_type): bool
     {
@@ -33,7 +31,19 @@ final class LowerBoundProof
         $result = new TypeComparisonResult();
 
         try {
-            return UnionTypeComparator::isContainedBy($codebase, $input_type, $container_type, false, false, $result)
+            return UnionTypeComparator::isContainedBy(
+                $codebase,
+                $input_type,
+                $container_type,
+                false,
+                false,
+                $result,
+                false,
+                false,
+            )
+                && !$result->type_coerced
+                && !$result->to_string_cast
+                && !$result->callable_by_reference_mismatch
                 && !$result->type_variable_lower_bounds
                 && !$result->type_variable_upper_bounds;
         } finally {

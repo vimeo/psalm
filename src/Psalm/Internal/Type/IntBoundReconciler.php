@@ -32,25 +32,31 @@ use const PHP_INT_MIN;
 final class IntBoundReconciler extends Reconciler
 {
     /**
+     * Keeps the values of at least (`>`, `>=`) or at most (`<`, `<=`) the bound of $assertion
+     *
      * @param string[] $suppressed_issues
      */
-    public static function reconcileMinBound(
-        IsGreaterThan|IsGreaterThanOrEqualTo $assertion,
+    public static function reconcile(
+        IsGreaterThan|IsGreaterThanOrEqualTo|IsLessThan|IsLessThanOrEqualTo $assertion,
         Union $existing_var_type,
         bool $inside_loop,
-        string $old_var_type_string,
         ?string $var_id,
         bool $negated,
         ?CodeLocation $code_location,
         array $suppressed_issues,
     ): Union {
+        $old_var_type = $existing_var_type;
+        $is_min = $assertion instanceof IsGreaterThan || $assertion instanceof IsGreaterThanOrEqualTo;
         $existing_var_type = $existing_var_type->getBuilder();
-        // no integer is greater than PHP_INT_MAX, and adding 1 to it would give a float
-        $is_unreachable = $assertion instanceof IsGreaterThan && $assertion->value === PHP_INT_MAX;
-        $min_bound = $assertion instanceof IsGreaterThan && !$is_unreachable
-            ? $assertion->value + 1
+        $is_strict = $assertion instanceof IsGreaterThan || $assertion instanceof IsLessThan;
+        // no integer is beyond PHP_INT_MAX or PHP_INT_MIN, and moving past them would give a float
+        $is_unreachable = $is_strict && $assertion->value === ($is_min ? PHP_INT_MAX : PHP_INT_MIN);
+        $bound = $is_strict && !$is_unreachable
+            ? $assertion->value + ($is_min ? 1 : -1)
             : $assertion->value;
 
+        // every integer is within PHP_INT_MIN and PHP_INT_MAX
+        $int_bound = $is_min ? PHP_INT_MIN : PHP_INT_MAX;
         $redundant = true;
 
         if ($assertion->doesFilterNullOrFalse() &&
@@ -66,40 +72,47 @@ final class IntBoundReconciler extends Reconciler
                 $redundant = false;
                 $existing_var_type->removeType($atomic_type->getKey());
             } elseif ($atomic_type instanceof TIntRange) {
-                if ($atomic_type->min_bound !== null && $atomic_type->min_bound >= $min_bound) {
+                $range_bound = $is_min ? $atomic_type->min_bound : $atomic_type->max_bound;
+
+                if ($is_min ? ($range_bound ?? $int_bound) >= $bound : ($range_bound ?? $int_bound) <= $bound) {
                     // if the whole range is within the bound, the check is redundant
-                } elseif ($atomic_type->contains($min_bound)) {
+                } elseif ($atomic_type->contains($bound)) {
                     // if the range contains the bound, the range must be adapted
                     $redundant = false;
                     $existing_var_type->removeType($atomic_type->getKey());
+                    $narrowed_bound = $range_bound === null
+                        ? $bound
+                        : ($is_min ? max($range_bound, $bound) : min($range_bound, $bound));
                     $existing_var_type->addType(self::getNarrowedIntRange(
-                        $atomic_type->min_bound === null ? $min_bound : max($atomic_type->min_bound, $min_bound),
-                        $atomic_type->max_bound,
+                        $is_min ? $narrowed_bound : $atomic_type->min_bound,
+                        $is_min ? $atomic_type->max_bound : $narrowed_bound,
+                        $atomic_type->dependent_list_key,
                     ));
-                } elseif ($atomic_type->isLesserThan($min_bound)) {
-                    // if the range is below the bound, the type must be removed
+                } elseif ($is_min ? $atomic_type->isLesserThan($bound) : $atomic_type->isGreaterThan($bound)) {
+                    // if the range is beyond the bound, the type must be removed
                     $redundant = false;
                     $existing_var_type->removeType($atomic_type->getKey());
                 }
             } elseif ($atomic_type instanceof TLiteralInt) {
-                if ($atomic_type->value < $min_bound) {
+                if ($is_min ? $atomic_type->value < $bound : $atomic_type->value > $bound) {
                     $redundant = false;
                     $existing_var_type->removeType($atomic_type->getKey());
                 }
+            } elseif ($atomic_type instanceof TInt && $bound === $int_bound) {
+                // any integer is within the bound
             } elseif ($atomic_type instanceof TInt) {
                 $redundant = false;
                 $existing_var_type->removeType($atomic_type->getKey());
-                $existing_var_type->addType(new TIntRange($min_bound, null));
+                $existing_var_type->addType($is_min ? new TIntRange($bound, null) : new TIntRange(null, $bound));
             } elseif ($atomic_type instanceof TTemplateParam) {
                 $redundant = false;
                 self::narrowTemplateBound(
                     $existing_var_type,
                     $atomic_type,
-                    static fn(Union $bound): Union => self::reconcileMinBound(
+                    static fn(Union $template_bound): Union => self::reconcile(
                         $assertion,
-                        $bound,
+                        $template_bound,
                         $inside_loop,
-                        $old_var_type_string,
                         null,
                         $negated,
                         null,
@@ -118,102 +131,7 @@ final class IntBoundReconciler extends Reconciler
             $redundant,
             $assertion,
             $inside_loop,
-            $old_var_type_string,
-            $var_id,
-            $negated,
-            $code_location,
-            $suppressed_issues,
-        );
-    }
-
-    /**
-     * @param string[] $suppressed_issues
-     */
-    public static function reconcileMaxBound(
-        IsLessThan|IsLessThanOrEqualTo $assertion,
-        Union $existing_var_type,
-        bool $inside_loop,
-        string $old_var_type_string,
-        ?string $var_id,
-        bool $negated,
-        ?CodeLocation $code_location,
-        array $suppressed_issues,
-    ): Union {
-        $existing_var_type = $existing_var_type->getBuilder();
-        // no integer is less than PHP_INT_MIN, and removing 1 from it would give a float
-        $is_unreachable = $assertion instanceof IsLessThan && $assertion->value === PHP_INT_MIN;
-        $max_bound = $assertion instanceof IsLessThan && !$is_unreachable
-            ? $assertion->value - 1
-            : $assertion->value;
-
-        $redundant = true;
-
-        if ($assertion->doesFilterNullOrFalse() &&
-            ($existing_var_type->hasType('null') || $existing_var_type->hasType('false'))
-        ) {
-            $redundant = false;
-            $existing_var_type->removeType('null');
-            $existing_var_type->removeType('false');
-        }
-
-        foreach ($existing_var_type->getAtomicTypes() as $atomic_type) {
-            if ($is_unreachable && $atomic_type instanceof TInt) {
-                $redundant = false;
-                $existing_var_type->removeType($atomic_type->getKey());
-            } elseif ($atomic_type instanceof TIntRange) {
-                if ($atomic_type->max_bound !== null && $atomic_type->max_bound <= $max_bound) {
-                    // if the whole range is within the bound, the check is redundant
-                } elseif ($atomic_type->contains($max_bound)) {
-                    // if the range contains the bound, the range must be adapted
-                    $redundant = false;
-                    $existing_var_type->removeType($atomic_type->getKey());
-                    $existing_var_type->addType(self::getNarrowedIntRange(
-                        $atomic_type->min_bound,
-                        $atomic_type->max_bound === null ? $max_bound : min($atomic_type->max_bound, $max_bound),
-                    ));
-                } elseif ($atomic_type->isGreaterThan($max_bound)) {
-                    // if the range is above the bound, the type must be removed
-                    $redundant = false;
-                    $existing_var_type->removeType($atomic_type->getKey());
-                }
-            } elseif ($atomic_type instanceof TLiteralInt) {
-                if ($atomic_type->value > $max_bound) {
-                    $redundant = false;
-                    $existing_var_type->removeType($atomic_type->getKey());
-                }
-            } elseif ($atomic_type instanceof TInt) {
-                $redundant = false;
-                $existing_var_type->removeType($atomic_type->getKey());
-                $existing_var_type->addType(new TIntRange(null, $max_bound));
-            } elseif ($atomic_type instanceof TTemplateParam) {
-                $redundant = false;
-                self::narrowTemplateBound(
-                    $existing_var_type,
-                    $atomic_type,
-                    static fn(Union $bound): Union => self::reconcileMaxBound(
-                        $assertion,
-                        $bound,
-                        $inside_loop,
-                        $old_var_type_string,
-                        null,
-                        $negated,
-                        null,
-                        $suppressed_issues,
-                    ),
-                );
-            } else {
-                // we assume that other types may have been removed (empty strings? numeric strings?)
-                //It may be worth refining to improve reconciliation while keeping in mind we're on loose comparison
-                $redundant = false;
-            }
-        }
-
-        return self::finish(
-            $existing_var_type,
-            $redundant,
-            $assertion,
-            $inside_loop,
-            $old_var_type_string,
+            $old_var_type,
             $var_id,
             $negated,
             $code_location,
@@ -226,11 +144,14 @@ final class IntBoundReconciler extends Reconciler
      *
      * @psalm-pure
      */
-    private static function getNarrowedIntRange(?int $min_bound, ?int $max_bound): TIntRange|TLiteralInt
-    {
+    private static function getNarrowedIntRange(
+        ?int $min_bound,
+        ?int $max_bound,
+        ?string $dependent_list_key,
+    ): TIntRange|TLiteralInt {
         return $min_bound !== null && $min_bound === $max_bound
             ? new TLiteralInt($min_bound)
-            : new TIntRange($min_bound, $max_bound);
+            : new TIntRange($min_bound, $max_bound, dependent_list_key: $dependent_list_key);
     }
 
     /**
@@ -243,7 +164,7 @@ final class IntBoundReconciler extends Reconciler
         bool $redundant,
         IsGreaterThan|IsGreaterThanOrEqualTo|IsLessThan|IsLessThanOrEqualTo $assertion,
         bool $inside_loop,
-        string $old_var_type_string,
+        Union $old_var_type,
         ?string $var_id,
         bool $negated,
         ?CodeLocation $code_location,
@@ -253,7 +174,7 @@ final class IntBoundReconciler extends Reconciler
         if (!$inside_loop && $redundant && $assertion->is_negatable && $var_id !== null && $code_location) {
             self::triggerIssueForImpossible(
                 $existing_var_type,
-                $old_var_type_string,
+                $old_var_type->getId(),
                 $var_id,
                 $assertion,
                 true,
@@ -267,7 +188,7 @@ final class IntBoundReconciler extends Reconciler
             if ($var_id !== null && $code_location) {
                 self::triggerIssueForImpossible(
                     $existing_var_type,
-                    $old_var_type_string,
+                    $old_var_type->getId(),
                     $var_id,
                     $assertion,
                     false,

@@ -292,6 +292,80 @@ final class TemplateDefaults
     }
 
     /**
+     * Binds the templates the call left uninferred and without a default to their bound, when the bound uses templates
+     * and the call inferred them all (`TKey of key-of<TArr>` with `TArr` taken from an argument or from the receiver).
+     * The other uninferred templates stay unbound, and are `never` in the return type.
+     *
+     * @psalm-impure
+     */
+    public static function bindUninferredToInferredBounds(
+        TemplateResult $template_result,
+        FunctionLikeStorage $storage,
+        Codebase $codebase,
+    ): void {
+        $pending = [];
+
+        foreach ($storage->template_types ?? [] as $template_name => $type_map) {
+            $defining_id = array_key_first($type_map);
+
+            if (isset($storage->template_defaults[$template_name])
+                || !self::isUninferred($template_result, $template_name, $defining_id)
+            ) {
+                continue;
+            }
+
+            $collector = new TemplateTypeCollector(true, false);
+            $collector->traverseArray($type_map[$defining_id]->getAtomicTypes());
+            $used_templates = [];
+
+            foreach ($collector->getTemplateTypes() as $used_template) {
+                $used_templates[$used_template->param_name][$used_template->defining_class] = true;
+            }
+
+            if ($used_templates !== []) {
+                $pending[$template_name] = [$defining_id, $type_map[$defining_id], $used_templates];
+            }
+        }
+
+        // until no more is bound, as a bound may use a template bound here (`TKey of key-of<TMid>`, `TMid of TArr`)
+        do {
+            $bound_one = false;
+
+            foreach ($pending as $template_name => [$defining_id, $bound, $used_templates]) {
+                foreach ($used_templates as $used_template_name => $used_defining_ids) {
+                    foreach ($used_defining_ids as $used_defining_id => $_) {
+                        if (self::isUninferred($template_result, $used_template_name, $used_defining_id)) {
+                            continue 3;
+                        }
+                    }
+                }
+
+                // expanded, as a bound using this template reads it (`TArr[TKey]` reads the keys of `key-of<TArr>`)
+                $inferred_type = TypeExpander::expandUnion(
+                    $codebase,
+                    TemplateInferredTypeReplacer::replace($bound, $template_result, $codebase),
+                    null,
+                    null,
+                    null,
+                );
+
+                unset($pending[$template_name]);
+
+                // a bound that doesn't resolve (`TArr[TKey]` of an array that isn't a shape) is replaced by mixed
+                if ($inferred_type->isMixed() && !$bound->isMixed()) {
+                    continue;
+                }
+
+                $inferred_bound = new TemplateBound($inferred_type);
+                $inferred_bound->from_constraint_fallback = true;
+
+                $template_result->lower_bounds[$template_name][$defining_id] = [$inferred_bound];
+                $bound_one = true;
+            }
+        } while ($bound_one && $pending !== []);
+    }
+
+    /**
      * The default with the templates it uses replaced by what they are bound to
      *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
@@ -317,6 +391,17 @@ final class TemplateDefaults
         $collector->traverseArray($default->getAtomicTypes());
 
         return $collector->getTemplateTypes();
+    }
+
+    /**
+     * Whether a type argument is the bound of its template with the templates of the class in it: what `Repository`
+     * without type arguments is filled with for `T of Comparable<T>`. It is of the bound, whatever T is.
+     *
+     * @psalm-pure
+     */
+    public static function isLeftToBound(Union $type_argument, Union $bound): bool
+    {
+        return $type_argument->getId() === $bound->getId() && $bound->getTemplateTypes() !== [];
     }
 
     /**
@@ -353,6 +438,20 @@ final class TemplateDefaults
 
             $default = TypeExpander::expandUnion($codebase, $default, $self_class, $self_class, $parent_class);
             $bound = TypeExpander::expandUnion($codebase, $bound, $self_class, $self_class, $parent_class);
+
+            // `T of Comparable<T>` is the bound of the default
+            foreach ($bound->getTemplateTypes() as $bound_template) {
+                if ($bound_template->param_name === $template_name
+                    && isset($template_types[$template_name][$bound_template->defining_class])
+                ) {
+                    $bound = TemplateInferredTypeReplacer::replace(
+                        $bound,
+                        new TemplateResult([], [$template_name => [$bound_template->defining_class => $default]]),
+                        $codebase,
+                    );
+                    break;
+                }
+            }
 
             if (!UnionTypeComparator::isContainedBy($codebase, $default, $bound)) {
                 IssueBuffer::maybeAdd(
@@ -509,8 +608,9 @@ final class TemplateDefaults
     }
 
     /**
-     * Whether the arguments of a call or `new` leave a template to its default: no upper bound, and no lower bound but
-     * stand-ins for arguments saying nothing about it ({@see TemplateBound::$from_template_free_argument}).
+     * Whether the arguments of a call or `new` leave a template unbound, or to its default: no upper bound, and no
+     * lower bound but stand-ins for arguments saying nothing about it
+     * ({@see TemplateBound::$from_template_free_argument}).
      *
      * @psalm-mutation-free
      */
@@ -556,7 +656,7 @@ final class TemplateDefaults
      */
     public static function getExpectedParamCount(ClassLikeStorage $storage): string
     {
-        $param_count = count($storage->template_types ?? []);
+        $param_count = PurityArguments::countTypeTemplates($storage);
         $required_param_count = $storage->getRequiredTemplateParamCount();
 
         return $required_param_count < $param_count

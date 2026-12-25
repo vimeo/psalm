@@ -110,6 +110,153 @@ final class TypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'instanceofAFinalClassWithAMagicGetterOrDynamicPropertiesKeepsTheObjectShape' => [
+                'code' => '<?php
+                    final class Magic {
+                        public function __get(string $name): mixed {
+                            return $name;
+                        }
+                    }
+
+                    #[AllowDynamicProperties]
+                    final class Dynamic {}
+
+                    /** @param object{foo: int} $shape */
+                    function check(object $shape): void {
+                        if ($shape instanceof Magic) {
+                            /** @psalm-check-type-exact $shape = Magic&object{foo:int} */;
+                        }
+
+                        if ($shape instanceof Dynamic) {
+                            /** @psalm-check-type-exact $shape = Dynamic&object{foo:int} */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'narrowedPropertyOfAPlainObjectMakesItAnObjectShape' => [
+                'code' => '<?php
+                    /** @param object{const: string} $something */
+                    function takeSpecial(object $something): void {
+                        echo $something->const;
+                    }
+
+                    function takeObject(object $something): void {
+                        if (isset($something->const) && is_string($something->const)) {
+                            /** @psalm-check-type-exact $something = object{const:string} */;
+                            takeSpecial($something);
+                        } else {
+                            /** @psalm-check-type-exact $something = object */;
+                        }
+
+                        /** @psalm-check-type-exact $something = object */;
+                    }',
+            ],
+            'narrowedPropertiesOfAPlainObjectAreAllInItsShape' => [
+                'code' => '<?php
+                    /** @param object{a: string, b: int} $o */
+                    function takeBoth(object $o): void {
+                        echo $o->a, $o->b;
+                    }
+
+                    function takeObject(object $o): void {
+                        if (is_string($o->a) && is_int($o->b)) {
+                            /** @psalm-check-type-exact $o = object{a:string, b:int} */;
+                            takeBoth($o);
+                        }
+                    }',
+            ],
+            'narrowedPropertyAnObjectShapeDoesNotNameIsAddedToIt' => [
+                'code' => '<?php
+                    /** @param object{a: string, b: int} $o */
+                    function takeBoth(object $o): void {
+                        echo $o->a, $o->b;
+                    }
+
+                    /** @param object{a: string} $o */
+                    function takeShape(object $o): void {
+                        if (is_int($o->b)) {
+                            takeBoth($o);
+                        }
+
+                        /** @psalm-check-type-exact $o = object{a:string} */;
+                    }',
+            ],
+            'narrowedPropertyIsAddedToAnObjectShapeWithAMethodToo' => [
+                'code' => '<?php
+                    /** @param object{a: string, b: int} $o */
+                    function takeBoth(object $o): void {
+                        echo $o->a, $o->b;
+                    }
+
+                    /** @param object{a: string} $o */
+                    function takeShape(object $o): void {
+                        if (method_exists($o, "run") && is_int($o->b)) {
+                            takeBoth($o);
+                            $o->run();
+                        }
+                    }',
+            ],
+            'narrowedPropertyOfAPlainObjectIsForgottenWhenAssigned' => [
+                'code' => '<?php
+                    function takeObject(object $something): void {
+                        if (isset($something->const) && is_string($something->const)) {
+                            $something->const = 5;
+                            /** @psalm-check-type-exact $something = object{const:mixed} */;
+                        }
+                    }',
+            ],
+            'instanceofANonFinalClassOrAnInterfaceKeepsTheCallablePartOfACallableObject' => [
+                'code' => '<?php
+                    /** @param pure-callable(int): string $c */
+                    function takesCallable(callable $c): void {}
+
+                    /**
+                     * @param object&pure-callable(int): string $c
+                     * @param callable-object|int $u
+                     */
+                    function f(object $c, object|int $u): void {
+                        if ($c instanceof Countable) {
+                            /** @psalm-check-type-exact $c = Countable&(callable-object[pure](int):string) */;
+                            echo $c(1);
+                            takesCallable($c);
+                        }
+
+                        if ($c instanceof ArrayObject) {
+                            echo $c(1);
+                        }
+
+                        if ($u instanceof Countable) {
+                            /** @psalm-check-type-exact $u = Countable&callable-object */;
+                            $u();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedFunctionCall'],
+                'php_version' => '8.0',
+            ],
+            'methodExistsKeepsTheCallablePartOfACallableObject' => [
+                'code' => '<?php
+                    /**
+                     * @param callable(int): string $c
+                     * @param callable-object $o
+                     */
+                    function f(callable $c, object $o): void {
+                        if (is_object($c) && method_exists($c, "reset")) {
+                            $result = $c(1);
+                            /** @psalm-check-type-exact $result = string */;
+                        }
+
+                        if (method_exists($o, "reset") && method_exists($o, "close")) {
+                            $o();
+                            $o->close();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'instanceofANonFinalClassOrAnInterfaceKeepsTheObjectShape' => [
                 'code' => '<?php
                     class Open {}
@@ -142,6 +289,356 @@ final class TypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'assertedObjectShapeOfAFinalClassThatDeclaresThePropertyKeepsTheClass' => [
+                'code' => '<?php
+                    final class Declared { public int $id = 1; }
+                    final class Wider {
+                        /** @var int|string */
+                        public $id = 1;
+                    }
+                    final class Magic {
+                        public function __get(string $name): mixed { return $name; }
+                    }
+
+                    /** @psalm-assert-if-true object{id: int} $value */
+                    function hasId(mixed $value): bool {
+                        return is_object($value) && isset($value->id) && is_int($value->id);
+                    }
+
+                    /** @psalm-assert-if-true object{value: string} $value */
+                    function hasValue(mixed $value): bool {
+                        return is_object($value) && isset($value->value) && is_string($value->value);
+                    }
+
+                    enum Suit: string { case Hearts = "h"; }
+
+                    function check(Declared $declared, Wider $wider, Magic $magic, Suit $suit): void {
+                        if (hasId($declared)) {
+                            /** @psalm-check-type-exact $declared = Declared */;
+                        }
+
+                        if (hasId($wider)) {
+                            /** @psalm-check-type-exact $wider = Wider&object{id:int} */;
+                        }
+
+                        if (hasId($magic)) {
+                            /** @psalm-check-type-exact $magic = Magic&object{id:int} */;
+                        }
+
+                        if (hasValue($suit)) {
+                            /** @psalm-check-type-exact $suit = Suit */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assertedCallableObjectKeepsAFinalInvokableClassAndAClosure' => [
+                'code' => '<?php
+                    final class Invokable { public function __invoke(): void {} }
+
+                    /** @psalm-assert-if-true callable-object $value */
+                    function isCallableObject(mixed $value): bool {
+                        return is_object($value) && is_callable($value);
+                    }
+
+                    function check(Invokable $invokable, Closure $closure, object $object): void {
+                        if (isCallableObject($invokable)) {
+                            /** @psalm-check-type-exact $invokable = Invokable */;
+                        }
+
+                        if (isCallableObject($closure)) {
+                            $closure();
+                        }
+
+                        if (isCallableObject($object)) {
+                            /** @psalm-check-type-exact $object = callable-object */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'traversableOrCountableObjectShapeKeepsItsProperties' => [
+                'code' => '<?php
+                    /** @param object{a: int} $shape */
+                    function check(object $shape): int {
+                        if ($shape instanceof Traversable) {
+                            return $shape->a;
+                        }
+
+                        if (is_iterable($shape)) {
+                            return $shape->a;
+                        }
+
+                        return is_countable($shape) ? $shape->a + count($shape) : 0;
+                    }
+
+                    /** @param iterable<mixed, mixed> $iterable */
+                    function takesIterable(iterable $iterable): void {}
+
+                    /** @param object{a: int} $shape */
+                    function checkIterable(object $shape): void {
+                        if (is_iterable($shape)) {
+                            takesIterable($shape);
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'assertedShapeOfAFinalClassWithMagicMembersIsPossible' => [
+                'code' => '<?php
+                    final class Magic {
+                        private int $id = 1;
+
+                        public function __get(string $name): int { return $this->id; }
+                        public function __call(string $name, array $arguments): int { return 1; }
+                    }
+
+                    /** @psalm-assert object{id: int} $value */
+                    function assertId(mixed $value): void {}
+
+                    function check(Magic $magic): void {
+                        assertId($magic);
+                    }
+
+                    function checkCallable(object $object): void {
+                        if (is_callable([$object, "run"]) && $object instanceof Magic) {
+                            $object->run();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedMethodExistsOfAnEnumThatDeclaresTheMethod' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+
+                        public function label(): string { return "x"; }
+                    }
+                    final class Other {}
+
+                    function check(Suit|Other $value): void {
+                        if (!method_exists($value, "label")) {
+                            /** @psalm-check-type-exact $value = Other */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callableMayBeATraversableObject' => [
+                'code' => '<?php
+                    /** @param callable():int $callable */
+                    function check(callable $callable): void {
+                        if ($callable instanceof Traversable) {
+                            /** @psalm-check-type-exact $callable = Traversable */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'isObjectNarrowsATemplateBoundedByAnIterable' => [
+                'code' => '<?php
+                    /**
+                     * @template T of iterable<int, string>|int
+                     * @param T $value
+                     * @return T|null
+                     */
+                    function check($value) {
+                        if (is_object($value)) {
+                            foreach ($value as $item) {
+                                echo $item;
+                            }
+
+                            return $value;
+                        }
+
+                        return null;
+                    }',
+                'assertions' => [],
+            ],
+            'negatedChecksKeepTheOtherPartsOfANumeric' => [
+                'code' => '<?php
+                    /** @param numeric $value */
+                    function notInt($value): void {
+                        if (!is_int($value)) {
+                            /** @psalm-check-type-exact $value = float|numeric-string */;
+                        }
+                    }
+
+                    /** @param numeric $value */
+                    function notFloat($value): void {
+                        if (!is_float($value)) {
+                            /** @psalm-check-type-exact $value = int|numeric-string */;
+                        }
+                    }
+
+                    /** @param numeric $value */
+                    function notString($value): void {
+                        if (!is_string($value)) {
+                            /** @psalm-check-type-exact $value = float|int */;
+                        }
+                    }
+
+                    /**
+                     * @param numeric $value
+                     * @param numeric-string $other
+                     */
+                    function notTheSameString($value, string $other): void {
+                        if ($value !== $other) {
+                            /** @psalm-check-type-exact $value = numeric */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'negatedIsArrayOfAnIterableKeepsItsIntersection' => [
+                'code' => '<?php
+                    interface HasName { public function name(): string; }
+
+                    /** @param iterable<int, string>&HasName $value */
+                    function check(iterable $value): string {
+                        if (is_array($value)) {
+                            return "";
+                        }
+
+                        foreach ($value as $item) {
+                            echo $item;
+                        }
+
+                        return $value->name();
+                    }',
+                'assertions' => [],
+            ],
+            'negatedIsObjectOfAnIterableWithoutArrayKeysIsTheEmptyArray' => [
+                'code' => '<?php
+                    /** @param iterable<object, string> $value */
+                    function check(iterable $value): void {
+                        if (!is_object($value)) {
+                            /** @psalm-check-type-exact $value = array<never, never> */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'notInstanceofTraversableOfAnIterableIsAnArray' => [
+                'code' => '<?php
+                    /** @param iterable<object, string> $value */
+                    function withoutArrayKeys(iterable $value): void {
+                        if (!$value instanceof Traversable) {
+                            /** @psalm-check-type-exact $value = array<never, never> */;
+                        }
+                    }
+
+                    /** @param iterable<int, string>|ArrayObject<int, string> $value */
+                    function withATraversable(iterable $value): void {
+                        if (!$value instanceof Traversable) {
+                            /** @psalm-check-type-exact $value = array<int, string> */;
+                        }
+                    }',
+            ],
+            'negatedIsCountableOfAnIterableIsATraversable' => [
+                'code' => '<?php
+                    /** @param iterable<int, string> $value */
+                    function check(iterable $value): void {
+                        if (!is_countable($value)) {
+                            /** @psalm-check-type-exact $value = Traversable<int, string> */;
+                        }
+                    }',
+            ],
+            'iterableIntersectedWithAnIterableMayBeAnArray' => [
+                'code' => '<?php
+                    /** @param iterable<int, object>&iterable<array-key, object> $value */
+                    function check(iterable $value): int {
+                        return !is_object($value) ? count($value) : 0;
+                    }
+
+                    /** @param iterable<int, object>&iterable<array-key, object> $value */
+                    function checkTraversable(iterable $value): int {
+                        return !$value instanceof Traversable ? count($value) : 0;
+                    }',
+                'assertions' => [],
+            ],
+            'negatedEqualityWithAnyBoolOrResourceRemovesTheTypesOfOneValue' => [
+                'code' => '<?php
+                    /** @psalm-assert !=bool $value */
+                    function notBool(mixed $value): void {}
+                    /** @psalm-assert !=resource $value */
+                    function notResource(mixed $value): void {}
+
+                    /**
+                     * @param int|false $number
+                     * @param int|resource $stream
+                     */
+                    function check($number, $stream): int {
+                        notBool($number);
+                        notResource($stream);
+
+                        return $number + $stream;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedIsStringOfACallableKeepsItsSignature' => [
+                'code' => '<?php
+                    /** @param callable(int): string $callable */
+                    function check(callable $callable): void {
+                        if (!is_string($callable) && !is_array($callable)) {
+                            /** @psalm-check-type-exact $callable = callable-object(int): string */;
+                        }
+                    }
+
+                    /** @param pure-callable $callable */
+                    function checkPure(callable $callable): void {
+                        if (!is_scalar($callable) && !is_array($callable)) {
+                            /** @psalm-check-type-exact $callable = callable-object[pure] */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'negatedIsCallableNarrowsATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable|int
+                     * @param T $value
+                     */
+                    function check($value): int {
+                        return is_callable($value) ? 0 : $value;
+                    }',
+                'assertions' => [],
+            ],
+            'arrayKeyExistsOfAClassNameKeepsTheShape' => [
+                'code' => '<?php
+                    class Foo {}
+                    class Bar {}
+
+                    /** @param array{5: string, Foo?: int} $shape */
+                    function check(array $shape): void {
+                        if (array_key_exists(Foo::class, $shape)) {
+                            /** @psalm-check-type-exact $shape = array{5: string, Foo::class: int} */;
+                        }
+                    }
+
+                    /** @param array{5: string, ...<string, int>} $shape */
+                    function checkFallback(array $shape): void {
+                        if (array_key_exists(Bar::class, $shape)) {
+                            /** @psalm-check-type-exact $shape = array{5: string, Bar::class: int, ...<string, int>} */;
+                        }
+                    }
+
+                    /** @param class-string $class */
+                    function takesClass(string $class): void {
+                        echo $class;
+                    }
+
+                    /** @param array{Foo: int} $shape */
+                    function checkKeyThatIsAlwaysThere(array $shape): void {
+                        if (array_key_exists(Foo::class, $shape)) {
+                            takesClass(array_key_first($shape));
+                        }
+                    }',
+                'assertions' => [],
             ],
             'closedResourceIsTruthyLikeAnyResource' => [
                 'code' => '<?php
@@ -1334,6 +1831,42 @@ final class TypeTest extends TestCase
                         }
                     }',
             ],
+            'identicalShapesWithOptionalValuesThatOverlapInAnEmptyArrayKeepIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array{items?: array<int>|string, tag?: bool} $a
+                     * @param array{items?: array<string>|string, tag?: bool} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array{items?: array<never, never>|string, tag?: bool} */
+                        }
+                    }',
+            ],
+            'identicalNestedShapesWithOptionalValuesThatOverlapInAnEmptyArrayKeepIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array{o: array{items?: array<int>|string}} $a
+                     * @param array{o: array{items?: array<string>|string}} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array{o: array{items?: array<never, never>|string}} */
+                        }
+                    }',
+            ],
+            'identicalArraysOfShapesWithOptionalValuesThatOverlapInAnEmptyArrayKeepIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, array{items?: array<int>|string}> $a
+                     * @param array<int, array{items?: array<string>|string}> $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array<int, array{items?: array<never, never>|string}> */
+                        }
+                    }',
+            ],
             'identicalListsWithDisjointOptionalElementExcludeTheNextOnes' => [
                 'code' => '<?php
                     /**
@@ -1348,7 +1881,7 @@ final class TypeTest extends TestCase
             ],
             'isIntOnUnaryPlus' => [
                 'code' => '<?php
-                    $a = +"5";
+                    $a = +(string) getenv("A");
                     if (!is_int($a)) {
                     }',
             ],
@@ -1786,6 +2319,129 @@ final class TypeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'assertedObjectShapeOfAFinalClassWithoutTheProperty' => [
+                'code' => '<?php
+                    final class NoId {}
+
+                    /** @psalm-assert object{id: int} $value */
+                    function assertId(mixed $value): void {}
+
+                    function check(NoId $value): void {
+                        assertId($value);
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'assertedObjectShapeOfAFinalClassWithAnotherPropertyType' => [
+                'code' => '<?php
+                    final class StringId { public string $id = ""; }
+
+                    /** @psalm-assert object{id: int} $value */
+                    function assertId(mixed $value): void {}
+
+                    function check(StringId $value): void {
+                        assertId($value);
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'assertedObjectShapeOfAFinalClassWithAPrivateProperty' => [
+                'code' => '<?php
+                    final class Subject { private int $id = 1; }
+
+                    /** @psalm-assert object{id: int} $value */
+                    function assertShape(mixed $value): void {}
+
+                    function check(Subject $value): void {
+                        assertShape($value);
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'assertedObjectShapeOfAFinalClassWithAProtectedProperty' => [
+                'code' => '<?php
+                    final class Subject { protected int $id = 1; }
+
+                    /** @psalm-assert object{id: int} $value */
+                    function assertShape(mixed $value): void {}
+
+                    function check(Subject $value): void {
+                        assertShape($value);
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'stringableObjectAssertedOfAFinalClassWithoutToString' => [
+                'code' => '<?php
+                    final class Subject {}
+
+                    /** @psalm-assert stringable-object $value */
+                    function assertShape(mixed $value): void {}
+
+                    function check(Subject $value): void {
+                        assertShape($value);
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'stringableObjectAssertedOfAFinalClassWithMagicCall' => [
+                'code' => '<?php
+                    final class Subject {
+                        public function __call(string $name, array $arguments): int { return 1; }
+                    }
+
+                    /** @psalm-assert stringable-object $value */
+                    function assertShape(mixed $value): void {}
+
+                    function check(Subject $value): void {
+                        assertShape($value);
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'stringableObjectAssertedOfAnEnum' => [
+                'code' => '<?php
+                    enum Subject { case A; }
+
+                    /** @psalm-assert stringable-object $value */
+                    function assertShape(mixed $value): void {}
+
+                    function check(Subject $value): void {
+                        assertShape($value);
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'instanceofAFinalClassWithAPrivatePropertyOnAnObjectShape' => [
+                'code' => '<?php
+                    final class Subject { private int $id = 1; }
+
+                    /** @param object{id: int} $shape */
+                    function check(object $shape): void {
+                        if ($shape instanceof Subject) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'nonEmptyListAssertedOfAnEmptyArray' => [
+                'code' => '<?php
+                    /** @psalm-assert non-empty-list $value */
+                    function assertNonEmptyList(mixed $value): void {}
+
+                    /** @param array<never, never> $value */
+                    function check(array $value): void {
+                        assertNonEmptyList($value);
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'instanceofAClassWithAPropertyOfAnotherTypeOnAnObjectShapeIsImpossible' => [
                 'code' => '<?php
                     class WithStringFoo {
@@ -2183,14 +2839,14 @@ final class TypeTest extends TestCase
                     /** @return true */
                     function returnsTrue() { return rand() % 2 > 0; }
                     ',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'LessSpecificReturnStatement',
             ],
             'notFalseTest' => [
                 'code' => '<?php
                     /** @return false */
                     function returnsFalse() { return rand() % 2 > 0; }
                     ',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'LessSpecificReturnStatement',
             ],
             'invalidSealedArrayAssertion1' => [
                 'code' => '<?php
@@ -2356,6 +3012,45 @@ final class TypeTest extends TestCase
                 'error_message' => 'StringIncrement',
                 'error_levels' => [],
                 'php_version' => '8.3',
+            ],
+            'narrowedPropertyOfAPlainObjectIsNotAnotherType' => [
+                'code' => '<?php
+                    /** @param object{const: int} $something */
+                    function takeSpecial(object $something): void {
+                        echo $something->const;
+                    }
+
+                    function takeObject(object $something): void {
+                        if (isset($something->const) && is_string($something->const)) {
+                            takeSpecial($something);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'otherPropertyOfAPlainObjectNarrowedByAPropertyIsStillMixed' => [
+                'code' => '<?php
+                    function f(object $node): void {
+                        if ("container" !== $node->type) {
+                            return;
+                        }
+
+                        echo "x" . $node->id;
+                    }',
+                'error_message' => 'MixedOperand',
+            ],
+            'propertyAnObjectShapeDoesNotNameIsFetchedFromItsObjectPart' => [
+                'code' => '<?php
+                    /** @param array|false|object{response: "upgrade"} $update */
+                    function f(array|false|object $update): void {
+                        if ($update === false) {
+                            return;
+                        }
+
+                        echo $update->version;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
         ];
     }

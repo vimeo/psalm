@@ -24,6 +24,7 @@ use function preg_match;
 use function preg_quote;
 use function preg_split;
 use function rtrim;
+use function str_contains;
 use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
@@ -39,7 +40,7 @@ use function trim;
  *
  * @internal
  */
-final class UnshippedCode
+final readonly class UnshippedCode
 {
     /**
      * @param list<array{string, string}> $namespaces lowercase namespace prefixes of autoload, with the directory of
@@ -51,12 +52,12 @@ final class UnshippedCode
      *     it matches the basename, whether it matches only directories, and whether it sets or unsets export-ignore
      */
     private function __construct(
-        private readonly string $root,
-        private readonly array $namespaces,
-        private readonly array $paths,
-        private readonly array $dev_namespaces,
-        private readonly array $dev_paths,
-        private readonly array $export_ignore_rules,
+        private string $root,
+        private array $namespaces,
+        private array $paths,
+        private array $dev_namespaces,
+        private array $dev_paths,
+        private array $export_ignore_rules,
     ) {
     }
 
@@ -113,7 +114,7 @@ final class UnshippedCode
 
             $directory_only = str_ends_with($pattern, '/');
             $pattern = rtrim($pattern, '/');
-            $basename = strpos($pattern, '/') === false;
+            $basename = !str_contains($pattern, '/');
             $pattern = ltrim($pattern, '/');
             if ($pattern === '') {
                 continue;
@@ -318,7 +319,7 @@ final class UnshippedCode
             } elseif ($char === '[' && ($end = strpos($pattern, ']', $i + 2)) !== false) {
                 $class = substr($pattern, $i + 1, $end - $i - 1);
                 $class = str_replace('#', '\\#', $class);
-                $regex .= '[' . ($class[0] === '!' ? '^' . substr($class, 1) : $class) . ']';
+                $regex .= '[' . (str_starts_with($class, '!') ? '^' . substr($class, 1) : $class) . ']';
                 $i = $end;
             } elseif ($char === '\\' && $i + 1 < $length) {
                 $regex .= preg_quote($pattern[++$i], '#');

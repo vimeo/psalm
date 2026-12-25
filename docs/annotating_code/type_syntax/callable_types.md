@@ -23,7 +23,13 @@ function run(callable $inc, callable $f): void {
 }
 ```
 
-`|` ends the return type: `callable(): ?A|B` is `(callable(): ?A)|B`, and `callable(): (?A|B)` returns `?A|B`.
+`|` ends the return type, `&` does not:
+
+```php
+/** @return callable(): ?A|B */   // (callable(): ?A)|B
+/** @return callable(): A&B|C */  // (callable(): A&B)|C
+/** @return callable(): (?A|B) */ // returns ?A|B
+```
 
 Using this annotation you can specify that a given function return a `Closure` e.g.
 
@@ -83,9 +89,9 @@ function demo(Closure $id, callable $count): void {
 ```
 
 `callable` takes the same forms as `Closure`, and `pure-Closure<T>(T): T` is `Closure[pure]<T>(T): T`.
-`T as int` means `T of int`, as for `@template`. A template of a callable type has no lower bound:
-`callable<T super int>(T): T` is `InvalidDocblock`. Nor does it have a variance: `callable<covariant T>(T): T` and
-`callable<invariant T>(T): T` are `InvalidDocblock`.
+`T as int` means `T of int`, as for `@template`. A template has no lower bound and no variance:
+`callable<T super int>(T): T`, `callable<covariant T>(T): T` and `callable<invariant T>(T): T` are
+`InvalidDocblock`.
 
 A union of callables calls a generic one with its templates at their bounds. So do `array_filter()`,
 `array_reduce()`, and `array_map()` unless it gets a single generic callback and one array:

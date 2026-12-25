@@ -28,7 +28,7 @@ final class PrintAnalyzer
         PhpParser\Node\Expr\Print_ $stmt,
         Context $context,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context) === false) {
             return false;
@@ -41,12 +41,12 @@ final class PrintAnalyzer
                 $statements_analyzer->taint_flow_graph,
                 'print',
                 0,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
             );
         }
 
         if ($stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr)) {
-            if (ArgumentAnalyzer::verifyType(
+            ArgumentAnalyzer::verifyType(
                 $statements_analyzer,
                 $stmt_expr_type,
                 Type::getString(),
@@ -54,19 +54,17 @@ final class PrintAnalyzer
                 'print',
                 null,
                 0,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->expr),
+                new CodeLocation($statements_analyzer, $stmt->expr),
                 $stmt->expr,
                 $context,
                 null,
                 new FunctionLikeParameter('var', false),
-                false,
+                null,
                 null,
                 true,
                 true,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
-            ) === false) {
-                return false;
-            }
+                new CodeLocation($statements_analyzer, $stmt),
+            );
         }
 
         if (isset($codebase->config->forbidden_functions['print'])) {
@@ -74,7 +72,7 @@ final class PrintAnalyzer
                 new ForbiddenCode(
                     $codebase->config->forbidden_function_messages['print']
                         ?? 'You have forbidden the use of print',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );

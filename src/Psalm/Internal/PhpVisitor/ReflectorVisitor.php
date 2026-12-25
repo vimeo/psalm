@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\PhpVisitor;
 
+use Exception;
 use LogicException;
 use Override;
 use PhpParser;
@@ -18,39 +19,50 @@ use Psalm\Exception\CodeException;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\FileSource;
+use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\EventDispatcher;
+use Psalm\Internal\PhpVisitor\Reflector\AttributeResolver;
 use Psalm\Internal\PhpVisitor\Reflector\ClassLikeNodeScanner;
 use Psalm\Internal\PhpVisitor\Reflector\ExpressionResolver;
 use Psalm\Internal\PhpVisitor\Reflector\ExpressionScanner;
 use Psalm\Internal\PhpVisitor\Reflector\FunctionLikeNodeScanner;
 use Psalm\Internal\PhpVisitor\Reflector\StringStartScanner;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\PhpStormMetaScanner;
 use Psalm\Internal\Type\LegacyEmptyArrayFinder;
 use Psalm\Internal\Type\TypeAlias;
+use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\LegacySyntax;
 use Psalm\Issue\TaintedInput;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
 use Psalm\Storage\FileStorage;
+use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
+use Psalm\Type\Union;
 use SplObjectStorage;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_filter;
+use function array_key_last;
 use function array_pop;
+use function array_search;
+use function array_slice;
 use function array_unshift;
 use function count;
 use function defined;
 use function end;
-use function explode;
 use function implode;
 use function in_array;
 use function is_string;
@@ -77,7 +89,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     private readonly bool $scan_deep;
 
     /**
-     * @var array<FunctionLikeNodeScanner>
+     * @var list<FunctionLikeNodeScanner>
      */
     private array $functionlike_node_scanners = [];
 
@@ -86,6 +98,14 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
      */
     private array $classlike_node_scanners = [];
 
+    /**
+     * For each class-like being scanned, the number of function-likes around the innermost named one: a named class
+     * has no access to their templates
+     *
+     * @var list<int>
+     */
+    private array $hidden_functionlike_counts = [];
+
     private ?Name $namespace_name = null;
 
     /**
@@ -93,6 +113,16 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
      * when the dependencies they check for exist
      */
     private bool $skip_if_descendants = false;
+
+    /**
+     * The outermost function or class that is not scanned around the node
+     */
+    private ?PhpParser\Node\Stmt $skipped_declaration = null;
+
+    /**
+     * The last expression statement entered: its docblock describes its expression
+     */
+    private ?PhpParser\Node\Stmt\Expression $expression_statement = null;
 
     /**
      * The node that ends the skipped statements: entering an elseif or else, or leaving an if. Null when they last
@@ -112,16 +142,11 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     private array $scanned_classlikes = [];
 
     /**
-     * @var list<array{if: PhpParser\Node\Stmt\If_, taken: bool, all_false: bool, certain: bool}> the top-level ifs
-     *      being visited: whether the branches after the current one are not reached, whether every condition so
-     *      far is known to be false, and whether the current branch is known to run
+     * @var list<array{if: PhpParser\Node\Stmt\If_, taken: bool, all_false: bool}> the top-level ifs being visited:
+     *      whether the branches after the current one are not reached, and whether every condition before the one
+     *      taken is known to be false. The current branch is known to run when both are true.
      */
     private array $if_chains = [];
-
-    /**
-     * How many of the statements counted by $conditional_depth are ifs whose branch being visited is known to run
-     */
-    private int $running_branch_depth = 0;
 
     /**
      * How many statements that may not run (an `if`, a loop, a `switch` or a `try`) enclose the node
@@ -142,9 +167,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     private array $type_aliases = [];
 
     /**
-     * @var array<int, bool>
+     * The class-like entered last, if its scanner rejected it
      */
-    private array $bad_classes = [];
+    private ?PhpParser\Node\Stmt\ClassLike $rejected_classlike = null;
 
     /**
      * Start offsets of the docblocks checked for legacy syntax, as a docblock can be attached to several nodes
@@ -161,9 +186,31 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     /**
      * The docblocks of closures given by the statement, argument or array item they are in
      *
-     * @var SplObjectStorage<PhpParser\Node\FunctionLike, ?PhpParser\Comment\Doc>
+     * @var SplObjectStorage<PhpParser\Node\FunctionLike, PhpParser\Comment\Doc>
      */
     private readonly SplObjectStorage $closure_doc_comments;
+
+    /**
+     * The closures scanned so far, and those passed to a call whose body is not scanned yet (null)
+     *
+     * @var SplObjectStorage<Expr\Closure|Expr\ArrowFunction, ?FunctionStorage>
+     */
+    private readonly SplObjectStorage $closure_storages;
+
+    /**
+     * The closures and calls of callables (see ExpressionScanner::getCallables()) assigned to the local variables of
+     * each function-like being scanned, by its depth, the name of the variable and their object id
+     *
+     * @var array<int, array<string, array<int, Expr>>>
+     */
+    private array $callables_of_variables = [];
+
+    /**
+     * $conditional_depth where each function-like being scanned starts, by its depth
+     *
+     * @var array<int, int>
+     */
+    private array $functionlike_conditional_depths = [];
 
     public function __construct(
         private readonly Codebase $codebase,
@@ -176,64 +223,63 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $this->eventDispatcher = $this->codebase->config->eventDispatcher;
         $this->scan_string_starts = $this->codebase->mayRunTaintAnalysis();
         $this->closure_doc_comments = new SplObjectStorage();
+        $this->closure_storages = new SplObjectStorage();
     }
 
     #[Override]
     public function enterNode(PhpParser\Node $node): ?int
     {
+        // a name declares, writes and calls nothing
+        if (($node instanceof Name || $node instanceof PhpParser\Node\Identifier) && $node->getComments() === []) {
+            return null;
+        }
+
         if (self::mayNotRun($node)) {
             $this->conditional_depth++;
         }
 
-        if ($node === $this->skip_until && !$node instanceof PhpParser\Node\Stmt\If_) {
+        ExpressionScanner::markDefaultDefines($node);
+
+        if ($node instanceof PhpParser\Node\Stmt\Expression) {
+            $this->expression_statement = $node;
+        }
+
+        if ($node === $this->skip_until) {
             $this->skip_if_descendants = false;
             $this->skip_until = null;
-        } elseif (($node instanceof PhpParser\Node\Stmt\Function_
-                || ($node instanceof PhpParser\Node\Stmt\ClassLike
-                    && $node->name !== null
-                    && !isset($this->scanned_classlikes[
-                        strtolower(Type::getFQCLNFromString($node->name->name, $this->aliases))
-                    ])))
-            && $this->skip_if_descendants
-            && $this->skip_until === null
-            && $this->conditional_depth === 0
-            && !$this->functionlike_node_scanners
-            && !$this->classlike_node_scanners
-        ) {
+        } elseif ($this->isHoistedAfterReturn($node)) {
             $this->skip_if_descendants = false;
             $this->hoisted_declaration = $node;
         }
 
         foreach ($node->getComments() as $comment) {
-            if ($comment instanceof PhpParser\Comment\Doc && $this->scan_deep) {
-                $this->reportLegacyEmptyArrays($comment);
-            }
+            if ($comment instanceof PhpParser\Comment\Doc) {
+                if ($this->scan_deep) {
+                    $this->reportLegacyEmptyArrays($comment);
+                }
 
-            if ($comment instanceof PhpParser\Comment\Doc && !$node instanceof PhpParser\Node\Stmt\ClassLike) {
-                try {
-                    $type_aliases = ClassLikeNodeScanner::getTypeAliasesFromComment(
-                        $comment,
-                        $this->aliases,
-                        $this->type_aliases,
-                        null,
-                    );
-
-                    foreach ($type_aliases as $type_alias) {
-                        // finds issues, if there are any
-                        TypeParser::parseTokens($type_alias->replacement_tokens);
-                    }
-
-                    $this->type_aliases += $type_aliases;
-                } catch (DocblockParseException | TypeParseTreeException $e) {
-                    $this->file_storage->docblock_issues[] = new InvalidDocblock(
-                        $e->getMessage(),
-                        new CodeLocation($this->file_scanner, $node, null, true),
-                    );
+                if (!$node instanceof PhpParser\Node\Stmt\ClassLike) {
+                    $this->addTypeAliasesOfDocblock($comment, $node);
                 }
             }
         }
 
-        if ($node instanceof PhpParser\Node\Stmt\Namespace_) {
+        if ($node instanceof Expr && !$node instanceof PhpParser\Node\FunctionLike) {
+            if ($this->scan_string_starts && !$this->classlike_node_scanners && $node instanceof Expr\CallLike) {
+                StringStartScanner::scanCall($node, $this->file_storage, $this->aliases);
+            }
+
+            ExpressionScanner::scan(
+                $this->codebase,
+                $this->file_scanner,
+                $this->file_storage,
+                $this->aliases,
+                $node,
+                $this->getFunctionLikeStorage(),
+                $this->skip_if_descendants,
+                $this->expression_statement?->expr === $node ? $this->expression_statement->getDocComment() : null,
+            );
+        } elseif ($node instanceof PhpParser\Node\Stmt\Namespace_) {
             $this->handleNamespace($node);
         } elseif ($node instanceof PhpParser\Node\Stmt\Use_ || $node instanceof PhpParser\Node\Stmt\GroupUse) {
             $this->handleUse($node);
@@ -247,43 +293,17 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                 }
             }
         } elseif ($node instanceof PhpParser\Node\Stmt\ClassLike) {
-            if ($this->skip_if_descendants) {
+            if ($this->isSkippedDeclaration($node)) {
+                $this->skipped_declaration ??= $node;
+
                 return null;
             }
 
-            $classlike_node_scanner = new ClassLikeNodeScanner(
-                $this->codebase,
-                $this->file_storage,
-                $this->file_scanner,
-                $this->aliases,
-                $this->namespace_name,
-            );
+            if (!$this->enterClassLike($node)) {
+                $this->rejected_classlike = $node;
 
-            if ($classlike_node_scanner->start($node) === false) {
-                $this->bad_classes[spl_object_id($node)] = true;
                 return self::DONT_TRAVERSE_CURRENT_AND_CHILDREN;
             }
-
-            $this->classlike_node_scanners[] = $classlike_node_scanner;
-
-            if ($classlike_node_scanner->storage) {
-                $this->scanned_classlikes[strtolower($classlike_node_scanner->storage->name)] = true;
-            }
-
-            if ($this->conditional_depth === 0
-                && !$this->functionlike_node_scanners
-                && count($this->classlike_node_scanners) === 1
-                && $classlike_node_scanner->storage
-                && !$node instanceof PhpParser\Node\Stmt\Trait_
-            ) {
-                $this->declared_classlikes[strtolower($classlike_node_scanner->storage->name)] = match (true) {
-                    $node instanceof PhpParser\Node\Stmt\Interface_ => 'interface',
-                    $node instanceof PhpParser\Node\Stmt\Enum_ => 'enum',
-                    default => 'class',
-                };
-            }
-
-            $this->type_aliases = [...$this->type_aliases, ...$classlike_node_scanner->type_aliases];
         } elseif ($node instanceof PhpParser\Node\Stmt\TryCatch) {
             foreach ($node->catches as $catch) {
                 foreach ($catch->types as $catch_type) {
@@ -295,168 +315,30 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                     }
                 }
             }
-        } elseif ($node instanceof PhpParser\Node\FunctionLike
-                  || $node instanceof PhpParser\Node\Stmt\Expression
-                     && ($node->expr instanceof PhpParser\Node\Expr\ArrowFunction
-                         || $node->expr instanceof PhpParser\Node\Expr\Closure
-                         || ($node->expr instanceof PhpParser\Node\Expr\Assign
-                             && ($node->expr->expr instanceof PhpParser\Node\Expr\ArrowFunction
-                                 || $node->expr->expr instanceof PhpParser\Node\Expr\Closure)))
-                  || $node instanceof PhpParser\Node\Arg
-                     && ($node->value instanceof PhpParser\Node\Expr\ArrowFunction
-                         || $node->value instanceof PhpParser\Node\Expr\Closure)
-                  || $node instanceof PhpParser\Node\ArrayItem
-                     && ($node->value instanceof PhpParser\Node\Expr\ArrowFunction
-                         || $node->value instanceof PhpParser\Node\Expr\Closure)
-         ) {
-            $doc_comment = null;
-            if ($node instanceof PhpParser\Node\Stmt\Function_
-                || $node instanceof PhpParser\Node\Stmt\ClassMethod
-            ) {
-                if ($this->skip_if_descendants) {
-                    return null;
+        } elseif ($node instanceof PhpParser\Node\FunctionLike) {
+            if ($this->isSkippedDeclaration($node)) {
+                if ($node instanceof PhpParser\Node\Stmt\Function_) {
+                    $this->skipped_declaration ??= $node;
                 }
-            } elseif ($node instanceof PhpParser\Node\Stmt\Expression) {
-                $doc_comment = $node->getDocComment();
-
-                if ($node->expr instanceof PhpParser\Node\Expr\Assign) {
-                    // the docblock of `$f = function () {}` describes the closure,
-                    // unless it types the assigned variable
-                    if ($doc_comment !== null && preg_match('/@(?:psalm-)?var\b/', $doc_comment->getText())) {
-                        $doc_comment = null;
-                    }
-
-                    /** @var PhpParser\Node\FunctionLike */
-                    $closure = $node->expr->expr;
-                } else {
-                    /** @var PhpParser\Node\FunctionLike */
-                    $closure = $node->expr;
-                }
-
-                // the closure is scanned when it is reached: the target of the assignment belongs to the enclosing
-                // function-like
-                $this->closure_doc_comments->offsetSet($closure, $doc_comment);
 
                 return null;
-            } elseif ($node instanceof PhpParser\Node\Arg || $node instanceof PhpParser\Node\ArrayItem) {
-                /** @var PhpParser\Node\FunctionLike */
-                $closure = $node->value;
-                $this->closure_doc_comments->offsetSet($closure, $node->getDocComment());
-
-                return null;
-            } elseif ($this->closure_doc_comments->offsetExists($node)) {
-                $doc_comment = $this->closure_doc_comments->offsetGet($node);
             }
 
-            $classlike_storage = null;
-
-            if ($this->classlike_node_scanners) {
-                $classlike_node_scanner = end($this->classlike_node_scanners);
-                $classlike_storage = $classlike_node_scanner->storage;
-            }
-
-            $functionlike_types = [];
-
-            foreach ($this->functionlike_node_scanners as $functionlike_node_scanner) {
-                $functionlike_storage = $functionlike_node_scanner->storage;
-                $functionlike_types += $functionlike_storage->template_types ?? [];
-            }
-
-            $functionlike_node_scanner = new FunctionLikeNodeScanner(
-                $this->codebase,
-                $this->file_scanner,
-                $this->file_storage,
-                $this->aliases,
-                $this->type_aliases,
-                $classlike_storage,
-                $functionlike_types,
-            );
-
-            $functionlike_node_scanner->start($node, false, $doc_comment);
-            $functionlike_node_scanner->addInternalTaintSinks();
-            $functionlike_node_scanner->applyTrivialConstructorCapabilities($node);
-
-            $this->functionlike_node_scanners[] = $functionlike_node_scanner;
-
-            if ($node instanceof PhpParser\Node\Stmt\ClassMethod
-                && $functionlike_node_scanner->storage instanceof MethodStorage
-            ) {
-                $method_storage = $functionlike_node_scanner->storage;
-
-                // until a statement of the body says otherwise, see recordExternalEffects(), which only sees the
-                // body when it is scanned deep; the body of a stub is not what runs, and the caller may write
-                // through a reference the method returns
-                $method_storage->writes_only_this_properties = $node->stmts !== null
-                    && $this->scan_deep
-                    && !$method_storage->stubbed
-                    && !$method_storage->returns_by_ref;
-
-                foreach ($method_storage->params as $param) {
-                    // an assignment to it writes the caller's variable
-                    if ($param->by_ref) {
-                        $method_storage->writes_only_this_properties = false;
-                    }
-                }
-            } elseif (($node instanceof PhpParser\Node\Expr\Closure
-                    || $node instanceof PhpParser\Node\Expr\ArrowFunction)
-                && $functionlike_node_scanner->storage instanceof FunctionStorage
-            ) {
-                $closure_storage = $functionlike_node_scanner->storage;
-
-                // an assignment to a variable captured or taken by reference writes the caller's variable
-                $closure_storage->writes_only_this_properties = $this->scan_deep
-                    && !$node->byRef
-                    && !($node instanceof PhpParser\Node\Expr\Closure && array_filter(
-                        $node->uses,
-                        static fn(PhpParser\Node\ClosureUse $use): bool => $use->byRef,
-                    ));
-
-                foreach ($closure_storage->params as $param) {
-                    if ($param->by_ref) {
-                        $closure_storage->writes_only_this_properties = false;
-                    }
-                }
-            }
-
-            if ($classlike_storage
-                && $this->codebase->analysis_php_version_id >= 8_00_00
-                && $node instanceof PhpParser\Node\Stmt\ClassMethod
-                && strtolower($node->name->name) === '__tostring'
-            ) {
-                if ($classlike_storage->is_interface) {
-                    $classlike_storage->parent_interfaces['stringable'] = 'Stringable';
-                } else {
-                    $classlike_storage->class_implements['stringable'] = 'Stringable';
-                }
-
-                $this->codebase->scanner->queueClassLikeForScanning('Stringable');
-            }
+            $this->enterFunctionLike($node);
 
             if (!$this->scan_deep) {
                 return self::DONT_TRAVERSE_CHILDREN;
             }
+        } elseif (($closure = self::getDirectClosure($node)) !== null) {
+            // the closure is scanned when it is reached: the target of an assignment belongs to the enclosing
+            // function-like
+            $this->addDocblockOfClosure($node, $closure);
+
+            return null;
         } elseif ($node instanceof PhpParser\Node\Stmt\Global_) {
-            $functionlike_node_scanner = end($this->functionlike_node_scanners);
-
-            if ($functionlike_node_scanner && $functionlike_node_scanner->storage) {
-                foreach ($node->vars as $var) {
-                    if ($var instanceof PhpParser\Node\Expr\Variable) {
-                        if (is_string($var->name) && $var->name !== 'argv' && $var->name !== 'argc') {
-                            $var_id = '$' . $var->name;
-
-                            $functionlike_node_scanner->storage->global_variables[$var_id] = true;
-
-                            if (isset($this->codebase->config->globals[$var_id])) {
-                                $var_type = Type::parseString($this->codebase->config->globals[$var_id]);
-                                /** @psalm-suppress UnusedMethodCall */
-                                $var_type->queueClassLikesForScanning($this->codebase, $this->file_storage);
-                            }
-                        }
-                    }
-                }
-            }
+            $this->handleGlobal($node);
         } elseif ($node instanceof PhpParser\Node\Stmt\TraitUse) {
-            if ($this->skip_if_descendants) {
+            if ($this->skipped_declaration !== null) {
                 return null;
             }
 
@@ -464,238 +346,600 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                 throw new LogicException('$this->classlike_node_scanners should not be empty');
             }
 
-            $classlike_node_scanner = end($this->classlike_node_scanners);
-
-            $classlike_node_scanner->handleTraitUse($node);
+            end($this->classlike_node_scanners)->handleTraitUse($node);
         } elseif ($node instanceof PhpParser\Node\Stmt\Const_) {
-            $var_type = null;
-
-            // a docblock type overrides the declared value to make stub constants configurable
-            $doc_comment = $node->getDocComment();
-            if ($doc_comment && $this->codebase->register_stub_files) {
-                try {
-                    foreach (CommentAnalyzer::getTypeFromComment(
-                        $this->codebase,
-                        $doc_comment,
-                        $this->file_scanner,
-                        $this->aliases,
-                    ) as $var_comment) {
-                        // only check the first @var comment
-                        $var_type = $var_comment->type;
-                        break;
-                    }
-                } catch (DocblockParseException) {
-                    // do nothing
-                }
-            }
-
-            $deprecated = $doc_comment !== null
-                && isset(DocComment::parsePreservingLength($doc_comment, true)->tags['deprecated']);
-            foreach ($node->attrGroups as $attr_group) {
-                foreach ($attr_group->attrs as $attr) {
-                    $attr_name = $attr->name instanceof PhpParser\Node\Name\FullyQualified
-                        ? $attr->name->toString()
-                        : Type::getFQCLNFromString($attr->name->toCodeString(), $this->aliases);
-                    $deprecated = $deprecated
-                        || $attr_name === 'Deprecated'
-                        || $attr_name === 'Psalm\\Deprecated'
-                        || $attr_name === 'JetBrains\\PhpStorm\\Deprecated';
-                }
-            }
-
-            foreach ($node->consts as $const) {
-                $const_type = $var_type ?? SimpleTypeInferer::infer(
-                    $this->codebase,
-                    new NodeDataProvider(),
-                    $const->value,
-                    $this->aliases,
-                );
-
-                // a value depending on classes not known yet, e.g. an enum case, is resolved when it is fetched
-                $unresolved = $const_type === null
-                    ? ExpressionResolver::getUnresolvedClassConstExpr($const->value, $this->aliases, null)
-                    : null;
-
-                $const_type ??= Type::getMixed();
-
-                $fq_const_name = Type::getFQCLNFromString($const->name->name, $this->aliases);
-
-                // the constants of a namespace are known in every file, like its classes
-                if (($this->codebase->register_stub_files
-                    || $this->codebase->register_autoload_files
-                    || $this->codebase->all_constants_global
-                    || str_contains($fq_const_name, '\\')
-                    ) && (!defined($fq_const_name) || !$const_type->isMixed())
-                ) {
-                    $this->codebase->addGlobalConstantType($fq_const_name, $const_type);
-
-                    if ($deprecated) {
-                        $this->codebase->addDeprecatedGlobalConstant($fq_const_name);
-                    }
-
-                    if ($unresolved !== null) {
-                        $this->codebase->addUnresolvedGlobalConstant($fq_const_name, $unresolved);
-                    }
-                }
-
-                $this->file_storage->constants[$fq_const_name] = $const_type;
-                $this->file_storage->declaring_constants[$fq_const_name] = $this->file_path;
-
-                if ($deprecated) {
-                    $this->file_storage->deprecated_constants[$fq_const_name] = true;
-                }
-
-                if ($unresolved !== null) {
-                    $this->file_storage->unresolved_constants[$fq_const_name] = $unresolved;
-                }
-            }
-        } elseif ($node instanceof PhpParser\Node\Stmt\If_ && !$this->skip_if_descendants) {
-            if (!$this->functionlike_node_scanners) {
-                $this->if_chains[] = ['if' => $node, 'taken' => false, 'all_false' => true, 'certain' => false];
-
-                $this->enterBranch($node->cond, $node->elseifs[0] ?? $node->else ?? $node);
-            }
-        } elseif ($node instanceof PhpParser\Node\Stmt\ElseIf_ && !$this->skip_if_descendants) {
-            $if_chain = end($this->if_chains);
-
-            if ($if_chain !== false) {
-                $found = false;
-                $next_branch = null;
-
-                foreach ($if_chain['if']->elseifs as $elseif) {
-                    if ($found) {
-                        $next_branch = $elseif;
-                        break;
-                    }
-
-                    $found = $elseif === $node;
-                }
-
-                if ($found) {
-                    $this->enterBranch($node->cond, $next_branch ?? $if_chain['if']->else ?? $if_chain['if']);
-                }
-            }
-        } elseif ($node instanceof PhpParser\Node\Stmt\Else_ && !$this->skip_if_descendants) {
-            $if_chain = end($this->if_chains);
-
-            if ($if_chain !== false && $if_chain['if']->else === $node) {
-                $this->enterBranch(null, $node);
-            }
-        } elseif ($node instanceof Expr) {
-            $functionlike_storage = null;
-
-            if ($this->functionlike_node_scanners) {
-                $functionlike_node_scanner = end($this->functionlike_node_scanners);
-                $functionlike_storage = $functionlike_node_scanner->storage;
-            }
-
-            ExpressionScanner::scan(
-                $this->codebase,
-                $this->file_scanner,
-                $this->file_storage,
-                $this->aliases,
-                $node,
-                $functionlike_storage,
-                $this->skip_if_descendants,
-            );
+            $this->handleConst($node);
+        } elseif (!$this->skip_if_descendants
+            && ($node instanceof PhpParser\Node\Stmt\If_
+                || $node instanceof PhpParser\Node\Stmt\ElseIf_
+                || $node instanceof PhpParser\Node\Stmt\Else_)
+        ) {
+            $this->handleBranch($node);
         }
 
         if ($doc_comment = $node->getDocComment()) {
-            $var_comments = [];
+            $this->queueClassLikesOfDocblock($doc_comment);
+        }
 
-            $template_types = [];
-
-            if ($this->classlike_node_scanners) {
-                $classlike_node_scanner = end($this->classlike_node_scanners);
-                $classlike_storage = $classlike_node_scanner->storage;
-                $template_types = $classlike_storage->template_types ?? [];
+        if (ExpressionIdentifier::isVarWrite($node)) {
+            $this->recordWrite($node->var);
+        } elseif ($node instanceof PhpParser\Node\Stmt\Foreach_) {
+            if ($node->keyVar !== null) {
+                $this->recordWrite($node->keyVar);
             }
 
-            foreach ($this->functionlike_node_scanners as $functionlike_node_scanner) {
-                $functionlike_storage = $functionlike_node_scanner->storage;
-                $template_types += $functionlike_storage->template_types ?? [];
-            }
-
-            try {
-                $var_comments = CommentAnalyzer::getTypeFromComment(
-                    $this->codebase,
-                    $doc_comment,
-                    $this->file_scanner,
-                    $this->aliases,
-                    $template_types,
-                    $this->type_aliases,
-                );
-            } catch (DocblockParseException) {
-                // do nothing
-            }
-
-            foreach ($var_comments as $var_comment) {
-                if (!$var_comment->type) {
-                    continue;
+            $this->recordWrite($node->valueVar);
+        } elseif ($node instanceof PhpParser\Node\Stmt\Unset_) {
+            foreach ($node->vars as $var) {
+                // unsetting a whole property of `$this` leaves it uninitialized: it is not assigned
+                if ($var instanceof PhpParser\Node\Expr\ArrayDimFetch
+                    || ($var instanceof PhpParser\Node\Expr\PropertyFetch
+                        && !$var->var instanceof PhpParser\Node\Expr\Variable)
+                ) {
+                    $this->recordWrite($var);
                 }
+            }
+        }
 
-                $var_type = $var_comment->type;
+        $this->recordWritesByReference($node);
+        $this->recordExternalEffects($node);
+        $this->recordCallbacks($node);
+
+        return null;
+    }
+
+    /**
+     * Whether $node is declared although the file returned before it (see $hoisted_declaration)
+     *
+     * @psalm-assert-if-true PhpParser\Node\Stmt $node
+     * @psalm-capabilities read-props
+     */
+    private function isHoistedAfterReturn(PhpParser\Node $node): bool
+    {
+        return $this->skip_if_descendants
+            && $this->skip_until === null
+            && $this->conditional_depth === 0
+            && !$this->functionlike_node_scanners
+            && !$this->classlike_node_scanners
+            && ($node instanceof PhpParser\Node\Stmt\Function_
+                || ($node instanceof PhpParser\Node\Stmt\ClassLike
+                    && $node->name !== null
+                    && !isset($this->scanned_classlikes[
+                        strtolower(Type::getFQCLNFromString($node->name->name, $this->aliases))
+                    ])));
+    }
+
+    /**
+     * Whether $node is not scanned, as it is in skipped code. The analysis still goes through that code: it needs the
+     * closures and the anonymous classes written there, but not the named functions and classes, nor their members.
+     *
+     * @psalm-mutation-free
+     */
+    private function isSkippedDeclaration(PhpParser\Node\FunctionLike|PhpParser\Node\Stmt\ClassLike $node): bool
+    {
+        if ($node instanceof Expr\Closure || $node instanceof Expr\ArrowFunction) {
+            return false;
+        }
+
+        if ($node instanceof PhpParser\Node\Stmt\Function_
+            || ($node instanceof PhpParser\Node\Stmt\ClassLike && $node->name !== null)
+        ) {
+            return $this->skip_if_descendants;
+        }
+
+        return $this->skipped_declaration !== null;
+    }
+
+    private function addTypeAliasesOfDocblock(PhpParser\Comment\Doc $comment, PhpParser\Node $node): void
+    {
+        $report = function (Exception $e) use ($node): void {
+            $this->file_storage->docblock_issues[] = new InvalidDocblock(
+                $e->getMessage(),
+                new CodeLocation($this->file_scanner, $node, null, true),
+            );
+        };
+
+        try {
+            $type_aliases = ClassLikeNodeScanner::getTypeAliasesFromComment(
+                $comment,
+                $this->aliases,
+                $this->type_aliases,
+                null,
+                $report,
+            );
+
+            foreach ($type_aliases as $type_alias) {
+                // finds issues, if there are any
+                TypeParser::parseTokens($type_alias->replacement_tokens);
+            }
+
+            $this->type_aliases += $type_aliases;
+        } catch (DocblockParseException | TypeParseTreeException $e) {
+            $report($e);
+        }
+    }
+
+    /**
+     * @return bool false if the class-like is rejected, e.g. because it is declared already
+     */
+    private function enterClassLike(PhpParser\Node\Stmt\ClassLike $node): bool
+    {
+        $classlike_node_scanner = new ClassLikeNodeScanner(
+            $this->codebase,
+            $this->file_storage,
+            $this->file_scanner,
+            $this->aliases,
+            $this->namespace_name,
+        );
+
+        if ($classlike_node_scanner->start($node) === false) {
+            return false;
+        }
+
+        $storage = $classlike_node_scanner->storage;
+
+        if ($storage) {
+            $name_lc = strtolower($storage->name);
+            $this->scanned_classlikes[$name_lc] = true;
+
+            if ($this->conditional_depth === 0
+                && !$this->functionlike_node_scanners
+                && !$this->classlike_node_scanners
+                && !$node instanceof PhpParser\Node\Stmt\Trait_
+            ) {
+                $this->declared_classlikes[$name_lc] = match (true) {
+                    $node instanceof PhpParser\Node\Stmt\Interface_ => 'interface',
+                    $node instanceof PhpParser\Node\Stmt\Enum_ => 'enum',
+                    default => 'class',
+                };
+            }
+        }
+
+        $this->classlike_node_scanners[] = $classlike_node_scanner;
+        $this->hidden_functionlike_counts[] = $node->name
+            ? count($this->functionlike_node_scanners)
+            : $this->getHiddenFunctionLikeCount();
+
+        $this->type_aliases = [...$this->type_aliases, ...$classlike_node_scanner->type_aliases];
+
+        foreach ($classlike_node_scanner->type_aliases as $type_alias) {
+            // a recursive alias of the class itself is no import, and has no line
+            if ($storage && $type_alias instanceof LinkableTypeAlias && $type_alias->line_number !== 0) {
+                $this->file_storage->type_imports[$storage->name][] = $type_alias;
+            }
+        }
+
+        return true;
+    }
+
+    private function enterFunctionLike(PhpParser\Node\FunctionLike $node): void
+    {
+        $classlike_storage = $this->classlike_node_scanners ? end($this->classlike_node_scanners)->storage : null;
+
+        $functionlike_node_scanner = new FunctionLikeNodeScanner(
+            $this->codebase,
+            $this->file_scanner,
+            $this->file_storage,
+            $this->aliases,
+            $this->type_aliases,
+            $classlike_storage,
+            // a named function is declared globally, whatever function-like it is written in
+            $node instanceof PhpParser\Node\Stmt\Function_ ? [] : $this->getVisibleFunctionLikeTemplates(),
+        );
+
+        $functionlike_node_scanner->start($node, false, $this->closure_doc_comments[$node] ?? null);
+        $functionlike_node_scanner->addInternalTaintSinks();
+        $functionlike_node_scanner->applyTrivialConstructorCapabilities($node);
+
+        $this->functionlike_node_scanners[] = $functionlike_node_scanner;
+        $this->functionlike_conditional_depths[count($this->functionlike_node_scanners)] = $this->conditional_depth;
+
+        $this->initWritesOnlyThisProperties($node, $functionlike_node_scanner->storage);
+
+        if ($classlike_storage
+            && $this->codebase->analysis_php_version_id >= 8_00_00
+            && $node instanceof PhpParser\Node\Stmt\ClassMethod
+            && strtolower($node->name->name) === '__tostring'
+            && strtolower($classlike_storage->name) !== 'stringable'
+        ) {
+            if ($classlike_storage->is_interface) {
+                $classlike_storage->parent_interfaces['stringable'] = 'Stringable';
+            } else {
+                $classlike_storage->class_implements['stringable'] = 'Stringable';
+            }
+
+            $this->codebase->scanner->queueClassLikeForScanning('Stringable');
+        }
+    }
+
+    /**
+     * Assumes that a method or closure only writes properties of `$this`, until a statement of its body says otherwise:
+     * see recordExternalEffects(), which only sees the body when it is scanned deep
+     */
+    private function initWritesOnlyThisProperties(
+        PhpParser\Node\FunctionLike $node,
+        ?FunctionLikeStorage $storage,
+    ): void {
+        if ($node instanceof PhpParser\Node\Stmt\ClassMethod && $storage instanceof MethodStorage) {
+            // the body of a stub is not what runs, and the caller may write through a reference the method returns
+            $may_write_only_this = $node->stmts !== null && !$storage->stubbed && !$storage->returns_by_ref;
+        } elseif (($node instanceof Expr\Closure || $node instanceof Expr\ArrowFunction)
+            && $storage instanceof FunctionStorage
+        ) {
+            $may_write_only_this = !$node->byRef
+                && !($node instanceof Expr\Closure && array_any(
+                    $node->uses,
+                    static fn(PhpParser\Node\ClosureUse $use): bool => $use->byRef,
+                ));
+        } else {
+            return;
+        }
+
+        // an assignment to a variable captured or taken by reference writes the caller's variable
+        $storage->writes_only_this_properties = $this->scan_deep
+            && $may_write_only_this
+            && !array_any($storage->params, static fn(FunctionLikeParameter $param): bool => $param->by_ref);
+    }
+
+    /**
+     * The closure that is the expression of a statement, assigned by it or not, an argument or an array item
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getDirectClosure(PhpParser\Node $node): Expr\Closure|Expr\ArrowFunction|null
+    {
+        if ($node instanceof PhpParser\Node\Stmt\Expression) {
+            $expr = $node->expr instanceof Expr\Assign ? $node->expr->expr : $node->expr;
+        } elseif ($node instanceof PhpParser\Node\Arg || $node instanceof PhpParser\Node\ArrayItem) {
+            $expr = $node->value;
+        } else {
+            return null;
+        }
+
+        return $expr instanceof Expr\Closure || $expr instanceof Expr\ArrowFunction ? $expr : null;
+    }
+
+    /**
+     * @param PhpParser\Node $node the statement, argument or array item $closure is in
+     */
+    private function addDocblockOfClosure(PhpParser\Node $node, Expr\Closure|Expr\ArrowFunction $closure): void
+    {
+        $doc_comment = $node->getDocComment();
+
+        if ($doc_comment === null) {
+            return;
+        }
+
+        if ($node instanceof PhpParser\Node\Stmt\Expression) {
+            $this->queueClassLikesOfDocblock($doc_comment);
+
+            // the docblock of `$f = function () {}` describes the closure, unless it types the assigned variable
+            if ($node->expr instanceof Expr\Assign && preg_match('/@(?:psalm-)?var\b/', $doc_comment->getText())) {
+                return;
+            }
+        }
+
+        $this->closure_doc_comments[$closure] = $doc_comment;
+    }
+
+    private function handleGlobal(PhpParser\Node\Stmt\Global_ $node): void
+    {
+        $storage = $this->getFunctionLikeStorage();
+
+        if ($storage === null) {
+            return;
+        }
+
+        foreach ($node->vars as $var) {
+            if (!$var instanceof Expr\Variable
+                || !is_string($var->name)
+                || $var->name === 'argv'
+                || $var->name === 'argc'
+            ) {
+                continue;
+            }
+
+            $var_id = '$' . $var->name;
+
+            $storage->global_variables[$var_id] = true;
+
+            if (isset($this->codebase->config->globals[$var_id])) {
+                $var_type = Type::parseString($this->codebase->config->globals[$var_id]);
                 /** @psalm-suppress UnusedMethodCall */
                 $var_type->queueClassLikesForScanning($this->codebase, $this->file_storage);
             }
+        }
+    }
 
-            // the class of `@psalm-scope-this` is needed to analyse the code it scopes, as the class of a `@var` is
-            if (str_contains($doc_comment->getText(), '@psalm-scope-this')) {
-                try {
-                    $scope_this = DocComment::parsePreservingLength($doc_comment, true)->tags['psalm-scope-this'] ?? [];
-                } catch (DocblockParseException) {
-                    $scope_this = [];
-                }
+    private function handleConst(PhpParser\Node\Stmt\Const_ $node): void
+    {
+        $var_type = null;
 
-                $scope_class = $scope_this !== [] ? trim(reset($scope_this)) : '';
-                $scope_fqcn = $scope_class !== '' ? Type::getFQCLNFromString($scope_class, $this->aliases) : '';
+        // a docblock type overrides the declared value to make stub constants configurable
+        $doc_comment = $node->getDocComment();
+        if ($doc_comment && $this->codebase->register_stub_files) {
+            // only check the first @var comment
+            $var_type = CommentAnalyzer::getTypeFromComment(
+                $this->codebase,
+                $doc_comment,
+                $this->file_scanner,
+                $this->aliases,
+                on_error: CommentAnalyzer::ignoreError(...),
+            )[0]->type;
+        }
 
-                if ($scope_fqcn !== '') {
-                    $this->codebase->scanner->queueClassLikeForScanning($scope_fqcn, false, false);
-                    $this->file_storage->referenced_classlikes[strtolower($scope_fqcn)] = $scope_fqcn;
-                }
+        $deprecated = $doc_comment !== null
+            && isset(DocComment::parsePreservingLength($doc_comment, true)->tags['deprecated']);
+        foreach ($node->attrGroups as $attr_group) {
+            foreach ($attr_group->attrs as $attr) {
+                $deprecated = $deprecated || AttributeResolver::isDeprecation(
+                    ClassLikeAnalyzer::getFQCLNFromNameObject($attr->name, $this->aliases),
+                );
             }
         }
 
-        if ($node instanceof PhpParser\Node\Expr\Assign
-            || $node instanceof PhpParser\Node\Expr\AssignOp
-            || $node instanceof PhpParser\Node\Expr\AssignRef
-            || $node instanceof PhpParser\Node\Expr\PreInc
-            || $node instanceof PhpParser\Node\Expr\PreDec
-            || $node instanceof PhpParser\Node\Expr\PostInc
-            || $node instanceof PhpParser\Node\Expr\PostDec
+        foreach ($node->consts as $const) {
+            $const_type = $var_type ?? SimpleTypeInferer::infer(
+                $this->codebase,
+                new NodeDataProvider(),
+                $const->value,
+                $this->aliases,
+            );
+
+            // a value depending on classes not known yet, e.g. an enum case, is resolved when it is fetched
+            $unresolved = $const_type === null
+                ? ExpressionResolver::getUnresolvedClassConstExpr($const->value, $this->aliases, null)
+                : null;
+
+            $const_type ??= Type::getMixed();
+
+            // the imports of classes don't apply to the name of a constant
+            $fq_const_name = ($this->aliases->namespace ?? '') !== ''
+                ? $this->aliases->namespace . '\\' . $const->name->name
+                : $const->name->name;
+
+            // the constants of a namespace are known in every file, like its classes
+            if (($this->codebase->register_stub_files
+                || $this->codebase->register_autoload_files
+                || $this->codebase->all_constants_global
+                || str_contains($fq_const_name, '\\')
+                ) && (!defined($fq_const_name) || !$const_type->isMixed())
+            ) {
+                $this->codebase->addGlobalConstantType($fq_const_name, $const_type);
+
+                if ($deprecated) {
+                    $this->codebase->addDeprecatedGlobalConstant($fq_const_name);
+                }
+
+                if ($unresolved !== null) {
+                    $this->codebase->addUnresolvedGlobalConstant($fq_const_name, $unresolved);
+                }
+            }
+
+            $this->codebase->scanner->registerConstant(
+                $this->file_storage,
+                $fq_const_name,
+                $const_type,
+                $const_type,
+            );
+            $this->file_storage->constants[$fq_const_name] = $const_type;
+            $this->file_storage->declaring_constants[$fq_const_name] = $this->file_path;
+
+            if ($deprecated) {
+                $this->file_storage->deprecated_constants[$fq_const_name] = true;
+            }
+
+            if ($unresolved !== null) {
+                $this->file_storage->unresolved_constants[$fq_const_name] = $unresolved;
+            }
+        }
+    }
+
+    /**
+     * Enters a branch of a top-level if
+     */
+    private function handleBranch(
+        PhpParser\Node\Stmt\If_|PhpParser\Node\Stmt\ElseIf_|PhpParser\Node\Stmt\Else_ $node,
+    ): void {
+        if ($node instanceof PhpParser\Node\Stmt\If_) {
+            if ($this->functionlike_node_scanners) {
+                return;
+            }
+
+            $this->if_chains[] = ['if' => $node, 'taken' => false, 'all_false' => true];
+
+            $this->enterBranch($node->cond, $node->elseifs[0] ?? $node->else ?? $node);
+
+            if ($node->cond instanceof Expr\ConstFetch && $node->cond->name->toLowerString() === 'false') {
+                $this->addNeverDeclaredClassLikes($node->stmts);
+            }
+
+            return;
+        }
+
+        // the innermost top-level if, or null; an if in a function-like is not one
+        $if = $this->if_chains ? end($this->if_chains)['if'] : null;
+
+        if ($if === null) {
+            return;
+        }
+
+        if ($node instanceof PhpParser\Node\Stmt\Else_) {
+            if ($if->else === $node) {
+                $this->enterBranch(null, $node);
+            }
+
+            return;
+        }
+
+        $offset = array_search($node, $if->elseifs, true);
+
+        if ($offset !== false) {
+            $this->enterBranch($node->cond, $if->elseifs[$offset + 1] ?? $if->else ?? $if);
+        }
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    private function getFunctionLikeStorage(): ?FunctionLikeStorage
+    {
+        return $this->functionlike_node_scanners ? end($this->functionlike_node_scanners)->storage : null;
+    }
+
+    /**
+     * A call may run the closures and callables it is given, so what they write may be written by the function-like
+     * making the call
+     */
+    private function recordCallbacks(PhpParser\Node $node): void
+    {
+        if (!$this->functionlike_node_scanners
+            || !$node instanceof Expr\CallLike
+            || $node->isFirstClassCallable()
         ) {
-            $this->recordThisPropertyMutation($node->var);
-            $this->recordStaticPropertyMutation($node->var);
+            return;
         }
 
-        if ($node instanceof PhpParser\Node\Stmt\Foreach_) {
-            if ($node->keyVar !== null) {
-                $this->recordThisPropertyMutation($node->keyVar);
-                $this->recordStaticPropertyMutation($node->keyVar);
-            }
-
-            $this->recordThisPropertyMutation($node->valueVar);
-            $this->recordStaticPropertyMutation($node->valueVar);
-        }
-
-        if ($node instanceof PhpParser\Node\Stmt\Unset_) {
-            foreach ($node->vars as $var) {
-                // unsetting a whole property of `$this` leaves it uninitialized: it is not assigned
-                if ($var instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-                    $this->recordThisPropertyMutation($var);
-                    $this->recordStaticPropertyMutation($var);
-                } elseif ($var instanceof PhpParser\Node\Expr\PropertyFetch
-                    && !$var->var instanceof PhpParser\Node\Expr\Variable
-                ) {
-                    $this->recordThisPropertyMutation($var);
-                }
+        foreach (ExpressionScanner::getCallbacks($node, $this->aliases) as $callback) {
+            foreach ($this->getAssignedCallables($callback) as $callable) {
+                $this->recordCallback($callable);
             }
         }
+    }
 
-        $this->recordExternalEffects($node);
+    /**
+     * Records the closures and callables a variable may hold once the assignment $node has been scanned. One that may
+     * not run, in a branch or a loop, or that is part of another expression, leaves what the variable held before.
+     */
+    private function recordCallablesOfVariable(PhpParser\Node $node): void
+    {
+        $assignment = $node instanceof PhpParser\Node\Stmt\Expression ? $node->expr : $node;
 
-        return null;
+        if (!$this->functionlike_node_scanners
+            || !$assignment instanceof Expr\Assign
+            || !$assignment->var instanceof Expr\Variable
+            || !is_string($assignment->var->name)
+        ) {
+            return;
+        }
+
+        $depth = count($this->functionlike_node_scanners);
+        $callables = [];
+
+        foreach (ExpressionScanner::getCallables($assignment->expr) as $callable) {
+            $callables = [...$callables, ...$this->getAssignedCallables($callable)];
+        }
+
+        if ($node !== $assignment) {
+            if ($this->conditional_depth !== ($this->functionlike_conditional_depths[$depth] ?? null)) {
+                return;
+            }
+
+            unset($this->callables_of_variables[$depth][$assignment->var->name]);
+        }
+
+        foreach ($callables as $callable) {
+            $this->callables_of_variables[$depth][$assignment->var->name][spl_object_id($callable)] = $callable;
+        }
+    }
+
+    /**
+     * The closures and callables assigned to a variable of the function-like being scanned, or to the one it captures;
+     * any other expression itself
+     *
+     * @return array<int, Expr>
+     * @psalm-mutation-free
+     */
+    private function getAssignedCallables(Expr $variable): array
+    {
+        if (!$variable instanceof Expr\Variable) {
+            return [$variable];
+        }
+
+        if (!is_string($variable->name)) {
+            return [];
+        }
+
+        for ($depth = count($this->functionlike_node_scanners); $depth > 0; $depth--) {
+            if (isset($this->callables_of_variables[$depth][$variable->name])) {
+                return $this->callables_of_variables[$depth][$variable->name];
+            }
+
+            $storage = $this->functionlike_node_scanners[$depth - 1]->storage;
+
+            if (!$storage instanceof FunctionStorage || !isset($storage->captured_vars[$variable->name])) {
+                break;
+            }
+        }
+
+        return [];
+    }
+
+    private function recordCallback(Expr $callable): void
+    {
+        $storage = $this->getFunctionLikeStorage();
+
+        if ($storage === null) {
+            return;
+        }
+
+        if ($callable instanceof Expr\MethodCall) {
+            ExpressionScanner::scanCallOfCallable($this->codebase, $callable, $this->aliases, $storage);
+        } elseif ($callable instanceof Expr\Closure || $callable instanceof Expr\ArrowFunction) {
+            $closure_storage = $this->closure_storages[$callable] ?? null;
+
+            if ($closure_storage !== null) {
+                ExpressionScanner::addWritesOfClosure($closure_storage, $storage);
+            } else {
+                $this->closure_storages[$callable] = null;
+            }
+        }
+    }
+
+    /**
+     * Queues the classes named by the `@var` and `@psalm-scope-this` tags of a docblock for scanning
+     */
+    private function queueClassLikesOfDocblock(PhpParser\Comment\Doc $doc_comment): void
+    {
+        $text = $doc_comment->getText();
+        $var_comments = [];
+
+        // without these tags, there is no type to read nor taint to register
+        if (str_contains($text, 'var') || str_contains($text, 'taint-escape')) {
+            $classlike_storage = $this->classlike_node_scanners ? end($this->classlike_node_scanners)->storage : null;
+
+            $var_comments = CommentAnalyzer::getTypeFromComment(
+                $this->codebase,
+                $doc_comment,
+                $this->file_scanner,
+                $this->aliases,
+                ($classlike_storage->template_types ?? []) + $this->getVisibleFunctionLikeTemplates(),
+                $this->type_aliases,
+                CommentAnalyzer::ignoreError(...),
+            );
+        }
+
+        foreach ($var_comments as $var_comment) {
+            if (!$var_comment->type) {
+                continue;
+            }
+
+            $var_type = $var_comment->type;
+            /** @psalm-suppress UnusedMethodCall */
+            $var_type->queueClassLikesForScanning($this->codebase, $this->file_storage);
+        }
+
+        // the class of `@psalm-scope-this` is needed to analyse the code it scopes, as the class of a `@var` is
+        if (str_contains($text, '@psalm-scope-this')) {
+            $scope_this = DocComment::parsePreservingLength($doc_comment, true)->tags['psalm-scope-this'] ?? [];
+            $scope_class = $scope_this !== [] ? trim(reset($scope_this)) : '';
+            $scope_fqcn = $scope_class !== '' ? Type::getFQCLNFromString($scope_class, $this->aliases) : '';
+
+            if ($scope_fqcn !== '') {
+                $this->codebase->scanner->queueClassLikeForScanning($scope_fqcn, false, false);
+                $this->file_storage->referenced_classlikes[strtolower($scope_fqcn)] = $scope_fqcn;
+            }
+        }
     }
 
     private function reportLegacyEmptyArrays(PhpParser\Comment\Doc $comment): void
@@ -710,7 +954,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $docblock = $comment->getText();
         $found = LegacyEmptyArrayFinder::find($docblock);
 
-        if (!$found) {
+        if ($found === []) {
             return;
         }
 
@@ -742,19 +986,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
      */
     private function getSuppressedIssuesAround(PhpParser\Comment\Doc $comment): array
     {
-        $suppressed_issues = [];
-
-        try {
-            $suppress_entries = DocComment::parsePreservingLength($comment, true)->tags['psalm-suppress'] ?? [];
-        } catch (DocblockParseException) {
-            $suppress_entries = [];
-        }
-
-        foreach ($suppress_entries as $offset => $suppress_entry) {
-            foreach (DocComment::parseSuppressList($suppress_entry) as $issue_offset => $suppressed_issue) {
-                $suppressed_issues[$issue_offset + $offset] = $suppressed_issue;
-            }
-        }
+        $suppressed_issues = DocblockParser::getSuppressedIssues(
+            DocComment::parsePreservingLength($comment, true)->tags['psalm-suppress'] ?? [],
+        );
 
         foreach ($this->functionlike_node_scanners as $functionlike_node_scanner) {
             $suppressed_issues += $functionlike_node_scanner->storage->suppressed_issues ?? [];
@@ -768,6 +1002,43 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     }
 
     /**
+     * @psalm-mutation-free
+     */
+    private function getHiddenFunctionLikeCount(): int
+    {
+        return $this->hidden_functionlike_counts
+            ? $this->hidden_functionlike_counts[array_key_last($this->hidden_functionlike_counts)]
+            : 0;
+    }
+
+    /**
+     * @return array<string, non-empty-array<string, Union>> the templates of the function-likes that can be used at
+     *     this point: those inside the innermost named class and named function
+     * @psalm-mutation-free
+     */
+    private function getVisibleFunctionLikeTemplates(): array
+    {
+        $hidden_count = $this->getHiddenFunctionLikeCount();
+
+        for ($offset = count($this->functionlike_node_scanners) - 1; $offset > $hidden_count; $offset--) {
+            $storage = $this->functionlike_node_scanners[$offset]->storage;
+
+            if ($storage instanceof FunctionStorage && $storage->cased_name !== null) {
+                $hidden_count = $offset;
+                break;
+            }
+        }
+
+        $template_types = [];
+
+        foreach (array_slice($this->functionlike_node_scanners, $hidden_count) as $functionlike_node_scanner) {
+            $template_types += $functionlike_node_scanner->storage->template_types ?? [];
+        }
+
+        return $template_types;
+    }
+
+    /**
      * Clears MethodStorage::$writes_only_this_properties of the method being scanned when $node may change
      * something else than a property of `$this` or a local variable: a call (except building the exception thrown,
      * when the method catches nothing), a write to anything else, a reference, the iteration of an object (in a
@@ -776,11 +1047,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
      */
     private function recordExternalEffects(PhpParser\Node $node): void
     {
-        if (!$this->functionlike_node_scanners) {
-            return;
-        }
-
-        $storage = end($this->functionlike_node_scanners)->storage;
+        $storage = $this->getFunctionLikeStorage();
 
         if (!($storage instanceof MethodStorage || $storage instanceof FunctionStorage)
             || !$storage->writes_only_this_properties
@@ -820,13 +1087,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
         }
 
-        if ($node instanceof PhpParser\Node\Expr\Assign
-            || $node instanceof PhpParser\Node\Expr\AssignOp
-            || $node instanceof PhpParser\Node\Expr\PreInc
-            || $node instanceof PhpParser\Node\Expr\PreDec
-            || $node instanceof PhpParser\Node\Expr\PostInc
-            || $node instanceof PhpParser\Node\Expr\PostDec
-        ) {
+        if (ExpressionIdentifier::isVarWrite($node) && !$node instanceof PhpParser\Node\Expr\AssignRef) {
             $target = $node->var;
             $writes_outside = !($target instanceof PhpParser\Node\Expr\Variable
                     && is_string($target->name)
@@ -892,27 +1153,101 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     }
 
     /**
-     * Records that the method being scanned writes `$this->property` (see MethodStorage::$this_property_mutations),
-     * or only items or properties of what it holds (see MethodStorage::$this_property_item_mutations), and that the
-     * function-like being scanned writes a property of an object a parameter or a captured variable holds (see
-     * FunctionLikeStorage::$param_property_mutations)
+     * Records the properties and the globals that $node binds to a reference, or passes to a builtin function that
+     * writes them. Those passed to other function-likes are in FunctionLikeStorage::$param_calls: their parameters are
+     * not known yet.
      */
-    private function recordThisPropertyMutation(PhpParser\Node\Expr $target): void
+    private function recordWritesByReference(PhpParser\Node $node): void
     {
-        if (!$this->functionlike_node_scanners) {
+        $targets = [];
+
+        if ($node instanceof PhpParser\Node\Expr\AssignRef) {
+            $bound = $node->var;
+
+            while ($bound instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                $bound = $bound->var;
+            }
+
+            // a property bound to another one only shares its value: what is written through it later is not followed
+            if ($bound instanceof PhpParser\Node\Expr\Variable) {
+                $targets[] = $node->expr;
+            }
+        } elseif ($node instanceof PhpParser\Node\ArrayItem && $node->byRef) {
+            $targets[] = $node->value;
+        } elseif (($node instanceof PhpParser\Node\Stmt\Foreach_
+                && ($node->byRef || FormulaGenerator::bindsItemByReference($node->valueVar)))
+            || ($node instanceof PhpParser\Node\Expr\Assign && FormulaGenerator::bindsItemByReference($node->var))
+        ) {
+            $targets[] = new PhpParser\Node\Expr\ArrayDimFetch($node->expr);
+        } elseif ($node instanceof PhpParser\Node\Expr\FuncCall
+            && $node->name instanceof Name
+            && !$node->isFirstClassCallable()
+            && self::passesStateOutsideItself($node)
+        ) {
+            $targets = ExpressionScanner::getArgumentsWrittenByBuiltin($node, $node->name, $this->aliases);
+        }
+
+        foreach ($targets as $target) {
+            $this->recordWrite($target);
+        }
+    }
+
+    /**
+     * Records the property or the global, or those of a destructuring, that the function-like being scanned writes
+     */
+    private function recordWrite(PhpParser\Node\Expr $target): void
+    {
+        $storage = $this->getFunctionLikeStorage();
+
+        if ($storage === null) {
             return;
         }
 
         if ($target instanceof PhpParser\Node\Expr\List_ || $target instanceof PhpParser\Node\Expr\Array_) {
             foreach ($target->items as $item) {
                 if ($item !== null) {
-                    $this->recordThisPropertyMutation($item->value);
+                    $this->recordWrite($item->value);
                 }
             }
 
             return;
         }
 
+        self::recordThisPropertyMutation($target, $storage);
+        self::recordStaticPropertyMutation($target, $storage);
+        self::recordGlobalWrite($target, $storage);
+    }
+
+    /**
+     * Records that the function-like being scanned writes a global through `$GLOBALS['name']`, or an item of what it
+     * holds (see FunctionLikeStorage::$global_variables)
+     */
+    private static function recordGlobalWrite(PhpParser\Node\Expr $target, FunctionLikeStorage $storage): void
+    {
+        while ($target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            if ($target->var instanceof PhpParser\Node\Expr\Variable
+                && $target->var->name === 'GLOBALS'
+                && $target->dim instanceof PhpParser\Node\Scalar\String_
+                && $target->dim->value !== 'argv'
+                && $target->dim->value !== 'argc'
+            ) {
+                $storage->global_variables['$' . $target->dim->value] = true;
+            }
+
+            $target = $target->var;
+        }
+    }
+
+    /**
+     * Records that the method being scanned writes `$this->property` (see MethodStorage::$this_property_mutations),
+     * or only items or properties of what it holds (see MethodStorage::$this_property_item_mutations), and that the
+     * function-like being scanned writes a property of an object a parameter or a captured variable holds (see
+     * FunctionLikeStorage::$param_property_mutations)
+     */
+    private static function recordThisPropertyMutation(
+        PhpParser\Node\Expr $target,
+        FunctionLikeStorage $storage,
+    ): void {
         // the properties written under the property of `$this`, down to the first item written
         $path = [];
         $writes_last = true;
@@ -933,10 +1268,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             $target = $target->var;
         }
 
-        $storage = end($this->functionlike_node_scanners)->storage;
-
-        if ($storage === null
-            || !$target instanceof PhpParser\Node\Expr\PropertyFetch
+        if (!$target instanceof PhpParser\Node\Expr\PropertyFetch
             || !$target->var instanceof PhpParser\Node\Expr\Variable
             || !is_string($target->var->name)
             || !$target->name instanceof PhpParser\Node\Identifier
@@ -947,14 +1279,14 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $name = $target->name->name;
         $writes_property = !$path && $writes_last;
 
-        if ($target->var->name !== 'this') {
-            $var_name = $target->var->name;
+        $var_name = $target->var->name;
 
-            if (ExpressionScanner::isParamOrCapture($storage, $var_name)) {
-                $storage->param_property_mutations[$var_name][$name] = $writes_property
-                    || ($storage->param_property_mutations[$var_name][$name] ?? false);
-            }
+        if (ExpressionScanner::isParamOrCapture($storage, $var_name)) {
+            $storage->param_property_mutations[$var_name][$name] = $writes_property
+                || ($storage->param_property_mutations[$var_name][$name] ?? false);
+        }
 
+        if ($var_name !== 'this') {
             return;
         }
 
@@ -982,43 +1314,24 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
      * Records that the method being scanned writes a static property, by the way the method names it
      * (`self`, `static`, `parent` or the lowercase class), so a call of the method forgets what is known of it
      */
-    private function recordStaticPropertyMutation(PhpParser\Node\Expr $target): void
-    {
-        if (!$this->functionlike_node_scanners) {
-            return;
-        }
-
-        if ($target instanceof PhpParser\Node\Expr\List_ || $target instanceof PhpParser\Node\Expr\Array_) {
-            foreach ($target->items as $item) {
-                if ($item !== null) {
-                    $this->recordStaticPropertyMutation($item->value);
-                }
-            }
-
-            return;
-        }
+    private static function recordStaticPropertyMutation(
+        PhpParser\Node\Expr $target,
+        FunctionLikeStorage $storage,
+    ): void {
+        $writes_property = true;
 
         while ($target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
             $target = $target->var;
+            $writes_property = false;
         }
 
-        $functionlike_storage = end($this->functionlike_node_scanners)->storage;
+        $static_property_id = $target instanceof PhpParser\Node\Expr\StaticPropertyFetch
+            ? ExpressionScanner::getWrittenStaticPropertyId($target)
+            : null;
 
-        if ($target instanceof PhpParser\Node\Expr\StaticPropertyFetch
-            && $target->class instanceof PhpParser\Node\Name
-            && $target->name instanceof PhpParser\Node\Identifier
-            && $functionlike_storage instanceof MethodStorage
-        ) {
-            $class_name = $target->class->getFirst();
-
-            $mutated_class = $target->class->isUnqualified()
-                && in_array(strtolower($class_name), ['self', 'static', 'parent'], true)
-                ? strtolower($class_name)
-                : strtolower((string) ($target->class->getAttribute('resolvedName') ?? $class_name));
-
-            $functionlike_storage->static_property_mutations[
-                $mutated_class . '::$' . $target->name->name
-            ] = true;
+        if ($static_property_id !== null && $storage instanceof MethodStorage) {
+            $storage->static_property_mutations[$static_property_id] = $writes_property
+                || ($storage->static_property_mutations[$static_property_id] ?? false);
         }
     }
 
@@ -1098,125 +1411,27 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     #[Override]
     public function leaveNode(PhpParser\Node $node)
     {
+        if ($node instanceof Name || $node instanceof PhpParser\Node\Identifier) {
+            return null;
+        }
+
         if (self::mayNotRun($node)) {
             $this->conditional_depth--;
         }
 
+        $this->recordCallablesOfVariable($node);
+
         if ($node instanceof PhpParser\Node\Stmt\Namespace_) {
-            if (!$this->file_storage->aliases) {
-                throw new UnexpectedValueException('File storage liases should not be null');
-            }
-
-            $this->aliases = $this->file_storage->aliases;
-
-            if ($this->codebase->register_stub_files
-                && $node->name
-                && $node->name->getParts() === ['PHPSTORM_META']
-            ) {
-                foreach ($node->stmts as $meta_stmt) {
-                    if ($meta_stmt instanceof PhpParser\Node\Stmt\Expression
-                        && $meta_stmt->expr instanceof PhpParser\Node\Expr\FuncCall
-                        && $meta_stmt->expr->name instanceof Name
-                        && $meta_stmt->expr->name->getParts() === ['override']
-                    ) {
-                        PhpStormMetaScanner::handleOverride($meta_stmt->expr->getArgs(), $this->codebase);
-                    }
-                }
-            }
+            $this->leaveNamespace($node);
         } elseif ($node instanceof PhpParser\Node\Stmt\ClassLike) {
-            if ($this->skip_if_descendants) {
-                return null;
-            }
-
-            if (isset($this->bad_classes[spl_object_id($node)])) {
-                return null;
-            }
-
-            if (!$this->classlike_node_scanners) {
-                throw new UnexpectedValueException('$this->classlike_node_scanners cannot be empty');
-            }
-
-            $classlike_node_scanner = array_pop($this->classlike_node_scanners);
-
-            $classlike_storage = $classlike_node_scanner->finish($node);
-
-            if ($this->scan_string_starts) {
-                StringStartScanner::scan($node, $classlike_storage, $this->aliases);
-            }
-
-            if ($classlike_storage->has_visitor_issues) {
-                $this->file_storage->has_visitor_issues = true;
-            }
-
-            $event = new AfterClassLikeVisitEvent(
-                $node,
-                $classlike_storage,
-                $this,
-                $this->codebase,
-                [],
-            );
-
-            $this->eventDispatcher->dispatchAfterClassLikeVisit($event);
-
-            // A stub file is scanned on every run (see FileScanner::scan()), and its class-likes complete the storage
-            // reflection or earlier stubs built, which the cache key doesn't cover: their cached storage is never used
-            if (!$this->file_storage->has_visitor_issues
-                && !($this->codebase->register_stub_files && $this->codebase->scanner->isStubFile($this->file_path))
-            ) {
-                $this->codebase->cacheClassLikeStorage($classlike_storage, $this->file_path);
+            if ($node === $this->rejected_classlike) {
+                $this->rejected_classlike = null;
+            } elseif (!$this->isSkippedDeclaration($node)) {
+                $this->leaveClassLike($node);
             }
         } elseif ($node instanceof PhpParser\Node\FunctionLike) {
-            if ($this->skip_if_descendants) {
-                return null;
-            }
-
-            if (!$this->functionlike_node_scanners) {
-                if ($this->file_storage->has_visitor_issues) {
-                    return null;
-                }
-
-                throw new UnexpectedValueException(
-                    'There should be function storages for line ' . $this->file_path . ':' . $node->getStartLine(),
-                );
-            }
-
-            $functionlike_node_scanner = array_pop($this->functionlike_node_scanners);
-
-            if ($functionlike_node_scanner->storage) {
-                foreach ($functionlike_node_scanner->storage->docblock_issues as $docblock_issue) {
-                    if (strpos($docblock_issue->code_location->file_path, 'CoreGenericFunctions.phpstub')
-                        || strpos($docblock_issue->code_location->file_path, 'CoreGenericClasses.phpstub')
-                        || strpos($this->file_path, 'CoreGenericIterators.phpstub')
-                    ) {
-                        $e = reset($functionlike_node_scanner->storage->docblock_issues);
-
-                        $fqcn_parts = explode('\\', $e::class);
-                        $issue_type = array_pop($fqcn_parts);
-
-                        $message = $e instanceof TaintedInput
-                            ? $e->getJourneyMessage()
-                            : $e->message;
-
-                        throw new CodeException(
-                            'Error with core stub file docblocks: '
-                                . $issue_type
-                                . ' - ' . $e->getShortLocationWithPrevious()
-                                . ':' . $e->code_location->getColumn()
-                                . ' - ' . $message,
-                        );
-                    }
-                }
-
-                if ($functionlike_node_scanner->storage->has_visitor_issues) {
-                    $this->file_storage->has_visitor_issues = true;
-                }
-
-                if ($this->scan_string_starts
-                    && $node instanceof PhpParser\Node\Stmt\Function_
-                    && $functionlike_node_scanner->storage instanceof FunctionStorage
-                ) {
-                    StringStartScanner::scanFunction($node, $functionlike_node_scanner->storage, $this->aliases);
-                }
+            if (!$this->isSkippedDeclaration($node)) {
+                $this->leaveFunctionLike($node);
             }
         } elseif ($node instanceof PhpParser\Node\Stmt\If_) {
             if ($node === $this->skip_until) {
@@ -1228,18 +1443,21 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
             if ($if_chain !== false && $if_chain['if'] === $node) {
                 array_pop($this->if_chains);
-
-                if ($if_chain['certain']) {
-                    $this->running_branch_depth--;
-                }
             }
         } elseif ($node instanceof PhpParser\Node\Stmt\Return_
             && !$this->skip_if_descendants
             && !$this->functionlike_node_scanners
-            && $this->conditional_depth === $this->running_branch_depth
+            && $this->conditional_depth === count(array_filter(
+                $this->if_chains,
+                static fn(array $if_chain): bool => $if_chain['taken'] && $if_chain['all_false'],
+            ))
         ) {
             // the rest of the file does not run, once the returned expression has been scanned
             $this->skip_if_descendants = true;
+        }
+
+        if ($node === $this->skipped_declaration) {
+            $this->skipped_declaration = null;
         }
 
         if ($node === $this->hoisted_declaration) {
@@ -1248,6 +1466,148 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         return null;
+    }
+
+    private function leaveNamespace(PhpParser\Node\Stmt\Namespace_ $node): void
+    {
+        if (!$this->file_storage->aliases) {
+            throw new UnexpectedValueException('File storage liases should not be null');
+        }
+
+        $this->aliases = $this->file_storage->aliases;
+
+        if ($this->codebase->register_stub_files
+            && $node->name
+            && $node->name->getParts() === ['PHPSTORM_META']
+        ) {
+            foreach ($node->stmts as $meta_stmt) {
+                if ($meta_stmt instanceof PhpParser\Node\Stmt\Expression
+                    && $meta_stmt->expr instanceof PhpParser\Node\Expr\FuncCall
+                    && $meta_stmt->expr->name instanceof Name
+                    && $meta_stmt->expr->name->getParts() === ['override']
+                ) {
+                    PhpStormMetaScanner::handleOverride($meta_stmt->expr->getArgs(), $this->codebase);
+                }
+            }
+        }
+    }
+
+    private function leaveClassLike(PhpParser\Node\Stmt\ClassLike $node): void
+    {
+        if (!$this->classlike_node_scanners) {
+            throw new UnexpectedValueException('$this->classlike_node_scanners cannot be empty');
+        }
+
+        $classlike_node_scanner = array_pop($this->classlike_node_scanners);
+        array_pop($this->hidden_functionlike_counts);
+
+        $classlike_storage = $classlike_node_scanner->finish($node);
+
+        if ($this->scan_string_starts) {
+            StringStartScanner::scan($node, $classlike_storage, $this->aliases);
+        }
+
+        if ($classlike_storage->has_visitor_issues) {
+            $this->file_storage->has_visitor_issues = true;
+        }
+
+        $event = new AfterClassLikeVisitEvent(
+            $node,
+            $classlike_storage,
+            $this,
+            $this->codebase,
+            [],
+        );
+
+        $this->codebase->scanner->setFileVisitedByPlugins($this->file_storage);
+        try {
+            $this->eventDispatcher->dispatchAfterClassLikeVisit($event);
+        } finally {
+            $this->codebase->scanner->setFileVisitedByPlugins(null);
+        }
+
+        // A stub file is scanned on every run (see FileScanner::scan()), and its class-likes complete the storage
+        // reflection or earlier stubs built, which the cache key doesn't cover: their cached storage is never used
+        if (!$this->file_storage->has_visitor_issues
+            && !($this->codebase->register_stub_files && $this->codebase->scanner->isStubFile($this->file_path))
+            && $this->codebase->scanner->isCurrentFileCacheable()
+        ) {
+            $this->codebase->cacheClassLikeStorage($classlike_storage, $this->file_path);
+        }
+    }
+
+    private function leaveFunctionLike(PhpParser\Node\FunctionLike $node): void
+    {
+        if (!$this->functionlike_node_scanners) {
+            throw new UnexpectedValueException(
+                'There should be function storages for line ' . $this->file_path . ':' . $node->getStartLine(),
+            );
+        }
+
+        unset($this->callables_of_variables[count($this->functionlike_node_scanners)]);
+        $storage = array_pop($this->functionlike_node_scanners)->storage;
+
+        if ($storage === null) {
+            return;
+        }
+
+        if (($node instanceof Expr\Closure || $node instanceof Expr\ArrowFunction)
+            && $storage instanceof FunctionStorage
+        ) {
+            $is_callback = $this->closure_storages->offsetExists($node);
+            $this->closure_storages[$node] = $storage;
+
+            if ($is_callback) {
+                $this->recordCallback($node);
+            }
+        }
+
+        foreach ($storage->docblock_issues as $docblock_issue) {
+            if (strpos($docblock_issue->code_location->file_path, 'CoreGenericFunctions.phpstub')
+                || strpos($docblock_issue->code_location->file_path, 'CoreGenericClasses.phpstub')
+                || strpos($this->file_path, 'CoreGenericIterators.phpstub')
+            ) {
+                $e = reset($storage->docblock_issues);
+
+                $message = $e instanceof TaintedInput
+                    ? $e->getJourneyMessage()
+                    : $e->message;
+
+                throw new CodeException(
+                    'Error with core stub file docblocks: '
+                        . $e::getIssueType()
+                        . ' - ' . $e->getShortLocationWithPrevious()
+                        . ':' . $e->code_location->getColumn()
+                        . ' - ' . $message,
+                );
+            }
+        }
+
+        if ($storage->has_visitor_issues) {
+            $this->file_storage->has_visitor_issues = true;
+        }
+
+        if ($this->scan_string_starts
+            && $node instanceof PhpParser\Node\Stmt\Function_
+            && $storage instanceof FunctionStorage
+        ) {
+            StringStartScanner::scanFunction($node, $storage, $this->aliases);
+        }
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $stmts the statements under an `if (false)`
+     */
+    private function addNeverDeclaredClassLikes(array $stmts): void
+    {
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\ClassLike && $stmt->name !== null) {
+                $fq_classlike_name_lc = strtolower(Type::getFQCLNFromString($stmt->name->name, $this->aliases));
+
+                $this->codebase->classlikes->addNeverDeclaredClassLike($fq_classlike_name_lc);
+                $this->file_storage->never_declared_classlikes[$fq_classlike_name_lc] = true;
+            }
+        }
     }
 
     /**
@@ -1278,11 +1638,6 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                 $this->skip_until = $next_branch;
             } elseif ($enter === true) {
                 $if_chain['taken'] = true;
-
-                if ($if_chain['all_false']) {
-                    $if_chain['certain'] = true;
-                    $this->running_branch_depth++;
-                }
             } else {
                 $if_chain['all_false'] = false;
             }

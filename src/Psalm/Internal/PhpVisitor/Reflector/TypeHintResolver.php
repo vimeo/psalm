@@ -14,10 +14,14 @@ use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Provider\StatementsProvider;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\ParseError;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
@@ -36,6 +40,7 @@ final class TypeHintResolver
      * neither a trait nor anonymous, outside of closures (they can be bound to another class).
      *
      * @return array<string, string>
+     * @psalm-capabilities read-props
      */
     private static function getDuplicateKeysOfAUnionMember(
         PhpParser\NodeAbstract $hint,
@@ -44,7 +49,7 @@ final class TypeHintResolver
         int $analysis_php_version_id,
     ): array {
         if ($hint instanceof PhpParser\Node\Name && !$hint instanceof PhpParser\Node\Name\FullyQualified) {
-            $lower_hint = strtolower($hint->getFirst());
+            $lower_hint = strtolower($hint->toString());
 
             if ($lower_hint === 'static') {
                 return ['static' => 'static'];
@@ -70,6 +75,13 @@ final class TypeHintResolver
         }
 
         return $keys;
+    }
+
+    public static function getPhpVersionIdOfHints(Codebase $codebase, string $file_path): int
+    {
+        return $codebase->register_stub_files && $codebase->scanner->isStubFile($file_path)
+            ? StatementsProvider::getPhpVersionIdOfStubs($codebase->analysis_php_version_id)
+            : $codebase->analysis_php_version_id;
     }
 
     /**
@@ -188,7 +200,7 @@ final class TypeHintResolver
                 }
             }
 
-            if ($extra_types) {
+            if ($extra_types !== []) {
                 $first_type = $first_type->setIntersectionTypes([...$first_type->extra_types, ...$extra_types]);
             }
 
@@ -212,7 +224,7 @@ final class TypeHintResolver
             $codebase->scanner->queueClassLikeForScanning($fq_type_string);
             $file_storage->referenced_classlikes[strtolower($fq_type_string)] = $fq_type_string;
         } else {
-            $lower_hint = strtolower($hint->getFirst());
+            $lower_hint = strtolower($hint->toString());
 
             if ($classlike_storage
                 && ($lower_hint === 'self' || $lower_hint === 'static')
@@ -238,8 +250,11 @@ final class TypeHintResolver
             [],
         );
 
+        $atomic_type = $type->getSingleAtomic();
+        /** @psalm-suppress InaccessibleProperty We just created this type, and its offsets are those of a docblock type */
+        $atomic_type->offset_start = $atomic_type->offset_end = null;
+
         if ($type_string) {
-            $atomic_type = $type->getSingleAtomic();
             /** @psalm-suppress InaccessibleProperty We just created this type */
             $atomic_type->text = $type_string;
         }
@@ -249,5 +264,58 @@ final class TypeHintResolver
         }
 
         return $type;
+    }
+
+    /**
+     * The type of a property whose docblock refines its native type: the parts they share are declared natively, and
+     * a nullable property stays nullable
+     *
+     * @param Union $docblock_type just parsed, so not shared yet
+     */
+    public static function applyToDocblockType(Union $signature_type, Union $docblock_type): Union
+    {
+        $docblock_type = self::markNativeParts($signature_type, $docblock_type);
+
+        if ($signature_type->isNullable() && !UnionTypeComparator::allowsNull($docblock_type)) {
+            return $docblock_type->getBuilder()->addType(new TNull())->freeze();
+        }
+
+        return $docblock_type;
+    }
+
+    /**
+     * Marks the parts of a docblock type that its native type has too as declared natively, not only by the docblock
+     *
+     * @param Union $docblock_type just parsed, so not shared yet
+     */
+    public static function markNativeParts(Union $signature_type, Union $docblock_type): Union
+    {
+        $signature_atomic_types = $signature_type->getAtomicTypes();
+        $all_typehint_types_match = true;
+
+        foreach ($docblock_type->getAtomicTypes() as $key => $type) {
+            if (isset($signature_atomic_types[$key])) {
+                /** @psalm-suppress InaccessibleProperty We just created this type */
+                $type->from_docblock = false;
+            } else {
+                $all_typehint_types_match = false;
+            }
+        }
+
+        if ($all_typehint_types_match) {
+            /** @psalm-suppress InaccessibleProperty We just created this type */
+            $docblock_type->from_docblock = false;
+        }
+
+        // what a shape or list adds to a native `array` is the docblock's (see Reconciler)
+        if (($signature_atomic_types['array'] ?? null) instanceof TArray
+            && ($docblock_array = $docblock_type->getAtomicTypes()['array'] ?? null) instanceof TKeyedArray
+        ) {
+            return $docblock_type->getBuilder()
+                ->addType($docblock_array->setRefinesNativeArray(true))
+                ->freeze();
+        }
+
+        return $docblock_type;
     }
 }

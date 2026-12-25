@@ -4,12 +4,27 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
+use PhpParser\Node;
 use PhpParser\Node\Arg;
+use PhpParser\Node\Expr;
+use PhpParser\Node\Expr\ArrayDimFetch;
+use PhpParser\Node\Expr\Assign;
+use PhpParser\Node\Expr\AssignOp;
+use PhpParser\Node\Expr\Clone_;
+use PhpParser\Node\Expr\Eval_;
+use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Expr\Include_;
+use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\Variable;
+use PhpParser\Node\Identifier;
+use PhpParser\Node\Name;
+use PhpParser\Node\Stmt\Return_;
+use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -17,17 +32,23 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
+use Psalm\Storage\PropertyStorage;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
+use function array_all;
+use function array_diff_key;
+use function array_fill_keys;
+use function array_intersect_key;
 use function array_keys;
 use function array_map;
-use function array_pop;
 use function count;
+use function in_array;
 use function is_int;
 use function is_string;
 use function str_starts_with;
-use function strtolower;
 use function strval;
 use function substr;
 
@@ -46,9 +67,11 @@ use function substr;
  * A literal string names that property. A name the analysis only knows the start of is each property starting with
  * it, and one it knows nothing of is each property: those declared and those of `@property` tags, of the class of the
  * object and of the classes extending it, which the object may be one of. Such a name may also be one of none of
- * them: a write of it, and one of a name known exactly that is none of them, also goes into a node of the class and
- * of the classes and interfaces it extends, which every read through these flows reads. That node holds them under
- * their names, as an array does.
+ * them: a write of it, and one of a name known exactly that some subclass may not have, also goes into a node of
+ * the class, which the reads through these flows of the class, its ancestors and its subclasses read. That node holds
+ * them under their names, as an array does, each under its own when the name is one of several known exactly. The
+ * property an annotation names (`$this->data`) is the one the class declares, if it declares one, and never goes
+ * into that node.
  *
  * The property bag of a class (see PropertyBagTaints) holds the properties its objects don't declare: the flows into
  * and out of it and its elements (`$this->properties[$key]`) are also those of these properties, those of `@property`
@@ -76,6 +99,10 @@ final class ReceiverPropertyTaints
      */
     public static function addFlow(MethodStorage $storage, TaintFlowAnnotation $flow): void
     {
+        if ($flow->into_return) {
+            $storage->taint_property_writes_into_return = true;
+        }
+
         if ($flow->property !== null) {
             self::addNamedPropertyFlow($storage, $flow, $flow->property);
 
@@ -90,7 +117,7 @@ final class ReceiverPropertyTaints
 
         $name = null;
         if ($flow->store_key !== null) {
-            $name = TaintStore::getParamOffset($storage, $flow->store_key);
+            $name = $storage->getParamOffset($flow->store_key);
             if ($name === null) {
                 // reported as naming no parameter
                 return;
@@ -103,13 +130,7 @@ final class ReceiverPropertyTaints
             return;
         }
 
-        $params = [];
-        foreach ($flow->sources as $source_param) {
-            $offset = TaintStore::getParamOffset($storage, $source_param);
-            if ($offset !== null) {
-                $params[] = $offset;
-            }
-        }
+        $params = self::getSourceParams($storage, $flow);
 
         if ($params === []) {
             return;
@@ -135,7 +156,7 @@ final class ReceiverPropertyTaints
     ): void {
         $element = $flow->any_element ? '*' : null;
         if ($flow->element_key !== null) {
-            $element = TaintStore::getParamOffset($storage, $flow->element_key);
+            $element = $storage->getParamOffset($flow->element_key);
             if ($element === null) {
                 // reported as naming no parameter
                 return;
@@ -152,13 +173,7 @@ final class ReceiverPropertyTaints
             return;
         }
 
-        $params = [];
-        foreach ($flow->sources as $source_param) {
-            $offset = TaintStore::getParamOffset($storage, $source_param);
-            if ($offset !== null) {
-                $params[] = $offset;
-            }
-        }
+        $params = self::getSourceParams($storage, $flow);
 
         if ($params !== []) {
             $storage->taint_named_property_writes[] = [
@@ -168,6 +183,25 @@ final class ReceiverPropertyTaints
                 'path_type' => $flow->path_type,
             ];
         }
+    }
+
+    /**
+     * The offsets of the parameters whose values the flow sets
+     *
+     * @return list<int>
+     * @psalm-pure
+     */
+    private static function getSourceParams(MethodStorage $storage, TaintFlowAnnotation $flow): array
+    {
+        $params = [];
+        foreach ($flow->sources as $source_param) {
+            $offset = $storage->getParamOffset($source_param);
+            if ($offset !== null) {
+                $params[] = $offset;
+            }
+        }
+
+        return $params;
     }
 
     /**
@@ -202,7 +236,7 @@ final class ReceiverPropertyTaints
             return $return_type;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         if (!$codebase->classlike_storage_provider->has($receiver_class)) {
             return $return_type;
         }
@@ -263,6 +297,24 @@ final class ReceiverPropertyTaints
                 self::addRead($codebase, $graph, $class_storage, [[true, $read['property']]], $fetch_node);
             }
 
+            // the element under a key the type of the property gives a type to has a value of that type, whichever
+            // way what it holds was set
+            $removed_taints = self::getReadElementTaintsToRemove(
+                $statements_analyzer,
+                $class_storage,
+                $read,
+                $args_by_param,
+            );
+            if ($removed_taints !== 0) {
+                $element_node = DataFlowNode::getForAssignment(
+                    '$this->' . $read['property'] . ' element read ' . $index,
+                    $call_location,
+                );
+                $graph->addNode($element_node);
+                $graph->addPath($read_node, $element_node, '=', 0, $removed_taints | TaintShadows::of($removed_taints));
+                $read_node = $element_node;
+            }
+
             $return_type = $return_type->addParentNodes([$read_node->id => $read_node]);
         }
 
@@ -313,6 +365,19 @@ final class ReceiverPropertyTaints
             $return_type = $return_type->addParentNodes([$read_node->id => $read_node]);
         }
 
+        $copy_node = null;
+        if ($storage->taint_property_writes_into_return) {
+            // the copy of the object the method returns: what the object holds, with the properties the call sets
+            $copy_node = DataFlowNode::getForAssignment('returned copy with properties', $call_location);
+            $graph->addNode($copy_node);
+
+            foreach ($receiver_parent_nodes as $parent_node) {
+                $graph->addPath($parent_node, $copy_node, '=');
+            }
+
+            $return_type = $return_type->addParentNodes([$copy_node->id => $copy_node]);
+        }
+
         self::taintWrites(
             $statements_analyzer,
             $graph,
@@ -321,12 +386,170 @@ final class ReceiverPropertyTaints
             $args,
             $args_by_param,
             $var_id,
-            null,
+            $copy_node,
             $context,
             $call_location,
         );
 
         return $return_type;
+    }
+
+    /**
+     * Whether $assignment, `$copy->data[$key] = $value` in the body of a method, is the write its `return->` flow
+     * `($value) -> return->data[$key]` declares (see taintCall()): of the parameters the flow names, as given, into a
+     * copy of `$this` that only the method's return gives out. Each call sets the value of the copy under the key it
+     * is given then, so the write needs no path of its own, which would set it under any key. Every other write of the
+     * body keeps its paths.
+     *
+     * @param Union $value_type the type of $value
+     */
+    public static function isDeclaredCopyElementWrite(
+        StatementsAnalyzer $statements_analyzer,
+        ArrayDimFetch $assignment,
+        Expr $value,
+        Union $value_type,
+    ): bool {
+        $source = $statements_analyzer->getSource();
+        $copy = $assignment->var instanceof PropertyFetch ? $assignment->var->var : null;
+
+        if (!$source instanceof MethodAnalyzer
+            || !$copy instanceof Variable
+            || !is_string($copy->name)
+            || $copy->name === 'this'
+            || !$assignment->var instanceof PropertyFetch
+            || !$assignment->var->name instanceof Identifier
+            || !$assignment->dim instanceof Variable
+            || !is_string($assignment->dim->name)
+            || !$value instanceof Variable
+            || !is_string($value->name)
+        ) {
+            return false;
+        }
+
+        $storage = $source->getFunctionLikeStorage($statements_analyzer);
+        $key_type = $statements_analyzer->node_data->getType($assignment->dim);
+
+        if (!$storage->taint_property_writes_into_return
+            || $key_type === null
+            || !self::isParameterAsGiven($storage, $assignment->dim->name, $key_type)
+            || !self::isParameterAsGiven($storage, $value->name, $value_type)
+        ) {
+            return false;
+        }
+
+        $key_offset = $storage->getParamOffset($assignment->dim->name);
+        $value_offset = $storage->getParamOffset($value->name);
+        $property = $assignment->var->name->name;
+
+        foreach ($storage->taint_named_property_writes as $write) {
+            if ($write['property'] === $property
+                && $write['element'] === $key_offset
+                && $write['path_type'] === 'arg'
+                && in_array($value_offset, $write['params'], true)
+            ) {
+                return self::isReturnedCopyOfThis($source->getFunctionLikeNode()->getStmts() ?? [], $copy->name);
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the variable $name holds what parameter $name was given: $type has only the node of the parameter
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isParameterAsGiven(FunctionLikeStorage $storage, string $name, Union $type): bool
+    {
+        $offset = $storage->getParamOffset($name);
+        $location = $offset === null ? null : $storage->params[$offset]->location;
+
+        return $location !== null
+            && count($type->parent_nodes) === 1
+            && DataFlowNode::mayHoldValueOf(
+                $type->parent_nodes,
+                DataFlowNode::getForAssignment('$' . $name, $location),
+            );
+    }
+
+    /**
+     * Whether the statements $stmts assign `clone $this` to the variable $name once, and use it otherwise only to set
+     * its properties, or elements of them, and to return it: nothing else gets the copy, or replaces it
+     *
+     * @param array<Node> $stmts
+     */
+    private static function isReturnedCopyOfThis(array $stmts, string $name): bool
+    {
+        $finder = new NodeFinder();
+
+        // what may read or replace a variable without naming it
+        $hidden_access = $finder->findFirst(
+            $stmts,
+            static fn(Node $node): bool => ($node instanceof Variable && !is_string($node->name))
+                || $node instanceof Eval_
+                || $node instanceof Include_
+                || ($node instanceof FuncCall
+                    && $node->name instanceof Name
+                    && in_array(
+                        $node->name->toLowerString(),
+                        ['compact', 'extract', 'get_defined_vars', 'parse_str'],
+                        true,
+                    )),
+        );
+
+        if ($hidden_access !== null) {
+            return false;
+        }
+
+        $uses = 0;
+        $assignments = 0;
+        $writes = 0;
+        $returns = 0;
+
+        foreach ($finder->findInstanceOf($stmts, Node::class) as $node) {
+            if ($node instanceof Variable && $node->name === $name) {
+                $uses++;
+            } elseif ($node instanceof Assign
+                && $node->var instanceof Variable
+                && $node->var->name === $name
+            ) {
+                if (!$node->expr instanceof Clone_
+                    || !$node->expr->expr instanceof Variable
+                    || $node->expr->expr->name !== 'this'
+                ) {
+                    return false;
+                }
+
+                $assignments++;
+            } elseif (($node instanceof Assign || $node instanceof AssignOp)
+                && self::isPropertyOf($node->var, $name)
+            ) {
+                $writes++;
+            } elseif ($node instanceof Return_
+                && $node->expr instanceof Variable
+                && $node->expr->name === $name
+            ) {
+                $returns++;
+            }
+        }
+
+        return $assignments === 1 && $returns > 0 && $uses === $assignments + $writes + $returns;
+    }
+
+    /**
+     * Whether $target is a property of the variable $name, or an element of one
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isPropertyOf(Expr $target, string $name): bool
+    {
+        while ($target instanceof ArrayDimFetch) {
+            $target = $target->var;
+        }
+
+        return $target instanceof PropertyFetch
+            && $target->var instanceof Variable
+            && $target->var->name === $name;
     }
 
     /**
@@ -351,7 +574,7 @@ final class ReceiverPropertyTaints
             return $object_type;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         if (!$codebase->classlike_storage_provider->has($class)) {
             return $object_type;
         }
@@ -380,7 +603,7 @@ final class ReceiverPropertyTaints
 
     /**
      * Connects what a call sets to the properties of the object it is called on, or that it constructs: the object in
-     * $var_id or $object_node, when their taints are kept per instance. Returns whether it sets any.
+     * $object_node if given, else in $var_id, when their taints are kept per instance. Returns whether it sets any.
      *
      * @param array<array-key, Arg> $args
      * @param array<int, list<Arg>>|null $args_by_param null when which arguments the parameters get is not known
@@ -397,7 +620,7 @@ final class ReceiverPropertyTaints
         ?Context $context,
         CodeLocation $call_location,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $sets_any = false;
 
         foreach ($storage->taint_named_property_writes as $index => $write) {
@@ -425,11 +648,7 @@ final class ReceiverPropertyTaints
                 ? null
                 : self::getElementCopySource($statements_analyzer, $context, $args_by_param, $write);
             if ($copied_array_nodes !== null) {
-                $graph->addNode($write_node);
-                foreach ($copied_array_nodes as $array_node) {
-                    $graph->addPath($array_node, $write_node, '=');
-                }
-
+                self::addCopiedArrays($graph, $copied_array_nodes, $write_node);
                 self::addKeyedWrite($codebase, $graph, $class_storage, $write_node);
 
                 continue;
@@ -463,37 +682,14 @@ final class ReceiverPropertyTaints
                     $call_location,
                 );
             } else {
-                self::addWrite($codebase, $graph, $class_storage, $names, $write_node);
+                self::addWrite($codebase, $graph, $class_storage, $names, $write_node, $call_location);
             }
         }
 
         foreach ($storage->taint_keyed_property_writes as $index => $params) {
             $write_node = DataFlowNode::getForAssignment('$this->properties write ' . $index, $call_location);
 
-            if ($class_storage->specialize_instance) {
-                if (self::addValuePaths(
-                    $statements_analyzer,
-                    $graph,
-                    $args,
-                    $args_by_param,
-                    $params,
-                    $write_node,
-                    $call_location,
-                    ['arrayvalue-fetch'],
-                )) {
-                    $sets_any = true;
-                    self::addInstanceWrite(
-                        $graph,
-                        $context,
-                        $var_id,
-                        $object_node,
-                        'properties write ' . $index,
-                        [[false, '']],
-                        $write_node,
-                        $call_location,
-                    );
-                }
-            } elseif (self::addValuePaths(
+            if (!self::addValuePaths(
                 $statements_analyzer,
                 $graph,
                 $args,
@@ -501,8 +697,25 @@ final class ReceiverPropertyTaints
                 $params,
                 $write_node,
                 $call_location,
+                [$class_storage->specialize_instance ? 'arrayvalue-fetch' : 'arg'],
             )) {
-                $sets_any = true;
+                continue;
+            }
+
+            $sets_any = true;
+
+            if ($class_storage->specialize_instance) {
+                self::addInstanceWrite(
+                    $graph,
+                    $context,
+                    $var_id,
+                    $object_node,
+                    'properties write ' . $index,
+                    [[false, '']],
+                    $write_node,
+                    $call_location,
+                );
+            } else {
                 self::addKeyedWrite($codebase, $graph, $class_storage, $write_node);
             }
         }
@@ -530,7 +743,7 @@ final class ReceiverPropertyTaints
         ?Context $context,
         CodeLocation $call_location,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $write_node = DataFlowNode::getForAssignment(
             '$this->' . $write['property'] . ' write ' . $index,
             $call_location,
@@ -549,12 +762,8 @@ final class ReceiverPropertyTaints
             )
             : null;
         if ($copied_array_nodes !== null) {
-            $graph->addNode($write_node);
-            foreach ($copied_array_nodes as $array_node) {
-                $graph->addPath($array_node, $write_node, '=');
-            }
-
-            self::addWrite($codebase, $graph, $class_storage, $names, $write_node);
+            self::addCopiedArrays($graph, $copied_array_nodes, $write_node);
+            self::addWrite($codebase, $graph, $class_storage, $names, $write_node, $call_location, is_named: true);
             self::addKeyedBagWrite($codebase, $graph, $class_storage, $write_node, $index, $call_location);
 
             return false;
@@ -593,7 +802,7 @@ final class ReceiverPropertyTaints
                 $call_location,
             );
         } else {
-            self::addWrite($codebase, $graph, $class_storage, $names, $write_node);
+            self::addWrite($codebase, $graph, $class_storage, $names, $write_node, $call_location, is_named: true);
         }
 
         if ($is_bag) {
@@ -634,7 +843,7 @@ final class ReceiverPropertyTaints
         ?DataFlowNode $instance_node,
         CodeLocation $call_location,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($write['element'] === null) {
             if (!$class_storage->specialize_instance) {
@@ -665,12 +874,10 @@ final class ReceiverPropertyTaints
             $call_location,
         );
 
-        $bag_names = $write['element'] === '*'
-            ? [[false, '']]
-            : self::getNames($statements_analyzer, $write['element'], $args_by_param);
+        $bag_names = self::getNames($statements_analyzer, $write['element'], $args_by_param);
 
         if (!$class_storage->specialize_instance) {
-            self::addWrite($codebase, $graph, $class_storage, $bag_names, $element_node, true);
+            self::addWrite($codebase, $graph, $class_storage, $bag_names, $element_node, $call_location, true);
         } elseif ($instance_node !== null) {
             self::addPaths(
                 $graph,
@@ -705,10 +912,8 @@ final class ReceiverPropertyTaints
         DataFlowNode $read_node,
         CodeLocation $call_location,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
-        $names = $read['element'] === null || $read['element'] === '*'
-            ? [[false, '']]
-            : self::getNames($statements_analyzer, $read['element'], $args_by_param);
+        $codebase = $statements_analyzer->codebase;
+        $names = self::getNames($statements_analyzer, $read['element'], $args_by_param);
 
         if ($read['element'] !== null) {
             $element_node = DataFlowNode::getForAssignment('bag property fetch ' . $index, $call_location);
@@ -789,8 +994,11 @@ final class ReceiverPropertyTaints
         ClassLikeStorage $class_storage,
         array $names,
     ): array {
+        $ancestors = self::getAncestors($codebase, $class_storage);
+        $subclasses = self::getSubclasses($codebase, $class_storage);
+
         $bag_names = [];
-        foreach (self::getPropertyNames($codebase, $class_storage, $names, true) as $name) {
+        foreach (self::getPropertyNames($codebase, $class_storage, $ancestors, $subclasses, $names, true) as $name) {
             if (!self::isHeldOutsideBag($codebase, $class_storage, $name)) {
                 $bag_names[] = [true, $name];
             }
@@ -821,20 +1029,88 @@ final class ReceiverPropertyTaints
     }
 
     /**
+     * The taints of user input the element the read of a property by its name and the key of the element, $read, gets
+     * can't hold, given the type of the property: what the types of the elements under each key it may be can't
+     *
+     * @param array{property: string, element: int|'*'|null, path_type: string} $read
+     * @param array<int, list<Arg>>|null $args_by_param null when which arguments the parameters get is not known
+     */
+    private static function getReadElementTaintsToRemove(
+        StatementsAnalyzer $statements_analyzer,
+        ClassLikeStorage $class_storage,
+        array $read,
+        ?array $args_by_param,
+    ): int {
+        if (!is_int($read['element'])) {
+            return 0;
+        }
+
+        $codebase = $statements_analyzer->codebase;
+        $input_taints = $codebase->getInputTaints();
+        $removed_taints = $input_taints;
+        foreach (self::getNames($statements_analyzer, $read['element'], $args_by_param) as [$is_exact, $key]) {
+            $removed_taints &= $is_exact
+                ? self::getElementTaintsToRemove($codebase, $class_storage, $read['property'], $key, $input_taints)
+                : 0;
+        }
+
+        return $removed_taints;
+    }
+
+    /**
+     * The taints of user input the element under $key of the array property $property of the objects of the class
+     * can't hold, given the type the class, or a class it extends, declares the property of (`array{id: int, ...}`):
+     * those the type of that element in each array type it may be can't
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getElementTaintsToRemove(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $property,
+        string $key,
+        int $input_taints,
+    ): int {
+        $property_storage = null;
+        foreach ([$class_storage->name, ...$class_storage->parent_classes] as $class) {
+            if ($codebase->classlike_storage_provider->has($class)) {
+                $property_storage = $codebase->classlike_storage_provider->get($class)->properties[$property] ?? null;
+                if ($property_storage !== null) {
+                    break;
+                }
+            }
+        }
+
+        if ($property_storage?->type === null) {
+            return 0;
+        }
+
+        $removed_taints = $input_taints;
+        foreach ($property_storage->type->getAtomicTypes() as $atomic) {
+            $element_type = match (true) {
+                $atomic instanceof TKeyedArray => $atomic->properties[$key] ?? $atomic->fallback_params[1] ?? null,
+                $atomic instanceof TArray => $atomic->type_params[1],
+                default => null,
+            };
+
+            $removed_taints &= $element_type?->getTaintsToRemove($input_taints) ?? 0;
+        }
+
+        return $removed_taints;
+    }
+
+    /**
      * Whether an object of the class holds the property as a declared one, not in its property bag: one it declares,
      * unless it has a `@property` tag for its accesses from outside the class, where it isn't visible
      *
      * @psalm-capabilities read-props
      */
-    private static function isHeldOutsideBag(
+    public static function isHeldOutsideBag(
         Codebase $codebase,
         ClassLikeStorage $class_storage,
         string $prop_name,
     ): bool {
-        $declaring_class = $class_storage->declaring_property_ids[$prop_name] ?? null;
-        $property = $declaring_class !== null && $codebase->classlike_storage_provider->has($declaring_class)
-            ? $codebase->classlike_storage_provider->get($declaring_class)->properties[$prop_name] ?? null
-            : null;
+        $property = self::getDeclaredProperty($codebase, $class_storage, $prop_name);
 
         return $property !== null
             && !$property->is_static
@@ -872,17 +1148,38 @@ final class ReceiverPropertyTaints
             return [$path_type];
         }
 
+        return self::getKeyPathTypes($kind, self::getNames($statements_analyzer, $element, $args_by_param));
+    }
+
+    /**
+     * The paths into ($kind `assignment`) or out of ($kind `fetch`) an array under the keys the names can be
+     *
+     * @param 'assignment'|'fetch' $kind
+     * @param list<array{bool, string}> $names
+     * @return list<string>
+     * @psalm-pure
+     */
+    public static function getKeyPathTypes(string $kind, array $names): array
+    {
         $path_types = [];
-        $names = $element === '*' ? [[false, '']] : self::getNames($statements_analyzer, $element, $args_by_param);
         foreach ($names as [$is_exact, $known]) {
-            $path_types['arrayvalue-' . $kind . match (true) {
-                $is_exact => '-\'' . $known . '\'',
-                $known !== '' => '-\'' . $known . '\'*',
-                default => '',
-            }] = true;
+            $path_types[self::getKeyPathType($kind, $is_exact, $known)] = true;
         }
 
         return array_keys($path_types);
+    }
+
+    /**
+     * @param 'assignment'|'fetch' $kind
+     * @psalm-pure
+     */
+    private static function getKeyPathType(string $kind, bool $is_exact, string $known): string
+    {
+        return 'arrayvalue-' . $kind . match (true) {
+            $is_exact => '-\'' . $known . '\'',
+            $known !== '' => '-\'' . $known . '\'*',
+            default => '',
+        };
     }
 
     /**
@@ -950,6 +1247,23 @@ final class ReceiverPropertyTaints
     }
 
     /**
+     * Makes $array_node hold the arrays getElementCopySource() returns
+     *
+     * @param array<string, DataFlowNode> $copied_array_nodes
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function addCopiedArrays(
+        TaintFlowGraph $graph,
+        array $copied_array_nodes,
+        DataFlowNode $array_node,
+    ): void {
+        $graph->addNode($array_node);
+        foreach ($copied_array_nodes as $copied_array_node) {
+            $graph->addPath($copied_array_node, $array_node, '=');
+        }
+    }
+
+    /**
      * Sets the property $name of `$this`, in a method of $class, to what reaches $write_node, as `$this->name = $value`
      * does through these flows
      *
@@ -983,7 +1297,7 @@ final class ReceiverPropertyTaints
                 $location,
             );
         } else {
-            self::addWrite($codebase, $graph, $class_storage, [[true, $name]], $write_node);
+            self::addWrite($codebase, $graph, $class_storage, [[true, $name]], $write_node, $location);
         }
     }
 
@@ -1054,7 +1368,7 @@ final class ReceiverPropertyTaints
      * @return list<string>
      * @psalm-pure
      */
-    private static function getNamePathTypes(string $kind, array $names): array
+    public static function getNamePathTypes(string $kind, array $names): array
     {
         $path_types = [];
         foreach ($names as [$is_exact, $known]) {
@@ -1126,14 +1440,10 @@ final class ReceiverPropertyTaints
         DataFlowNode $write_node,
         CodeLocation $call_location,
     ): ?DataFlowNode {
+        $path_types = self::getNamePathTypes('assignment', $names);
+
         if ($object_node !== null) {
-            self::addPaths(
-                $graph,
-                $write_node,
-                $object_node,
-                self::getNamePathTypes('assignment', $names),
-                $call_location,
-            );
+            self::addPaths($graph, $write_node, $object_node, $path_types, $call_location);
 
             return $object_node;
         }
@@ -1149,7 +1459,7 @@ final class ReceiverPropertyTaints
             $graph->addPath($parent_node, $var_node, '=');
         }
 
-        self::addPaths($graph, $write_node, $var_node, self::getNamePathTypes('assignment', $names), $call_location);
+        self::addPaths($graph, $write_node, $var_node, $path_types, $call_location);
 
         $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]->setParentNodes(
             [$var_node->id => $var_node],
@@ -1159,14 +1469,19 @@ final class ReceiverPropertyTaints
     }
 
     /**
-     * What the analysis knows of the name given to the parameter at offset $name (see TaintStore::getNames())
+     * What the analysis knows of the name given to the parameter at offset $name (see TaintStore::getNames()), nothing
+     * for `*`
      *
+     * @param int|'*'|null $name
      * @param array<int, list<Arg>>|null $args_by_param null when which arguments the parameters get is not known
      * @return list<array{bool, string}>
      */
-    private static function getNames(StatementsAnalyzer $statements_analyzer, ?int $name, ?array $args_by_param): array
-    {
-        if ($name === null || $args_by_param === null) {
+    private static function getNames(
+        StatementsAnalyzer $statements_analyzer,
+        int|string|null $name,
+        ?array $args_by_param,
+    ): array {
+        if (!is_int($name) || $args_by_param === null) {
             return [[false, '']];
         }
 
@@ -1176,6 +1491,8 @@ final class ReceiverPropertyTaints
     /**
      * @param list<array{bool, string}> $names
      * @param bool $of_bag whether what is set are elements of the property bag
+     * @param bool $is_named whether the names are that of the property a flow names (`($value) -> $this->data`): in
+     *                       the method, that is the property the class declares if it declares one
      * @psalm-capabilities read-props|write-props
      */
     private static function addWrite(
@@ -1184,46 +1501,121 @@ final class ReceiverPropertyTaints
         ClassLikeStorage $class_storage,
         array $names,
         DataFlowNode $write_node,
+        CodeLocation $location,
         bool $of_bag = false,
+        bool $is_named = false,
     ): void {
         $ancestors = self::getAncestors($codebase, $class_storage);
+        $subclasses = self::getSubclasses($codebase, $class_storage);
 
-        foreach (self::getPropertyNames($codebase, $class_storage, $names, $of_bag) as $prop_name) {
-            self::addPropertyWrite(
-                $codebase,
-                $graph,
-                $class_storage,
-                $ancestors,
-                $prop_name,
-                $write_node,
-                'property-assignment',
-                $of_bag,
-            );
-        }
+        self::addPropertyWrites(
+            $codebase,
+            $graph,
+            $class_storage,
+            $ancestors,
+            $subclasses,
+            self::getPropertyNames($codebase, $class_storage, $ancestors, $subclasses, $names, $of_bag),
+            $write_node,
+            false,
+            $of_bag,
+        );
 
-        // a name not known exactly may be that of a property none of the classes has, and so is one known exactly
-        // that isn't one of theirs, or that the property bag of one holds although the class declares it
+        // a name not known exactly may be that of a property the class doesn't have, and so is one known exactly that
+        // isn't one of its own (an object of a subclass without the property may hold it too), or that the property bag
+        // of one of the classes holds although the class declares it
         $other_names = [];
-        $known_names = null;
         foreach ($names as $name) {
-            if ($name[0]) {
-                $known_names ??= self::getKnownPropertyNames($codebase, $class_storage);
-                if (isset($known_names[$name[1]])
-                    && !self::isHeldBesidesBag($codebase, $class_storage, $ancestors, $name[1])
-                ) {
-                    continue;
-                }
+            // the property a flow names isn't set by name: it is never an element of the property bag
+            if ($name[0]
+                && (($is_named && self::isDeclared($class_storage, $ancestors, $name[1]))
+                    || (self::isInheritedBySubclasses($codebase, $class_storage, $ancestors, $name[1])
+                        && !self::isHeldBesidesBag($codebase, $class_storage, $ancestors, $subclasses, $name[1])))
+            ) {
+                continue;
             }
 
             $other_names[] = $name;
         }
 
-        if ($other_names !== []) {
-            $path_type = self::getOtherPropertiesPathType('assignment', $other_names);
-            foreach (self::getOtherPropertiesNodes($graph, [$class_storage]) as $other_properties_node) {
-                $graph->addPath($write_node, $other_properties_node, $path_type);
+        if ($other_names === []) {
+            return;
+        }
+
+        // names known exactly each go under their own key, which only a read of that name gets
+        self::addPaths(
+            $graph,
+            $write_node,
+            self::getOtherPropertiesNode($graph, $class_storage),
+            array_all($other_names, static fn(array $name): bool => $name[0])
+                ? self::getKeyPathTypes('assignment', $other_names)
+                : [self::getOtherPropertiesPathType('assignment', $other_names)],
+            $location,
+        );
+    }
+
+    /**
+     * Whether every subclass has the instance property of that name too: one the class declares, unless it is private,
+     * or one of a `@property` tag of the class or of a class or interface it extends
+     *
+     * @param list<ClassLikeStorage> $ancestors
+     * @psalm-capabilities read-props
+     */
+    private static function isInheritedBySubclasses(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        array $ancestors,
+        string $prop_name,
+    ): bool {
+        $property = self::getDeclaredProperty($codebase, $class_storage, $prop_name);
+        if ($property !== null
+            && !$property->is_static
+            && $property->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
+        ) {
+            return true;
+        }
+
+        foreach ([$class_storage, ...$ancestors] as $storage) {
+            if (self::hasPropertyTag($storage, $prop_name)) {
+                return true;
             }
         }
+
+        return false;
+    }
+
+    /**
+     * The property of that name the class declares or inherits
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getDeclaredProperty(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $prop_name,
+    ): ?PropertyStorage {
+        $declaring_class = $class_storage->declaring_property_ids[$prop_name] ?? null;
+
+        return $declaring_class !== null && $codebase->classlike_storage_provider->has($declaring_class)
+            ? $codebase->classlike_storage_provider->get($declaring_class)->properties[$prop_name] ?? null
+            : null;
+    }
+
+    /**
+     * Whether the class, or a class it extends, declares the instance property, private ones included: the method of
+     * the flow may be one of a parent class
+     *
+     * @param list<ClassLikeStorage> $ancestors
+     * @psalm-mutation-free
+     */
+    private static function isDeclared(ClassLikeStorage $class_storage, array $ancestors, string $prop_name): bool
+    {
+        foreach ([$class_storage, ...$ancestors] as $storage) {
+            if (isset($storage->properties[$prop_name]) && !$storage->properties[$prop_name]->is_static) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1231,17 +1623,19 @@ final class ReceiverPropertyTaints
      * by name may be either the declared property or the element of the property bag
      *
      * @param list<ClassLikeStorage> $ancestors
+     * @param list<ClassLikeStorage> $subclasses
      * @psalm-capabilities read-props
      */
     private static function isHeldBesidesBag(
         Codebase $codebase,
         ClassLikeStorage $class_storage,
         array $ancestors,
+        array $subclasses,
         string $prop_name,
     ): bool {
         $has_bag = false;
         $is_declared = false;
-        foreach ([$class_storage, ...$ancestors, ...self::getSubclasses($codebase, $class_storage)] as $storage) {
+        foreach ([$class_storage, ...$ancestors, ...$subclasses] as $storage) {
             $has_bag = $has_bag || $storage->taint_property_bag !== null;
             $is_declared = $is_declared || self::isHeldOutsideBag($codebase, $storage, $prop_name);
         }
@@ -1263,70 +1657,78 @@ final class ReceiverPropertyTaints
         bool $of_bag = false,
     ): void {
         $ancestors = self::getAncestors($codebase, $class_storage);
+        $subclasses = self::getSubclasses($codebase, $class_storage);
 
-        foreach (self::getKnownPropertyNames($codebase, $class_storage, $of_bag) as $prop_name => $_) {
-            self::addPropertyWrite(
-                $codebase,
-                $graph,
-                $class_storage,
-                $ancestors,
-                $prop_name,
-                $write_node,
-                'arrayvalue-fetch-\'' . $prop_name . '\'',
-                $of_bag,
-            );
-        }
+        self::addPropertyWrites(
+            $codebase,
+            $graph,
+            $class_storage,
+            $ancestors,
+            $subclasses,
+            self::getPropertyNames($codebase, $class_storage, $ancestors, $subclasses, [[false, '']], $of_bag),
+            $write_node,
+            true,
+            $of_bag,
+        );
 
         // the keys may name properties none of the classes has: the arrays are what they hold, under their names
-        foreach (self::getOtherPropertiesNodes($graph, [$class_storage]) as $other_properties_node) {
-            $graph->addPath($write_node, $other_properties_node, '=');
-        }
+        $graph->addPath($write_node, self::getOtherPropertiesNode($graph, $class_storage), '=');
     }
 
     /**
+     * Sets each of the properties to what reaches $write_node, or with $keyed to what is under its name in the arrays
+     * reaching it
+     *
      * @param list<ClassLikeStorage> $ancestors
+     * @param list<ClassLikeStorage> $subclasses
+     * @param list<string> $prop_names
      * @psalm-capabilities read-props|write-props
      */
-    private static function addPropertyWrite(
+    private static function addPropertyWrites(
         Codebase $codebase,
         TaintFlowGraph $graph,
         ClassLikeStorage $class_storage,
         array $ancestors,
-        string $prop_name,
+        array $subclasses,
+        array $prop_names,
         DataFlowNode $write_node,
-        string $path_type,
+        bool $keyed,
         bool $of_bag,
     ): void {
-        $property_storages = [
-            $class_storage,
-            ...$ancestors,
-            ...self::getSubclassesHolding($codebase, $class_storage, $prop_name),
-        ];
+        $subclasses_holding = self::getSubclassesHolding($class_storage, $subclasses, $prop_names);
 
-        foreach ($property_storages as $storage) {
-            if ($of_bag && self::isHeldOutsideBag($codebase, $storage, $prop_name)) {
-                continue;
+        foreach ($prop_names as $prop_name) {
+            $path_type = $keyed ? 'arrayvalue-fetch-\'' . $prop_name . '\'' : 'property-assignment';
+
+            foreach ([$class_storage, ...$ancestors, ...$subclasses_holding[$prop_name] ?? []] as $storage) {
+                if ($of_bag && self::isHeldOutsideBag($codebase, $storage, $prop_name)) {
+                    continue;
+                }
+
+                $property_node = DataFlowNode::getForPropertyFetch($storage->name . '::$' . $prop_name);
+                $graph->addNode($property_node);
+                $graph->addPath($write_node, $property_node, $path_type);
             }
 
-            $property_node = DataFlowNode::getForPropertyFetch($storage->name . '::$' . $prop_name);
-            $graph->addNode($property_node);
-            $graph->addPath($write_node, $property_node, $path_type);
-        }
-
-        // what the subclasses read of a property they inherit (see InstancePropertyAssignmentAnalyzer)
-        if (!$class_storage->final && !($of_bag && self::isHeldOutsideBag($codebase, $class_storage, $prop_name))) {
-            $inherited_property_node = DataFlowNode::getForInheritedProperty($class_storage->name . '::$' . $prop_name);
-            $graph->addNode($inherited_property_node);
-            $graph->addPath($write_node, $inherited_property_node, $path_type);
+            // what the subclasses read of a property they inherit (see InstancePropertyAssignmentAnalyzer)
+            if (!$class_storage->final && !($of_bag && self::isHeldOutsideBag($codebase, $class_storage, $prop_name))) {
+                $inherited_property_node = DataFlowNode::getForInheritedProperty(
+                    $class_storage->name . '::$' . $prop_name,
+                );
+                $graph->addNode($inherited_property_node);
+                $graph->addPath($write_node, $inherited_property_node, $path_type);
+            }
         }
     }
 
     /**
+     * Makes $fetch_node get the properties the names can be, of the objects of the class
+     *
      * @param list<array{bool, string}> $names
      * @param bool $of_bag whether what is read are elements of the property bag
      * @psalm-capabilities read-props|write-props
      */
-    private static function addRead(
+    public static function addRead(
         Codebase $codebase,
         TaintFlowGraph $graph,
         ClassLikeStorage $class_storage,
@@ -1334,28 +1736,16 @@ final class ReceiverPropertyTaints
         DataFlowNode $fetch_node,
         bool $of_bag = false,
     ): void {
-        $ancestors = self::getAncestors($codebase, $class_storage);
-
-        foreach (self::getPropertyNames($codebase, $class_storage, $names, $of_bag) as $prop_name) {
-            self::addPropertyRead(
-                $codebase,
-                $graph,
-                $class_storage,
-                $ancestors,
-                $prop_name,
-                $fetch_node,
-                'property-fetch',
-                $of_bag,
-            );
-        }
-
-        $path_type = self::getOtherPropertiesPathType('fetch', $names);
-        foreach (self::getOtherPropertiesNodes(
+        self::addPropertyReads(
+            $codebase,
             $graph,
-            self::getOtherPropertiesClasses($codebase, $class_storage, $ancestors),
-        ) as $other_properties_node) {
-            $graph->addPath($other_properties_node, $fetch_node, $path_type);
-        }
+            $class_storage,
+            $names,
+            $fetch_node,
+            'property-fetch',
+            self::getOtherPropertiesPathType('fetch', $names),
+            $of_bag,
+        );
     }
 
     /**
@@ -1374,7 +1764,7 @@ final class ReceiverPropertyTaints
             return null;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $read_node = null;
 
         foreach ($object_type->getAtomicTypes() as $atomic) {
@@ -1397,27 +1787,7 @@ final class ReceiverPropertyTaints
                 continue;
             }
 
-            $ancestors = self::getAncestors($codebase, $class_storage);
-
-            foreach (self::getKnownPropertyNames($codebase, $class_storage, false) as $prop_name => $_) {
-                self::addPropertyRead(
-                    $codebase,
-                    $graph,
-                    $class_storage,
-                    $ancestors,
-                    $prop_name,
-                    $read_node,
-                    '=',
-                    false,
-                );
-            }
-
-            foreach (self::getOtherPropertiesNodes(
-                $graph,
-                self::getOtherPropertiesClasses($codebase, $class_storage, $ancestors),
-            ) as $other_properties_node) {
-                $graph->addPath($other_properties_node, $read_node, '=');
-            }
+            self::addPropertyReads($codebase, $graph, $class_storage, [[false, '']], $read_node, '=', '=', false);
         }
 
         return $read_node;
@@ -1435,72 +1805,71 @@ final class ReceiverPropertyTaints
         DataFlowNode $read_node,
         bool $of_bag = false,
     ): void {
-        $ancestors = self::getAncestors($codebase, $class_storage);
-
-        foreach (self::getKnownPropertyNames($codebase, $class_storage, $of_bag) as $prop_name => $_) {
-            self::addPropertyRead(
-                $codebase,
-                $graph,
-                $class_storage,
-                $ancestors,
-                $prop_name,
-                $read_node,
-                'arrayvalue-assignment-\'' . $prop_name . '\'',
-                $of_bag,
-            );
-        }
-
-        foreach (self::getOtherPropertiesNodes(
-            $graph,
-            self::getOtherPropertiesClasses($codebase, $class_storage, $ancestors),
-        ) as $other_properties_node) {
-            $graph->addPath($other_properties_node, $read_node, '=');
-        }
+        self::addPropertyReads($codebase, $graph, $class_storage, [[false, '']], $read_node, null, '=', $of_bag);
     }
 
     /**
-     * @param list<ClassLikeStorage> $ancestors
+     * Makes $fetch_node get the properties the names can be through a path of $path_type, or of an array holding them
+     * under their names if it is null, and those of other names (see getOtherPropertiesNode()) through one of
+     * $other_path_type
+     *
+     * @param list<array{bool, string}> $names
      * @psalm-capabilities read-props|write-props
      */
-    private static function addPropertyRead(
+    private static function addPropertyReads(
         Codebase $codebase,
         TaintFlowGraph $graph,
         ClassLikeStorage $class_storage,
-        array $ancestors,
-        string $prop_name,
+        array $names,
         DataFlowNode $fetch_node,
-        string $path_type,
+        ?string $path_type,
+        string $other_path_type,
         bool $of_bag,
     ): void {
-        $property_storages = [$class_storage, ...self::getSubclassesHolding($codebase, $class_storage, $prop_name)];
+        $ancestors = self::getAncestors($codebase, $class_storage);
+        $subclasses = self::getSubclasses($codebase, $class_storage);
+        $prop_names = self::getPropertyNames($codebase, $class_storage, $ancestors, $subclasses, $names, $of_bag);
+        $subclasses_holding = self::getSubclassesHolding($class_storage, $subclasses, $prop_names);
 
-        // a property of `@property` tags of the parent classes, which they set without the subclasses
-        foreach ($ancestors as $ancestor) {
-            if (self::hasPropertyTag($ancestor, $prop_name)) {
-                $property_storages[] = $ancestor;
+        foreach ($prop_names as $prop_name) {
+            $property_path_type = $path_type ?? 'arrayvalue-assignment-\'' . $prop_name . '\'';
+            $property_storages = [$class_storage, ...$subclasses_holding[$prop_name] ?? []];
+
+            // a property of `@property` tags of the parent classes, which they set without the subclasses
+            foreach ($ancestors as $ancestor) {
+                if (self::hasPropertyTag($ancestor, $prop_name)) {
+                    $property_storages[] = $ancestor;
+                }
+            }
+
+            foreach ($property_storages as $storage) {
+                if ($of_bag && self::isHeldOutsideBag($codebase, $storage, $prop_name)) {
+                    continue;
+                }
+
+                $property_node = DataFlowNode::getForPropertyFetch($storage->name . '::$' . $prop_name);
+                $graph->addNode($property_node);
+                $graph->addPath($property_node, $fetch_node, $property_path_type);
+
+                // what is set to the objects of the class through its parent classes (see
+                // AtomicPropertyFetchAnalyzer::processUnspecialTaints())
+                foreach (InstancePropertyAssignmentAnalyzer::getPropertyAncestors(
+                    $codebase,
+                    $storage->name,
+                    $prop_name,
+                ) as $ancestor) {
+                    $inherited_property_node = DataFlowNode::getForInheritedProperty($ancestor . '::$' . $prop_name);
+                    $graph->addNode($inherited_property_node);
+                    $graph->addPath($inherited_property_node, $fetch_node, $property_path_type);
+                }
             }
         }
 
-        foreach ($property_storages as $storage) {
-            if ($of_bag && self::isHeldOutsideBag($codebase, $storage, $prop_name)) {
-                continue;
-            }
-
-            $property_node = DataFlowNode::getForPropertyFetch($storage->name . '::$' . $prop_name);
-            $graph->addNode($property_node);
-            $graph->addPath($property_node, $fetch_node, $path_type);
-
-            // what is set to the objects of the class through its parent classes (see
-            // AtomicPropertyFetchAnalyzer::processUnspecialTaints())
-            foreach (InstancePropertyAssignmentAnalyzer::getPropertyAncestors(
-                $codebase,
-                $storage->name,
-                $prop_name,
-            ) as $ancestor) {
-                $inherited_property_node = DataFlowNode::getForInheritedProperty($ancestor . '::$' . $prop_name);
-                $graph->addNode($inherited_property_node);
-                $graph->addPath($inherited_property_node, $fetch_node, $path_type);
-            }
+        // what is set under a name not known only goes to the class of the object written, so that it doesn't reach the
+        // objects of the other classes extending the same ancestor: the object read may be one of a subclass, and may
+        // have been written through an ancestor
+        foreach ([$class_storage, ...$ancestors, ...$subclasses] as $storage) {
+            $graph->addPath(self::getOtherPropertiesNode($graph, $storage), $fetch_node, $other_path_type);
         }
     }
 
@@ -1509,6 +1878,8 @@ final class ReceiverPropertyTaints
      * instance property starting with it of the class and of the classes extending it, or with $of_bag of those the
      * property bag may hold (see getKnownPropertyNames())
      *
+     * @param list<ClassLikeStorage> $ancestors
+     * @param list<ClassLikeStorage> $subclasses
      * @param list<array{bool, string}> $names
      * @return list<string>
      * @psalm-capabilities read-props
@@ -1516,8 +1887,10 @@ final class ReceiverPropertyTaints
     private static function getPropertyNames(
         Codebase $codebase,
         ClassLikeStorage $class_storage,
+        array $ancestors,
+        array $subclasses,
         array $names,
-        bool $of_bag = false,
+        bool $of_bag,
     ): array {
         $property_names = [];
         $known_names = null;
@@ -1529,7 +1902,13 @@ final class ReceiverPropertyTaints
                 continue;
             }
 
-            $known_names ??= self::getKnownPropertyNames($codebase, $class_storage, $of_bag);
+            $known_names ??= self::getKnownPropertyNames(
+                $codebase,
+                $class_storage,
+                $ancestors,
+                $subclasses,
+                $of_bag,
+            );
             foreach ($known_names as $prop_name => $_) {
                 if (str_starts_with($prop_name, $known)) {
                     $property_names[$prop_name] = true;
@@ -1546,16 +1925,19 @@ final class ReceiverPropertyTaints
      * tags, and those of `@property` tags of the classes and interfaces it extends; with $of_bag only those of
      * `@property` tags (one without a tag is set and got through __set() and __get(), which access the array property)
      *
+     * @param list<ClassLikeStorage> $ancestors
+     * @param list<ClassLikeStorage> $subclasses
      * @return array<string, true>
      * @psalm-capabilities read-props
      */
     private static function getKnownPropertyNames(
         Codebase $codebase,
         ClassLikeStorage $class_storage,
-        bool $of_bag = false,
+        array $ancestors,
+        array $subclasses,
+        bool $of_bag,
     ): array {
         $names = [];
-        $subclasses = self::getSubclasses($codebase, $class_storage);
 
         foreach ($of_bag ? [] : [$class_storage, ...$subclasses] as $storage) {
             foreach ($storage->declaring_property_ids as $prop_name => $declaring_class) {
@@ -1569,7 +1951,7 @@ final class ReceiverPropertyTaints
             }
         }
 
-        foreach ([$class_storage, ...$subclasses, ...self::getAncestors($codebase, $class_storage)] as $storage) {
+        foreach ([$class_storage, ...$subclasses, ...$ancestors] as $storage) {
             foreach ([...$storage->pseudo_property_get_types, ...$storage->pseudo_property_set_types] as $name => $_) {
                 $names[substr($name, 1)] = true;
             }
@@ -1579,30 +1961,40 @@ final class ReceiverPropertyTaints
     }
 
     /**
-     * The subclasses of the class whose objects hold the property without its node of the class (see
+     * The subclasses of the class whose objects hold each property without its node of the class (see
      * InstancePropertyAssignmentAnalyzer::taintInheritedProperty()): those with a `@property` tag of it, and those
      * declaring it when the class doesn't
      *
-     * @return list<ClassLikeStorage>
-     * @psalm-capabilities read-props
+     * @param list<ClassLikeStorage> $subclasses
+     * @param list<string> $prop_names
+     * @return array<string, non-empty-list<ClassLikeStorage>>
+     * @psalm-mutation-free
      */
     private static function getSubclassesHolding(
-        Codebase $codebase,
         ClassLikeStorage $class_storage,
-        string $prop_name,
+        array $subclasses,
+        array $prop_names,
     ): array {
-        $declared = isset($class_storage->declaring_property_ids[$prop_name]);
+        $undeclared = array_diff_key(array_fill_keys($prop_names, true), $class_storage->declaring_property_ids);
 
-        $subclasses = [];
-        foreach (self::getSubclasses($codebase, $class_storage) as $storage) {
-            if (self::hasPropertyTag($storage, $prop_name)
-                || (!$declared && isset($storage->declaring_property_ids[$prop_name]))
-            ) {
-                $subclasses[] = $storage;
+        $holding = [];
+        foreach ($subclasses as $storage) {
+            $held = array_intersect_key($undeclared, $storage->declaring_property_ids);
+
+            if ($storage->pseudo_property_get_types !== [] || $storage->pseudo_property_set_types !== []) {
+                foreach ($prop_names as $prop_name) {
+                    if (self::hasPropertyTag($storage, $prop_name)) {
+                        $held[$prop_name] = true;
+                    }
+                }
+            }
+
+            foreach ($held as $prop_name => $_) {
+                $holding[$prop_name][] = $storage;
             }
         }
 
-        return $subclasses;
+        return $holding;
     }
 
     /**
@@ -1611,7 +2003,7 @@ final class ReceiverPropertyTaints
      * @return list<ClassLikeStorage>
      * @psalm-capabilities read-props
      */
-    private static function getSubclasses(Codebase $codebase, ClassLikeStorage $class_storage): array
+    public static function getSubclasses(Codebase $codebase, ClassLikeStorage $class_storage): array
     {
         $subclasses = [];
         foreach ($class_storage->dependent_classlikes as $dependent_classlike => $_) {
@@ -1629,7 +2021,7 @@ final class ReceiverPropertyTaints
      * @return list<ClassLikeStorage>
      * @psalm-capabilities read-props
      */
-    private static function getAncestors(Codebase $codebase, ClassLikeStorage $class_storage): array
+    public static function getAncestors(Codebase $codebase, ClassLikeStorage $class_storage): array
     {
         $ancestors = [];
         foreach ([
@@ -1646,57 +2038,17 @@ final class ReceiverPropertyTaints
     }
 
     /**
-     * The classes whose objects an object read through the class may be, or whose type a write of it may have been
-     * made through: the class, its ancestors and the classes extending or implementing it, at any depth. What is set
-     * under a name not known only goes to the class of the object written, so that it doesn't reach the objects of
-     * the other classes extending the same ancestor
+     * The node, added to the graph, of what is set through the class to properties whose names aren't known or that
+     * it doesn't have, held under their names as in an array
      *
-     * @param list<ClassLikeStorage> $ancestors
-     * @return list<ClassLikeStorage>
-     * @psalm-capabilities read-props
-     */
-    private static function getOtherPropertiesClasses(
-        Codebase $codebase,
-        ClassLikeStorage $class_storage,
-        array $ancestors,
-    ): array {
-        $classes = [$class_storage, ...$ancestors];
-        $seen = [strtolower($class_storage->name) => true];
-        $queue = [$class_storage];
-        while (($storage = array_pop($queue)) !== null) {
-            foreach ($storage->dependent_classlikes as $dependent_classlike => $_) {
-                if (!isset($seen[$dependent_classlike])
-                    && $codebase->classlike_storage_provider->has($dependent_classlike)
-                ) {
-                    $seen[$dependent_classlike] = true;
-                    $descendant = $codebase->classlike_storage_provider->get($dependent_classlike);
-                    $classes[] = $descendant;
-                    $queue[] = $descendant;
-                }
-            }
-        }
-
-        return $classes;
-    }
-
-    /**
-     * The nodes, added to the graph, of what is set through the classes to properties whose names aren't known or
-     * that they don't have, held under their names as in an array
-     *
-     * @param list<ClassLikeStorage> $storages
-     * @return list<DataFlowNode>
      * @psalm-capabilities read-props|write-props
      */
-    private static function getOtherPropertiesNodes(TaintFlowGraph $graph, array $storages): array
+    private static function getOtherPropertiesNode(TaintFlowGraph $graph, ClassLikeStorage $storage): DataFlowNode
     {
-        $nodes = [];
-        foreach ($storages as $storage) {
-            $node = DataFlowNode::getForPropertyFetch($storage->name . '::$*');
-            $graph->addNode($node);
-            $nodes[] = $node;
-        }
+        $node = DataFlowNode::getForPropertyFetch($storage->name . '::$*');
+        $graph->addNode($node);
 
-        return $nodes;
+        return $node;
     }
 
     /**
@@ -1717,7 +2069,7 @@ final class ReceiverPropertyTaints
         Context $context,
         CodeLocation $location,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $copied_array_nodes = $value_arg === null ? null : self::getElementCopySource(
             $statements_analyzer,
             $context,
@@ -1726,39 +2078,18 @@ final class ReceiverPropertyTaints
         );
 
         if ($copied_array_nodes === null) {
-            self::addWrite($codebase, $graph, $class_storage, $names, $write_node);
+            self::addWrite($codebase, $graph, $class_storage, $names, $write_node, $location);
 
             return;
         }
 
         $array_node = DataFlowNode::getForAssignment('$object->properties', $location);
-        $graph->addNode($array_node);
-
-        foreach ($copied_array_nodes as $copied_array_node) {
-            $graph->addPath($copied_array_node, $array_node, '=');
-        }
-
+        self::addCopiedArrays($graph, $copied_array_nodes, $array_node);
         self::addKeyedWrite($codebase, $graph, $class_storage, $array_node);
     }
 
     /**
-     * Makes $fetch_node get the properties the names can be, of the objects of the class
-     *
-     * @param list<array{bool, string}> $names
-     * @psalm-capabilities read-props|write-props
-     */
-    public static function addReadUnderNames(
-        Codebase $codebase,
-        TaintFlowGraph $graph,
-        ClassLikeStorage $class_storage,
-        array $names,
-        DataFlowNode $fetch_node,
-    ): void {
-        self::addRead($codebase, $graph, $class_storage, $names, $fetch_node);
-    }
-
-    /**
-     * The path into ($kind `assignment`) or out of ($kind `fetch`) the nodes of getOtherPropertiesNodes() under the
+     * The path into ($kind `assignment`) or out of ($kind `fetch`) the node of getOtherPropertiesNode() under the
      * names: the key of a name known exactly or by its start, any key else
      *
      * @param 'assignment'|'fetch' $kind
@@ -1767,18 +2098,8 @@ final class ReceiverPropertyTaints
      */
     private static function getOtherPropertiesPathType(string $kind, array $names): string
     {
-        if (count($names) === 1) {
-            [$is_exact, $known] = $names[0];
+        [$is_exact, $known] = count($names) === 1 ? $names[0] : [false, ''];
 
-            if ($is_exact) {
-                return 'arrayvalue-' . $kind . '-\'' . $known . '\'';
-            }
-
-            if ($known !== '') {
-                return 'arrayvalue-' . $kind . '-\'' . $known . '\'*';
-            }
-        }
-
-        return 'arrayvalue-' . $kind;
+        return self::getKeyPathType($kind, $is_exact, $known);
     }
 }

@@ -9,6 +9,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
+use Psalm\Internal\TypeVisitor\OwnTemplatesRemover;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ArgumentTypeCoercion;
 use Psalm\Issue\IncompatibleTypeParameters;
@@ -17,15 +18,17 @@ use Psalm\Issue\MixedPropertyTypeCoercion;
 use Psalm\Issue\MixedReturnTypeCoercion;
 use Psalm\Issue\PropertyTypeCoercion;
 use Psalm\IssueBuffer;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
+use function array_all;
+use function array_any;
 use function array_filter;
 use function array_map;
 use function array_reverse;
 use function array_splice;
 use function array_unique;
-use function array_values;
 use function count;
 use function implode;
 use function usort;
@@ -54,6 +57,24 @@ final class TypeVariableTracker
      * @var array<string, int>
      */
     private array $position_orders = [];
+
+    /**
+     * The upper bounds compared since addBounds() recorded a bound, by their variable and their type
+     *
+     * @var array<string, true>
+     */
+    private array $compared_upper_bounds = [];
+
+    public function __construct(private readonly Codebase $codebase)
+    {
+    }
+
+    /**
+     * The type variables of the templates of calls, by the call, the template and the types the arguments gave it
+     *
+     * @var array<string, Union>
+     */
+    public array $call_variables = [];
 
     /**
      * Mints a fresh type variable name, registering its bound storage.
@@ -104,23 +125,113 @@ final class TypeVariableTracker
             $recorded_order = $this->position_orders[$position_key] ??= count($this->position_orders) + 1;
         }
 
-        foreach ($lower as [$name, $bound]) {
-            if (isset($this->bounds[$name])) {
-                $bound->pos = $pos;
-                $bound->suppressed_issues = $suppressed_issues;
-                $bound->recorded_order = $recorded_order;
-                $this->bounds[$name]->addLowerBound($bound);
+        foreach ([[true, $lower], [false, $upper]] as [$is_lower, $recorded_bounds]) {
+            foreach ($recorded_bounds as [$name, $bound]) {
+                if (isset($this->bounds[$name])) {
+                    $bound->recordAt($pos, $suppressed_issues, $recorded_order);
+                    $this->compared_upper_bounds = [];
+                    $this->record($name, $bound, $is_lower);
+                }
+            }
+        }
+    }
+
+    private function record(string $name, TemplateBound $bound, bool $is_lower): void
+    {
+        if ($is_lower) {
+            $has_type_variable = self::hasTypeVariable($bound);
+            $this->bounds[$name]->addLowerBound($bound);
+
+            if ($has_type_variable) {
+                foreach ($this->bounds[$name]->upper_bounds as $upper_bound) {
+                    if (!self::hasTypeVariable($upper_bound)) {
+                        $this->addBoundsBetween($name, $bound, $upper_bound);
+                    }
+                }
+            }
+
+            return;
+        }
+
+        $this->bounds[$name]->upper_bounds[] = $bound;
+
+        if (!self::hasTypeVariable($bound)) {
+            foreach ($this->bounds[$name]->lower_bounds as $lower_bound) {
+                if (self::hasTypeVariable($lower_bound)) {
+                    $this->addBoundsBetween($name, $lower_bound, $bound);
+                }
+            }
+        }
+    }
+
+    /**
+     * A type variable stands between what flows into it and what it flows to, so what flows in has to be what it
+     * flows to. When the value has type variables and what it flows to is concrete, its variables are bound now
+     * rather than only once the bounds are reconciled, so that a read before then resolves them (a `new WeakMap()`
+     * stored in a `new WeakMap()` that a typed property holds).
+     *
+     * Objects that hold each other, given as a recursive type, put the same upper bound on their variables again and
+     * again: it is recorded once.
+     */
+    private function addBoundsBetween(string $name, TemplateBound $lower, TemplateBound $upper): void
+    {
+        $comparison_result = new TypeComparisonResult();
+
+        if (!UnionTypeComparator::isContainedBy(
+            $this->codebase,
+            $lower->type,
+            $upper->type,
+            false,
+            false,
+            $comparison_result,
+        )) {
+            return;
+        }
+
+        $this->compared_upper_bounds[$name . ':' . $upper->type->getId()] = true;
+
+        foreach (self::getNestedBounds($comparison_result, $lower) as [$nested_name, $is_lower, $nested_bound]) {
+            if (isset($this->bounds[$nested_name])
+                && ($is_lower
+                    || !isset($this->compared_upper_bounds[$nested_name . ':' . $nested_bound->type->getId()]))
+            ) {
+                $this->record($nested_name, $nested_bound, $is_lower);
+            }
+        }
+    }
+
+    /**
+     * What a lower bound held by an upper bound puts on the variables they name (`list{'a'}` held by `list<T>` puts
+     * `'a'` below `T`): the name of the variable, whether the bound is a lower one, and the bound. A violation is
+     * reported where the value that causes it was given.
+     *
+     * @return list<array{string, bool, TemplateBound}>
+     */
+    private static function getNestedBounds(TypeComparisonResult $comparison_result, TemplateBound $lower_bound): array
+    {
+        $nested_bounds = [];
+
+        foreach ([
+            [true, $comparison_result->type_variable_lower_bounds],
+            [false, $comparison_result->type_variable_upper_bounds],
+        ] as [$is_lower, $recorded_bounds]) {
+            foreach ($recorded_bounds as [$name, $bound]) {
+                $bound->recordAt($lower_bound->pos, $lower_bound->suppressed_issues, $lower_bound->recorded_order);
+
+                $nested_bounds[] = [$name, $is_lower, $bound];
             }
         }
 
-        foreach ($upper as [$name, $bound]) {
-            if (isset($this->bounds[$name])) {
-                $bound->pos = $pos;
-                $bound->suppressed_issues = $suppressed_issues;
-                $bound->recorded_order = $recorded_order;
-                $this->bounds[$name]->upper_bounds[] = $bound;
-            }
+        return $nested_bounds;
+    }
+
+    private static function hasTypeVariable(TemplateBound $bound): bool
+    {
+        if ($bound->has_type_variable === null) {
+            $bound->has_type_variable = (new ContainsTypeVariableVisitor())->isIn($bound->type);
         }
+
+        return $bound->has_type_variable;
     }
 
     /**
@@ -223,6 +334,19 @@ final class TypeVariableTracker
         $nested_resolver = new TypeVariableResolver($codebase, true);
         $nested_resolver->traverse($resolved);
 
+        // An array is a copy: adding to it doesn't add to the collection it
+        // was read from. So it holds the values the variable of a call's
+        // result has, which every function that takes an array can read.
+        if ($resolved->hasArray()) {
+            $array_resolver = new TypeVariableResolver(
+                $codebase,
+                construction_site_only: false,
+                from_call: true,
+                only_in_arrays: true,
+            );
+            $array_resolver->traverse($resolved);
+        }
+
         return $resolved;
     }
 
@@ -234,16 +358,10 @@ final class TypeVariableTracker
      */
     private static function doResolveTypeVariables(Union $type, ?Codebase $codebase, array $seen): Union
     {
-        $has_type_variable = false;
-
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTypeVariable) {
-                $has_type_variable = true;
-                break;
-            }
-        }
-
-        if (!$has_type_variable) {
+        if (!array_any(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic_type): bool => $atomic_type instanceof TTypeVariable,
+        )) {
             return $type;
         }
 
@@ -252,21 +370,8 @@ final class TypeVariableTracker
         foreach ($type->getAtomicTypes() as $atomic_type) {
             $resolved = null;
 
-            if ($atomic_type instanceof TTypeVariable
-                && $atomic_type->bounds
-                && !isset($seen[$atomic_type->name])
-            ) {
-                if ($atomic_type->bounds->lower_bounds) {
-                    $resolved = TTypeVariable::widenMixedToConstraint(
-                        TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
-                            $atomic_type->bounds->lower_bounds,
-                            $codebase,
-                        ),
-                        $atomic_type->bounds,
-                    );
-                } elseif ($atomic_type->bounds->upper_bounds) {
-                    $resolved = $atomic_type->bounds->upper_bounds[0]->type;
-                }
+            if ($atomic_type instanceof TTypeVariable && !isset($seen[$atomic_type->name])) {
+                $resolved = $atomic_type->getResolvedType($codebase, false);
 
                 // A bound may itself be, or contain, another type variable
                 // (`_b` whose bound is `_a` whose bound is a concrete type).
@@ -290,7 +395,9 @@ final class TypeVariableTracker
             }
         }
 
-        return TypeCombiner::combine($resolved_types, $codebase);
+        return IntMask::forgetUnfitBits(
+            $type->setTypes(TypeCombiner::combine($resolved_types, $codebase)->getAtomicTypes()),
+        );
     }
 
     /**
@@ -300,13 +407,14 @@ final class TypeVariableTracker
      * @param array<string> $suppressed_issues
      */
     public function reconcile(
-        Codebase $codebase,
         CodeLocation $fallback_location,
         array $suppressed_issues,
     ): void {
+        $codebase = $this->codebase;
         $all_bounds = $this->bounds;
         $this->bounds = [];
         $this->position_orders = [];
+        $this->call_variables = [];
 
         // a bound may name another variable (the `list<TItem>` bounding `TList` in a `new Lists()`), which was
         // minted before it: going from the latest variable back, what the bounds of the others put on a variable
@@ -315,17 +423,14 @@ final class TypeVariableTracker
         $nested_upper_bounds = [];
 
         foreach (array_reverse($all_bounds, true) as $name => $bounds) {
-            $nested_bounds = [];
-
             $upper_bounds = $bounds->upper_bounds;
 
             // a bound that names the variable itself (`T of Comparable<T>`) is checked for what the variable holds
             if ($bounds->lower_bounds) {
                 foreach ($upper_bounds as $i => $upper_bound) {
-                    $visitor = new ContainsTypeVariableVisitor($name);
-                    $visitor->traverseArray([$upper_bound->type]);
-
-                    if ($visitor->matches()) {
+                    if (self::hasTypeVariable($upper_bound)
+                        && (new ContainsTypeVariableVisitor($name))->isIn($upper_bound->type)
+                    ) {
                         $resolved_bound = clone $upper_bound;
                         (new TypeVariableResolver($codebase, false, false, false))->traverse($resolved_bound->type);
                         $upper_bounds[$i] = $resolved_bound;
@@ -333,13 +438,12 @@ final class TypeVariableTracker
                 }
             }
 
-            self::reconcileLowerBoundsWithUpperBounds(
+            $nested_bounds = self::reconcileLowerBoundsWithUpperBounds(
                 $codebase,
                 [...$bounds->lower_bounds, ...$nested_lower_bounds[$name] ?? []],
                 [...$upper_bounds, ...$nested_upper_bounds[$name] ?? []],
                 $fallback_location,
                 $suppressed_issues,
-                $nested_bounds,
             );
 
             unset($all_bounds[$name], $nested_lower_bounds[$name], $nested_upper_bounds[$name]);
@@ -372,15 +476,12 @@ final class TypeVariableTracker
      *
      *   T <: int|string, T >: string|float --- implies T <: int and T >: float,
      *   which is impossible
-     *   T = int, T = string --- implies T is a string _and_ an int, which is
-     *   impossible
+     *   T = int, T >: string --- implies T is an int that holds a string
      *
      * @param list<TemplateBound> $lower_bounds
      * @param list<TemplateBound> $upper_bounds
      * @param array<string> $suppressed_issues
-     * @param list<array{string, bool, TemplateBound}> $nested_bounds receives what a lower bound held by an upper
-     *     bound puts on the variables they name (`list{'a'}` held by `list<T>` puts `'a'` below `T`): the name of
-     *     the variable, whether the bound is a lower one, and the bound
+     * @return list<array{string, bool, TemplateBound}> see getNestedBounds()
      */
     private static function reconcileLowerBoundsWithUpperBounds(
         Codebase $codebase,
@@ -388,23 +489,17 @@ final class TypeVariableTracker
         array $upper_bounds,
         CodeLocation $fallback_location,
         array $suppressed_issues,
-        array &$nested_bounds,
-    ): void {
-        $relevant_lower_bounds = self::getRelevantBounds($lower_bounds);
-
-        $content_lower_bounds = [];
-        foreach ($relevant_lower_bounds as $bound) {
-            if (!$bound->from_invariant_argument_mirror) {
-                $content_lower_bounds[] = $bound;
-            }
-        }
-
-        $lower_bounds_to_check = $content_lower_bounds ?: $relevant_lower_bounds;
-
+    ): array {
+        $nested_bounds = [];
         $has_issue = false;
 
-        foreach ($lower_bounds_to_check as $relevant_lower_bound) {
-            if ($relevant_lower_bound->from_constraint_fallback) {
+        $content_lower_bounds = array_filter(
+            $lower_bounds,
+            static fn(TemplateBound $bound): bool => !$bound->from_invariant_argument_mirror,
+        );
+
+        foreach ($content_lower_bounds ?: $lower_bounds as $lower_bound) {
+            if ($lower_bound->from_constraint_fallback) {
                 // the constraint standing in for an argument that was
                 // rejected as invalid says nothing about the content, and
                 // that argument has already been reported
@@ -412,215 +507,396 @@ final class TypeVariableTracker
             }
 
             foreach ($upper_bounds as $upper_bound) {
-                $union_comparison_result = new TypeComparisonResult();
+                $comparison_result = new TypeComparisonResult();
 
                 if (UnionTypeComparator::isContainedBy(
                     $codebase,
-                    $relevant_lower_bound->type,
+                    $lower_bound->type,
                     $upper_bound->type,
                     false,
                     false,
-                    $union_comparison_result,
+                    $comparison_result,
                 )) {
-                    foreach ([
-                        [true, $union_comparison_result->type_variable_lower_bounds],
-                        [false, $union_comparison_result->type_variable_upper_bounds],
-                    ] as [$is_lower, $recorded_bounds]) {
-                        foreach ($recorded_bounds as [$nested_name, $nested_bound]) {
-                            // a violation is reported where the value that causes it was given
-                            $nested_bound->pos = $relevant_lower_bound->pos;
-                            $nested_bound->suppressed_issues = $relevant_lower_bound->suppressed_issues;
-                            $nested_bound->recorded_order = $relevant_lower_bound->recorded_order;
-
-                            $nested_bounds[] = [$nested_name, $is_lower, $nested_bound];
-                        }
-                    }
-                } else {
-                    // suppressions in effect where either bound was recorded
-                    // apply to the issue, as the statement-level suppression
-                    // of an eagerly reported coercion would have (the keys are
-                    // the suppressions' source offsets, which mark them as used)
-                    $bound_suppressed_issues = $suppressed_issues
-                        + $relevant_lower_bound->suppressed_issues
-                        + $upper_bound->suppressed_issues;
-
-                    // a value passed or assigned after the requirement was set
-                    // (`$this->p = new Coll(); $this->p->add($v)`) is reported
-                    // there, as the issue the eager template model reported there
-                    $lower_bound_is_later = $relevant_lower_bound->recorded_order > $upper_bound->recorded_order
-                        && ($relevant_lower_bound->from_argument_value
-                            || $relevant_lower_bound->property_value_id !== null);
-
-                    if ($union_comparison_result->type_coerced_from_mixed) {
-                        // a value that entered the variable as mixed (e.g. `new Box($mixed)`)
-                        // and is then required to be something concrete by an argument,
-                        // property or return position gets the same Mixed*TypeCoercion the
-                        // eager template model reported for `Box<mixed>` in that position
-                        // (a return position, as before, tolerates a template resolved
-                        // through its `as mixed` constraint); any other bound inferred
-                        // through mixed gets the same loose gate Psalm applies when binding
-                        // templates from mixed arguments
-                        $reports_mixed_coercion = $upper_bound->from_argument_requirement
-                            || $upper_bound->property_requirement_id !== null
-                            || ($upper_bound->from_return_requirement
-                                && !$union_comparison_result->type_coerced_from_as_mixed);
-
-                        if (!$reports_mixed_coercion) {
-                            continue;
-                        }
-
-                        $has_issue = true;
-
-                        self::reportMixedCoercion(
-                            $relevant_lower_bound,
-                            $upper_bound,
-                            $lower_bound_is_later,
-                            $fallback_location,
-                            $bound_suppressed_issues,
-                        );
-
-                        continue;
-                    }
-
+                    $nested_bounds = [...$nested_bounds, ...self::getNestedBounds($comparison_result, $lower_bound)];
+                } elseif (self::reportViolatedUpperBound(
+                    $lower_bound,
+                    $upper_bound,
+                    $comparison_result,
+                    $fallback_location,
+                    $suppressed_issues,
+                )) {
                     $has_issue = true;
-
-                    // argument requirements point at the call site, unless the
-                    // value was passed after them; return types and constraints
-                    // point at where the value entered
-                    $pos = $upper_bound->from_argument_requirement && !$lower_bound_is_later
-                        ? ($upper_bound->pos ?? $relevant_lower_bound->pos ?? $fallback_location)
-                        : ($relevant_lower_bound->pos ?? $upper_bound->pos ?? $fallback_location);
-
-                    [$from_argument, $property_id] = $lower_bound_is_later
-                        ? [$relevant_lower_bound->from_argument_value, $relevant_lower_bound->property_value_id]
-                        : [$upper_bound->from_argument_requirement, $upper_bound->property_requirement_id];
-
-                    $message = 'Type ' . $relevant_lower_bound->type->getId()
-                        . ' should be a subtype of ' . $upper_bound->type->getId();
-
-                    // a value that is only a parent type of what an argument or
-                    // property position requires (`Box<Base>` where `Box<Child>`
-                    // is expected) is reported as the coercion the eager template
-                    // model reported in that position, so the same suppression
-                    // covers it
-                    if ($union_comparison_result->type_coerced && $from_argument) {
-                        $issue = new ArgumentTypeCoercion($message, $pos);
-                    } elseif ($union_comparison_result->type_coerced && $property_id !== null) {
-                        $issue = new PropertyTypeCoercion($message, $pos, $property_id);
-                    } else {
-                        $issue = new IncompatibleTypeParameters($message, $pos);
-                    }
-
-                    IssueBuffer::maybeAdd($issue, $bound_suppressed_issues);
                 }
             }
         }
 
-        if (!$has_issue && count($relevant_lower_bounds) > 1) {
-            $bounds_with_equality = array_values(array_filter(
+        if (!$has_issue && $content_lower_bounds) {
+            $has_issue = self::reportConflictingRequirements(
+                $codebase,
+                $upper_bounds,
+                $fallback_location,
+                $suppressed_issues,
+            );
+        }
+
+        if (!$has_issue && count($lower_bounds) > 1) {
+            $bounds_with_equality = array_filter(
                 $lower_bounds,
                 static fn(TemplateBound $bound): bool => $bound->equality_bound_classlike !== null,
-            ));
+            );
 
-            if (!$bounds_with_equality) {
-                return;
+            if ($bounds_with_equality === []) {
+                return $nested_bounds;
             }
 
-            $equality_strings = array_values(array_unique(
-                array_map(
-                    static fn(TemplateBound $bound): string => $bound->type->getId(),
+            $has_issue = self::reportValuesOutsideOfEqualityBounds(
+                $codebase,
+                $lower_bounds,
+                $bounds_with_equality,
+                $fallback_location,
+                $suppressed_issues,
+            );
+        }
+
+        if (!$has_issue) {
+            self::reportConflictsWithExactUpperBounds(
+                $codebase,
+                $upper_bounds,
+                $fallback_location,
+                $suppressed_issues,
+            );
+        }
+
+        return $nested_bounds;
+    }
+
+    /**
+     * Reports a lower bound an upper bound doesn't hold, unless it only fails to through a mixed that is tolerated.
+     *
+     * @param array<string> $suppressed_issues
+     */
+    private static function reportViolatedUpperBound(
+        TemplateBound $lower_bound,
+        TemplateBound $upper_bound,
+        TypeComparisonResult $comparison_result,
+        CodeLocation $fallback_location,
+        array $suppressed_issues,
+    ): bool {
+        // a value passed or assigned after the requirement was set
+        // (`$this->p = new Coll(); $this->p->add($v)`) is reported
+        // there, as the issue the eager template model reported there
+        $lower_bound_is_later = $lower_bound->recorded_order > $upper_bound->recorded_order
+            && ($lower_bound->from_argument_value || $lower_bound->property_value_id !== null);
+
+        // argument requirements, and any requirement a mixed value reaches, point
+        // at the later of the two positions; return types and constraints point
+        // at where the value entered
+        $is_reported_at_requirement = !$lower_bound_is_later
+            && ($upper_bound->from_argument_requirement || $comparison_result->type_coerced_from_mixed);
+        $pos = $is_reported_at_requirement
+            ? ($upper_bound->pos ?? $lower_bound->pos ?? $fallback_location)
+            : ($lower_bound->pos ?? $upper_bound->pos ?? $fallback_location);
+
+        // suppressions in effect where either bound was recorded
+        // apply to the issue, as the statement-level suppression
+        // of an eagerly reported coercion would have (the keys are
+        // the suppressions' source offsets, which mark them as used);
+        // those of the construction only apply to what is reported there
+        foreach ([$upper_bound, $lower_bound] as $bound) {
+            if ($bound->recorded_order > 0 || $pos === $bound->pos) {
+                $suppressed_issues += $bound->suppressed_issues;
+            }
+        }
+
+        $message = 'Type ' . $lower_bound->type->getId() . ' should be a subtype of ' . $upper_bound->type->getId();
+
+        if ($comparison_result->type_coerced_from_mixed) {
+            // a value that entered the variable as mixed (e.g. `new Box($mixed)`)
+            // and is then required to be something concrete by an argument,
+            // property or return position gets the same Mixed*TypeCoercion the
+            // eager template model reported for `Box<mixed>` in that position
+            // (a return position, as before, tolerates a template resolved
+            // through its `as mixed` constraint); any other bound inferred
+            // through mixed gets the same loose gate Psalm applies when binding
+            // templates from mixed arguments
+            if (!$upper_bound->from_argument_requirement
+                && $upper_bound->property_requirement_id === null
+                && (!$upper_bound->from_return_requirement || $comparison_result->type_coerced_from_as_mixed)
+            ) {
+                return false;
+            }
+
+            self::reportMixedCoercion(
+                $message,
+                $pos,
+                $lower_bound,
+                $upper_bound,
+                $lower_bound_is_later,
+                $suppressed_issues,
+            );
+
+            return true;
+        }
+
+        [$from_argument, $property_id] = $lower_bound_is_later
+            ? [$lower_bound->from_argument_value, $lower_bound->property_value_id]
+            : [$upper_bound->from_argument_requirement, $upper_bound->property_requirement_id];
+
+        self::reportMismatch(
+            $message,
+            $pos,
+            $comparison_result,
+            $from_argument,
+            $property_id,
+            $suppressed_issues,
+        );
+
+        return true;
+    }
+
+    /**
+     * Reports what the object was given after an invariant argument of its constructor (`Box<T>`) said what the type
+     * is. Arguments that say different things are reported where the constructor is called, and then say nothing of
+     * what it can be given.
+     *
+     * @param list<TemplateBound> $lower_bounds
+     * @param non-empty-array<int, TemplateBound> $bounds_with_equality
+     * @param array<string> $suppressed_issues
+     */
+    private static function reportValuesOutsideOfEqualityBounds(
+        Codebase $codebase,
+        array $lower_bounds,
+        array $bounds_with_equality,
+        CodeLocation $fallback_location,
+        array $suppressed_issues,
+    ): bool {
+        $fixed_ids = [];
+
+        foreach ($bounds_with_equality as $bound) {
+            if (!self::hasTypeVariable($bound)) {
+                $fixed_ids[$bound->type->getId()] = true;
+            }
+        }
+
+        if (count($fixed_ids) > 1) {
+            return true;
+        }
+
+        $has_issue = false;
+
+        foreach ($lower_bounds as $lower_bound) {
+            if ($lower_bound->equality_bound_classlike !== null
+                || array_all(
                     $bounds_with_equality,
-                ),
-            ));
-
-            if (count($equality_strings) > 1) {
-                IssueBuffer::maybeAdd(
-                    new IncompatibleTypeParameters(
-                        'Incompatible types found for type variable (must have only one of '
-                            . implode(', ', $equality_strings) . ')',
-                        $bounds_with_equality[0]->pos ?? $fallback_location,
-                    ),
-                    $suppressed_issues,
-                );
-                return;
-            }
-
-            foreach ($lower_bounds as $lower_bound) {
-                if ($lower_bound->equality_bound_classlike !== null) {
-                    continue;
-                }
-
-                $matches_equality_bound = false;
-
-                foreach ($bounds_with_equality as $bound_with_equality) {
-                    if (UnionTypeComparator::isContainedBy(
+                    static fn(TemplateBound $bound): bool => UnionTypeComparator::isContainedBy(
                         $codebase,
                         $lower_bound->type,
-                        $bound_with_equality->type,
-                        false,
-                        false,
-                        new TypeComparisonResult(),
-                    )) {
-                        $matches_equality_bound = true;
-                        break;
-                    }
-                }
+                        $bound->type,
+                    ),
+                )
+            ) {
+                continue;
+            }
 
-                if (!$matches_equality_bound) {
-                    $has_issue = true;
+            $equality_ids = array_unique(array_map(
+                static fn(TemplateBound $bound): string => $bound->type->getId(),
+                $bounds_with_equality,
+            ));
+
+            $has_issue = true;
+
+            IssueBuffer::maybeAdd(
+                new IncompatibleTypeParameters(
+                    'Incompatible types found for type variable (' . $lower_bound->type->getId()
+                        . ' is not in ' . implode(', ', $equality_ids) . ')',
+                    $lower_bound->pos ?? $fallback_location,
+                ),
+                $suppressed_issues + $lower_bound->suppressed_issues,
+            );
+        }
+
+        return $has_issue;
+    }
+
+    /**
+     * Reports the upper bounds that can't be the exact type another one requires, such as that of a declared return
+     * type
+     *
+     * @param list<TemplateBound> $upper_bounds
+     * @param array<string> $suppressed_issues
+     */
+    private static function reportConflictsWithExactUpperBounds(
+        Codebase $codebase,
+        array $upper_bounds,
+        CodeLocation $fallback_location,
+        array $suppressed_issues,
+    ): void {
+        foreach ($upper_bounds as $exact_bound) {
+            if ($exact_bound->equality_bound_classlike === null) {
+                continue;
+            }
+
+            foreach ($upper_bounds as $upper_bound) {
+                if ($upper_bound !== $exact_bound
+                    && !UnionTypeComparator::canExpressionTypesBeIdentical(
+                        $codebase,
+                        $exact_bound->type,
+                        $upper_bound->type,
+                    )
+                ) {
                     IssueBuffer::maybeAdd(
                         new IncompatibleTypeParameters(
-                            'Incompatible types found for type variable (' . $lower_bound->type->getId()
-                                . ' is not in ' . implode(', ', $equality_strings) . ')',
-                            $lower_bound->pos ?? $fallback_location,
+                            'Incompatible types found for type variable (' . $upper_bound->type->getId()
+                                . ' is not in ' . $exact_bound->type->getId() . ')',
+                            $upper_bound->pos ?? $fallback_location,
                         ),
-                        $suppressed_issues,
+                        $suppressed_issues + $upper_bound->suppressed_issues + $exact_bound->suppressed_issues,
                     );
                 }
             }
         }
+    }
 
-        if (!$has_issue && count($upper_bounds) > 1) {
-            $has_upper_equality = false;
+    /**
+     * Reports an object required to have two different type arguments (`Box<Animal>`, then `Box<Dog>`), or one its
+     * constructor's arguments don't allow (`Box<Animal>` for a callback that only takes a `Dog`), where the later
+     * requirement is. What the object holds may fit them all.
+     *
+     * @param list<TemplateBound> $upper_bounds
+     * @param array<string> $suppressed_issues
+     */
+    private static function reportConflictingRequirements(
+        Codebase $codebase,
+        array $upper_bounds,
+        CodeLocation $fallback_location,
+        array $suppressed_issues,
+    ): bool {
+        $requirements = array_filter(
+            $upper_bounds,
+            static fn(TemplateBound $bound): bool => $bound->from_invariant_argument,
+        );
+        usort(
+            $requirements,
+            static fn(TemplateBound $bound_a, TemplateBound $bound_b): int
+                => $bound_a->recorded_order <=> $bound_b->recorded_order,
+        );
 
-            foreach ($upper_bounds as $upper_bound) {
-                if ($upper_bound->equality_bound_classlike !== null) {
-                    $has_upper_equality = true;
-                    break;
+        $earlier_bounds = array_filter(
+            $upper_bounds,
+            static fn(TemplateBound $bound): bool => $bound->from_constructor_argument,
+        );
+        // `$this` has the templates of its class in the type of a property, not in a declared return type
+        $own_templates_remover = new OwnTemplatesRemover($codebase);
+        $has_issue = false;
+
+        foreach ($requirements as $requirement) {
+            // whether the key an element is compared from is optional says nothing about the type
+            $requirement_type = $requirement->type->setPossiblyUndefined(false, false);
+            $own_templates_remover->traverse($requirement_type);
+
+            foreach ($earlier_bounds as $earlier_bound) {
+                $comparison_result = new TypeComparisonResult();
+                $wider = $requirement;
+                $narrower = $earlier_bound;
+                $earlier_type = $earlier_bound->type->setPossiblyUndefined(false, false);
+                $own_templates_remover->traverse($earlier_type);
+
+                // as for a declared type, `Box<1|2>` is accepted as a `Box<int>`
+                $is_compatible = $earlier_bound->type->containsAnyLiteral()
+                    || UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $requirement_type,
+                        $earlier_type,
+                        false,
+                        false,
+                        $comparison_result,
+                    );
+
+                if ($is_compatible && !$earlier_bound->from_constructor_argument) {
+                    $comparison_result = new TypeComparisonResult();
+                    $wider = $earlier_bound;
+                    $narrower = $requirement;
+
+                    $is_compatible = UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $earlier_type,
+                        $requirement_type,
+                        false,
+                        false,
+                        $comparison_result,
+                    );
                 }
-            }
 
-            if (!$has_upper_equality) {
-                return;
-            }
-
-            foreach ($upper_bounds as $i => $upper_bound_with_equality) {
-                if ($upper_bound_with_equality->equality_bound_classlike === null) {
+                if ($is_compatible) {
                     continue;
                 }
 
-                foreach ($upper_bounds as $j => $upper_bound) {
-                    if ($i === $j) {
+                $bound_suppressed_issues = $suppressed_issues
+                    + $requirement->suppressed_issues
+                    + $earlier_bound->suppressed_issues;
+
+                $message = 'Type ' . $wider->type->getId() . ' should be a subtype of ' . $narrower->type->getId();
+                $pos = $requirement->pos ?? $fallback_location;
+
+                if ($comparison_result->type_coerced_from_mixed) {
+                    if ($requirement->from_return_requirement && $comparison_result->type_coerced_from_as_mixed) {
                         continue;
                     }
 
-                    if (!UnionTypeComparator::canExpressionTypesBeIdentical(
-                        $codebase,
-                        $upper_bound_with_equality->type,
-                        $upper_bound->type,
-                    )) {
-                        IssueBuffer::maybeAdd(
-                            new IncompatibleTypeParameters(
-                                'Incompatible types found for type variable (' . $upper_bound->type->getId()
-                                    . ' is not in ' . $upper_bound_with_equality->type->getId() . ')',
-                                $upper_bound->pos ?? $fallback_location,
-                            ),
-                            $suppressed_issues,
-                        );
-                    }
+                    self::reportMixedCoercion(
+                        $message,
+                        $pos,
+                        $wider,
+                        $requirement,
+                        false,
+                        $bound_suppressed_issues,
+                    );
+                } else {
+                    self::reportMismatch(
+                        $message,
+                        $pos,
+                        $comparison_result,
+                        $requirement->from_argument_requirement,
+                        $requirement->property_requirement_id,
+                        $bound_suppressed_issues,
+                    );
                 }
+
+                $has_issue = true;
+
+                continue 2;
             }
+
+            $earlier_bounds[] = $requirement;
         }
+
+        return $has_issue;
+    }
+
+    /**
+     * A value that is only a parent type of what an argument or property position requires (`Box<Base>` where
+     * `Box<Child>` is expected) is reported as the coercion the eager template model reported in that position, so
+     * the same suppression covers it
+     *
+     * @param array<string> $suppressed_issues
+     */
+    private static function reportMismatch(
+        string $message,
+        CodeLocation $pos,
+        TypeComparisonResult $comparison_result,
+        bool $from_argument,
+        ?string $property_id,
+        array $suppressed_issues,
+    ): void {
+        if ($comparison_result->type_coerced && $from_argument) {
+            $issue = new ArgumentTypeCoercion($message, $pos);
+        } elseif ($comparison_result->type_coerced && $property_id !== null) {
+            $issue = new PropertyTypeCoercion($message, $pos, $property_id);
+        } else {
+            $issue = new IncompatibleTypeParameters($message, $pos);
+        }
+
+        IssueBuffer::maybeAdd($issue, $suppressed_issues);
     }
 
     /**
@@ -630,19 +906,13 @@ final class TypeVariableTracker
      * @param array<string> $suppressed_issues
      */
     private static function reportMixedCoercion(
+        string $message,
+        CodeLocation $pos,
         TemplateBound $lower_bound,
         TemplateBound $upper_bound,
         bool $lower_bound_is_later,
-        CodeLocation $fallback_location,
         array $suppressed_issues,
     ): void {
-        $pos = $lower_bound_is_later
-            ? ($lower_bound->pos ?? $fallback_location)
-            : ($upper_bound->pos ?? $lower_bound->pos ?? $fallback_location);
-
-        $message = 'Type ' . $lower_bound->type->getId()
-            . ' should be a subtype of ' . $upper_bound->type->getId();
-
         if ($lower_bound_is_later) {
             $issue = $lower_bound->from_argument_value
                 ? new MixedArgumentTypeCoercion($message, $pos)
@@ -660,55 +930,5 @@ final class TypeVariableTracker
         }
 
         IssueBuffer::maybeAdd($issue, $suppressed_issues);
-    }
-
-    /**
-     * Sorts the bounds by appearance depth and keeps the shallowest run,
-     * escaping when the depth changes unless an invariant (equality) bound
-     * matched at a different argument offset.
-     *
-     * @param list<TemplateBound> $lower_bounds
-     * @return list<TemplateBound>
-     * @psalm-mutation-free
-     */
-    private static function getRelevantBounds(array $lower_bounds): array
-    {
-        if (count($lower_bounds) < 2) {
-            return $lower_bounds;
-        }
-
-        usort(
-            $lower_bounds,
-            static fn(TemplateBound $bound_a, TemplateBound $bound_b): int
-                => $bound_a->appearance_depth <=> $bound_b->appearance_depth,
-        );
-
-        $current_depth = null;
-        $had_invariant = false;
-        $last_arg_offset = -1;
-
-        $applicable_bounds = [];
-
-        foreach ($lower_bounds as $template_bound) {
-            if ($current_depth === null) {
-                $current_depth = $template_bound->appearance_depth;
-            } elseif ($current_depth !== $template_bound->appearance_depth && $applicable_bounds) {
-                if (!$had_invariant || $last_arg_offset === $template_bound->arg_offset) {
-                    // escape switches when matching on invariant generic
-                    // params and when matching
-                    break;
-                }
-
-                $current_depth = $template_bound->appearance_depth;
-            }
-
-            $had_invariant = $had_invariant ?: $template_bound->equality_bound_classlike !== null;
-
-            $applicable_bounds[] = $template_bound;
-
-            $last_arg_offset = $template_bound->arg_offset;
-        }
-
-        return $applicable_bounds;
     }
 }

@@ -34,7 +34,7 @@ final class WebmozartAssertLibraryStubTypesTest extends LibraryStubsTestCase
     #[Override]
     protected static function getReportedIssueTypePrefixes(): array
     {
-        return ['Invalid'];
+        return ['Invalid', 'PossiblyInvalidArgument', 'Redundant'];
     }
 
     /**
@@ -143,7 +143,24 @@ final class WebmozartAssertLibraryStubTypesTest extends LibraryStubsTestCase
                         return count(Assert::allNotNull($i));
                     }',
                 [
-                    'InvalidArgument on line 14',
+                    'PossiblyInvalidArgument on line 14',
+                ],
+            ],
+            'allNullOrIsNonEmptyMapAssertsTheNonEmptyArraysItChecks' => [
+                '<?php
+                    use Webmozart\Assert\Assert;
+
+                    /** @param list<array<string, int>|null> $v */
+                    function f(array $v): void {
+                        Assert::allNullOrIsNonEmptyMap($v);
+                    }
+
+                    /** @param list<non-empty-array<string, int>|null> $v */
+                    function g(array $v): void {
+                        Assert::allNullOrIsNonEmptyMap($v);
+                    }',
+                [
+                    'RedundantConditionGivenDocblockType on line 11',
                 ],
             ],
             'emptyAssertionsReturnTheValuesEmptyIsTrueFor' => [

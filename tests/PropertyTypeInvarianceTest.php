@@ -13,6 +13,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_map;
 use function sort;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -731,6 +732,26 @@ final class PropertyTypeInvarianceTest extends TestCase
                     }',
                 'error_message' => 'NonInvariantDocblockPropertyType',
             ],
+            'variantClosurePropertiesDifferingAfterTheAbbreviationOfALongLiteral' => [
+                'code' => '<?php
+                    class ParentClass
+                    {
+                        /** @var Closure(): \'' . str_repeat('a', 80) . '1\' */
+                        public Closure $f;
+
+                        public function __construct()
+                        {
+                            $this->f = fn(): string => \'' . str_repeat('a', 80) . '1\';
+                        }
+                    }
+
+                    final class ChildClass extends ParentClass
+                    {
+                        /** @var Closure(): \'' . str_repeat('a', 80) . '2\' */
+                        public Closure $f;
+                    }',
+                'error_message' => 'NonInvariantDocblockPropertyType',
+            ],
             'variantProperties' => [
                 'code' => '<?php
                     class ParentClass
@@ -902,6 +923,9 @@ final class PropertyTypeInvarianceTest extends TestCase
                         use T;
                     }',
                 'error_message' => 'NonInvariantDocblockPropertyType',
+                'error_levels' => [],
+                // before 8.5, PHP refuses a trait redeclaring a property of the parent with another default value
+                'php_version' => '8.5',
             ],
             'propertyTypeComputedFromTemplatesIsNotInherited' => [
                 'code' => '<?php
@@ -984,7 +1008,7 @@ final class PropertyTypeInvarianceTest extends TestCase
                     final class ChildClass extends ParentClass {
                         public function __construct(public ?Dep $dep) {}
                     }',
-                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:53',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:60',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

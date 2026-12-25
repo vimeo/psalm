@@ -20,8 +20,6 @@ use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\Issue\PossiblyNullArgument;
 use Psalm\Type\Union;
 
-use function implode;
-
 /**
  * @internal
  */
@@ -78,18 +76,17 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
             return null;
         }
 
-        return new MixedArgumentTypeCoercion(
-            $this->argument() . ' expects ' . $this->expected_type->getId()
-                . ', but parent type ' . $this->value_type->getId() . ' provided',
+        $before = $this->argument() . ' expects ' . $this->expected_type->getId() . ', but parent type ';
+        $explanation = $this->explain();
+        $issue = new MixedArgumentTypeCoercion(
+            $before . $this->getValueTypeId() . ' provided' . $explanation->lines,
             $this->location,
             $this->cased_method_id,
-            self::getOriginLocation($this->statements_analyzer, $this->value_type, $this->location),
+            $this->statements_analyzer->variable_use_graph?->getOriginLocation($this->value_type, $this->location),
         );
+        return self::explained($issue, $explanation, $before, ' provided');
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function coercion(): ?CodeIssue
     {
@@ -97,17 +94,16 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
             return null;
         }
 
-        return new ArgumentTypeCoercion(
-            $this->argument() . ' expects ' . $this->expected_type->getId()
-                . ', but parent type ' . $this->value_type->getId() . ' provided',
+        $before = $this->argument() . ' expects ' . $this->expected_type->getId() . ', but parent type ';
+        $explanation = $this->explain();
+        $issue = new ArgumentTypeCoercion(
+            $before . $this->getValueTypeId() . ' provided' . $explanation->lines,
             $this->location,
             $this->cased_method_id,
         );
+        return self::explained($issue, $explanation, $before, ' provided');
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function toStringCast(): ?CodeIssue
     {
@@ -117,49 +113,43 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
 
         return new ImplicitToStringCast(
             $this->argument() . ' expects ' . $this->expected_type->getId()
-                . ', but ' . $this->value_type->getId() . ' provided with a __toString method',
+                . ', but ' . $this->getValueTypeId() . ' provided with a __toString method',
             $this->location,
         );
+    }
+
+    #[Override]
+    protected function mismatch(TypeComparisonResult $result): ?CodeIssue
+    {
+        if ($result->scalar_type_match_found && $this->casts_to_string) {
+            return null;
+        }
+
+        $possibly = !$result->scalar_type_match_found && $this->canFit();
+        $before = $this->argument() . ' expects ' . $this->expected_type->getId()
+            . ($possibly ? ', but possibly different type ' : ', but ')
+            . ($this->value_type->possibly_undefined ? 'possibly undefined ' : '');
+        $explanation = $this->explain();
+        $message = $before . $this->getValueTypeId() . ' provided' . $explanation->lines;
+
+        if ($result->scalar_type_match_found) {
+            $issue = new InvalidScalarArgument($message, $this->location, $this->cased_method_id);
+        } elseif ($possibly) {
+            $issue = new PossiblyInvalidArgument($message, $this->location, $this->cased_method_id);
+        } else {
+            $issue = new InvalidArgument($message, $this->location, $this->cased_method_id);
+        }
+
+        return self::explained($issue, $explanation, $before, ' provided');
     }
 
     /**
      * @psalm-capabilities read-props
      */
     #[Override]
-    protected function mismatch(TypeComparisonResult $result, bool $possibly): ?CodeIssue
+    protected function ignoresFalse(): bool
     {
-        $type = ($this->value_type->possibly_undefined ? 'possibly undefined ' : '') . $this->value_type->getId();
-
-        if ($result->scalar_type_match_found) {
-            if ($this->casts_to_string) {
-                return null;
-            }
-
-            return new InvalidScalarArgument(
-                $this->argument() . ' expects ' . $this->expected_type->getId() . ', but ' . $type . ' provided',
-                $this->location,
-                $this->cased_method_id,
-            );
-        }
-
-        if ($possibly) {
-            return new PossiblyInvalidArgument(
-                $this->argument() . ' expects ' . $this->expected_type->getId()
-                    . ', but possibly different type ' . $type . ' provided',
-                $this->location,
-                $this->cased_method_id,
-            );
-        }
-
-        return new InvalidArgument(
-            $this->argument() . ' expects ' . $this->expected_type->getId() . ', but ' . $type
-                . ($result->missing_shape_fields
-                    ? ' with additional array shape fields (' . implode(', ', $result->missing_shape_fields) . ') was'
-                    : '')
-                . ' provided',
-            $this->location,
-            $this->cased_method_id,
-        );
+        return !isset($this->expected_type->getAtomicTypes()['true']);
     }
 
     /**

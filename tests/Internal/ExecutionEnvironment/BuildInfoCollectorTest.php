@@ -209,6 +209,16 @@ final class BuildInfoCollectorTest extends TestCase
         self::assertSame('psalm', $info['CI_REPO_OWNER']);
     }
 
+    public function testGenericCiPrefersTheUrlOriginIsFetchedFrom(): void
+    {
+        $info = (new BuildInfoCollector(['CI' => 'true']))->collect(new GitInfo('master', new CommitInfo(), [
+            (new RemoteInfo())->setName('origin')->setUrl('https://github.com/psalm/example.git'),
+            (new RemoteInfo())->setName('origin')->setUrl('https://github.com/contributor/example.git'),
+        ]));
+
+        self::assertSame('psalm', $info['CI_REPO_OWNER']);
+    }
+
     public function testGenericCiUsesTheFirstGithubRemoteWhenThereIsNoOrigin(): void
     {
         $info = (new BuildInfoCollector(['CI' => 'true']))->collect(self::git('master', [
@@ -805,6 +815,81 @@ final class BuildInfoCollectorTest extends TestCase
         $env = self::githubActions($event_name, 'pull_request_from_deleted_fork', $ref, 'master');
 
         self::assertArrayNotHasKey('CI_BRANCH', (new BuildInfoCollector($env))->collect());
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function provideUnreadableEvent(): iterable
+    {
+        yield 'missing file' => ['push', __DIR__ . '/missing.json'];
+        yield 'invalid JSON' => ['push', __FILE__];
+        yield 'missing file of a pull request' => ['pull_request_target', __DIR__ . '/missing.json'];
+    }
+
+    #[DataProvider('provideUnreadableEvent')]
+    public function testGithubActionsWithAnUnreadableEventSendsTheRestOfTheBuild(string $event_name, string $path): void
+    {
+        $env = ['GITHUB_EVENT_PATH' => $path] + self::githubActions($event_name, '');
+        $info = (new BuildInfoCollector($env))->collect();
+
+        self::assertSame('psalm', $info['CI_REPO_OWNER']);
+        self::assertSame('9876543210', $info['CI_JOB_ID']);
+        self::assertArrayNotHasKey('CI_PR_NUMBER', $info);
+        self::assertArrayNotHasKey('git', $info);
+        // the ref of a "pull_request_target" event is the base branch, not the one of the pull request
+        self::assertSame($event_name === 'push' ? 'master' : null, $info['CI_BRANCH'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>}>
+     * @psalm-pure
+     */
+    public static function providePullRequestFromAnUnknownRepository(): iterable
+    {
+        yield 'Travis CI' => [[
+            'TRAVIS' => 'true',
+            'TRAVIS_JOB_ID' => '123',
+            'TRAVIS_REPO_SLUG' => 'psalm/example',
+            'TRAVIS_PULL_REQUEST' => '42',
+            'TRAVIS_PULL_REQUEST_SLUG' => '',
+            'TRAVIS_BRANCH' => 'master',
+        ]];
+
+        yield 'AppVeyor' => [[
+            'APPVEYOR' => 'True',
+            'APPVEYOR_BUILD_NUMBER' => '5',
+            'APPVEYOR_REPO_NAME' => 'psalm/example',
+            'APPVEYOR_REPO_BRANCH' => 'master',
+            'APPVEYOR_PULL_REQUEST_NUMBER' => '42',
+        ]];
+
+        yield 'CircleCI' => [[
+            'CIRCLECI' => 'true',
+            'CIRCLE_BUILD_NUM' => '77',
+            'CIRCLE_BRANCH' => 'pull/42',
+            'CIRCLE_PR_NUMBER' => '42',
+        ]];
+
+        yield 'Scrutinizer, for a project that is not on GitHub' => [[
+            'SCRUTINIZER' => 'true',
+            'SCRUTINIZER_BRANCH' => 'master',
+            'SCRUTINIZER_PROJECT' => 'b/psalm/example',
+            'SCRUTINIZER_PR_NUMBER' => '42',
+        ]];
+    }
+
+    /**
+     * @param array<string, string> $env
+     */
+    #[DataProvider('providePullRequestFromAnUnknownRepository')]
+    public function testPullRequestFromAnUnknownRepositorySendsNoBranch(array $env): void
+    {
+        $info = (new BuildInfoCollector($env))->collect();
+
+        self::assertSame('42', $info['CI_PR_NUMBER']);
+        self::assertArrayNotHasKey('CI_BRANCH', $info);
     }
 
     public function testGithubActionsPullRequestWithAnEmptyHeadRefKeepsTheRefAsTheBranch(): void

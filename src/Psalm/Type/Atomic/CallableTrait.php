@@ -10,6 +10,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
+use Psalm\Internal\TypeVisitor\LiteralStringHasher;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
@@ -19,6 +20,7 @@ use Psalm\Type\Union;
 
 use function count;
 use function implode;
+use function str_contains;
 use function strtolower;
 
 /**
@@ -184,8 +186,10 @@ trait CallableTrait
             return '';
         }
 
-        $return_type_multiple = count($this->return_type->getAtomicTypes()) > 1
-            || $this->return_type->hasDisjointShapes();
+        $recursive_parts = $this->return_type->getRecursiveParts();
+        $return_type_multiple = $recursive_parts !== null
+            ? count($recursive_parts) > 1
+            : count($this->return_type->getAtomicTypes()) > 1 || $this->return_type->hasDisjointShapes();
 
         return ':' . ($return_type_multiple ? '(' . $type_string . ')' : $type_string);
     }
@@ -213,8 +217,34 @@ trait CallableTrait
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        return $this->getPurityString() . $this->getTemplatesId() . $this->getParamString()
-            . $this->getReturnTypeString();
+        return $this->getSignatureKey();
+    }
+
+    /**
+     * Ids abbreviate long literal strings. When the key has one, it is built with each literal string replaced by its
+     * hash, so that callables differing by such a literal get different keys.
+     *
+     * @internal
+     * @param ?string $keyword the keyword with its purity suffix, if not the one of the callable
+     */
+    public function getSignatureKey(?string $keyword = null): string
+    {
+        $keyword ??= $this->getPurityString();
+
+        $key = $keyword . $this->getTemplatesId() . $this->getParamString() . $this->getReturnTypeString();
+
+        if (!str_contains($key, "...'") && !str_contains($key, '..."')) {
+            return $key;
+        }
+
+        $callable = $this;
+        /** @psalm-suppress ImpureMethodCall LiteralStringHasher will always clone */
+        (new LiteralStringHasher())->traverse($callable);
+
+        // a short literal may be the hash of a long one: keys built from ids never contain `...'`, so the suffix
+        // keeps them apart
+        return $keyword . $callable->getTemplatesId() . $callable->getParamString()
+            . $callable->getReturnTypeString() . "{'...'}";
     }
 
     /**
@@ -498,7 +528,7 @@ trait CallableTrait
     }
 
     /**
-     * @return list<string>
+     * @return list<'params'|'return_type'|'purity'|'templates'>
      * @psalm-pure
      */
     protected function getCallableChildNodeKeys(): array

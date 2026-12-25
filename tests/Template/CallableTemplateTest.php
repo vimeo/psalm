@@ -70,6 +70,10 @@ final class CallableTemplateTest extends TestCase
                 'Closure<A of object>(class-string<A>): A',
                 'Closure[impure]<A of object>(class-string<A>):A',
             ],
+            'interfaceStringOfATemplate' => [
+                'Closure<A of object>(interface-string<A>): A',
+                'Closure[impure]<A of object>(interface-string<A>):A',
+            ],
             'keyOfATemplate' => [
                 'Closure<A of array>(A): key-of<A>',
                 'Closure[impure]<A of array<array-key, mixed>>(A):key-of<A>',
@@ -259,7 +263,7 @@ final class CallableTemplateTest extends TestCase
                 'assertions' => [
                     '$wrapped===' => 'list{list<1|2>, list<1|2>}',
                     '$mapped===' => 'list<int>',
-                    '$c===' => 'Collection<1|2>',
+                    '$c===' => 'Collection<`_1:1|2>',
                     '$all===' => 'list<1|2>',
                 ],
                 'ignored_issues' => [],
@@ -768,6 +772,53 @@ final class CallableTemplateTest extends TestCase
                     '$e===' => 'Closure[impure](Closure[impure]<T>(T):T):Closure[impure]<T>(T):T',
                 ],
             ],
+            'superInANameIsNoLowerBound' => [
+                'code' => '<?php
+                    namespace NS;
+                    final class super {}
+                    final class superset {}
+                    /**
+                     * @param callable<T of superset>(T): super $a
+                     * @param \\Closure(int, super): super $b
+                     */
+                    function forms($a, $b): void {
+                        /** @psalm-check-type-exact $a = callable<T of superset>(T): super */
+                        /** @psalm-check-type-exact $b = \\Closure(int, super): super */
+                    }',
+            ],
+            'classNamedLikeAKeywordBoundsATemplate' => [
+                'code' => '<?php
+                    namespace NS;
+                    final class super {}
+                    final class of {}
+                    /** @var callable<T of super>(T): T */
+                    $a = null;
+                    /** @var callable<T = super>(T): T */
+                    $b = null;
+                    /** @var callable<T of super = super >(T): T */
+                    $c = null;
+                    /** @var callable<T of of = of>(of): of */
+                    $d = null;',
+                'assertions' => [
+                    '$a===' => 'callable[impure]<T of NS\super>(T):T',
+                    '$b===' => 'callable[impure]<T = NS\super>(T):T',
+                    '$c===' => 'callable[impure]<T of NS\super = NS\super>(T):T',
+                    '$d===' => 'callable[impure]<T of NS\of = NS\of>(NS\of):NS\of',
+                ],
+            ],
+            'classNamedLikeAKeywordBoundsATemplateInTheGlobalNamespace' => [
+                'code' => '<?php
+                    final class super {}
+                    final class of {}
+                    /** @var callable<T of super>(T): T */
+                    $a = null;
+                    /** @var callable<T of of = of>(of): of */
+                    $b = null;',
+                'assertions' => [
+                    '$a===' => 'callable[impure]<T of super>(T):T',
+                    '$b===' => 'callable[impure]<T of of = of>(of):of',
+                ],
+            ],
             'genericCallableIsInstantiatedAtEachCall' => [
                 'code' => '<?php
                     /** @param non-empty-list<Closure<T>(T): T> $fs */
@@ -1081,6 +1132,13 @@ final class CallableTemplateTest extends TestCase
                     function f(\Closure $f): void {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Invalid declaration of the template T',
             ],
+            'limitAfterALimitInTheGlobalNamespace' => [
+                'code' => '<?php
+                    final class of {}
+                    /** @param Closure<T of of of string>(T): T $f */
+                    function f(Closure $f): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Invalid declaration of the template T',
+            ],
             'nonGenericClosureIsNoGenericReturn' => [
                 'code' => '<?php
                     /** @return Closure<T>(T): T */
@@ -1271,8 +1329,8 @@ final class CallableTemplateTest extends TestCase
                             return function ($x) { $this->add($x); return $x; };
                         }
                     }',
-                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:63 - Argument 1 of Box::add cannot be mixed, expecting T:Box as mixed',
-                'error_levels' => ['MissingClosureParamType', 'MissingClosureReturnType'],
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:63 - Argument 1 of Box::add expects T:Box as mixed, but U:fn',
+                'error_levels' => ['MissingClosureReturnType'],
             ],
             'closureLiteralTemplateIsNoClassTemplate' => [
                 'code' => '<?php
@@ -1330,17 +1388,29 @@ final class CallableTemplateTest extends TestCase
                     function f(callable $f): void {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - The template of a callable type has no variance, covariant is not allowed',
             ],
+            'invariantKeywordOnACallableTemplate' => [
+                'code' => '<?php
+                    /** @param callable<invariant T>(T): T $f */
+                    function f(callable $f): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - The template of a callable type has no variance, invariant is not allowed',
+            ],
             'lowerBoundOfACallableTemplate' => [
                 'code' => '<?php
                     /** @param callable<T super int>(T): T $f */
                     function f(callable $f): void {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - The template T of a callable type cannot have a lower bound',
             ],
-            'invariantKeywordOnACallableTemplate' => [
+            'lowerBoundAfterTheBoundOfACallableTemplate' => [
                 'code' => '<?php
-                    /** @param callable<invariant T>(T): T $f */
+                    /** @param callable<T of Exception super RuntimeException>(): void $f */
                     function f(callable $f): void {}',
-                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - The template of a callable type has no variance, invariant is not allowed',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - The template T of a callable type cannot have a lower bound',
+            ],
+            'lowerBoundOfAClosureTemplate' => [
+                'code' => '<?php
+                    /** @param Closure<T super int>(T): T $f */
+                    function f(Closure $f): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - The template T of a callable type cannot have a lower bound',
             ],
             'templatesOfANonCallableType' => [
                 'code' => '<?php

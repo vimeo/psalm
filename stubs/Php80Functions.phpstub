@@ -8,7 +8,7 @@
 /**
  * @param resource|null $context
  *
- * @return ($associative is false|0 ? list<string> : array<string, string|list<string>>)|false
+ * @return ($associative is false|0 ? non-empty-list<string> : array{0: string, ...<int|string, string|list<string>>})|false
  *
  * @psalm-taint-sink ssrf $url
  * @psalm-taint-sink url_component $url
@@ -38,3 +38,36 @@ function hash(string $algo, string $data, bool $binary = false): string {}
  * @return non-empty-string
  */
 function hash_hmac(string $algo, string $data, string $key, bool $binary = false): string {}
+
+/**
+ * @return (
+ *     $associative is true
+ *     ? array{
+ *         tm_sec: int,
+ *         tm_min: int,
+ *         tm_hour: int,
+ *         tm_mday: int,
+ *         tm_mon: int,
+ *         tm_year: int,
+ *         tm_wday: int,
+ *         tm_yday: int,
+ *         tm_isdst: int
+ *     }
+ *     : list{int, int, int, int, int, int, int, int, int}
+ * )
+ */
+function localtime(?int $timestamp = null, bool $associative = false): array {}
+
+/**
+ * @template TRead of null|array<array-key, Socket>
+ * @template TWrite of null|array<array-key, Socket>
+ * @template TExcept of null|array<array-key, Socket>
+ * @param TRead $read
+ * @param TWrite $write
+ * @param TExcept $except
+ * @return false|int<0, max>
+ * @param-out (TRead is null ? null : array<key-of<TRead>, value-of<TRead>>) $read
+ * @param-out (TWrite is null ? null : array<key-of<TWrite>, value-of<TWrite>>) $write
+ * @param-out (TExcept is null ? null : array<key-of<TExcept>, value-of<TExcept>>) $except
+ */
+function socket_select(null|array &$read, null|array &$write, null|array &$except, null|int $seconds, int $microseconds = 0) : bool|int {}

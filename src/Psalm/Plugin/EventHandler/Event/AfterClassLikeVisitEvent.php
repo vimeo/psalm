@@ -72,6 +72,8 @@ final class AfterClassLikeVisitEvent
     }
 
     /**
+     * Psalm ignores these replacements, as it doesn't scan every file on each run
+     *
      * @param FileManipulation[] $file_replacements
      * @psalm-external-mutation-free
      */

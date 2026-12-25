@@ -44,6 +44,8 @@ use function trim;
  * - `($value) -> $this->data`, `($value) -> $this->data[$key]`, `($value) -> $this->data[*]` (PROPERTY_WRITE of a named
  *   property): a call sets the property `data` of the object it is called on, or the element of that array property
  *   under the key given to a parameter, or under any key;
+ * - `($value) -> return->$name`, and `return->` in place of `$this->` in the other PROPERTY_WRITE flows: a call returns
+ *   a copy of the object it is called on with that property set, as a `with...()` method of an immutable object does;
  * - `$this->data -> return`, `$this->data[$key] -> return`, `$this->data[*] -> return` (PROPERTY_READ of a named
  *   property): a call returns that property, or its element under the key given to a parameter, or any of them.
  *
@@ -95,6 +97,8 @@ final class TaintFlowAnnotation
      *                                       (`$this->data[$key]`)
      * @param bool $any_element whether the flow is of any element of $property (`$this->data[*]`)
      * @param ?non-empty-string $callable_param the parameter the callables a CALLABLE_ARGUMENTS flow calls are given to
+     * @param bool $into_return whether a PROPERTY_WRITE sets the properties of the copy of the object the call returns
+     *                          (`return->$name`), not those of the object
      * @psalm-mutation-free
      */
     private function __construct(
@@ -113,6 +117,7 @@ final class TaintFlowAnnotation
         public readonly ?string $element_key = null,
         public readonly bool $any_element = false,
         public readonly ?string $callable_param = null,
+        public readonly bool $into_return = false,
     ) {
     }
 
@@ -128,24 +133,22 @@ final class TaintFlowAnnotation
 
         $path_type = 'arg';
         $has_path_type = false;
-        if (preg_match(self::PATH_TYPE_REGEX, $flow, $matches) === 1 && isset($matches[1])) {
+        if (preg_match(self::PATH_TYPE_REGEX, $flow, $matches) === 1) {
             $path_type = $matches[1];
             $has_path_type = true;
             $flow = (string) preg_replace(self::PATH_TYPE_REGEX, '->', $flow);
         }
 
-        // the arrow of `$this->$name` is not one between the sides
+        // the arrows of `$this->$name` and `return->$name` are not ones between the sides
         $sides = array_map(
-            static fn(string $side): string => str_replace('$this>', '$this->', trim($side)),
-            explode('->', str_replace('$this->', '$this>', $flow)),
+            static fn(string $side): string => str_replace(['$this>', 'return>'], ['$this->', 'return->'], trim($side)),
+            explode('->', str_replace(['$this->', 'return->'], ['$this>', 'return>'], $flow)),
         );
 
         if (str_starts_with($flow, 'proxy')) {
             if (count($sides) > 2
                 || (isset($sides[1]) && $sides[1] !== 'return')
                 || preg_match('/^proxy\s+([^\s(]+)\s*(\(.*\))$/', $sides[0], $matches) !== 1
-                || !isset($matches[1], $matches[2])
-                || $matches[1] === ''
             ) {
                 return self::getMalformedMessage($annotation);
             }
@@ -180,7 +183,7 @@ final class TaintFlowAnnotation
                 return new self(self::RETURN, $path_type, $sources);
             }
 
-            if (preg_match('/^\$(\w+)\(\)$/', $target, $matches) === 1 && isset($matches[1]) && $matches[1] !== '') {
+            if (preg_match('/^\$(\w+)\(\)$/', $target, $matches) === 1) {
                 // what the callables are called with comes from the arguments, what callables return, or the object
                 return new self(self::CALLABLE_ARGUMENTS, $path_type, $sources, callable_param: $matches[1]);
             }
@@ -188,6 +191,18 @@ final class TaintFlowAnnotation
             if (str_starts_with($target, '$this->')) {
                 return self::parseProperty($target, self::PROPERTY_WRITE, $path_type, $has_path_type, $sources)
                     ?? self::getMalformedMessage($annotation);
+            }
+
+            // the properties of the copy of the object the call returns, which `return->` names as `$this->` does
+            if (str_starts_with($target, 'return->')) {
+                return self::parseProperty(
+                    '$this' . substr($target, 6),
+                    self::PROPERTY_WRITE,
+                    $path_type,
+                    $has_path_type,
+                    $sources,
+                    into_return: true,
+                ) ?? self::getMalformedMessage($annotation);
             }
 
             return self::parseStore($target, self::STORE_WRITE, $path_type, $sources)
@@ -211,7 +226,7 @@ final class TaintFlowAnnotation
         }
 
         // what the callables given to a parameter are called with comes from the store
-        if (preg_match('/^\$(\w+)\(\)$/', $target, $matches) === 1 && isset($matches[1]) && $matches[1] !== '') {
+        if (preg_match('/^\$(\w+)\(\)$/', $target, $matches) === 1) {
             return self::parseStore($source, self::STORE_READ, $path_type, [], $matches[1])
                 ?? self::getMalformedMessage($annotation);
         }
@@ -293,11 +308,7 @@ final class TaintFlowAnnotation
         array $sources,
         ?string $callable_param = null,
     ): ?self {
-        if (preg_match(self::STORE_REGEX, $store, $matches) !== 1
-            || !isset($matches[1], $matches[2], $matches[3])
-            || $matches[1] === ''
-            || $matches[2] === ''
-        ) {
+        if (preg_match(self::STORE_REGEX, $store, $matches) !== 1) {
             return null;
         }
 
@@ -306,7 +317,7 @@ final class TaintFlowAnnotation
             $key = null;
         }
 
-        preg_match_all('/\$(\w+)/', $matches[5] ?? '', $other_key_matches);
+        preg_match_all('/\$(\w+)/', $matches[5], $other_key_matches);
 
         return new self(
             $kind,
@@ -315,7 +326,7 @@ final class TaintFlowAnnotation
             $matches[1],
             $matches[2],
             $key,
-            $key !== null && ($matches[4] ?? '') !== '',
+            $key !== null && $matches[4] !== '',
             $other_key_matches[1] ?? [],
             callable_param: $callable_param,
         );
@@ -325,6 +336,7 @@ final class TaintFlowAnnotation
      * @param self::PROPERTY_WRITE|self::PROPERTY_READ $kind
      * @param list<non-empty-string> $sources
      * @param bool $returns_by_key whether a PROPERTY_READ returns `return[key]`
+     * @param bool $into_return whether a PROPERTY_WRITE sets the copy of the object the call returns
      * @psalm-pure
      */
     private static function parseProperty(
@@ -334,6 +346,7 @@ final class TaintFlowAnnotation
         bool $has_path_type,
         array $sources,
         bool $returns_by_key = false,
+        bool $into_return = false,
     ): ?self {
         if (preg_match(self::PROPERTY_REGEX, $property, $matches) !== 1) {
             return null;
@@ -369,6 +382,7 @@ final class TaintFlowAnnotation
             property: $property_name === '' ? null : $property_name,
             element_key: $element_key === '' ? null : $element_key,
             any_element: $any_element,
+            into_return: $into_return,
         );
     }
 
@@ -390,7 +404,8 @@ final class TaintFlowAnnotation
     {
         return '@psalm-flow "' . trim($annotation) . '" is neither "(...) -> return", "(...) -> $callback()",'
             . ' "(...) -> Store::$data[$key]",'
-            . ' "Store::$data[$key] -> return", "(...) -> $this->$name", "$this->$name -> return",'
+            . ' "Store::$data[$key] -> return", "(...) -> $this->$name", "(...) -> return->$name",'
+            . ' "$this->$name -> return",'
             . ' "(...) -> $this->{key}", "$this->{key} -> return[key]", "(...) -> $this->data[$key]",'
             . ' "$this->data[$key] -> return" nor "proxy ..."';
     }
