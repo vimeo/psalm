@@ -530,5 +530,24 @@ final class CleanedValuesTest extends TestCase
             echo "<a href=\"" . htmlspecialchars(explode("/", $path)[1] ?? "") . "\">"; // TaintedUrlScheme
             echo "<a href=\"" . htmlspecialchars((string) $_SERVER["HTTP_REFERER"]) . "\">"; // TaintedUrlScheme
         '];
+
+        yield '@return-taint escaped' => ['<?php
+            final class Message {
+                public string $text = "";
+                /** @return-taint escaped */
+                public function parse(): string { return $this->text; }
+                /** @return-taint tainted */
+                public function text(): string { return ""; }
+                /** @return-taint none */
+                public function plain(): string { return $this->text; }
+            }
+            $message = new Message();
+            $message->text = (string) $_GET["a"];
+            echo $message->parse();
+            echo $message->text(); // TaintedHtml, TaintedTextWithQuotes
+            echo $message->plain(); // TaintedHtml, TaintedTextWithQuotes
+            shell_exec($message->parse()); // TaintedShell
+            echo html_entity_decode($message->parse()); // TaintedHtml, TaintedTextWithQuotes
+        '];
     }
 }
