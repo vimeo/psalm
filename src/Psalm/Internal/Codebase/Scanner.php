@@ -48,7 +48,9 @@ use function enum_exists;
 use function error_reporting;
 use function explode;
 use function file_exists;
+use function get_included_files;
 use function hash;
+use function in_array;
 use function interface_exists;
 use function is_numeric;
 use function ksort;
@@ -1263,6 +1265,22 @@ final class Scanner
      * Checks whether a class exists, and if it does then records what file it's in
      * for later checking
      */
+    /**
+     * The class-like that the name is an alias of in this process, if the file that gave it the name has run
+     */
+    private static function getClassAliasedBy(string $file_path, string $name): ?string
+    {
+        if (!in_array($file_path, get_included_files(), true)
+            || !(class_exists($name, false) || interface_exists($name, false) || trait_exists($name, false))
+        ) {
+            return null;
+        }
+
+        $aliased_name = (new ReflectionClass($name))->getName();
+
+        return strtolower($aliased_name) === strtolower($name) ? null : $aliased_name;
+    }
+
     private function fileExistsForClassLike(ClassLikes $classlikes, string $fq_class_name): bool
     {
         if ($fq_class_name === 'self') {
@@ -1276,7 +1294,22 @@ final class Scanner
         if ($composer_file_path && file_exists($composer_file_path)) {
             $this->progress->debug('Using composer to locate file for ' . $fq_class_name . "\n");
 
-            $this->setClassLikeFilePath($fq_class_name_lc, self::getRealPath($composer_file_path));
+            $composer_file_path = self::getRealPath($composer_file_path);
+
+            // a file the autoloader of the project has run may give the name with class_alias() in a way that a scan
+            // can't follow: the class it gives the name to is looked for too, and the file is still scanned for what
+            // it declares of the name under `if (false)`, such as `@deprecated`
+            $aliased_name = self::getClassAliasedBy($composer_file_path, $fq_class_name);
+
+            if ($aliased_name !== null) {
+                $classlikes->addClassAlias($aliased_name, $fq_class_name);
+                $this->queueClassLikeForScanning(
+                    $aliased_name,
+                    isset($this->classes_to_deep_scan[$fq_class_name_lc]),
+                );
+            }
+
+            $this->setClassLikeFilePath($fq_class_name_lc, $composer_file_path);
 
             return true;
         }
