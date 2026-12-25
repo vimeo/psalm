@@ -1073,6 +1073,12 @@ final class ExpressionScanner
             && isset(DocComment::parsePreservingLength($statement_doc_comment, true)->tags['deprecated']);
 
         if ($defined_in_file) {
+            if ($functionlike_storage === null) {
+                unset($file_storage->function_like_constants[$const_name]);
+            } elseif (!isset($file_storage->constants[$const_name])) {
+                $file_storage->function_like_constants[$const_name] = true;
+            }
+
             $file_storage->constants[$const_name] = $stored_const_type;
             $file_storage->declaring_constants[$const_name] = $file_storage->file_path;
 

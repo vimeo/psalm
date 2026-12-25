@@ -1081,6 +1081,8 @@ final class Scanner
             // defined in this process (native, or by the autoloader)
             if ((!$all_constants_global && !str_contains($name, '\\'))
                 || ($type->isMixed() && defined($name))
+                // the storage of a deep scan has what the methods define, which a shallow scan doesn't visit
+                || (!$will_analyze && isset($file_storage->function_like_constants[$name]))
             ) {
                 continue;
             }
