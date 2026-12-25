@@ -36,6 +36,7 @@ use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
@@ -573,6 +574,15 @@ final class UnionTypeComparator
 
             if ($failed_part->to_string_cast) {
                 $union_comparison_result->to_string_cast = true;
+            }
+
+            // a mixed already includes the null or false next to it
+            if (($input_type_part instanceof TNull || $input_type_part instanceof TFalse)
+                && isset($input_type->getAtomicTypes()['mixed'])
+                && $input_type->getAtomicTypes()['mixed']::class === TMixed::class
+            ) {
+                $failed_part->type_coerced = true;
+                $failed_part->type_coerced_from_mixed = true;
             }
 
             $failed_parts[] = $failed_part;
