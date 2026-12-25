@@ -28,7 +28,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Clause;
-use Psalm\Internal\Codebase\TaintShadows;
+use Psalm\Internal\Codebase\NarrowedTaints;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
@@ -893,6 +893,8 @@ class Reconciler
                 }
             }
 
+            $narrowed_item_taints = $before_adjustment->narrowed_taints ?? 0;
+
             if ($graph = $statements_analyzer->data_flow_graph) {
                 $parent_nodes = null;
 
@@ -902,9 +904,10 @@ class Reconciler
                     $parent_nodes = $statements_analyzer->getParentNodesForPossiblyUndefinedVariable($key);
                 }
 
-                if ($parent_nodes !== null
-                    && $parent_nodes !== []
-                    && $statements_analyzer->taint_flow_graph
+                $is_read_from_its_holder = NarrowedTaints::isReadFromItsHolder($key);
+
+                if ($statements_analyzer->taint_flow_graph
+                    && (($parent_nodes !== null && $parent_nodes !== []) || $is_read_from_its_holder)
                 ) {
                     $taints_to_remove = $result_type->getTaintsToRemove($input_taints) | $taints_removed_by_checks;
                     $input_taints_to_remove = $taints_to_remove & $input_taints;
@@ -927,36 +930,20 @@ class Reconciler
                         : 0;
 
                     if ($narrowed_taints !== 0 || $whole_narrowed_taints !== 0) {
-                        $narrowed_parent_nodes = [];
-
-                        foreach ($parent_nodes as $parent_node) {
-                            // a node narrowed away while whole has an id of its own: its path keeps the shadows
-                            $narrowed_node = $can_carry_taints
-                                ? DataFlowNode::getForNarrowingAway(
-                                    $parent_node,
-                                    $narrowed_taints | TaintShadows::of($whole_narrowed_taints),
-                                )
-                                : DataFlowNode::getForNarrowingToScalar($parent_node);
-
-                            if ($narrowed_node->id !== $parent_node->id) {
-                                $graph->addNode($narrowed_node);
-                                $graph->addPath(
-                                    $parent_node,
-                                    $narrowed_node,
-                                    '=',
-                                    0,
-                                    $narrowed_taints,
-                                    $whole_narrowed_taints,
-                                );
-                            }
-
-                            $narrowed_parent_nodes[$narrowed_node->id] = $narrowed_node;
+                        if ($is_read_from_its_holder) {
+                            $narrowed_item_taints |= NarrowedTaints::encode($narrowed_taints, $whole_narrowed_taints);
                         }
 
-                        $parent_nodes = $narrowed_parent_nodes;
+                        $parent_nodes = $parent_nodes === null ? null : NarrowedTaints::narrow(
+                            $graph,
+                            $parent_nodes,
+                            $narrowed_taints,
+                            $whole_narrowed_taints,
+                        );
                     }
 
                     if ($before_adjustment
+                        && $parent_nodes !== null
                         && FunctionCallAnalyzer::isOnlyObjects($result_type)
                         && !FunctionCallAnalyzer::isOnlyObjects($before_adjustment)
                     ) {
@@ -973,7 +960,7 @@ class Reconciler
             }
 
             if ($before_adjustment) {
-                $kept_properties = [];
+                $kept_properties = ['narrowed_taints' => $before_adjustment->narrowed_taints];
 
                 if ($before_adjustment->by_ref) {
                     $kept_properties['by_ref'] = true;
@@ -1038,6 +1025,9 @@ class Reconciler
                 || ($has_truthy
                     && str_ends_with($key, ']')
                     && (!$did_type_exist || self::isOffsetOfGenericArray($key, $existing_types)));
+
+            // the array or the object takes the type of the value, not what was checked of it
+            $result_type = $result_type->setProperties(['narrowed_taints' => 0]);
 
             $key_parts = self::breakUpPathIntoParts($key);
             $offset_possibly_unset = false;
@@ -1183,7 +1173,7 @@ class Reconciler
             }
 
             if (!$has_object_array_access) {
-                $existing_types[$key] = $result_type;
+                $existing_types[$key] = $result_type->setProperties(['narrowed_taints' => $narrowed_item_taints]);
             } elseif (!$did_type_exist) {
                 // the offset of an object isn't tracked: what a read of it gives is what its array alternatives give
                 // after isset() and what offsetGet() is declared to return
