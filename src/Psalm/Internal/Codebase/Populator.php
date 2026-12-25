@@ -1220,14 +1220,15 @@ final class Populator
             }
         }
 
-        // once every parent is in, so that a method the interface declares or gets from one of them wins over the
-        // `@method` of another, which doesn't have that method
+        // once every parent is in: a method the interface declares wins over the `@method` of any of them, one it
+        // inherits only over the `@method` of a parent that doesn't have that method
         foreach ($parent_interface_storages as $parent_interface_storage) {
             self::inheritPseudoMethods(
                 $storage,
                 $parent_interface_storage,
-                static fn(string $method_name): bool => isset($storage->declaring_method_ids[$method_name])
-                    && !isset($parent_interface_storage->declaring_method_ids[$method_name]),
+                static fn(string $method_name): bool => isset($storage->methods[$method_name])
+                    || (isset($storage->declaring_method_ids[$method_name])
+                        && !isset($parent_interface_storage->declaring_method_ids[$method_name])),
             );
         }
 

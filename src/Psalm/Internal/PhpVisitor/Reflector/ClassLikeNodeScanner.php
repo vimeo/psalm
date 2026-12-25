@@ -2535,6 +2535,24 @@ final class ClassLikeNodeScanner
     }
 
     /**
+     * The class-like scanned now may declare a method its descendants inherited from an ancestor of it
+     */
+    private static function removeInheritedMethodIds(ClassLikeStorage $storage): void
+    {
+        foreach ($storage->inherited_method_sources as $method_name => $_) {
+            if (!isset($storage->methods[$method_name])) {
+                unset(
+                    $storage->declaring_method_ids[$method_name],
+                    $storage->appearing_method_ids[$method_name],
+                    $storage->inheritable_method_ids[$method_name],
+                );
+            }
+        }
+
+        $storage->inherited_method_sources = [];
+    }
+
+    /**
      * Makes the descendants of the class-like populated again, from the storage of the class-like as scanned now
      */
     private function repopulateDescendants(ClassLikeStorage $storage): void
@@ -2553,6 +2571,7 @@ final class ClassLikeNodeScanner
                     continue;
                 }
                 $descendant_storage->populated = false;
+                self::removeInheritedMethodIds($descendant_storage);
                 $this->codebase->classlike_storage_provider->makeNew($descendant_name_lc);
                 $next_level += $descendant_storage->dependent_classlikes;
             }

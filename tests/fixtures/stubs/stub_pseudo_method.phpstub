@@ -43,6 +43,16 @@ class DB extends Facade
     {
         return 1;
     }
+
+    /** @return non-empty-string */
+    public static function inherited(): string
+    {
+    }
+
+    /** @return non-empty-string */
+    public function inheritedOnInstance(): string
+    {
+    }
 }
 
 class Cache extends Store
