@@ -33819,7 +33819,7 @@ return array (
       'new' => 
       array (
         0 => 'array<array-key, mixed>',
-        'stream' => 'Socket',
+        'stream' => 'resource',
       ),
     ),
     'socket_getopt' => 
@@ -34094,7 +34094,7 @@ return array (
       'new' => 
       array (
         0 => 'bool',
-        'stream' => 'Socket',
+        'stream' => 'resource',
         'enable' => 'bool',
       ),
     ),
@@ -41461,12 +41461,12 @@ return array (
       'old' => 
       array (
         0 => 'DOMDocument|false',
-        'doc' => 'DOMNode',
+        'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
       ),
       'new' => 
       array (
         0 => 'DOMDocument|false',
-        'document' => 'DOMNode',
+        'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
         'returnClass=' => 'null|string',
       ),
     ),
@@ -41475,13 +41475,13 @@ return array (
       'old' => 
       array (
         0 => 'int',
-        'doc' => 'DOMDocument',
+        'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
         'uri' => 'string',
       ),
       'new' => 
       array (
         0 => 'int',
-        'document' => 'DOMDocument',
+        'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
         'uri' => 'string',
       ),
     ),
@@ -41490,7 +41490,7 @@ return array (
       'old' => 
       array (
         0 => 'false|string',
-        'doc' => 'DOMDocument',
+        'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
       ),
       'new' => 
       array (
