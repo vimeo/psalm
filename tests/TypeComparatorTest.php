@@ -574,6 +574,18 @@ final class TypeComparatorTest extends TestCase
             'ArrayObject<int, mixed>',
             'ArrayObject<int, *>',
         ];
+        yield 'lessPreciseArgumentInFirstItemOfList' => [
+            'list{ArrayObject<int, string>, int}',
+            'list{ArrayObject<array-key, string>, int}',
+        ];
+        yield 'lessPreciseArgumentInLastItemOfList' => [
+            'list{int, ArrayObject<int, string>}',
+            'list{int, ArrayObject<array-key, string>}',
+        ];
+        yield 'lessPreciseArgumentInUndeclaredItemsOfList' => [
+            'list{ArrayObject<int, string>, ArrayObject<int, string>, ArrayObject<int, string>}',
+            'non-empty-list<ArrayObject<array-key, string>>',
+        ];
     }
 
     #[DataProvider('getImpossibleComparisons')]
@@ -605,6 +617,18 @@ final class TypeComparatorTest extends TestCase
         yield 'boolIntoLiteralInt' => ['literal-int', 'bool'];
         yield 'nonEmptyScalarIntoFalsyLiteral' => ['0', 'non-empty-scalar'];
         yield 'listIntoShapeThatSkipsAnIndex' => ['array{0: int, 2: int}', 'non-empty-list<int>'];
+        yield 'listOfLessPreciseArgumentsIntoShapeThatSkipsAnIndex' => [
+            'array{0: ArrayObject<int, string>, 2: ArrayObject<int, string>}',
+            'non-empty-list<ArrayObject<array-key, string>>',
+        ];
+        yield 'listWithLessPreciseArgumentBeforeAnItemThatDoesNotFit' => [
+            'list{ArrayObject<int, string>, int, int}',
+            'list{ArrayObject<array-key, string>, string, int}',
+        ];
+        yield 'listWithLessPreciseArgumentAfterAnItemThatDoesNotFit' => [
+            'list{int, ArrayObject<int, string>, int}',
+            'list{string, ArrayObject<array-key, string>, int}',
+        ];
         yield 'intRangeKeysIntoRequiredKeyOutsideOfIt' => ['array{0: int, 9: int}', 'array<int<0, 5>, int>'];
         yield 'unsealedIntRangeKeysIntoRequiredKeyOutsideOfIt' => [
             'array{a: int, 0: int, 9: int}',
