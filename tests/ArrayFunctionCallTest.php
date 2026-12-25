@@ -591,6 +591,29 @@ final class ArrayFunctionCallTest extends TestCase
                         ];
                     }',
             ],
+            'arrayMapOfAMixedOrAnArrayGivesAnyKeys' => [
+                'code' => '<?php
+                    /** @var array<string, mixed> $config */
+                    $config = [];
+
+                    /** @psalm-suppress MixedArgument */
+                    $types = array_map(fn(mixed $item): string => gettype($item), $config["items"] ?? ["a" => 1]);
+                    /** @psalm-suppress MixedArgument */
+                    $none = array_map(fn(mixed $item): string => gettype($item), $config["items"] ?? []);
+                    $b = $types["b"] ?? "none";
+
+                    /** @var array{a: 1}|null $nullable */
+                    $nullable = null;
+                    $fromNullable = array_map(fn(int $i): string => (string) $i, $nullable ?? ["a" => 1]);',
+                'assertions' => [
+                    '$types===' => 'array<array-key, string>',
+                    '$none===' => 'array<array-key, string>',
+                    '$b===' => 'string',
+                    '$fromNullable===' => "array{a: '1'}",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'namedAndUnpackedArguments' => [
                 'code' => '<?php
                     /** @param list<int> $ints */
