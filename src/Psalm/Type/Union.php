@@ -35,6 +35,7 @@ use function ksort;
  *      from_global_state?: bool,
  *      possibly_filled_by_include?: bool,
  *      possibly_missing_offset?: bool,
+ *      narrowed_taints?: int,
  *      initialized?: bool,
  *      initialized_class?: ?string,
  *      checked?: bool,
@@ -211,6 +212,15 @@ class Union implements TypeNode
      * read of the item gives, which isn't reported possibly undefined, but the array may not have it
      */
     public bool $possibly_missing_offset = false;
+
+    /**
+     * The taints a check removed from the value of this item of an array or property, which its type doesn't tell
+     * (`preg_match('/^[0-9]+$/D', $a['k'])`): a read of it takes them from the array again (see NarrowedTaints). A
+     * type built from this one doesn't keep them: only the value that was checked can't carry them.
+     *
+     * @internal
+     */
+    public int $narrowed_taints = 0;
 
     /**
      * Whether the property that this type has been derived from has been initialized in a constructor
