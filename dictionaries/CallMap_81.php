@@ -77085,13 +77085,13 @@ return array (
     -1 => 'bool',
     'open' => 'callable[impure](string, string):bool',
     'close=' => 'callable[impure]():bool',
-    'read=' => 'callable[impure](string):string',
+    'read=' => 'callable[impure](string):(false|string)',
     'write=' => 'callable[impure](string, string):bool',
     'destroy=' => 'callable[impure](string):bool',
-    'gc=' => 'callable[impure](string):bool',
+    'gc=' => 'callable[impure](int):(bool|int)',
     'create_sid=' => 'callable[impure]():string',
     'validate_sid=' => 'callable[impure](string):bool',
-    'update_timestamp=' => 'callable[impure](string):bool',
+    'update_timestamp=' => 'callable[impure](string, string):bool',
   ),
   'session_set_save_handler\'1' => 
   array (
