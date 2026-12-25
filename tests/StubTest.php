@@ -3383,7 +3383,8 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
         $this->project_analyzer->getConfig()->throw_exception = false;
 
-        $library_directory = (string) getcwd() . '/vendor/lib/lib/';
+        // visitStubFiles() reads the stubs under the separators of the platform
+        $library_directory = (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR;
         $this->addFile($library_directory . 'Lib.php', $library);
 
         foreach ($stubs as $i => $stub) {
