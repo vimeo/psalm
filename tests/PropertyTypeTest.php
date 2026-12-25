@@ -15232,6 +15232,39 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'Property Tags::$tags does not have a declared type - consider array|null',
             ],
+            'missingPropertyTypeOfABigListIsAListOfItsValues' => [
+                'code' => '<?php
+                    final class Tags {
+                        private $tags = [' . implode(', ', range(1, 300)) . '];
+
+                        public function reset(): void {
+                            $this->tags = null;
+                        }
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider list<int>|null',
+            ],
+            'missingPropertyTypeOfABigListOfShapesIsAListOfTheShape' => [
+                'code' => '<?php
+                    final class Tags {
+                        private $tags = [' . str_repeat('["a" => 1, "b" => "x"], ', 150) . '];
+
+                        public function reset(): void {
+                            $this->tags = null;
+                        }
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider list<array{a: int, b: string}>|null',
+            ],
+            'missingPropertyTypeOfABigShapeIsAnArrayOfItsValues' => [
+                'code' => '<?php
+                    final class Tags {
+                        private $tags = [' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => $i", range(0, 100))) . '];
+
+                        public function reset(): void {
+                            $this->tags = null;
+                        }
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider array<string, int>|null',
+            ],
             'missingPropertyTypeOfABigArrayAbsorbsTheSmallArrayNextToIt' => [
                 'code' => '<?php
                     final class Tags {
@@ -15243,13 +15276,13 @@ final class PropertyTypeTest extends TestCase
                             $this->tags = rand(0, 1) ? ["other" => "x"] : 5;
                         }
                     }',
-                'error_message' => 'Property Tags::$tags does not have a declared type - consider array|int',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider array<string, int|string>|int',
             ],
-            'missingPropertyTypeOfAShapeOf90KeysNamesThem' => [
+            'missingPropertyTypeOfAShapeOf100KeysNamesThem' => [
                 'code' => '<?php
                     final class Tags {
                         private $tags = [
-                            ' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => $i", range(0, 89))) . ',
+                            ' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => $i", range(0, 99))) . ',
                         ];
                     }',
                 'error_message' => 'Property Tags::$tags does not have a declared type - consider array{t0: int, t10: int, t11: int',
