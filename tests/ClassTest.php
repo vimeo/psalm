@@ -1973,14 +1973,18 @@ final class ClassTest extends TestCase
             ],
             'classAliasOfAnInterfaceOnAClassString' => [
                 'code' => '<?php
-                    interface HasId { public static function id(): int; }
+                    interface HasId { public function id(): int; }
                     class_alias(HasId::class, "OldHasId");
 
                     /** @param class-string $s */
                     function f(string $s): int {
-                        return is_subclass_of($s, OldHasId::class) ? $s::id() : 0;
-                    }
-
+                        return is_subclass_of($s, OldHasId::class) ? (new $s)->id() : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsafeInstantiation'],
+            ],
+            'classAliasOnAClassStringOfATemplate' => [
+                'code' => '<?php
                     class Category {}
                     class_alias(Category::class, "OldCategory");
 
@@ -1988,13 +1992,13 @@ final class ClassTest extends TestCase
                      * @template T of object
                      * @param class-string<T> $s
                      */
-                    function g(string $s): void {
+                    function f(string $s): void {
                         if (is_a($s, OldCategory::class, true)) {
                             new $s();
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['UnsafeInstantiation', 'UnusedNew'],
+                'ignored_issues' => ['UnsafeInstantiation'],
             ],
             'classAliasOfAnInterfaceOnThisInATrait' => [
                 'code' => '<?php
