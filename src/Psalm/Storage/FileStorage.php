@@ -116,14 +116,17 @@ final class FileStorage
     public bool $deep_scan = false;
 
     /**
-     * Whether including the file again may do something, other than declaring its functions and classes
+     * Whether the file has statements other than functions, classes and includes, `use` and `declare` among them
      */
     public bool $has_extra_statements = false;
 
     /**
-     * Whether including other files is all the extra statements do
+     * The files it includes if it does nothing else than declaring functions and classes, null otherwise. The path is
+     * empty for an include Psalm can't resolve.
+     *
+     * @var list<string>|null
      */
-    public bool $only_declares_and_includes = false;
+    public ?array $only_includes = null;
 
     public bool $has_visitor_issues = false;
 
