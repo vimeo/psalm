@@ -740,7 +740,7 @@ final class TypeExpander
      *
      * @psalm-mutation-free
      */
-    private static function getClassTypeAlias(
+    public static function getClassTypeAlias(
         Codebase $codebase,
         TTypeAlias $atomic,
         ?string $self_class,
@@ -2415,20 +2415,17 @@ final class TypeExpander
     }
 
     /**
-     * The types of a class type alias, or the alias while it is not known
+     * The types of a class type alias: `mixed` for one that no class declares, which is reported where it is imported
      *
      * @return non-empty-list<Atomic>
      */
     private function expandTypeAlias(TTypeAlias $return_type): array
     {
-        $class_storage = $this->evaluate_class_constants
-            ? self::getStorageOfAlias($this->codebase, $return_type, $this->self_class)
-            : null;
-
-        if ($class_storage === null) {
+        if (!$this->evaluate_class_constants) {
             return [$return_type];
         }
 
+        $class_storage = self::getStorageOfAlias($this->codebase, $return_type, $this->self_class);
         $type_alias_name = $return_type->alias_name;
         $type_alias = $class_storage->type_aliases[$type_alias_name] ?? null;
         $replacement_atomic_types = $type_alias === null
@@ -2441,8 +2438,8 @@ final class TypeExpander
                 $return_type->type_params,
             );
 
-        if ($replacement_atomic_types === []) {
-            return [$return_type];
+        if ($class_storage === null || $replacement_atomic_types === []) {
+            return [new TMixed(false, $return_type->from_docblock)];
         }
 
         $type_alias_id = $class_storage->name . '::' . $type_alias_name;
@@ -2795,7 +2792,7 @@ final class TypeExpander
         }
 
         if ($return_type instanceof TKeyOf) {
-            $new_return_types = TKeyOf::getArrayKeyType($type);
+            $new_return_types = $type->hasMixed() ? $type : TKeyOf::getArrayKeyType($type);
         } else {
             $new_return_types = TValueOf::getValueType($type, $this->codebase);
         }
