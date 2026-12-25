@@ -358,5 +358,67 @@ final class CleanedValuesTest extends TestCase
                 file_get_contents(urldecode(http_build_query(["a" => $a]))); // TaintedFile, TaintedSSRF
             }
         '];
+
+        yield 'in_array() without its strict argument' => ['<?php
+            $a = (string) $_GET["a"];
+            /** @var mixed $decoded */
+            $decoded = json_decode((string) $_GET["b"]);
+            if (in_array($a, ["asc", "desc"])) { echo $a; }
+            if (in_array($_GET["c"], ["asc", "desc"])) { echo $_GET["c"]; }
+            if (!in_array($a, ["asc", "desc"])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (in_array($a, ["asc", "0"])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (in_array($a, ["asc", 0])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (in_array($a, ["asc", $_GET["d"]])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (in_array($decoded, ["asc", "desc"])) { echo $decoded; } // TaintedHtml, TaintedTextWithQuotes
+
+            if (!in_array($a, ["asc", "desc"])) { $a = "asc"; }
+            echo $a;
+        '];
+
+        yield 'isset() on an array of known keys' => ['<?php
+            class A {
+                const MAP = ["a" => 1, "b" => 2];
+                /** @var array<string, int> */
+                public array $items = [];
+            }
+            $a = (string) $_GET["a"];
+            $b = (string) $_GET["b"];
+            $map = ["a" => 1, "b" => ["c" => 1]];
+            $text = "abc";
+            $object = new A();
+            if (isset(A::MAP[$a])) { echo $a; }
+            if (isset($map[$a])) { echo $a; }
+            if (!empty($map[$a])) { echo $a; }
+            if (isset($map["b"][$a])) { echo $a; }
+            if (isset($map[$_GET["c"]])) { echo $_GET["c"]; }
+            if (!isset(A::MAP[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (empty($map[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset($map[$a]) || $b) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset($text[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset($object->items[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            $map[$b] = 1;
+            if (isset($map[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+        '];
+
+        yield 'filter_var() in a condition' => ['<?php
+            $a = (string) $_GET["a"];
+            if (filter_var($a, FILTER_VALIDATE_IP)) { shell_exec("ping " . $a); }
+            if (filter_var($a, FILTER_VALIDATE_IP) !== false) { echo $a; }
+            if (filter_var($a, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) { echo $a; }
+            if (filter_var($a, FILTER_VALIDATE_MAC)) { echo $a; }
+            if (filter_var($a, FILTER_VALIDATE_INT, ["options" => ["min_range" => 1]])) { echo $a; }
+            if (filter_var($a, FILTER_VALIDATE_FLOAT)) { echo $a; }
+            if (filter_var($a, FILTER_VALIDATE_BOOLEAN)) { echo $a; }
+
+            if (filter_var($a, FILTER_VALIDATE_IP) === false) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (filter_var($a, FILTER_VALIDATE_IP)) { file_get_contents("http://" . $a); } // TaintedFile, TaintedSSRF
+            if (filter_var($a, FILTER_VALIDATE_IP, FILTER_NULL_ON_FAILURE) !== false) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (filter_var($a, FILTER_VALIDATE_INT)) { header("A: " . $a); } // TaintedHeader
+            if (filter_var($a, FILTER_VALIDATE_INT, ["options" => ["default" => 1]])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (filter_var($_GET["b"], FILTER_VALIDATE_INT, FILTER_FORCE_ARRAY)) { echo $_GET["b"]; } // TaintedHtml, TaintedTextWithQuotes
+            if (filter_var($a, FILTER_VALIDATE_FLOAT, FILTER_FLAG_ALLOW_THOUSAND)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (filter_var($a, FILTER_VALIDATE_URL)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (filter_var($a, FILTER_VALIDATE_EMAIL)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+        '];
     }
 }
