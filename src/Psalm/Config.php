@@ -3239,6 +3239,17 @@ final class Config
     }
 
     /**
+     * Whether the file is in a vendor directory of the project, and not one of the files Psalm analyses
+     */
+    public function isLibraryFile(string $file_path): bool
+    {
+        // the shortened name has a vendor directory only if the path has one
+        return str_contains('/' . str_replace('\\', '/', $file_path), '/vendor/')
+            && !$this->isInProjectDirs($file_path)
+            && str_contains('/' . str_replace('\\', '/', $this->shortenFileName($file_path)), '/vendor/');
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function isInExtraDirs(string $file_path): bool

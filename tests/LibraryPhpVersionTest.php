@@ -1,0 +1,144 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Tests;
+
+use Psalm\Context;
+use Psalm\Exception\CodeException;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Provider\Providers;
+use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
+
+use function dirname;
+use function getcwd;
+
+use const DIRECTORY_SEPARATOR;
+
+/**
+ * The code of a library is read in the newest PHP version: the installed release may need a newer version than the
+ * oldest one the project supports, which is the one analysed
+ */
+final class LibraryPhpVersionTest extends TestCase
+{
+    public function testSyntaxNewerThanTheAnalysedVersion(): void
+    {
+        $this->analyzeWithLibrary(
+            '7.1',
+            'enum Level: int { case Low = 1; }
+
+            class Collection {
+                public function __construct(private readonly array $items = []) {}
+
+                public function size(): int {
+                    $count = fn(): int => count($this->items);
+
+                    return match (true) {
+                        $this->items === [] => 0,
+                        default => $count(),
+                    };
+                }
+            }',
+            'function size(\Lib\Collection $collection): int {
+                return $collection->size();
+            }',
+        );
+    }
+
+    public function testNativeTypesNewerThanTheAnalysedVersion(): void
+    {
+        $this->analyzeWithLibrary(
+            '7.1',
+            'class Serializer {
+                public function serialize(mixed $data, string|null $format = null): string|false {
+                    return $format ?? serialize($data);
+                }
+
+                public function same(): static {
+                    return $this;
+                }
+            }',
+            'function serialize_all(\Lib\Serializer $serializer): string {
+                return (string) $serializer->same()->serialize([1], "json");
+            }',
+        );
+    }
+
+    public function testNameReservedInTheNewestVersion(): void
+    {
+        $this->analyzeWithLibrary(
+            '7.4',
+            'class Match {
+                public function size(): int {
+                    return 1;
+                }
+            }',
+            'function size(\Lib\Match $match): int {
+                return $match->size();
+            }',
+        );
+    }
+
+    public function testMethodThatDoesNotExistIsStillReported(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('UndefinedMethod');
+
+        $this->analyzeWithLibrary(
+            '7.1',
+            'class Collection {
+                public function size(): int { return match (true) { default => 0 }; }
+            }',
+            'function count_all(\Lib\Collection $collection): void {
+                $collection->count();
+            }',
+        );
+    }
+
+    public function testVendorDirectoryInTheProjectFilesIsReadInTheAnalysedVersion(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('ParseError');
+
+        $this->analyzeWithLibrary(
+            '7.1',
+            'class Collection {
+                public function __construct(private int $size) {}
+            }',
+            '',
+            '<directory name="vendor" />',
+            'vendor' . DIRECTORY_SEPARATOR . 'Lib.php',
+        );
+    }
+
+    private function analyzeWithLibrary(
+        string $php_version,
+        string $library,
+        string $code,
+        string $other_project_files = '',
+        string $analyzed_file = 'src' . DIRECTORY_SEPARATOR . 'somefile.php',
+    ): void {
+        $this->project_analyzer = new ProjectAnalyzer(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm errorLevel="1">
+                    <projectFiles>
+                        <directory name="src" />
+                        ' . $other_project_files . '
+                    </projectFiles>
+                </psalm>',
+            ),
+            new Providers($this->file_provider, new FakeParserCacheProvider()),
+        );
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
+
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($directory . 'src' . DIRECTORY_SEPARATOR . 'somefile.php', '<?php ' . $code);
+        $this->addFile(
+            $directory . 'vendor' . DIRECTORY_SEPARATOR . 'Lib.php',
+            '<?php namespace Lib; ' . $library,
+        );
+        $this->analyzeFile($directory . $analyzed_file, new Context());
+    }
+}
