@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Type;
 
+use Closure;
 use InvalidArgumentException;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
@@ -843,6 +844,7 @@ class Reconciler
                         $is_surely_absent,
                         true,
                         $codebase,
+                        static fn(): bool => true,
                     ))
             ) {
                 self::reconcileAbsentArrayValue(
@@ -1074,6 +1076,14 @@ class Reconciler
                         $is_surely_absent,
                         $has_inverted_isset || $has_inverted_key_exists,
                         $codebase,
+                        static fn(): bool => self::nullPassesAssertions(
+                            $new_type_parts,
+                            $key,
+                            $statements_analyzer,
+                            $inside_loop,
+                            $template_type_map,
+                            $negated,
+                        ),
                     )
                 ) {
                     // each shape took what the offset says of it
@@ -4124,6 +4134,7 @@ class Reconciler
      * @param  list<string>          $key_parts
      * @param  array<string, Union>  $existing_types
      * @param  array<string, bool>   $changed_var_ids
+     * @param  Closure(): bool       $null_passes whether a null value of the offset passes the assertions
      */
     private static function adjustDisjointShapes(
         array $key_parts,
@@ -4134,6 +4145,7 @@ class Reconciler
         bool $key_does_not_exist,
         bool $may_be_unset,
         Codebase $codebase,
+        Closure $null_passes,
     ): bool {
         if (count($key_parts) < 4) {
             return false;
@@ -4165,7 +4177,8 @@ class Reconciler
         $shapes = [];
         foreach ($base_atomic_type->getDisjointMembers() as $shape) {
             if (!$shape instanceof TKeyedArray || !isset($shape->properties[$offset])) {
-                if ($may_be_unset || $result_type->possibly_undefined) {
+                // an offset the shape lacks reads as null
+                if ($may_be_unset || $result_type->possibly_undefined || $null_passes()) {
                     $shapes[] = $shape;
                 }
                 continue;
@@ -4207,7 +4220,7 @@ class Reconciler
                 allow_float_int_equality: false,
             )
                 ? $property
-                : $result_type
+                : self::getPartTheOffsetCanHold($codebase, $result_type, $property)
             )->setPossiblyUndefined($property->possibly_undefined && $result_type->possibly_undefined);
             $shapes[] = $shape->setProperties($properties);
         }
@@ -4233,6 +4246,26 @@ class Reconciler
         );
 
         return true;
+    }
+
+    /**
+     * The types of $result_type, found for the offset of each shape of a union, that the offset of one of them can
+     * hold: a shape holding `'b'|'c'` gets only `'c'` of `'a'|'c'`
+     */
+    private static function getPartTheOffsetCanHold(Codebase $codebase, Union $result_type, Union $property): Union
+    {
+        $atomic_types = array_values(array_filter(
+            $result_type->getAtomicTypes(),
+            static fn(Atomic $atomic_type): bool => UnionTypeComparator::canExpressionTypesBeIdentical(
+                $codebase,
+                new Union([$atomic_type]),
+                $property,
+            ),
+        ));
+
+        return $atomic_types === [] || count($atomic_types) === count($result_type->getAtomicTypes())
+            ? $result_type
+            : $result_type->setTypes($atomic_types);
     }
 
     /**
