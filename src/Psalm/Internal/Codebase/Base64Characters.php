@@ -42,7 +42,10 @@ final class Base64Characters
         | TaintKind::INPUT_HAS_QUOTES
         | TaintKind::INPUT_HTML_ATTRIBUTE
         | TaintKind::INPUT_URL_SCHEME
-        | TaintKind::INPUT_URL_PATH;
+        | TaintKind::INPUT_URL_PATH
+        | TaintKind::INPUT_HEADER
+        | TaintKind::INPUT_SQL
+        | TaintKind::INPUT_SHELL;
 
     /**
      * The taints a call of strtr(), str_replace(), rtrim() or trim() removes from the base64 it is given, keeping the
@@ -63,7 +66,7 @@ final class Base64Characters
             return [0, 0];
         }
 
-        $taints = PatternCharacters::getTaintsNotIn($characters[0]);
+        $taints = PatternCharacters::getTaintsOfTextNotIn($characters[0]);
 
         return [
             (($taints & TaintKind::INPUT_FILE) !== 0 ? TaintKind::INPUT_FILE | TaintKind::SHADOW_FILE : 0)
