@@ -127,7 +127,9 @@ final class Scanner
     private array $deep_scanned_classlike_files = [];
 
     /**
-     * @var array<string, true>
+     * The stub files => whether the stub comes with Psalm
+     *
+     * @var array<string, bool>
      */
     private array $stub_files = [];
 
@@ -300,9 +302,9 @@ final class Scanner
     /**
      * @psalm-external-mutation-free
      */
-    public function addStubFileToDeepScan(string $file_path): void
+    public function addStubFileToDeepScan(string $file_path, bool $is_bundled = false): void
     {
-        $this->stub_files[strtolower($file_path)] = true;
+        $this->stub_files[strtolower($file_path)] = $is_bundled;
         $this->addFileToDeepScan($file_path);
     }
 
@@ -312,6 +314,16 @@ final class Scanner
     public function isStubFile(string $file_path): bool
     {
         return isset($this->stub_files[strtolower($file_path)]);
+    }
+
+    /**
+     * Whether the file is a stub that comes with Psalm, rather than one of the config or of a plugin
+     *
+     * @psalm-mutation-free
+     */
+    public function isBundledStubFile(string $file_path): bool
+    {
+        return $this->stub_files[strtolower($file_path)] ?? false;
     }
 
     /**
