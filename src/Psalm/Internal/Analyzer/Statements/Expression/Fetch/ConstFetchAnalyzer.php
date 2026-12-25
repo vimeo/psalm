@@ -192,6 +192,7 @@ final class ConstFetchAnalyzer
      * namespace has none of that name. The imports of classes only apply to the first part of a qualified name.
      *
      * @return array{string, ?string}
+     * @psalm-capabilities read-props
      */
     public static function resolveName(PhpParser\Node\Name $name, Aliases $aliases): array
     {
@@ -1040,7 +1041,10 @@ final class ConstFetchAnalyzer
 
         return $declaring_storage
             ? $declaring_storage->constants[$const_name]
-            : self::getGlobalConstType($codebase, $const_name);
+            // only for a constant the scan doesn't know, e.g. by a name in a variable: else the type would depend on
+            // which file is analysed first
+            : self::getGlobalConstType($codebase, $const_name)
+                ?? NamespaceAnalyzer::getConstantOfAnyFile($namespace_name, $short_const_name);
     }
 
     /**

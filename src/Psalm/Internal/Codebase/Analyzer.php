@@ -17,8 +17,10 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Crash\CrashContext;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\Diff\FileStatementsDiffer;
 use Psalm\Internal\FileChangedDuringRunException;
 use Psalm\Internal\FileManipulation\ClassDocblockManipulator;
@@ -111,6 +113,7 @@ use const PHP_INT_MAX;
  *      function_docblock_manipulators: array<string, array<int, FunctionDocblockManipulator>>,
  *      property_docblock_manipulators: array<string, array<int, PropertyDocblockManipulator>>,
  *      mutable_classes: array<string, CapabilitySet>,
+ *      used_traits: array<lowercase-string, true>,
  *      issue_handlers: array{type: string, index: int, count: int}[],
  *      perf?: WorkerPerf,
  * }
@@ -243,6 +246,13 @@ final class Analyzer
      */
     public array $mutable_classes = [];
 
+    /**
+     * The traits that the classes analysed use
+     *
+     * @var array<lowercase-string, true>
+     */
+    public array $used_traits = [];
+
     public bool $analyzed_data_consolidated = false;
 
     /**
@@ -325,6 +335,13 @@ final class Analyzer
         bool $consolidate_analyzed_data = false,
         bool $in_copy = false,
     ): void {
+        // the deadline passed while scanning: the codebase lacks some files
+        if (Deadline::hasStopped()) {
+            $this->progress->finish();
+
+            return;
+        }
+
         Perf\Collector::stage('analysis.setup');
 
         $codebase = $project_analyzer->getCodebase();
@@ -343,7 +360,7 @@ final class Analyzer
             }
         }
 
-        if ($changed_files) {
+        if ($changed_files !== []) {
             throw new FileChangedDuringRunException(
                 count($changed_files) === 1
                     ? $changed_files[0] . ' changed while Psalm was running. Run Psalm again.'
@@ -374,6 +391,13 @@ final class Analyzer
 
         Perf\Collector::stage('analysis.files');
         $this->doAnalysis($project_analyzer, $pool_size, $in_copy);
+
+        // what follows reads the whole project: the files that weren't analysed would make up issues
+        if (Deadline::hasStopped()) {
+            $this->progress->finish();
+
+            return;
+        }
 
         // analysisWorker() evicted the statements of each file it analysed, but the analyses of other files read some
         // of them again afterwards, which the memo of the statements for mutations holds too
@@ -507,10 +531,15 @@ final class Analyzer
             $remaining = count($this->files_to_analyze);
             $merged = 0;
             try {
-                $pool->run(
+                $analyzed = $pool->run(
                     $this->files_to_analyze,
                     AnalyzerTask::class,
-                    function (int $issues) use ($task_done_closure, $pool, &$remaining, &$merged): void {
+                    function (array $result) use ($task_done_closure, $pool, &$remaining, &$merged): void {
+                        [$issues, $new_issues] = $result;
+
+                        // they come again with the final result of the worker, unless it was killed at the deadline
+                        IssueBuffer::addIssues($new_issues);
+
                         $task_done_closure($issues);
 
                         // run() returns only once every worker is merged, so the merge phase starts with the last
@@ -536,6 +565,10 @@ final class Analyzer
                         Perf\Collector::mergeDone();
                     },
                 );
+
+                if ($analyzed < count($this->files_to_analyze)) {
+                    Deadline::stop(Phase::ANALYSIS, $analyzed, count($this->files_to_analyze));
+                }
             } catch (TaskCrashedException $e) {
                 $this->throwUnlessFileChanged($codebase, $e);
             }
@@ -544,7 +577,17 @@ final class Analyzer
         } elseif ($in_copy && Snapshot::isSupported()) {
             $this->analyzeInCopy($codebase);
         } else {
+            $analyzed = 0;
+
             foreach ($this->files_to_analyze as $file_path => $_) {
+                if (Deadline::passed()) {
+                    Deadline::stop(Phase::ANALYSIS, $analyzed, count($this->files_to_analyze));
+
+                    break;
+                }
+
+                $analyzed++;
+
                 try {
                     $task_done_closure(self::analysisWorker($this->config, $this->progress, $file_path));
                 } catch (CodeException $e) {
@@ -637,6 +680,8 @@ final class Analyzer
         foreach ($pool_data['mutable_classes'] as $class => $capabilities) {
             $this->addMutableClass($class, $capabilities);
         }
+
+        $this->used_traits += $pool_data['used_traits'];
 
         FunctionDocblockManipulator::addManipulators($pool_data['function_docblock_manipulators']);
         PropertyDocblockManipulator::addManipulators($pool_data['property_docblock_manipulators']);
@@ -1338,6 +1383,9 @@ final class Analyzer
         return array_intersect_key($this->mixed_counts, $this->files_to_analyze);
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     public function addNodeType(
         string $file_path,
         PhpParser\Node $node,
@@ -1380,6 +1428,7 @@ final class Analyzer
     /**
      * @param string $reference The symbol name for the reference.
      *                          Prepend with an asterisk (*) to signify a reference that doesn't exist.
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function addNodeReference(string $file_path, PhpParser\Node $node, string $reference): void
     {
@@ -1579,7 +1628,7 @@ final class Analyzer
 
         $file_manipulations = FileManipulationBuffer::getManipulationsForFile($file_path);
 
-        if (!$file_manipulations) {
+        if ($file_manipulations === []) {
             return;
         }
 
@@ -1965,6 +2014,7 @@ final class Analyzer
         $file_analyzer->context = null;
         $file_analyzer->clearSourceBeforeDestruction();
         unset($file_analyzer);
+        CoalesceAnalyzer::clearOperands();
         NullsafeAnalyzer::clearReceivers();
 
         // the statements and contents of the file are only needed again by the few analyses of other files that look

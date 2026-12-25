@@ -6,7 +6,6 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use PhpParser;
 use Psalm\CodeLocation;
-use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
@@ -14,6 +13,8 @@ use Psalm\Internal\Codebase\InternalTaintSourceMap;
 use Psalm\Internal\Codebase\ServerVariableTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Type;
+use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
@@ -40,7 +41,7 @@ use const INPUT_SERVER;
  *
  * @internal
  */
-final class FilterInputTaints
+final readonly class FilterInputTaints
 {
     private const FUNCTIONS = [
         'filter_input' => ['type', 'var_name', 'filter', 'options'],
@@ -57,6 +58,21 @@ final class FilterInputTaints
      * TaintFlowResolution), and takes them for those under another name
      */
     private const MAX_FLOWS = 12;
+
+    /**
+     * @param array<string, Union> $args the types of the arguments, by the names of the parameters
+     * @psalm-mutation-free
+     */
+    private function __construct(
+        private TaintFlowGraph $graph,
+        private StatementsAnalyzer $statements_analyzer,
+        private PhpParser\Node\Expr\FuncCall $stmt,
+        private Context $context,
+        private CodeLocation $location,
+        private int $input_taints,
+        private array $args,
+    ) {
+    }
 
     public static function taintCall(
         StatementsAnalyzer $statements_analyzer,
@@ -75,131 +91,70 @@ final class FilterInputTaints
 
         $args = self::getArgTypes($statements_analyzer, $stmt->getArgs(), $params);
 
-        if ($args === null) {
-            // the flows of filter_var() and filter_var_array() then take the taints as they are (see its stub)
-            return $function_id === 'filter_var' || $function_id === 'filter_var_array' ? $type : self::addSource(
-                $graph,
-                $statements_analyzer,
-                $stmt,
-                $function_id,
-                $statements_analyzer->codebase->getInputTaints(),
-                $context,
-                $type,
-            );
-        }
-
-        return match ($function_id) {
-            'filter_input' => self::taintInput($graph, $statements_analyzer, $stmt, $args, $context, $type),
-            'filter_input_array' => self::taintInputArray($graph, $statements_analyzer, $stmt, $args, $context, $type),
-            'filter_var_array' => self::taintVarArray($graph, $statements_analyzer, $stmt, $args, $type),
-            default => self::taintVar($graph, $statements_analyzer, $stmt, $args, $type),
-        };
-    }
-
-    /**
-     * @param array<string, Union> $args
-     */
-    private static function taintVar(
-        TaintFlowGraph $graph,
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\FuncCall $stmt,
-        array $args,
-        Union $type,
-    ): Union {
-        $location = new CodeLocation($statements_analyzer, $stmt);
-        $options = $args['options'] ?? null;
-        $type = self::addDefault($graph, 'filter_var', $location, $options, $type);
-        $type = self::addCallback(
+        $call = new self(
             $graph,
             $statements_analyzer,
-            $location,
-            'filter_var',
-            $options,
-            $args['value']->parent_nodes ?? [],
-            $type,
+            $stmt,
+            $context,
+            new CodeLocation($statements_analyzer, $stmt),
+            $statements_analyzer->codebase->getInputTaints(),
+            $args ?? [],
         );
 
-        return self::mayBeArray($args['options'] ?? null)
-            ? self::addKeysOf($graph, $location, $args['value'] ?? null, $type)
-            : $type;
+        if ($args === null) {
+            // the flows of filter_var() and filter_var_array() then take the taints as they are (see its stub)
+            return $function_id === 'filter_var' || $function_id === 'filter_var_array'
+                ? $type
+                : $type->addParentNodes($call->addSource($function_id, $call->input_taints));
+        }
+
+        return $type->addParentNodes(match ($function_id) {
+            'filter_input' => $call->taintInput(),
+            'filter_input_array' => $call->taintInputArray(),
+            'filter_var_array' => $call->taintVarArray($type),
+            default => $call->taintVar(),
+        });
     }
 
     /**
-     * What filter_var_array() gives holds the values it is given through its `@psalm-flow`
+     * Whether taintCall() gives the values filter_var_array() returns the taints the filters leave, which
+     * dictionaries/InternalTaintFlowMap.php would give it as they are
      *
-     * @param array<string, Union> $args
+     * @param list<PhpParser\Node\Arg> $args
+     * @psalm-capabilities read-props
      */
-    private static function taintVarArray(
-        TaintFlowGraph $graph,
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\FuncCall $stmt,
-        array $args,
-        Union $type,
-    ): Union {
-        $location = new CodeLocation($statements_analyzer, $stmt);
-        $definition = $args['options'] ?? null;
-        $result = DataFlowNode::getForAssignment('filter_var_array', $location);
-        $filters = self::getFilters($definition);
+    public static function filtersVarArray(StatementsAnalyzer $statements_analyzer, array $args): bool
+    {
+        $types = self::getArgTypes($statements_analyzer, $args, self::FUNCTIONS['filter_var_array']);
+        $definition = $types['options'] ?? null;
 
-        if ($filters === null) {
-            return self::addDefaults($graph, 'filter_var_array', $result, $location, $definition, null, $type);
-        }
-
-        foreach ($filters as $name => [, , , , $options]) {
-            $type = self::addDefaults(
-                $graph,
-                'filter_var_array',
-                $result,
-                $location,
-                $definition,
-                (string) $name,
-                $type,
-            );
-
-            $value_node = DataFlowNode::getForAssignment('filter_var_array[\'' . $name . '\']', $location);
-            $graph->addNode($value_node);
-
-            foreach ($args['array']->parent_nodes ?? [] as $parent_node) {
-                $graph->addPath($parent_node, $value_node, 'arrayvalue-fetch-\'' . $name . '\'');
-            }
-
-            $value = self::addCallback(
-                $graph,
-                $statements_analyzer,
-                $location,
-                'filter_var_array[\'' . $name . '\']',
-                $options,
-                [$value_node->id => $value_node],
-                $type->setParentNodes([]),
-            );
-
-            $type = self::addValue($graph, $value, $result, 'arrayvalue-assignment-\'' . $name . '\'', $type);
-        }
-
-        return $type;
+        return $definition !== null
+            && ($definition->allIntLiterals() || self::getDefinedVariables($definition) !== null);
     }
 
     /**
-     * @param array<string, Union> $args
+     * @return array<string, DataFlowNode>
      */
-    private static function taintInput(
-        TaintFlowGraph $graph,
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\FuncCall $stmt,
-        array $args,
-        Context $context,
-        Union $type,
-    ): Union {
-        $codebase = $statements_analyzer->codebase;
-        $input_taints = $codebase->getInputTaints();
-        $location = new CodeLocation($statements_analyzer, $stmt);
-        $options = $args['options'] ?? null;
+    private function taintVar(): array
+    {
+        $options = $this->args['options'] ?? null;
+        $value_nodes = $this->args['value']->parent_nodes ?? [];
 
-        $type = self::addDefault($graph, 'filter_input', $location, $options, $type);
+        return $this->addDefault('filter_var', $options->parent_nodes ?? [])
+            + $this->addCallback('filter_var', $options, $value_nodes)
+            + (self::mayBeArray($options) ? $this->addKeysOf('filter_var', $value_nodes) : []);
+    }
 
-        $names = $args['var_name'] ?? null;
+    /**
+     * @return array<string, DataFlowNode>
+     */
+    private function taintInput(): array
+    {
+        $options = $this->args['options'] ?? null;
+        $default_nodes = $this->addDefault('filter_input', $options->parent_nodes ?? []);
+        $names = $this->args['var_name'] ?? null;
 
-        if (self::isServer($args)
+        if ($this->isServer()
             && $names !== null
             && $names->allStringLiterals()
             && array_all(
@@ -207,188 +162,183 @@ final class FilterInputTaints
                 static fn(TLiteralString $name): bool => !ServerVariableTaints::isUserControlled($name->value),
             )
         ) {
-            return $type;
+            return $default_nodes;
         }
 
-        if (self::mayBeArray($options)) {
-            $type = self::addKeys(
-                $graph,
-                $statements_analyzer,
-                $stmt,
-                'filter_input',
-                $input_taints,
-                $context,
-                $type,
-                DataFlowNode::getForAssignment('filter_input', $location),
-            );
-        }
-
-        $value = self::addSource(
-            $graph,
-            $statements_analyzer,
-            $stmt,
+        $key_nodes = self::mayBeArray($options) ? $this->addKeys('filter_input', self::MAX_KEY_DEPTH) : [];
+        $value_nodes = $this->addSource(
             'filter_input',
-            $input_taints & ~self::getRemovedTaints($codebase, $args['filter'] ?? null, $options),
-            $context,
-            $type->setParentNodes([]),
+            $this->input_taints & ~$this->getRemovedTaints($this->args['filter'] ?? null, $options),
         );
 
-        return self::addCallback(
-            $graph,
-            $statements_analyzer,
-            $location,
-            'filter_input',
-            $options,
-            $value->parent_nodes,
-            $type->addParentNodes($value->parent_nodes),
-        );
+        return $default_nodes
+            + $key_nodes
+            + $value_nodes
+            + $this->addCallback('filter_input', $options, $value_nodes);
     }
 
     /**
-     * @param array<string, Union> $args
+     * @return array<string, DataFlowNode>
      */
-    private static function taintInputArray(
-        TaintFlowGraph $graph,
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\FuncCall $stmt,
-        array $args,
-        Context $context,
-        Union $type,
-    ): Union {
-        $codebase = $statements_analyzer->codebase;
-        $input_taints = $codebase->getInputTaints();
-        $location = new CodeLocation($statements_analyzer, $stmt);
-        $definition = $args['options'] ?? null;
-        $result = DataFlowNode::getForAssignment('filter_input_array', $location);
-        $filters = self::getFilters($definition);
+    private function taintInputArray(): array
+    {
+        $definition = $this->args['options'] ?? null;
+        $result = $this->addNode('filter_input_array');
+        $variables = self::getDefinedVariables($definition);
 
-        if ($filters === null) {
-            $type = self::addDefaults($graph, 'filter_input_array', $result, $location, $definition, null, $type);
-            $type = self::addKeys(
-                $graph,
-                $statements_analyzer,
-                $stmt,
-                'filter_input_array',
-                $input_taints,
-                $context,
-                $type,
-                $result,
-            );
+        if ($variables === null) {
+            $this->addDefaults('filter_input_array', $definition, '', $result);
 
             // the same filter for all, unless an array
-            return self::addSource(
-                $graph,
-                $statements_analyzer,
-                $stmt,
+            return $this->addKeys('filter_input_array', self::MAX_KEY_DEPTH) + $this->addSource(
                 'filter_input_array',
-                $input_taints & ~self::getRemovedTaints($codebase, $definition, null),
-                $context,
-                $type,
+                $this->input_taints & ~$this->getRemovedTaints($definition, null),
             );
         }
 
-        $graph->addNode($result);
-        $sources = self::isServer($args)
+        $sources = $this->isServer()
             ? array_filter(
-                $filters,
+                $variables,
                 static fn(int|string $name): bool => ServerVariableTaints::isUserControlled((string) $name),
                 ARRAY_FILTER_USE_KEY,
             )
-            : $filters;
+            : $variables;
         $key_depth = self::getKeyDepth($sources);
         $offset = 0;
 
-        foreach ($filters as $name => [$filter, $flags, $is_flags_known, $may_be_array, $options]) {
-            $type = self::addDefaults(
-                $graph,
-                'filter_input_array',
-                $result,
-                $location,
-                $definition,
-                (string) $name,
-                $type,
-            );
+        foreach ($variables as $name => $filter) {
+            $this->addDefaults('filter_input_array', $definition, '-\'' . $name . '\'', $result);
 
             if (!isset($sources[$name])) {
                 continue;
             }
 
             // the ids of sources are lowercased, the names of variables are not
-            $source_id = 'filter_input_array[\'' . $name . '\']#' . $offset++;
-            $path_type = 'arrayvalue-assignment-\'' . $name . '\'';
+            $id = 'filter_input_array[\'' . $name . '\']#' . $offset++;
+            $value_nodes = $this->addSource($id, $this->input_taints & ~$this->getTaintsRemovedBy($filter));
 
-            $value = self::addSource(
-                $graph,
-                $statements_analyzer,
-                $stmt,
-                $source_id,
-                $input_taints & ~self::getRemovedTaints($codebase, $filter, $flags, $is_flags_known),
-                $context,
-                $type->setParentNodes([]),
+            $this->addVariable(
+                $result,
+                $name,
+                $value_nodes
+                    + $this->addCallback($id, $filter, $value_nodes)
+                    + (self::mayGiveArray($filter) ? $this->addKeys($id, $key_depth) : []),
             );
-
-            $value = self::addCallback(
-                $graph,
-                $statements_analyzer,
-                $location,
-                $source_id,
-                $options,
-                $value->parent_nodes,
-                $value,
-            );
-
-            $type = self::addValue($graph, $value, $result, $path_type, $type);
-
-            if ($may_be_array) {
-                $keys = DataFlowNode::getForAssignment($source_id, $location);
-                self::addKeys(
-                    $graph,
-                    $statements_analyzer,
-                    $stmt,
-                    $source_id,
-                    $input_taints,
-                    $context,
-                    $type,
-                    $keys,
-                    $key_depth,
-                );
-                $graph->addPath($keys, $result, $path_type);
-            }
         }
 
-        return $type->addParentNodes([$result->id => $result]);
+        return [$result->id => $result];
+    }
+
+    /**
+     * The values are those of the array given, without what the filters remove (see filtersVarArray())
+     *
+     * @return array<string, DataFlowNode>
+     */
+    private function taintVarArray(Union $type): array
+    {
+        $definition = $this->args['options'] ?? null;
+        $given = $this->args['array'] ?? null;
+        $given_nodes = $given->parent_nodes ?? [];
+        // what the types can't hold
+        $removed_taints = $type->getTaintsToRemove($this->input_taints)
+            | ($given?->getTaintsToRemove($this->input_taints) ?? 0);
+        $result = $this->addNode('filter_var_array');
+        $variables = self::getDefinedVariables($definition);
+
+        if ($variables === null) {
+            $this->addDefaults('filter_var_array', $definition, '', $result);
+
+            return [$result->id => $result] + ($definition !== null && $definition->allIntLiterals()
+                ? $this->addFiltered(
+                    'filter_var_array',
+                    $given_nodes,
+                    '=',
+                    $removed_taints,
+                    $this->getRemovedTaints($definition, null),
+                    true,
+                )
+                : []);
+        }
+
+        foreach ($variables as $name => $filter) {
+            $this->addDefaults('filter_var_array', $definition, '-\'' . $name . '\'', $result);
+
+            $id = 'filter_var_array[\'' . $name . '\']';
+            $value_nodes = $this->addFiltered(
+                $id,
+                $given_nodes,
+                'arrayvalue-fetch-\'' . $name . '\'',
+                $removed_taints,
+                $this->getTaintsRemovedBy($filter),
+                self::mayGiveArray($filter),
+            );
+
+            $this->addVariable($result, $name, $value_nodes + $this->addCallback($id, $filter, $value_nodes));
+        }
+
+        return [$result->id => $result];
+    }
+
+    /**
+     * What $path_type gets from $given_nodes, without $filtered_taints but for the keys of the arrays in it
+     *
+     * @param array<string, DataFlowNode> $given_nodes
+     * @return array<string, DataFlowNode>
+     */
+    private function addFiltered(
+        string $id,
+        array $given_nodes,
+        string $path_type,
+        int $removed_taints,
+        int $filtered_taints,
+        bool $may_be_array,
+    ): array {
+        if ($given_nodes === []) {
+            return [];
+        }
+
+        $value = $this->addNode($id . ' value');
+
+        foreach ($given_nodes as $given_node) {
+            $this->graph->addPath($given_node, $value, $path_type, 0, $removed_taints);
+        }
+
+        if ($filtered_taints === 0) {
+            return [$value->id => $value];
+        }
+
+        $filtered = $this->addNode($id . ' filtered');
+        $this->graph->addPath($value, $filtered, '=', 0, $filtered_taints);
+
+        return [$filtered->id => $filtered]
+            + ($may_be_array ? $this->addKeysOf($id, [$value->id => $value]) : []);
     }
 
     /**
      * How many arrays in one another the keys are followed in, within MAX_FLOWS
      *
-     * @param array<array-key, array{Union|null, Union|null, bool, bool, Union}> $filters
+     * @param array<array-key, Union> $variables
      * @psalm-pure
      */
-    private static function getKeyDepth(array $filters): int
+    private static function getKeyDepth(array $variables): int
     {
-        $arrays = 0;
-
-        foreach ($filters as [, , , $may_be_array]) {
-            if ($may_be_array) {
-                $arrays++;
-            }
-        }
+        $arrays = count(array_filter($variables, self::mayGiveArray(...)));
 
         return $arrays === 0
             ? self::MAX_KEY_DEPTH
-            : max(1, min(self::MAX_KEY_DEPTH, intdiv(self::MAX_FLOWS - count($filters), $arrays)));
+            : max(1, min(self::MAX_KEY_DEPTH, intdiv(self::MAX_FLOWS - count($variables), $arrays)));
     }
 
     /**
-     * @param array<string, Union> $args
-     * @psalm-pure
+     * @psalm-mutation-free
      */
-    private static function isServer(array $args): bool
+    private function isServer(): bool
     {
-        return isset($args['type'])
-            && $args['type']->isSingleIntLiteral()
-            && $args['type']->getSingleIntLiteral()->value === INPUT_SERVER;
+        $type = $this->args['type'] ?? null;
+
+        return $type !== null
+            && $type->isSingleIntLiteral()
+            && $type->getSingleIntLiteral()->value === INPUT_SERVER;
     }
 
     /**
@@ -410,7 +360,7 @@ final class FilterInputTaints
                 ) {
                     return true;
                 }
-            } else {
+            } elseif (!$atomic instanceof TArray || !$atomic->isEmptyArray()) {
                 return true;
             }
         }
@@ -419,168 +369,155 @@ final class FilterInputTaints
     }
 
     /**
-     * $type with sources of the keys of the array in $result, and of those in it
+     * Whether what the definition gives for a variable may have the filter give an array: an int is a filter, not
+     * flags
+     *
+     * @psalm-pure
      */
-    private static function addKeys(
-        TaintFlowGraph $graph,
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\FuncCall $stmt,
-        string $source_id,
-        int $taints,
-        Context $context,
-        Union $type,
-        DataFlowNode $result,
-        int $depth = self::MAX_KEY_DEPTH,
-    ): Union {
-        $keys = self::addSource(
-            $graph,
-            $statements_analyzer,
-            $stmt,
-            $source_id . ' keys',
-            $taints,
-            $context,
-            $type->setParentNodes([]),
-        );
+    private static function mayGiveArray(Union $filter): bool
+    {
+        return !$filter->isInt() && self::mayBeArray($filter);
+    }
 
-        $graph->addNode($result);
-        $location = new CodeLocation($statements_analyzer, $stmt);
+    /**
+     * Sources of the keys of the array $id gives, and of those in it
+     *
+     * @return array<string, DataFlowNode>
+     */
+    private function addKeys(string $id, int $depth): array
+    {
+        $result = $this->addNode($id);
 
-        foreach ($keys->parent_nodes as $key_node) {
-            self::addKey($graph, $key_node, $source_id, $location, $result, $depth);
+        foreach ($this->addSource($id . ' keys', $this->input_taints) as $key_node) {
+            $this->addKey($key_node, $id, $result, $depth);
         }
 
-        return $type->addParentNodes([$result->id => $result]);
+        return [$result->id => $result];
     }
 
     /**
      * Makes $key a key of the array in $result, and of the arrays in it, up to $max_depth arrays in one another
      */
-    private static function addKey(
-        TaintFlowGraph $graph,
-        DataFlowNode $key,
-        string $id,
-        CodeLocation $location,
-        DataFlowNode $result,
-        int $max_depth,
-    ): void {
-        $graph->addPath($key, $result, 'arraykey-assignment');
+    private function addKey(DataFlowNode $key, string $id, DataFlowNode $result, int $max_depth): void
+    {
+        $this->graph->addPath($key, $result, 'arraykey-assignment');
 
         $outer = $result;
         for ($depth = 2; $depth <= $max_depth; $depth++) {
-            $inner = DataFlowNode::getForAssignment($id . ' keys at depth ' . $depth, $location);
-            $graph->addNode($inner);
-            $graph->addPath($key, $inner, 'arraykey-assignment');
-            $graph->addPath($inner, $outer, 'arrayvalue-assignment');
+            $inner = $this->addNode($id . ' keys at depth ' . $depth);
+            $this->graph->addPath($key, $inner, 'arraykey-assignment');
+            $this->graph->addPath($inner, $outer, 'arrayvalue-assignment');
             $outer = $inner;
         }
     }
 
     /**
-     * $type with the keys of the array filtered
+     * The keys of the array in $value_nodes, and of the arrays in it, up to MAX_KEY_DEPTH arrays in one another
+     *
+     * @param array<string, DataFlowNode> $value_nodes
+     * @return array<string, DataFlowNode>
      */
-    private static function addKeysOf(
-        TaintFlowGraph $graph,
-        CodeLocation $location,
-        ?Union $value,
-        Union $type,
-    ): Union {
-        if ($value === null || $value->parent_nodes === []) {
-            return $type;
+    private function addKeysOf(string $id, array $value_nodes): array
+    {
+        if ($value_nodes === []) {
+            return [];
         }
 
-        $key = DataFlowNode::getForAssignment('filter_var key', $location);
-        $result = DataFlowNode::getForAssignment('filter_var keys', $location);
-        $graph->addNode($key);
-        $graph->addNode($result);
+        $key = $this->addNode($id . ' key');
+        $result = $this->addNode($id . ' keys');
 
-        foreach ($value->parent_nodes as $parent_node) {
-            $graph->addPath($parent_node, $key, 'arraykey-fetch');
+        foreach ($value_nodes as $value_node) {
+            $this->graph->addPath($value_node, $key, 'arraykey-fetch');
         }
 
-        $outer_nodes = $value->parent_nodes;
+        $outer_nodes = $value_nodes;
         for ($depth = 2; $depth <= self::MAX_KEY_DEPTH; $depth++) {
-            $inner = DataFlowNode::getForAssignment('filter_var value at depth ' . $depth, $location);
-            $graph->addNode($inner);
+            $inner = $this->addNode($id . ' value at depth ' . $depth);
 
             foreach ($outer_nodes as $outer_node) {
-                $graph->addPath($outer_node, $inner, 'arrayvalue-fetch');
+                $this->graph->addPath($outer_node, $inner, 'arrayvalue-fetch');
             }
 
-            $graph->addPath($inner, $key, 'arraykey-fetch');
+            $this->graph->addPath($inner, $key, 'arraykey-fetch');
             $outer_nodes = [$inner];
         }
 
-        self::addKey($graph, $key, 'filter_var', $location, $result, self::MAX_KEY_DEPTH);
+        $this->addKey($key, $id, $result, self::MAX_KEY_DEPTH);
 
-        return $type->addParentNodes([$result->id => $result]);
+        return [$result->id => $result];
     }
 
     /**
-     * $type with what the options give as the default value
+     * What the options give as the default value
+     *
+     * @param array<string, DataFlowNode> $given_nodes the nodes of the options
+     * @return array<string, DataFlowNode>
      */
-    private static function addDefault(
-        TaintFlowGraph $graph,
-        string $id,
-        CodeLocation $location,
-        ?Union $options,
-        Union $type,
-    ): Union {
-        if ($options === null || $options->parent_nodes === []) {
-            return $type;
+    private function addDefault(string $id, array $given_nodes): array
+    {
+        if ($given_nodes === []) {
+            return [];
         }
 
-        $options_node = DataFlowNode::getForAssignment($id . ' options', $location);
-        $default_node = DataFlowNode::getForAssignment($id . ' default', $location);
-        $graph->addNode($options_node);
-        $graph->addNode($default_node);
+        $options_node = $this->addNode($id . ' options');
+        $default_node = $this->addNode($id . ' default');
 
-        foreach ($options->parent_nodes as $parent_node) {
-            $graph->addPath($parent_node, $options_node, 'arrayvalue-fetch-\'options\'');
+        foreach ($given_nodes as $given_node) {
+            $this->graph->addPath($given_node, $options_node, 'arrayvalue-fetch-\'options\'');
         }
 
-        $graph->addPath($options_node, $default_node, 'arrayvalue-fetch-\'default\'');
+        $this->graph->addPath($options_node, $default_node, 'arrayvalue-fetch-\'default\'');
 
-        return $type->addParentNodes([$default_node->id => $default_node]);
+        return [$default_node->id => $default_node];
     }
 
     /**
-     * $type with the values of $value under a key of the array in $result
+     * Puts in $result what the definition of filter_input_array() or filter_var_array() gives as the default value of
+     * the variable whose name ends the types of the paths ($key), or of any of them
      */
-    private static function addValue(
-        TaintFlowGraph $graph,
-        Union $value,
-        DataFlowNode $result,
-        string $path_type,
-        Union $type,
-    ): Union {
-        if ($value->parent_nodes === []) {
-            return $type;
+    private function addDefaults(string $function_id, ?Union $definition, string $key, DataFlowNode $result): void
+    {
+        if ($definition === null || $definition->parent_nodes === []) {
+            return;
         }
 
-        $graph->addNode($result);
+        $definition_node = $this->addNode($function_id . ' definition' . $key);
 
-        foreach ($value->parent_nodes as $parent_node) {
-            $graph->addPath($parent_node, $result, $path_type);
+        foreach ($definition->parent_nodes as $parent_node) {
+            $this->graph->addPath($parent_node, $definition_node, 'arrayvalue-fetch' . $key);
         }
 
-        return $type->addParentNodes([$result->id => $result]);
+        $default_nodes = $this->addDefault($function_id . $key, [$definition_node->id => $definition_node]);
+
+        foreach ($default_nodes as $default_node) {
+            $this->graph->addPath($default_node, $result, 'arrayvalue-assignment' . $key);
+        }
     }
 
     /**
-     * $type with what the callback in the options (`['options' => $callback]`, for FILTER_CALLBACK) returns, which is
-     * given the values in $value_nodes
+     * Puts $value_nodes under the name of a variable in the array in $result
      *
      * @param array<string, DataFlowNode> $value_nodes
      */
-    private static function addCallback(
-        TaintFlowGraph $graph,
-        StatementsAnalyzer $statements_analyzer,
-        CodeLocation $location,
-        string $id,
-        ?Union $options,
-        array $value_nodes,
-        Union $type,
-    ): Union {
+    private function addVariable(DataFlowNode $result, int|string $name, array $value_nodes): void
+    {
+        foreach ($value_nodes as $value_node) {
+            $this->graph->addPath($value_node, $result, 'arrayvalue-assignment-\'' . $name . '\'');
+        }
+    }
+
+    /**
+     * What the callback in the options (`['options' => $callback]`, for FILTER_CALLBACK) returns, which is given the
+     * values in $value_nodes
+     *
+     * @param array<string, DataFlowNode> $value_nodes
+     * @return array<string, DataFlowNode>
+     */
+    private function addCallback(string $id, ?Union $options, array $value_nodes): array
+    {
+        $return_nodes = [];
+        $path_type = self::mayBeArray($options) ? 'arrayvalue-fetch' : '=';
+
         foreach ($options?->getAtomicTypes() ?? [] as $atomic) {
             $callback = $atomic instanceof TKeyedArray ? $atomic->properties['options'] ?? null : null;
 
@@ -588,69 +525,23 @@ final class FilterInputTaints
                 continue;
             }
 
-            $values_node = DataFlowNode::getForAssignment($id . ' callback value', $location);
-            $graph->addNode($values_node);
+            $values_node = $this->addNode($id . ' callback value');
 
             foreach ($value_nodes as $value_node) {
-                $graph->addPath($value_node, $values_node, '=');
-
-                if (self::mayBeArray($options)) {
-                    $graph->addPath($value_node, $values_node, 'arrayvalue-fetch');
-                }
+                $this->graph->addPath($value_node, $values_node, $path_type);
             }
 
-            $type = $type->addParentNodes(FunctionCallReturnTypeFetcher::taintCallablesGiven(
-                $statements_analyzer,
-                $graph,
+            $return_nodes += FunctionCallReturnTypeFetcher::taintCallablesGiven(
+                $this->statements_analyzer,
+                $this->graph,
                 $id . ' callback',
                 $callback,
                 $values_node,
-                $location,
-            ));
+                $this->location,
+            );
         }
 
-        return $type;
-    }
-
-    /**
-     * $type with what the definition of filter_input_array() or filter_var_array() gives as the default value of the
-     * variable $name, or of any of them
-     */
-    private static function addDefaults(
-        TaintFlowGraph $graph,
-        string $id,
-        DataFlowNode $result,
-        CodeLocation $location,
-        ?Union $definition,
-        ?string $name,
-        Union $type,
-    ): Union {
-        if ($definition === null || $definition->parent_nodes === []) {
-            return $type;
-        }
-
-        $key = $name === null ? '' : '-\'' . $name . '\'';
-        $definition_node = DataFlowNode::getForAssignment($id . ' definition' . $key, $location);
-        $graph->addNode($definition_node);
-
-        foreach ($definition->parent_nodes as $parent_node) {
-            $graph->addPath($parent_node, $definition_node, 'arrayvalue-fetch' . $key);
-        }
-
-        $defaults = self::addDefault(
-            $graph,
-            $id . $key,
-            $location,
-            $definition->setParentNodes([$definition_node->id => $definition_node]),
-            $definition->setParentNodes([]),
-        );
-
-        $graph->addNode($result);
-        foreach ($defaults->parent_nodes as $default_node) {
-            $graph->addPath($default_node, $result, 'arrayvalue-assignment' . $key);
-        }
-
-        return $type->addParentNodes([$result->id => $result]);
+        return $return_nodes;
     }
 
     /**
@@ -680,60 +571,52 @@ final class FilterInputTaints
     }
 
     /**
-     * The filters of the definition given to filter_input_array() or filter_var_array(), their flags, whether these
-     * are known, whether they may have the filter give an array, and the whole of it, by the names of the variables;
-     * null if it isn't a known one
+     * What the definition given to filter_input_array() or filter_var_array() gives for the variables (a filter, or an
+     * array with it, its flags and its options), by their names; null if it isn't a known one
      *
-     * @return array<array-key, array{Union|null, Union|null, bool, bool, Union}>|null
+     * @return array<array-key, Union>|null
      * @psalm-pure
      */
-    private static function getFilters(?Union $definition): ?array
+    private static function getDefinedVariables(?Union $definition): ?array
     {
-        if ($definition === null || !$definition->isSingleAtomic()) {
-            return null;
-        }
+        $array = $definition !== null && $definition->isSingleAtomic() ? $definition->getSingleAtomic() : null;
 
-        $array = $definition->getSingleAtomic();
+        return $array instanceof TKeyedArray && $array->fallback_params === null ? $array->properties : null;
+    }
 
-        if (!$array instanceof TKeyedArray || $array->fallback_params !== null) {
-            return null;
-        }
+    /**
+     * What the filter the definition gives for a variable removes
+     */
+    private function getTaintsRemovedBy(Union $filter): int
+    {
+        // only what each of the types removes is
+        $removed_taints = ~0;
 
-        $filters = [];
+        foreach ($filter->getAtomicTypes() as $atomic) {
+            $flags = $atomic instanceof TKeyedArray ? $atomic->properties['flags'] ?? null : null;
 
-        foreach ($array->properties as $name => $property) {
-            $options = $property->isSingleAtomic() ? $property->getSingleAtomic() : null;
-
-            if ($options instanceof TKeyedArray) {
-                $flags = $options->properties['flags'] ?? null;
-                $filters[$name] = [
-                    $options->properties['filter'] ?? null,
+            $removed_taints &= $atomic instanceof TKeyedArray
+                ? $this->getRemovedTaints(
+                    $atomic->properties['filter'] ?? null,
                     $flags,
-                    $flags !== null ? !$flags->possibly_undefined : $options->fallback_params === null,
-                    self::mayBeArray($property),
-                    $property,
-                ];
-            } else {
-                $filters[$name] = [$property, null, true, !$property->allIntLiterals(), $property];
-            }
+                    $flags !== null ? !$flags->possibly_undefined : $atomic->fallback_params === null,
+                )
+                : $this->getRemovedTaints(new Union([$atomic]), null);
         }
 
-        return $filters;
+        return $removed_taints;
     }
 
     /**
      * What the filter removes, as filter_var() does (see its stub)
      */
-    private static function getRemovedTaints(
-        Codebase $codebase,
-        ?Union $filter,
-        ?Union $flags,
-        bool $is_flags_known = true,
-    ): int {
-        if ($filter === null || $filter->possibly_undefined) {
+    private function getRemovedTaints(?Union $filter, ?Union $flags, bool $is_flags_known = true): int
+    {
+        if ($filter === null || $filter->possibly_undefined || !$filter->isInt()) {
             return 0;
         }
 
+        $codebase = $this->statements_analyzer->codebase;
         $storage = $codebase->functions->getStorage(null, 'filter_var');
         $types_by_param = [1 => $filter];
 
@@ -750,25 +633,27 @@ final class FilterInputTaints
         );
     }
 
-    private static function addSource(
-        TaintFlowGraph $graph,
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\FuncCall $stmt,
-        string $source_id,
-        int $taints,
-        Context $context,
-        Union $type,
-    ): Union {
-        return $taints === 0
-            ? $type
-            : InternalTaintSourceMap::addSource(
-                $graph,
-                $statements_analyzer,
-                $stmt,
-                $source_id,
-                $taints,
-                $context,
-                $type,
-            );
+    private function addNode(string $id): DataFlowNode
+    {
+        $node = DataFlowNode::getForAssignment($id, $this->location);
+        $this->graph->addNode($node);
+
+        return $node;
+    }
+
+    /**
+     * @return array<string, DataFlowNode>
+     */
+    private function addSource(string $id, int $taints): array
+    {
+        return $taints === 0 ? [] : InternalTaintSourceMap::addSource(
+            $this->graph,
+            $this->statements_analyzer,
+            $this->stmt,
+            $id,
+            $taints,
+            $this->context,
+            Type::getMixed(),
+        )->parent_nodes;
     }
 }

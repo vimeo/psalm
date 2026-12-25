@@ -356,6 +356,24 @@ final class UnusedVariableTest extends TestCase
 
                     echo Repository::load("a");',
             ],
+            'argumentsOfCloneWithAreUsed' => [
+                'code' => '<?php
+                    final class Foo {
+                        public int $x = 0;
+                    }
+                    function withX(Foo $foo, string $name): Foo {
+                        $x = 5;
+                        $copy = clone($foo, ["x" => $x]);
+                        $y = 6;
+                        $copy = clone($copy, [$name => $y]);
+                        $properties = ["x" => 7];
+                        $copy = clone($copy, $properties);
+                        return $copy;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
             'methodNameOfAStaticCallOnAStringIsUsed' => [
                 'code' => '<?php
                     function f(string $class): void {
@@ -536,6 +554,18 @@ final class UnusedVariableTest extends TestCase
                         };
                     }',
             ],
+            'objectAClosureIsCalledOnIsUsed' => [
+                'code' => '<?php
+                    final class A {
+                        public int $value = 1;
+                    }
+
+                    function f(Closure $closure, A $given): void {
+                        $a = new A();
+                        $closure->call($a);
+                        $closure->call($given);
+                    }',
+            ],
             'possiblyUndefinedVariableReadInAnArrowFunctionIsUsed' => [
                 'code' => '<?php
                     function f(bool $b): ?int {
@@ -580,6 +610,15 @@ final class UnusedVariableTest extends TestCase
                         $a[$i++] = $i;
 
                         return $a;
+                    }',
+            ],
+            'variableReadInTheKeyOfAnArrayItemWhoseValueAssignsIt' => [
+                'code' => '<?php
+                    function f(int $x): array {
+                        $a = [];
+                        $a[$x + 1] = $x = 5;
+
+                        return $a + [$x];
                     }',
             ],
             'incrementInTheKeyOfAnArrayItemIsReadByTheNextIteration' => [
@@ -1271,6 +1310,32 @@ final class UnusedVariableTest extends TestCase
 
                     echo $a;',
             ],
+            'variableOnlyReadByACoalesceInALoopThatAssignsItLater' => [
+                'code' => '<?php
+                    function text(): string {
+                        return rand(0, 1) ? "a" : "b";
+                    }
+
+                    function coalesce(): void {
+                        while (rand(0, 1)) {
+                            echo $x ?? "";
+
+                            if (rand(0, 1)) {
+                                $x = text();
+                            }
+                        }
+                    }
+
+                    function ternary(): void {
+                        while (rand(0, 1)) {
+                            echo isset($x) ? $x : "";
+
+                            if (rand(0, 1)) {
+                                $x = text();
+                            }
+                        }
+                    }',
+            ],
             'loopReassigned' => [
                 'code' => '<?php
                     $a = false;
@@ -1573,6 +1638,24 @@ final class UnusedVariableTest extends TestCase
                         echo (string) $GLOBALS["a"];
                     }
                     example();',
+            ],
+            'varOfAnotherVariableAboveStatic' => [
+                'code' => '<?php
+                    function f(int $value): void {
+                        $b = $value;
+                        /** @var positive-int $b */
+                        static $a = 1;
+                        echo $a, $b;
+                    }',
+            ],
+            'varOfAnotherVariableAboveGlobal' => [
+                'code' => '<?php
+                    function f(int $value): void {
+                        $b = $value;
+                        /** @var positive-int $b */
+                        global $argc;
+                        echo $argc, $b;
+                    }',
             ],
             'globalReadThroughGlobalsByAVariableName' => [
                 'code' => '<?php
@@ -2274,6 +2357,23 @@ final class UnusedVariableTest extends TestCase
                                 static::${$var};
                             }
                         }
+                    }',
+            ],
+            'usedAsStaticPropertyFetchOnAClassKnownByClassExists' => [
+                'code' => '<?php
+                    function foo(): void {
+                        if (class_exists("Foo")) {
+                            $var = "something";
+                            print_r(Foo::$$var);
+                        }
+                    }',
+            ],
+            'usedAsStaticPropertyFetchOnAClassString' => [
+                'code' => '<?php
+                    /** @param class-string $class */
+                    function foo(string $class): void {
+                        $var = "something";
+                        print_r($class::$$var);
                     }',
             ],
             'setInLoopThatsAlwaysEntered' => [

@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use PhpParser;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -21,6 +22,7 @@ use Psalm\Issue\InvalidOperand;
 use Psalm\Issue\PossiblyInvalidOperand;
 use Psalm\IssueBuffer;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
@@ -37,6 +39,7 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_push;
 use function array_values;
 
 /**
@@ -60,82 +63,31 @@ final class BitwiseNotAnalyzer
         } else {
             $acceptable_types = [];
             $unacceptable_type = null;
-            $has_valid_operand = false;
 
-            $type_parts = array_values($stmt_expr_type->getAtomicTypes());
-            for ($i = 0; isset($type_parts[$i]); $i++) {
-                $type_part = $type_parts[$i];
-                if ($type_part instanceof TTemplateParam) {
-                    foreach ($type_part->as->getAtomicTypes() as $bound_part) {
-                        $type_parts[] = $bound_part;
-                    }
-                } elseif ($kind_parts = AtomicParts::getKindParts($type_part)) {
-                    foreach ($kind_parts as $kind_part) {
-                        $type_parts[] = $kind_part;
-                    }
-                } elseif ($type_part instanceof TInt || $type_part instanceof TString) {
-                    if ($type_part instanceof TLiteralInt) {
-                        $type_part = new TLiteralInt(~$type_part->value);
-                    } elseif ($type_part instanceof TLiteralString) {
-                        $type_part = Type::getAtomicStringFromLiteral(~$type_part->value);
-                    } elseif ($type_part instanceof TIntRange) {
-                        // ~$i is -$i - 1
-                        $type_part = new TIntRange(
-                            $type_part->max_bound === null ? null : ~$type_part->max_bound,
-                            $type_part->min_bound === null ? null : ~$type_part->min_bound,
-                        );
-                    } elseif ($type_part instanceof TInt) {
-                        if (!$type_part instanceof TNonspecificLiteralInt) {
-                            $type_part = new TInt();
-                        }
-                    } elseif (!$type_part instanceof TSingleLetter) {
-                        // every byte is flipped, only the length is kept
-                        $non_empty = AtomicTypeComparator::isContainedBy(
-                            $statements_analyzer->codebase,
-                            $type_part,
-                            new TNonEmptyString(),
-                        );
+            foreach (self::getOperandParts($stmt_expr_type) as $type_part) {
+                if ($type_part instanceof TLiteralFloat && !ArithmeticOpAnalyzer::isExactInt($type_part->value)) {
+                    IssueBuffer::maybeAdd(
+                        new ImplicitFloatToIntCast(
+                            'The operand of a bitwise operation is converted to an int, got '
+                                . $type_part->getId(),
+                            new CodeLocation($statements_analyzer, $stmt->expr),
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
 
-                        if ($type_part instanceof TNonspecificLiteralString) {
-                            $type_part = $non_empty
-                                ? new TNonEmptyNonspecificLiteralString()
-                                : new TNonspecificLiteralString();
-                        } else {
-                            $type_part = $non_empty ? new TNonEmptyString() : new TString();
-                        }
-                    }
+                $result_part = self::getResultPart($statements_analyzer->codebase, $type_part);
 
-                    $acceptable_types[] = $type_part;
-                    $has_valid_operand = true;
-                } elseif ($type_part instanceof TFloat) {
-                    if ($type_part instanceof TLiteralFloat && !ArithmeticOpAnalyzer::isExactInt($type_part->value)) {
-                        IssueBuffer::maybeAdd(
-                            new ImplicitFloatToIntCast(
-                                'The operand of a bitwise operation is converted to an int, got '
-                                    . $type_part->getId(),
-                                new CodeLocation($statements_analyzer, $stmt->expr),
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
-                    }
-
-                    $int = $type_part instanceof TLiteralFloat ? LiteralCast::toInt($type_part->value) : null;
-                    $type_part = $int === null ? new TInt : new TLiteralInt(~$int);
-
-                    $acceptable_types[] = $type_part;
-                    $has_valid_operand = true;
-                } elseif ($type_part instanceof TMixed) {
-                    // ~-1 is 0: what a non-empty-mixed gives may be falsy
-                    $acceptable_types[] = new TMixed();
-                    $has_valid_operand = true;
-                } elseif (!$unacceptable_type) {
-                    $unacceptable_type = $type_part;
+                if ($result_part !== null) {
+                    $acceptable_types[] = $result_part;
+                } else {
+                    $unacceptable_type ??= $type_part;
                 }
             }
 
             if ($unacceptable_type || !$acceptable_types) {
                 $message = 'Cannot negate a non-numeric non-string type ' . $unacceptable_type;
-                if ($has_valid_operand) {
+                if ($acceptable_types !== []) {
                     IssueBuffer::maybeAdd(
                         new PossiblyInvalidOperand(
                             $message,
@@ -158,7 +110,9 @@ final class BitwiseNotAnalyzer
                 // a TString and a TNonEmptyString share a key, so they are combined rather than put in a Union
                 $statements_analyzer->node_data->setType(
                     $stmt,
-                    TypeCombiner::combine($acceptable_types, $statements_analyzer->codebase),
+                    TypeCombiner::combine($acceptable_types, $statements_analyzer->codebase)->setProperties([
+                        'kind_from_docblock' => ArithmeticOpAnalyzer::isKindFromDocblock($stmt->expr, $stmt_expr_type),
+                    ]),
                 );
             }
         }
@@ -172,6 +126,105 @@ final class BitwiseNotAnalyzer
         self::addDataFlow($statements_analyzer, $stmt, $stmt->expr);
 
         return true;
+    }
+
+    /**
+     * The type of `~` of an operand of this type, null if PHP can't negate it
+     */
+    public static function getResultType(Codebase $codebase, Union $operand_type): ?Union
+    {
+        $result_parts = [];
+
+        foreach (self::getOperandParts($operand_type) as $type_part) {
+            $result_part = self::getResultPart($codebase, $type_part);
+
+            if ($result_part === null) {
+                return null;
+            }
+
+            $result_parts[] = $result_part;
+        }
+
+        return TypeCombiner::combine($result_parts, $codebase);
+    }
+
+    /**
+     * The types of the operand, with those a template or a type such as `scalar` stands for in its place
+     *
+     * @return non-empty-list<Atomic>
+     * @psalm-pure
+     */
+    private static function getOperandParts(Union $operand_type): array
+    {
+        $operand_parts = [];
+        $type_parts = array_values($operand_type->getAtomicTypes());
+
+        for ($i = 0; isset($type_parts[$i]); $i++) {
+            $type_part = $type_parts[$i];
+            $inner_parts = $type_part instanceof TTemplateParam
+                ? $type_part->as->getAtomicTypes()
+                : AtomicParts::getKindParts($type_part);
+
+            if ($inner_parts) {
+                array_push($type_parts, ...array_values($inner_parts));
+            } else {
+                $operand_parts[] = $type_part;
+            }
+        }
+
+        /** @var non-empty-list<Atomic> $operand_parts a type only stands for others that are in the list too */
+        return $operand_parts;
+    }
+
+    private static function getResultPart(Codebase $codebase, Atomic $type_part): ?Atomic
+    {
+        if ($type_part instanceof TLiteralInt) {
+            return new TLiteralInt(~$type_part->value);
+        }
+
+        if ($type_part instanceof TIntRange) {
+            // ~$i is -$i - 1
+            return new TIntRange(
+                $type_part->max_bound === null ? null : ~$type_part->max_bound,
+                $type_part->min_bound === null ? null : ~$type_part->min_bound,
+            );
+        }
+
+        if ($type_part instanceof TInt) {
+            return $type_part instanceof TNonspecificLiteralInt ? $type_part : new TInt();
+        }
+
+        if ($type_part instanceof TFloat) {
+            $int = $type_part instanceof TLiteralFloat ? LiteralCast::toInt($type_part->value) : null;
+
+            return $int === null ? new TInt() : new TLiteralInt(~$int);
+        }
+
+        if ($type_part instanceof TMixed) {
+            // ~-1 is 0: what a non-empty-mixed gives may be falsy
+            return new TMixed();
+        }
+
+        if ($type_part instanceof TLiteralString) {
+            return Type::getAtomicStringFromLiteral(~$type_part->value);
+        }
+
+        if ($type_part instanceof TSingleLetter) {
+            return $type_part;
+        }
+
+        if (!$type_part instanceof TString) {
+            return null;
+        }
+
+        // every byte is flipped, only the length is kept
+        $non_empty = AtomicTypeComparator::isContainedBy($codebase, $type_part, new TNonEmptyString());
+
+        if ($type_part instanceof TNonspecificLiteralString) {
+            return $non_empty ? new TNonEmptyNonspecificLiteralString() : new TNonspecificLiteralString();
+        }
+
+        return $non_empty ? new TNonEmptyString() : new TString();
     }
 
     private static function addDataFlow(

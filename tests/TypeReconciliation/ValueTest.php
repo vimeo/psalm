@@ -1783,6 +1783,30 @@ final class ValueTest extends TestCase
                     }
                     PHP,
             ],
+            'shapeIdenticalToAnArrayStaysNonEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param non-empty-array{a?: int|string, b?: int|string} $a
+                     * @param array<string, int> $b
+                     */
+                    function f(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = non-empty-array{a?: int, b?: int} */;
+                        }
+                    }
+
+                    /**
+                     * @param array{a?: int|string, b?: int|string} $a
+                     * @param non-empty-array<string, int> $b
+                     */
+                    function g(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = non-empty-array{a?: int, b?: int} */;
+                        }
+                    }
+                    PHP,
+            ],
             'callableIdenticalToObjectIsCallableObject' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1991,6 +2015,17 @@ final class ValueTest extends TestCase
                         return null;
                     }
                     PHP,
+            ],
+            'lowercaseStringMayBeTheNameOfAClass' => [
+                'code' => '<?php
+                    /**
+                     * @param lowercase-string $lowercase
+                     * @param non-falsy-string&lowercase-string $nonFalsy
+                     * @param class-string $class
+                     */
+                    function same(string $lowercase, string $nonFalsy, string $class, object $object): bool {
+                        return $lowercase === get_class($object) || $nonFalsy === $class;
+                    }',
             ],
             'nonEmptyLiteralStringIdenticalToALowercaseStringStaysALiteralString' => [
                 'code' => <<<'PHP'
@@ -2367,7 +2402,7 @@ final class ValueTest extends TestCase
                             /** @psalm-check-type-exact $c = callable */
                         }
                         if (!is_countable($i)) { // a Generator
-                            /** @psalm-check-type-exact $i = iterable<mixed, mixed> */
+                            /** @psalm-check-type-exact $i = Traversable */
                         }
                     }
                     PHP,

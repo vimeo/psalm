@@ -9687,6 +9687,11 @@ return array (
     70 => 'redis',
     86 => NULL,
   ),
+  'redisblessscaniterator::' => 
+  array (
+    74 => 'redis',
+    86 => NULL,
+  ),
   'rediscluster::' => 
   array (
     70 => 'redis',
@@ -12367,6 +12372,46 @@ return array (
     82 => 'swoole',
     86 => NULL,
   ),
+  'swoole\\mongodb\\clientpool::' => 
+  array (
+    82 => 'swoole',
+    86 => NULL,
+  ),
+  'swoole\\mongodb\\clientslot::' => 
+  array (
+    82 => 'swoole',
+    86 => NULL,
+  ),
+  'swoole\\mongodb\\cursorbatch::' => 
+  array (
+    82 => 'swoole',
+    86 => NULL,
+  ),
+  'swoole\\mongodb\\cursorbuffer::' => 
+  array (
+    82 => 'swoole',
+    86 => NULL,
+  ),
+  'swoole\\mongodb\\remotecollection::' => 
+  array (
+    82 => 'swoole',
+    86 => NULL,
+  ),
+  'swoole\\mongodb\\selectioncache::' => 
+  array (
+    82 => 'swoole',
+    86 => NULL,
+  ),
+  'swoole\\mongodb\\valuecodec::' => 
+  array (
+    82 => 'swoole',
+    86 => NULL,
+  ),
+  'swoole\\mongodb\\writesnapshot::' => 
+  array (
+    82 => 'swoole',
+    86 => NULL,
+  ),
   'swoole\\multibytestringobject::' => 
   array (
     80 => 'swoole',
@@ -12452,6 +12497,11 @@ return array (
     82 => 'swoole',
     86 => NULL,
   ),
+  'swoole\\remoteobject\\adapter::' => 
+  array (
+    82 => 'swoole',
+    86 => NULL,
+  ),
   'swoole\\remoteobject\\client::' => 
   array (
     82 => 'swoole',
@@ -12463,6 +12513,21 @@ return array (
     86 => NULL,
   ),
   'swoole\\remoteobject\\exception::' => 
+  array (
+    82 => 'swoole',
+    86 => NULL,
+  ),
+  'swoole\\remoteobject\\localiterator::' => 
+  array (
+    82 => 'swoole',
+    86 => NULL,
+  ),
+  'swoole\\remoteobject\\localproxy::' => 
+  array (
+    82 => 'swoole',
+    86 => NULL,
+  ),
+  'swoole\\remoteobject\\localresult::' => 
   array (
     82 => 'swoole',
     86 => NULL,

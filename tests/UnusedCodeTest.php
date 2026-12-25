@@ -17,12 +17,13 @@ use Psalm\Plugin\EventHandler\Event\MethodExistenceProviderEvent;
 use Psalm\Storage\Capabilities;
 
 use function array_column;
+use function array_keys;
 use function array_map;
 use function getcwd;
 use function ksort;
 use function preg_quote;
 use function sort;
-use function strpos;
+use function str_contains;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -46,7 +47,7 @@ final class UnusedCodeTest extends TestCase
     public function testValidCode(string $code, array $ignored_issues = []): void
     {
         $test_name = $this->getTestName();
-        if (strpos($test_name, 'SKIPPED-') !== false) {
+        if (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
@@ -80,7 +81,7 @@ final class UnusedCodeTest extends TestCase
         array $error_levels = [],
         ?string $php_version = null,
     ): void {
-        if (strpos($this->getTestName(), 'SKIPPED-') !== false) {
+        if (str_contains($this->getTestName(), 'SKIPPED-')) {
             $this->markTestSkipped();
         }
 
@@ -281,6 +282,108 @@ final class UnusedCodeTest extends TestCase
         }
 
         $this->assertSame(['3:15-17 $b', '7:16-18 $c', '11:15-17 $d'], $issues);
+    }
+
+    public function testExpressionsWithoutEffectAreReportedUnused(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Text {
+                    public string $value = "";
+
+                    public function __toString(): string {
+                        return $this->value;
+                    }
+                }
+
+                /**
+                 * @param ArrayAccess<string, int> $access
+                 * @param array<string, int> $map
+                 * @param list<Text> $texts
+                 */
+                function f(
+                    Text $text,
+                    array $texts,
+                    ?Text $maybe_text,
+                    ArrayAccess $access,
+                    array $map,
+                    string $s,
+                    int $i,
+                    bool $b,
+                    mixed $m,
+                ): void {
+                    $text . "!";
+                    $text == "a";
+                    $texts == ["a"];
+                    "{$text}";
+                    $access["k"];
+                    isset($access["k"]);
+                    $m + 1;
+                    @$s;
+                    $b or die();
+                    $b || throw new Exception();
+                    $text->value;
+                    $i++;
+                    (int) $s;
+                    fn(): int => 1;
+                    $b && $i + 1;
+
+                    $s;
+                    $map["k"];
+                    $s[0];
+                    $i + 1;
+                    -$i;
+                    $s === "a";
+                    $maybe_text ?? $text;
+                    $b ? $text : null;
+                    $text instanceof Text;
+                    [$i, "k" => $s];
+                    isset($map["k"]);
+                    empty($s);
+                    !$text;
+                    Text::class;
+                    PHP_EOL;
+                }
+
+                $x = 1;
+                $x;',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'UnusedExpression') {
+                $issues[] = $issue->selected_text;
+            }
+        }
+
+        $this->assertSame(
+            [
+                '$b && $i + 1',
+                '$s',
+                '$map["k"]',
+                '$s[0]',
+                '$i + 1',
+                '-$i',
+                '$s === "a"',
+                '$maybe_text ?? $text',
+                '$b ? $text : null',
+                '$text instanceof Text',
+                '[$i, "k" => $s]',
+                'isset($map["k"])',
+                'empty($s)',
+                '!$text',
+                'Text::class',
+                'PHP_EOL',
+                '$x',
+            ],
+            $issues,
+        );
     }
 
     public function testSeesClassesUsedAfterUnevaluatedCodeIssue(): void
@@ -534,6 +637,86 @@ final class UnusedCodeTest extends TestCase
         );
     }
 
+    public function testOnlyTheOtherUnusedCodeIsReportedWithoutUnusedVariables(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->getCodebase()->find_unused_variables = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public function f(int $used, int $unused): int {
+                        $variable = 5;
+                        return $used;
+                    }
+
+                    public function neverCalled(): void {}
+                }
+
+                class B {
+                    public function f(int $used, int $unused): int {
+                        return $used;
+                    }
+                }
+
+                final class C extends B {}
+
+                echo (new A())->f(1, 2) + (new C())->f(1, 2);
+
+                final class Pure {
+                    /** @psalm-mutation-free */
+                    public function get(): int {
+                        return 1;
+                    }
+
+                    /** @psalm-pure */
+                    public static function make(): int {
+                        return 1;
+                    }
+                }
+
+                function g(Pure $pure): int {
+                    strlen("a");
+                    $pure->get();
+                    Pure::make();
+                    new Exception("not thrown");
+                    /** @var int $b */
+                    $b = $pure->get() + Pure::make();
+                    return $b;
+                    echo "unreachable";
+                }
+
+                /** @return Generator<int, int> */
+                function h(int $a): Generator {
+                    /** @var int $a */
+                    yield $a;
+                }
+
+                g(new Pure());
+                foreach (h(1) as $a) {
+                    echo $a;
+                }',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            [
+                'UnusedFunctionCall',
+                'UnusedMethodCall',
+                'UnusedMethodCall',
+                'UnusedMethodCall',
+                'UnnecessaryVarAnnotation',
+                'UnevaluatedCode',
+                'UnnecessaryVarAnnotation',
+                'PossiblyUnusedMethod',
+            ],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
     public function testParamsOfAFunctionWhoseAnalysisStoppedAtAMissingClassAreNotReportedUnused(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -745,6 +928,50 @@ final class UnusedCodeTest extends TestCase
         );
     }
 
+    public function testCallAfterMethodExistsMayUseTheMethod(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, '<?php
+            abstract class Base {
+                public static function make(): self {
+                    return new Child();
+                }
+            }
+            final class Child extends Base {
+                public static function onObject(): void {}
+                public static function staticOnObject(): void {}
+                public static function onClassString(): void {}
+                public static function never(): void {}
+            }
+
+            $base = Base::make();
+            if (method_exists($base, "onObject")) {
+                $base->onObject();
+            }
+            if (method_exists($base, "staticOnObject")) {
+                $base::staticOnObject();
+            }
+            $class = get_class($base);
+            if (method_exists($class, "onClassString")) {
+                $class::onClassString();
+            }');
+
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        self::assertSame(
+            [
+                'Cannot find explicit calls to method Child::onObject (but did find some potential callers)',
+                'Cannot find explicit calls to method Child::staticOnObject (but did find some potential callers)',
+                'Cannot find explicit calls to method Child::onClassString (but did find some potential callers)',
+                'Cannot find any calls to method Child::never',
+            ],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
+    }
+
     public function testDynamicCallableKeepsReferencedPropertyAlive(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -930,6 +1157,122 @@ final class UnusedCodeTest extends TestCase
         self::assertSame(
             ['Cannot find explicit calls to method Child::action (but did find some potential callers)'],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
+    }
+
+    public function testDynamicCallsOfInheritedMethodsAreCollectedForTheParentOnly(): void
+    {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            trait T { public function b(): void {} }
+            trait U { public function c(): void {} }
+            class P {
+                use T;
+                use U { c as protected; }
+                public function a(): void {}
+                private function p(): void {}
+            }
+            class C extends P { public function own(): void {} }
+            class D extends P { use T; public function a(): void {} }');
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanFiles();
+
+        $names = ['p::' => ['P::run' => true, 'outside' => true], 'c::' => ['C::run' => true]];
+        // the calls on C are possible only if it is reached, whether or not P is
+        $calls = $codebase->classlikes->getPotentialDynamicMethodCalls($names);
+        self::assertEqualsCanonicalizing(
+            ['func c::own', 'func p::a', 'func t::b', 'func u::c'],
+            array_keys($calls['func p::run']['class c']),
+        );
+
+        $codebase->code_use_graph->addEdge('class c', 'class p');
+        $codebase->code_use_graph->addEdge('class d', 'class p');
+        $calls = $codebase->classlikes->getPotentialDynamicMethodCalls($names);
+
+        self::assertEqualsCanonicalizing(
+            ['func p::a', 'func p::p', 'func t::b', 'func u::c'],
+            array_keys($calls['func p::run']['class p']),
+        );
+        // P has c() as protected
+        self::assertEqualsCanonicalizing(['func c::own', 'func u::c'], array_keys($calls['func p::run']['class c']));
+        self::assertEqualsCanonicalizing(
+            ['func d::a', 'func t::b', 'func u::c'],
+            array_keys($calls['func p::run']['class d']),
+        );
+        // C::run() calls methods on C only, the inherited ones included
+        self::assertEqualsCanonicalizing(
+            ['func c::own', 'func p::a', 'func p::p', 'func t::b', 'func u::c'],
+            array_keys($calls['func c::run']['class c']),
+        );
+    }
+
+    public function testDynamicCallsOfAConstructorNamedLikeAClassAreCollectedForTheClassInheritingItsIds(): void
+    {
+        // before PHP 8 such a method is the constructor, with ids of its own
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            class O { private function __construct() {} }
+            class P extends O {}
+            class C extends P { public function c(): void {} }
+            class G { public function __construct() {} }
+            class H extends G { protected function h(): void {} }
+            class I extends H {}');
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanFiles();
+        $codebase->code_use_graph->addEdge('class p', 'class o');
+        $codebase->code_use_graph->addEdge('class c', 'class p');
+        $codebase->code_use_graph->addEdge('class h', 'class g');
+        $codebase->code_use_graph->addEdge('class i', 'class h');
+
+        $calls = $codebase->classlikes->getPotentialDynamicMethodCalls([
+            'p::' => ['outside' => true],
+            'h::' => ['outside' => true],
+        ]);
+
+        self::assertArrayHasKey('func o::__construct', $calls[CodeUseGraph::PUBLIC_API]['class c']);
+        self::assertArrayNotHasKey('class h', $calls[CodeUseGraph::PUBLIC_API]);
+        self::assertArrayHasKey('func g::__construct', $calls[CodeUseGraph::PUBLIC_API]['class i']);
+    }
+
+    public function testInheritedMethodsKeepTheEdgesOfTheirSubclass(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            interface I { public function a(): int; }
+            trait T { public function b(): int { return 1; } }
+            class P {
+                use T;
+                public function a(): int { return 1; }
+                public function __destruct() {}
+            }
+            class C extends P implements I {}
+            class D extends C { use T; }
+            class X extends Y { public function e(): int { return 1; } }
+            class Y extends Z {}
+            class Z extends X {}');
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $graph = $this->project_analyzer->getCodebase()->code_use_graph;
+
+        self::assertSame(
+            ['func i::a' => true],
+            $graph->getReferencingNodes('func p::a', CodeUseGraph::EDGE_OVERRIDE),
+        );
+        self::assertSame(
+            ['return i::a' => true],
+            $graph->getReferencingNodes('return p::a', CodeUseGraph::EDGE_OVERRIDE),
+        );
+        self::assertArrayHasKey('func t::b', $graph->getReferencingNodes('func d::b', CodeUseGraph::EDGE_OVERRIDE));
+        self::assertSame(
+            ['class p' => true, 'class c' => true, 'class d' => true],
+            $graph->getReferencingNodes('func p::__destruct', CodeUseGraph::EDGE_IMPLICIT_CALL),
+        );
+        self::assertSame(
+            ['return x::e' => true],
+            $graph->getReferencingNodes('func x::e', CodeUseGraph::EDGE_RETURN),
         );
     }
 
@@ -1724,6 +2067,23 @@ final class UnusedCodeTest extends TestCase
 
                     echo count(names([new Row(1, "a")]));',
             ],
+            'propertiesReadAsColumnsOfATemplateByArrayColumnAreUsed' => [
+                'code' => '<?php
+                    final class Row {
+                        public function __construct(public int $id, public string $name) {}
+                    }
+
+                    /**
+                     * @template T of Row
+                     * @param list<T> $rows
+                     * @return array<int, string>
+                     */
+                    function names(array $rows): array {
+                        return array_column($rows, "name", "id");
+                    }
+
+                    echo count(names([new Row(1, "a")]));',
+            ],
             'preIncrementAsArrayAssignmentKey' => [
                 'code' => '<?php
                     /** @psalm-api */
@@ -1932,6 +2292,29 @@ final class UnusedCodeTest extends TestCase
                             return 2;
                         };
                     }',
+            ],
+            'pureMethodCallNextToAYieldInAUsedExpressionIsUsed' => [
+                'code' => '<?php
+                    final class Name {
+                        /** @psalm-pure */
+                        public function get(): string {
+                            return "a";
+                        }
+                    }
+
+                    function take(string $a): void {
+                        echo $a;
+                    }
+
+                    /** @return Generator<int|string, string, string, void> */
+                    function generate(Name $name): Generator {
+                        take((yield "a") . $name->get());
+                        take((yield "k" => "a") . $name->get());
+                        yield (yield "a") . $name->get();
+                        throw new Exception((yield "a") . $name->get());
+                    }
+
+                    generate(new Name())->send("b");',
             ],
             'usedResultOfAPureStaticMethodCall' => [
                 'code' => '<?php
@@ -3001,6 +3384,77 @@ final class UnusedCodeTest extends TestCase
                     echo secondWord("a b");
                     write(new XMLWriter());',
             ],
+            'callbackAfterSeveralArraysAndInheritedCountMethodWithSideEffectsAreNotUnused' => [
+                'code' => '<?php
+                    class Items implements Countable {
+                        #[Override]
+                        public function count(): int {
+                            echo "counted";
+
+                            return 1;
+                        }
+                    }
+
+                    final class Names extends Items {}
+
+                    count(new Names());
+
+                    array_udiff(["a"], ["b"], function (string $a, string $b): int {
+                        echo "compared";
+
+                        return $a <=> $b;
+                    });',
+            ],
+            'callForWhatItsClosureWritesByReferenceIsNotUnused' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function sum(array $a): int {
+                        $sum = 0;
+                        array_filter($a, function (int $x) use (&$sum): bool {
+                            $sum += $x;
+
+                            return true;
+                        });
+
+                        return $sum;
+                    }
+
+                    echo sum([1, 2]);',
+            ],
+            'callOfAFunctionWithAPurityTemplateForWhatItsClosureWritesByReferenceIsNotUnused' => [
+                'code' => '<?php
+                    /**
+                     * @param Closure[P](int): bool $callback
+                     * @psalm-pure
+                     * @psalm-purity-template P
+                     * @psalm-purity-from-template P
+                     */
+                    function check(Closure $callback): bool {
+                        return $callback(1);
+                    }
+
+                    function sum(string $s): int {
+                        $sum = 0;
+                        preg_replace_callback("/a/", function (array $m) use (&$sum): string {
+                            $sum += count($m);
+
+                            return "";
+                        }, $s);
+                        check(function (int $x) use (&$sum): bool {
+                            $sum += $x;
+
+                            return true;
+                        });
+
+                        return $sum;
+                    }
+
+                    echo sum("a");',
+            ],
+            'autoloadingAnInterfaceIsNotUnused' => [
+                'code' => '<?php
+                    interface_exists(Countable::class);',
+            ],
             'classOnlyInstantiatedInAClosureOfAnotherClass' => [
                 'code' => '<?php
                     final class Item {
@@ -3855,6 +4309,20 @@ final class UnusedCodeTest extends TestCase
 
                     echo (new A())->sum();',
             ],
+            'privateStaticPropertyReadAfterExtract' => [
+                'code' => '<?php
+                    final class A {
+                        private static int $foo = 1;
+
+                        /** @param array<string, mixed> $values */
+                        public static function show(array $values): void {
+                            extract($values);
+                            print_r(self::$foo);
+                        }
+                    }
+
+                    A::show([]);',
+            ],
             'usedPropertyAsAssignmentKey' => [
                 'code' => '<?php
                     final class A {
@@ -3992,6 +4460,21 @@ final class UnusedCodeTest extends TestCase
                     }
 
                     new A();',
+            ],
+            'privateMethodsOnlyCalledOnASubclassAreUsed' => [
+                'code' => '<?php
+                    class Shape {
+                        private function area(): int { return 1; }
+                        private static function count(): int { return 1; }
+
+                        public static function test(Square $square): int {
+                            return $square->area() + Square::count();
+                        }
+                    }
+
+                    final class Square extends Shape {}
+
+                    echo Shape::test(new Square());',
             ],
             'destructorInheritedFromAbstractParentIsUsed' => [
                 'code' => '<?php
@@ -4681,6 +5164,20 @@ final class UnusedCodeTest extends TestCase
 
                     (new Foo())->run();',
                 'error_message' => 'UnusedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:42',
+            ],
+            'methodNamedAsThePrivateOneItsParentCallsIsUnused' => [
+                'code' => '<?php
+                    class Shape {
+                        private function area(): int { return 1; }
+                        public static function test(Square $square): int { return $square->area(); }
+                    }
+
+                    final class Square extends Shape {
+                        public function area(): int { return 2; }
+                    }
+
+                    echo Shape::test(new Square());',
+                'error_message' => 'PossiblyUnusedMethod',
             ],
             'privatePropertyNamedAsAColumnOutsideItsClassIsUnused' => [
                 'code' => '<?php
@@ -5495,6 +5992,22 @@ final class UnusedCodeTest extends TestCase
             'unusedFunctionCall' => [
                 'code' => '<?php
                     strlen("goodbye");',
+                'error_message' => 'UnusedFunctionCall',
+            ],
+            'unusedExpression' => [
+                'code' => '<?php
+                    function f(int $a, int $b): bool {
+                        $a + $b;
+                        return $a > $b;
+                    }',
+                'error_message' => 'UnusedExpression - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - The expression has no effect, its result is not used',
+            ],
+            'unusedFunctionCallWithAClosureCapturingByValue' => [
+                'code' => '<?php
+                    $min = rand(0, 5);
+                    array_filter([1, 2], function (int $x) use ($min): bool {
+                        return $x > $min;
+                    });',
                 'error_message' => 'UnusedFunctionCall',
             ],
             'unusedMethodCallSimple' => [

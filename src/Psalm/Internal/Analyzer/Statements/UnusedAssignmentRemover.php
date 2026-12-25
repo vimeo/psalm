@@ -6,21 +6,21 @@ namespace Psalm\Internal\Analyzer\Statements;
 
 use Closure;
 use PhpParser;
+use PhpParser\Node\Expr\Assign;
+use PhpParser\Node\Expr\AssignOp;
+use PhpParser\Node\Expr\AssignRef;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\FileManipulation;
+use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\PhpVisitor\CheckTrivialExprVisitor;
 
-use function array_key_exists;
-use function array_slice;
-use function count;
-use function is_array;
-use function is_string;
+use function preg_match;
+use function rtrim;
+use function str_ends_with;
 use function strlen;
 use function substr;
-use function token_get_all;
-use function trim;
 
 /**
  * @internal
@@ -28,391 +28,192 @@ use function trim;
 final class UnusedAssignmentRemover
 {
     /**
-     * @var array<string, CodeLocation>
-     */
-    private array $removed_unref_vars = [];
-
-    /**
-     * @param array<PhpParser\Node\Stmt>   $stmts
-     * @param array<string, CodeLocation> $var_loc_map
+     * Removes the assignment to the unused variable at $var_location: the whole statement if its value has no side
+     * effect, otherwise only the `$var = ` before the value. An assignment that is neither a statement nor the value
+     * of another assignment is left alone.
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
      * @param Closure(PhpParser\Node\Expr\Variable):bool $is_used_write whether the value a write gives the
      *                                                                  variable is used afterwards
      */
-    public function findUnusedAssignment(
+    public static function removeAssignment(
         Codebase $codebase,
         array $stmts,
-        array $var_loc_map,
-        string $var_id,
-        CodeLocation $original_location,
+        CodeLocation $var_location,
         Closure $is_used_write,
     ): void {
-        $search_result = $this->findAssignStmt($stmts, $var_id, $original_location);
-        [$assign_stmt, $assign_exp] = $search_result;
+        $stmt = self::findExpressionStatement($stmts, $var_location->raw_file_start);
 
-        if ($assign_stmt !== null && $assign_exp !== null) {
-            // Check if we have to remove assignment statement as expression (i.e. just "$var = ")
+        if ($stmt === null) {
+            return;
+        }
 
-            // Consider chain of assignments
-            $rhs_exp = $assign_exp->expr;
-            $chain_assignment = false;
-            if ($rhs_exp instanceof PhpParser\Node\Expr\Assign
-                || $rhs_exp instanceof PhpParser\Node\Expr\AssignOp
-                || $rhs_exp instanceof PhpParser\Node\Expr\AssignRef
+        $assignment = $stmt->expr;
+        $is_value_used = false;
+
+        while (self::isAssignment($assignment)) {
+            $var = $assignment->var;
+
+            if ($var instanceof PhpParser\Node\Expr\Variable
+                && $var->getStartFilePos() === $var_location->raw_file_start
             ) {
-                $chain_assignment = true;
-                $removable_stmt = $this->checkRemovableChainAssignment($assign_exp, $var_loc_map);
-            } else {
-                $removable_stmt = true;
-            }
-
-            if ($removable_stmt) {
-                // the assignments of a removable chain only write unused variables: what counts is the value
-                $value_exp = $rhs_exp;
-                while ($value_exp instanceof PhpParser\Node\Expr\Assign
-                    || $value_exp instanceof PhpParser\Node\Expr\AssignOp
-                    || $value_exp instanceof PhpParser\Node\Expr\AssignRef
-                ) {
-                    $value_exp = $value_exp->expr;
+                // the fix of the first assignment removes the whole statement
+                if ($assignment !== $stmt->expr && self::isTrivial($stmt->expr, $is_used_write)) {
+                    return;
                 }
 
-                $traverser = new PhpParser\NodeTraverser();
-                $visitor = new CheckTrivialExprVisitor($is_used_write);
-                $traverser->addVisitor($visitor);
-                $traverser->traverse([$value_exp]);
+                $contents = $codebase->file_provider->getContents($var_location->file_path);
 
-                $rhs_exp_trivial = !$visitor->hasNonTrivialExpr();
-
-                if ($rhs_exp_trivial) {
-                    $treat_as_expr = false;
-                } else {
-                    $treat_as_expr = true;
-                }
-            } else {
-                $treat_as_expr = true;
-            }
-
-            if ($treat_as_expr) {
-                $new_file_manipulations = self::getPartialRemovalManipulations(
-                    $codebase,
-                    $original_location,
-                    $assign_stmt->getEndFilePos(),
-                    $assign_exp,
+                FileManipulationBuffer::add(
+                    $var_location->file_path,
+                    $assignment === $stmt->expr && self::isTrivial($assignment->expr, $is_used_write)
+                        ? [self::getStatementRemoval($contents, $stmt)]
+                        : self::getVariableRemoval($contents, $assignment, $is_value_used),
                 );
-                $this->removed_unref_vars[$var_id] = $original_location;
-            } else {
-                // Remove whole assignment statement
-                $new_file_manipulations = [new FileManipulation(
-                    $assign_stmt->getStartFilePos(),
-                    $assign_stmt->getEndFilePos() + 1,
-                    "",
-                    false,
-                    true,
-                )];
 
-                // If statement we are removing is a chain of assignments, mark other variables as removed
-                if ($chain_assignment) {
-                    $this->markRemovedChainAssignVar($assign_exp, $var_loc_map);
-                } else {
-                    $this->removed_unref_vars[$var_id] = $original_location;
-                }
+                return;
             }
 
-            FileManipulationBuffer::add($original_location->file_path, $new_file_manipulations);
-        } elseif ($assign_exp !== null) {
-            FileManipulationBuffer::add(
-                $original_location->file_path,
-                self::getPartialRemovalManipulations(
-                    $codebase,
-                    $original_location,
-                    $assign_exp->getEndFilePos(),
-                    $assign_exp,
-                ),
-            );
-            $this->removed_unref_vars[$var_id] = $original_location;
+            $is_value_used = $is_value_used
+                || !$var instanceof PhpParser\Node\Expr\Variable
+                || $is_used_write($var);
+
+            $assignment = $assignment->expr;
         }
     }
 
     /**
-     * Removes `$var = ` and keeps the value, or turns `$var ??= ` into `$var ?? `, which still evaluates the value
-     * only when the variable is null
-     *
-     * @return non-empty-list<FileManipulation>
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @psalm-capabilities read-props
      */
-    private static function getPartialRemovalManipulations(
-        Codebase $codebase,
-        CodeLocation $var_loc,
-        int $end_bound,
-        PhpParser\Node\Expr\Assign|PhpParser\Node\Expr\AssignOp|PhpParser\Node\Expr\AssignRef $assign_exp,
+    private static function findExpressionStatement(array $stmts, int $position): ?PhpParser\Node\Stmt\Expression
+    {
+        foreach ($stmts as $stmt) {
+            if ($stmt->getStartFilePos() <= $position && $position <= $stmt->getEndFilePos()) {
+                return $stmt instanceof PhpParser\Node\Stmt\Expression
+                    ? $stmt
+                    : self::findExpressionStatement(StatementsAnalyzer::getNestedStatements($stmt), $position);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @psalm-assert-if-true Assign|AssignOp|AssignRef $expr
+     * @psalm-pure
+     */
+    private static function isAssignment(PhpParser\Node\Expr $expr): bool
+    {
+        return $expr instanceof Assign || $expr instanceof AssignOp || $expr instanceof AssignRef;
+    }
+
+    /**
+     * @param Closure(PhpParser\Node\Expr\Variable):bool $is_used_write
+     */
+    private static function isTrivial(PhpParser\Node\Expr $expr, Closure $is_used_write): bool
+    {
+        $visitor = new CheckTrivialExprVisitor($is_used_write);
+
+        (new PhpParser\NodeTraverser($visitor))->traverse([$expr]);
+
+        return !$visitor->hasNonTrivialExpr();
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getStatementRemoval(
+        string $contents,
+        PhpParser\Node\Stmt\Expression $stmt,
+    ): FileManipulation {
+        $start = $stmt->getStartFilePos();
+        $code = substr($contents, $start, $stmt->getEndFilePos() + 1 - $start);
+
+        // a closing tag that ends the statement is part of it, with the newline after it
+        if (!str_ends_with($code, ';')) {
+            $code = substr(rtrim($code), 0, -strlen('?>'));
+        }
+
+        $code_before = rtrim(substr($contents, 0, ($stmt->getComments()[0] ?? $stmt)->getStartFilePos()));
+
+        // the body of an `if`, `else` or loop without braces: the next statement would become the body
+        $is_body = preg_match('/(?:\)|\b(?:else|do))$/iD', substr($code_before, -5)) === 1;
+
+        return new FileManipulation($start, $start + strlen($code), $is_body ? '{}' : '', false, !$is_body);
+    }
+
+    /**
+     * Removes `$var = ` and keeps the value. An operator is kept (`$var ??= ` becomes `$var ?? `) when the value
+     * depends on it: that of `??=` is evaluated only if the variable is null.
+     *
+     * @return list<FileManipulation>
+     * @psalm-capabilities read-props
+     */
+    private static function getVariableRemoval(
+        string $contents,
+        Assign|AssignOp|AssignRef $assignment,
+        bool $is_value_used,
     ): array {
-        if (!$assign_exp instanceof PhpParser\Node\Expr\AssignOp\Coalesce) {
-            return [self::getPartialRemovalBounds(
-                $codebase,
-                $var_loc,
-                $end_bound,
-                $assign_exp instanceof PhpParser\Node\Expr\AssignRef,
+        $value = $assignment->expr;
+        $var_end = $assignment->var->getEndFilePos() + 1;
+        $code_before_value = substr($contents, $var_end, $value->getStartFilePos() - $var_end);
+
+        $gap = '(?:\s+|/\*.*?\*/|(?://|\#)[^\n]*\n)*';
+
+        if (!preg_match(
+            '~^(' . $gap . ')([^\s=]*)=(\s*)(?:' . $gap . '&\s*)?~s',
+            $code_before_value,
+            $matches,
+        )) {
+            return [];
+        }
+
+        [$assignment_operator, $code_before_operator, $operator, $whitespace] = $matches;
+
+        $is_coalesce = $assignment instanceof AssignOp\Coalesce;
+
+        if (!$is_coalesce && !($is_value_used && $assignment instanceof AssignOp)) {
+            return [new FileManipulation(
+                $assignment->var->getStartFilePos(),
+                $var_end + strlen($assignment_operator),
+                '',
             )];
         }
 
-        $manipulations = [self::getPartialRemovalBounds($codebase, $var_loc, $end_bound, false, true)];
+        // `$x -= $y -= 1` needs parentheses that depend on what the fix of the second assignment leaves
+        if (!$is_coalesce && self::isAssignment($value)) {
+            return [];
+        }
 
-        // a ternary binds looser than `??`
-        if ($assign_exp->expr instanceof PhpParser\Node\Expr\Ternary) {
-            $start = $assign_exp->expr->getStartFilePos();
-            $end = $assign_exp->expr->getEndFilePos() + 1;
+        $operator_start = $var_end + strlen($code_before_operator);
 
-            $manipulations[] = new FileManipulation($start, $start, '(', false);
-            $manipulations[] = new FileManipulation($end, $end, ')', false);
+        $manipulations = [new FileManipulation(
+            $operator_start,
+            $operator_start + strlen($operator) + 1,
+            // `$x-=-1` must not become `$x--1`
+            $whitespace === '' ? $operator . ' ' : $operator,
+        )];
+
+        // the fix of the other assignments of a chain may leave their value right after the operator
+        while (self::isAssignment($value)) {
+            $value = $value->expr;
+        }
+
+        $start = $value->getStartFilePos();
+
+        // an assignment binds looser than any operator
+        if (($value instanceof PhpParser\Node\Expr\BinaryOp
+                || $value instanceof PhpParser\Node\Expr\Instanceof_
+                || $value instanceof PhpParser\Node\Expr\Ternary)
+            && !str_ends_with(rtrim(substr($contents, 0, $start)), '(')
+        ) {
+            $end = $value->getEndFilePos() + 1;
+
+            $manipulations[] = new FileManipulation($start, $start, '(');
+            $manipulations[] = new FileManipulation($end, $end, ')');
         }
 
         return $manipulations;
-    }
-
-    /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
-     */
-    private static function getPartialRemovalBounds(
-        Codebase $codebase,
-        CodeLocation $var_loc,
-        int $end_bound,
-        bool $assign_ref = false,
-        bool $keep_coalesce_guard = false,
-    ): FileManipulation {
-        $var_start_loc= $var_loc->raw_file_start;
-        $stmt_content = $codebase->file_provider->getContents(
-            $var_loc->file_path,
-        );
-        $str_for_token = "<?php\n" . substr($stmt_content, $var_start_loc, $end_bound - $var_start_loc + 1);
-        $token_list = array_slice(token_get_all($str_for_token), 1);   //Ignore "<?php"
-
-        $offset_count = strlen(is_array($token_list[0]) ? $token_list[0][1] : $token_list[0]);
-        $iter = 1;
-
-        // Check if second token is just whitespace
-        if (is_array($token_list[$iter]) && trim($token_list[$iter][1]) === '') {
-            $offset_count += strlen($token_list[1][1]);
-            $iter++;
-        }
-
-        // `$x ??= f()` only calls f() when $x is null: keep that check as `$x ?? f()`
-        $operator = $token_list[$iter] ?? null;
-
-        if ($keep_coalesce_guard && is_array($operator)) {
-            return new FileManipulation(
-                $var_start_loc + $offset_count,
-                $var_start_loc + $offset_count + strlen($operator[1]),
-                '??',
-                false,
-            );
-        }
-
-        // Add offset for assignment operator
-        $offset_count += is_array($operator) ? strlen($operator[1]) : 1;
-        $iter++;
-
-        // Remove any whitespace following assignment operator token (e.g "=", "+=")
-        $whitespace = $token_list[$iter] ?? null;
-
-        if (is_array($whitespace) && trim($whitespace[1]) === '') {
-            $offset_count += strlen($whitespace[1]);
-            $iter++;
-        }
-
-        // If we are dealing with assignment by reference, we need to handle "&" and any whitespace after
-        if ($assign_ref) {
-            $offset_count += 1;
-            $iter++;
-            // Handle any whitespace after "&"
-            $whitespace = $token_list[$iter] ?? null;
-
-            if (is_array($whitespace) && trim($whitespace[1]) === '') {
-                $offset_count += strlen($whitespace[1]);
-            }
-        }
-
-        $file_man_start = $var_start_loc;
-        $file_man_end = $var_start_loc + $offset_count;
-
-        return new FileManipulation($file_man_start, $file_man_end, "", false);
-    }
-
-    /**
-     * @param PhpParser\Node\Expr\Assign|PhpParser\Node\Expr\AssignOp|PhpParser\Node\Expr\AssignRef $cur_assign
-     * @param array<string, CodeLocation>    $var_loc_map
-     * @psalm-external-mutation-free
-     */
-    private function markRemovedChainAssignVar(PhpParser\Node\Expr $cur_assign, array $var_loc_map): void
-    {
-        $var = $cur_assign->var;
-        if ($var instanceof PhpParser\Node\Expr\Variable && is_string($var->name)) {
-            $var_name = "$" . $var->name;
-            $var_loc = $var_loc_map[$var_name];
-            $this->removed_unref_vars[$var_name] = $var_loc;
-
-            $rhs_exp = $cur_assign->expr;
-            if ($rhs_exp instanceof PhpParser\Node\Expr\Assign
-                || $rhs_exp instanceof PhpParser\Node\Expr\AssignOp
-                || $rhs_exp instanceof PhpParser\Node\Expr\AssignRef
-            ) {
-                $this->markRemovedChainAssignVar($rhs_exp, $var_loc_map);
-            }
-        }
-    }
-
-    /**
-     * @param  PhpParser\Node\Expr\Assign|PhpParser\Node\Expr\AssignOp|PhpParser\Node\Expr\AssignRef $cur_assign
-     * @param  array<string, CodeLocation> $var_loc_map
-     */
-    private function checkRemovableChainAssignment(PhpParser\Node\Expr $cur_assign, array $var_loc_map): bool
-    {
-        // Check if current assignment expr's variable is removable
-        $var = $cur_assign->var;
-        if ($var instanceof PhpParser\Node\Expr\Variable && is_string($var->name)) {
-            $var_loc = $cur_assign->var->getStartFilePos();
-            $var_name = "$" . $var->name;
-
-            if (array_key_exists($var_name, $var_loc_map) &&
-                $var_loc_map[$var_name]->raw_file_start === $var_loc) {
-                $curr_removable = true;
-            } else {
-                $curr_removable = false;
-            }
-
-            if ($curr_removable) {
-                $rhs_exp = $cur_assign->expr;
-
-                if ($rhs_exp instanceof PhpParser\Node\Expr\Assign
-                    || $rhs_exp instanceof PhpParser\Node\Expr\AssignOp
-                    || $rhs_exp instanceof PhpParser\Node\Expr\AssignRef
-                ) {
-                    return $this->checkRemovableChainAssignment($rhs_exp, $var_loc_map);
-                }
-            }
-            return $curr_removable;
-        }
-
-        return false;
-    }
-
-    /**
-     * @param  array<PhpParser\Node\Stmt>   $stmts
-     * @return array{
-     *          0: PhpParser\Node\Stmt|null,
-     *          1: PhpParser\Node\Expr\Assign|PhpParser\Node\Expr\AssignOp|PhpParser\Node\Expr\AssignRef|null
-     *          }
-     */
-    private function findAssignStmt(array $stmts, string $var_id, CodeLocation $original_location): array
-    {
-        $assign_stmt = null;
-        $assign_exp = null;
-        $assign_exp_found = false;
-
-        $i = 0;
-
-        while ($i < count($stmts) && !$assign_exp_found) {
-            $stmt = $stmts[$i];
-            if ($stmt instanceof PhpParser\Node\Stmt\Expression) {
-                $search_result = $this->findAssignExp($stmt->expr, $var_id, $original_location->raw_file_start);
-
-                [$target_exp, $levels_taken] = $search_result;
-
-                if ($target_exp !== null) {
-                    $assign_exp_found = true;
-                    $assign_exp = $target_exp;
-                    $assign_stmt = $levels_taken === 1 ? $stmt : null;
-                }
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\TryCatch) {
-                $search_result = $this->findAssignStmt($stmt->stmts, $var_id, $original_location);
-
-                if ($search_result[0] && $search_result[1]) {
-                    return $search_result;
-                }
-
-                foreach ($stmt->catches as $catch_stmt) {
-                    $search_result = $this->findAssignStmt($catch_stmt->stmts, $var_id, $original_location);
-
-                    if ($search_result[0] && $search_result[1]) {
-                        return $search_result;
-                    }
-                }
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\Do_
-                || $stmt instanceof PhpParser\Node\Stmt\While_
-                || $stmt instanceof PhpParser\Node\Stmt\Foreach_
-                || $stmt instanceof PhpParser\Node\Stmt\For_
-            ) {
-                $search_result = $this->findAssignStmt($stmt->stmts, $var_id, $original_location);
-
-                if ($search_result[0] && $search_result[1]) {
-                    return $search_result;
-                }
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\If_) {
-                $search_result = $this->findAssignStmt($stmt->stmts, $var_id, $original_location);
-
-                if ($search_result[0] && $search_result[1]) {
-                    return $search_result;
-                }
-
-                foreach ($stmt->elseifs as $elseif_stmt) {
-                    $search_result = $this->findAssignStmt($elseif_stmt->stmts, $var_id, $original_location);
-
-                    if ($search_result[0] && $search_result[1]) {
-                        return $search_result;
-                    }
-                }
-
-                if ($stmt->else) {
-                    $search_result = $this->findAssignStmt($stmt->else->stmts, $var_id, $original_location);
-
-                    if ($search_result[0] && $search_result[1]) {
-                        return $search_result;
-                    }
-                }
-            }
-
-            $i++;
-        }
-
-        return [$assign_stmt, $assign_exp];
-    }
-
-    /**
-     * @return array{
-     *          0: PhpParser\Node\Expr\Assign|PhpParser\Node\Expr\AssignOp|PhpParser\Node\Expr\AssignRef|null,
-     *          1: int
-     *          }
-     */
-    private function findAssignExp(
-        PhpParser\Node\Expr $current_node,
-        string $var_id,
-        int $var_start_loc,
-        int $search_level = 1,
-    ): array {
-        if ($current_node instanceof PhpParser\Node\Expr\Assign
-            || $current_node instanceof PhpParser\Node\Expr\AssignOp
-            || $current_node instanceof PhpParser\Node\Expr\AssignRef
-        ) {
-            $var = $current_node->var;
-
-            if ($var instanceof PhpParser\Node\Expr\Variable
-                && $var->name === substr($var_id, 1)
-                && $var->getStartFilePos() === $var_start_loc
-            ) {
-                return [$current_node, $search_level];
-            }
-
-            $rhs_exp = $current_node->expr;
-            $rhs_search_result = $this->findAssignExp($rhs_exp, $var_id, $var_start_loc, $search_level + 1);
-            return [$rhs_search_result[0], $rhs_search_result[1]];
-        }
-
-        return [null, $search_level];
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    public function checkIfVarRemoved(string $var_id, CodeLocation $var_loc): bool
-    {
-        return array_key_exists($var_id, $this->removed_unref_vars)
-                && $this->removed_unref_vars[$var_id] === $var_loc;
     }
 }

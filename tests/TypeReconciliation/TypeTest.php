@@ -521,6 +521,31 @@ final class TypeTest extends TestCase
                     }',
                 'assertions' => [],
             ],
+            'notInstanceofTraversableOfAnIterableIsAnArray' => [
+                'code' => '<?php
+                    /** @param iterable<object, string> $value */
+                    function withoutArrayKeys(iterable $value): void {
+                        if (!$value instanceof Traversable) {
+                            /** @psalm-check-type-exact $value = array<never, never> */;
+                        }
+                    }
+
+                    /** @param iterable<int, string>|ArrayObject<int, string> $value */
+                    function withATraversable(iterable $value): void {
+                        if (!$value instanceof Traversable) {
+                            /** @psalm-check-type-exact $value = array<int, string> */;
+                        }
+                    }',
+            ],
+            'negatedIsCountableOfAnIterableIsATraversable' => [
+                'code' => '<?php
+                    /** @param iterable<int, string> $value */
+                    function check(iterable $value): void {
+                        if (!is_countable($value)) {
+                            /** @psalm-check-type-exact $value = Traversable<int, string> */;
+                        }
+                    }',
+            ],
             'iterableIntersectedWithAnIterableMayBeAnArray' => [
                 'code' => '<?php
                     /** @param iterable<int, object>&iterable<array-key, object> $value */
@@ -599,6 +624,18 @@ final class TypeTest extends TestCase
                     function checkFallback(array $shape): void {
                         if (array_key_exists(Bar::class, $shape)) {
                             /** @psalm-check-type-exact $shape = array{5: string, Bar::class: int, ...<string, int>} */;
+                        }
+                    }
+
+                    /** @param class-string $class */
+                    function takesClass(string $class): void {
+                        echo $class;
+                    }
+
+                    /** @param array{Foo: int} $shape */
+                    function checkKeyThatIsAlwaysThere(array $shape): void {
+                        if (array_key_exists(Foo::class, $shape)) {
+                            takesClass(array_key_first($shape));
                         }
                     }',
                 'assertions' => [],
@@ -2802,14 +2839,14 @@ final class TypeTest extends TestCase
                     /** @return true */
                     function returnsTrue() { return rand() % 2 > 0; }
                     ',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'LessSpecificReturnStatement',
             ],
             'notFalseTest' => [
                 'code' => '<?php
                     /** @return false */
                     function returnsFalse() { return rand() % 2 > 0; }
                     ',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'LessSpecificReturnStatement',
             ],
             'invalidSealedArrayAssertion1' => [
                 'code' => '<?php

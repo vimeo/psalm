@@ -9,6 +9,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\FileManipulation;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -23,6 +24,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Provider\ReturnTypeProvider\GetObjectVarsReturnTypeProvider;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -39,6 +41,7 @@ use Psalm\Issue\RedundantCastGivenDocblockType;
 use Psalm\Issue\RiskyCast;
 use Psalm\Issue\UnrecognizedExpression;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
@@ -46,10 +49,12 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
+use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TDecimalIntString;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
@@ -63,6 +68,7 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonspecificLiteralInt;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
@@ -74,6 +80,7 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTraitString;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TVoid;
@@ -88,6 +95,7 @@ use function array_pop;
 use function array_shift;
 use function array_values;
 use function count;
+use function explode;
 use function preg_match;
 use function range;
 use function strlen;
@@ -170,7 +178,9 @@ final class CastAnalyzer
 
             $statements_analyzer->node_data->setType($stmt, self::stripCastTaints(
                 $statements_analyzer,
-                self::cantExist($resolved_type) ? Type::getNever() : self::getBoolCastType($resolved_type),
+                self::cantExist($resolved_type)
+                    ? self::getNeverFrom($resolved_type)
+                    : self::getBoolCastType($resolved_type),
                 $stmt,
                 $maybe_type->parent_nodes ?? [],
                 'bool',
@@ -230,7 +240,7 @@ final class CastAnalyzer
 
             $type = match (true) {
                 $stmt_expr_type === null => Type::getObject(),
-                self::cantExist($stmt_expr_type) => Type::getNever(),
+                self::cantExist($stmt_expr_type) => self::getNeverFrom($stmt_expr_type),
                 default => self::getObjectCastType($stmt_expr_type),
             };
 
@@ -264,7 +274,7 @@ final class CastAnalyzer
             $type = self::getArrayCastType($statements_analyzer, $stmt_expr_type, $stmt);
 
             if (self::cantExist($stmt_expr_type)) {
-                $type = Type::getNever()->setParentNodes($type->parent_nodes);
+                $type = self::getNeverFrom($stmt_expr_type)->setParentNodes($type->parent_nodes);
             }
 
             $statements_analyzer->node_data->setType($stmt, $type);
@@ -326,6 +336,7 @@ final class CastAnalyzer
      * Whether the value can't exist, which a cast of it can't either: not a `never` from a type variable, which stands
      * for any value a function the object was passed to may have added (see Atomic::$from_type_variable)
      *
+     * @psalm-assert-if-true =Union $type
      * @psalm-pure
      */
     public static function cantExist(?Union $type): bool
@@ -334,10 +345,22 @@ final class CastAnalyzer
     }
 
     /**
+     * The never of an expression whose operand can't exist, which only a docblock says where it does of the operand
+     *
+     * @psalm-pure
+     */
+    public static function getNeverFrom(Union $operand_type): Union
+    {
+        return $operand_type->kind_from_docblock
+            ? Type::getNever()->setProperties(['kind_from_docblock' => true])
+            : Type::getNever();
+    }
+
+    /**
      * The types a value of a template is, as it is one of its bound and every type it is intersected with
      * (`T&Stringable` of a `T as object` is a `Stringable`)
      *
-     * @return list<Atomic>
+     * @return non-empty-list<Atomic>
      * @psalm-pure
      */
     public static function getTemplateBoundAtomics(TTemplateParam $template): array
@@ -450,7 +473,7 @@ final class CastAnalyzer
      * @return list<Atomic>|null
      * @psalm-pure
      */
-    private static function splitByIntersectedTemplate(Atomic $atomic_type): ?array
+    public static function splitByIntersectedTemplate(Atomic $atomic_type): ?array
     {
         if (!$atomic_type instanceof TNamedObject
             && !$atomic_type instanceof TObjectWithProperties
@@ -553,7 +576,7 @@ final class CastAnalyzer
         $stmt_type = self::resolveOperandType($stmt_type, $codebase);
 
         if (self::cantExist($stmt_type)) {
-            return Type::getNever()->setParentNodes($stmt_type->parent_nodes);
+            return self::getNeverFrom($stmt_type)->setParentNodes($stmt_type->parent_nodes);
         }
 
         $atomic_types = $stmt_type->getAtomicTypes();
@@ -602,7 +625,7 @@ final class CastAnalyzer
             $invalid_casts[] = $atomic_type->getId();
         }
 
-        if ($invalid_casts) {
+        if ($invalid_casts !== []) {
             // each type that can't be cast makes one of the numbers
             $issue_class = $castable_types !== [] || count($valid_numbers) > count($invalid_casts)
                 ? PossiblyInvalidCast::class
@@ -615,7 +638,7 @@ final class CastAnalyzer
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
-        } elseif ($risky_cast) {
+        } elseif ($risky_cast !== []) {
             IssueBuffer::maybeAdd(
                 new RiskyCast(
                     'Casting ' . $risky_cast[0] . ' to ' . $target . ' has possibly unintended value of '
@@ -791,7 +814,7 @@ final class CastAnalyzer
             }
         }
 
-        return $value_types ? Type::combineUnionTypeArray($value_types, null) : null;
+        return $value_types !== [] ? Type::combineUnionTypeArray($value_types, null) : null;
     }
 
     /**
@@ -865,7 +888,7 @@ final class CastAnalyzer
         $stmt_type = self::resolveOperandType($stmt_type, $codebase);
 
         if (self::cantExist($stmt_type)) {
-            return Type::getNever()->setParentNodes($stmt_type->parent_nodes);
+            return self::getNeverFrom($stmt_type)->setParentNodes($stmt_type->parent_nodes);
         }
 
         $atomic_types = $stmt_type->getAtomicTypes();
@@ -1056,6 +1079,35 @@ final class CastAnalyzer
     }
 
     /**
+     * @psalm-pure
+     */
+    public static function isNeverCastToEmptyString(Union $type): bool
+    {
+        if ($type->isUnionEmpty()) {
+            return false;
+        }
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            $is_non_empty = $atomic_type instanceof TLiteralString
+                ? $atomic_type->value !== ''
+                : $atomic_type instanceof TNonEmptyString
+                    || $atomic_type instanceof TNonEmptyNonspecificLiteralString
+                    || $atomic_type instanceof TClassString
+                    || $atomic_type instanceof TTraitString
+                    || $atomic_type instanceof TInt
+                    || $atomic_type instanceof TFloat
+                    || $atomic_type instanceof TNumeric
+                    || $atomic_type instanceof TTrue;
+
+            if (!$is_non_empty) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * The type that is contained in all the others, or the first one if there is none
      *
      * @param non-empty-list<Union> $types
@@ -1085,7 +1137,7 @@ final class CastAnalyzer
     ): ?Union {
         $return_types = AtomicTypeComparator::getToStringReturnTypes($codebase, $atomic_type);
 
-        return $return_types ? self::getNarrowestType($codebase, $return_types) : null;
+        return $return_types !== [] ? self::getNarrowestType($codebase, $return_types) : null;
     }
 
     /**
@@ -1382,6 +1434,10 @@ final class CastAnalyzer
                             null,
                             [Type::getArrayKey(), Type::getMixed()],
                         );
+                } elseif ($type instanceof TNamedObject
+                    && ($object_array_type = self::getArrayCastTypeOfObject($statements_analyzer->codebase, $type))
+                ) {
+                    $permissible_atomic_types[] = $object_array_type;
                 } else {
                     $permissible_atomic_types = [];
                     break 2;
@@ -1389,7 +1445,7 @@ final class CastAnalyzer
             }
         }
 
-        $array_type = $permissible_atomic_types
+        $array_type = $permissible_atomic_types !== []
             ? TypeCombiner::combine($permissible_atomic_types)
             : Type::getArray();
 
@@ -1412,6 +1468,111 @@ final class CastAnalyzer
         }
 
         return $array_type;
+    }
+
+    /**
+     * What `(array)` gives for an object of a class declared in PHP code: an element for each property of the object,
+     * the private ones of its parent classes included. The key of a protected property is its name prefixed with
+     * "\0*\0", the key of a private one its name prefixed with "\0", the class and "\0". Null for a class built into
+     * PHP other than an exception or error, or extending one.
+     */
+    private static function getArrayCastTypeOfObject(Codebase $codebase, TNamedObject $object_type): ?Atomic
+    {
+        if ($object_type instanceof TEnumCase) {
+            return GetObjectVarsReturnTypeProvider::getEnumCaseVars($codebase, $object_type);
+        }
+
+        $class_storage = $codebase->classlikes->getStorageFor($object_type->value);
+
+        if ($class_storage === null) {
+            return null;
+        }
+
+        $class_storages = [$class_storage];
+
+        foreach ($class_storage->parent_classes as $parent_class) {
+            $class_storages[] = $codebase->classlikes->getStorageFor($parent_class);
+        }
+
+        $properties = [];
+        $has_unknown_properties = false;
+
+        foreach ($class_storages as $storage) {
+            if ($storage === null) {
+                return null;
+            }
+
+            if (!$storage->user_defined) {
+                // other classes built into PHP may give what they hold instead (an ArrayObject its array)
+                if (!self::isBuiltInThrowableClass($storage)) {
+                    return null;
+                }
+
+                // its stub may leave properties out
+                $has_unknown_properties = true;
+            }
+
+            foreach ($storage->appearing_property_ids as $name => $property_id) {
+                $property_storage = $codebase->properties->getStorage($property_id);
+
+                // a virtual property has no value to list, unlike to give to get_object_vars()
+                if ($property_storage->is_static || $property_storage->is_virtual) {
+                    continue;
+                }
+
+                if ($property_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+                    // a class lists the private properties of the class it extends with that class only
+                    if (strtolower(explode('::$', $property_id)[0]) !== strtolower($storage->name)) {
+                        continue;
+                    }
+
+                    $key = "\0" . $storage->name . "\0" . $name;
+                } elseif ($storage !== $class_storage) {
+                    // the class lists the public and protected properties of the classes it extends itself
+                    continue;
+                } else {
+                    $key = $property_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PROTECTED
+                        ? "\0*\0" . $name
+                        : $name;
+                }
+
+                $properties[$key] = GetObjectVarsReturnTypeProvider::getPropertyTypeOfObject(
+                    $codebase,
+                    $property_id,
+                    $object_type,
+                    $class_storage,
+                    null,
+                    null,
+                );
+            }
+        }
+
+        $fallback_params = $has_unknown_properties
+            || GetObjectVarsReturnTypeProvider::mayHaveUndeclaredProperties($codebase, $class_storage)
+                ? [Type::getArrayKey(), Type::getMixed()]
+                : null;
+
+        if ($properties === []) {
+            return $fallback_params === null ? Type::getEmptyArrayAtomic() : new TArray($fallback_params);
+        }
+
+        return TKeyedArray::make($properties, null, $fallback_params);
+    }
+
+    /**
+     * Whether the class is Exception or Error, or a class built into PHP extending one: they have no other
+     * array cast than the one of a class declared in PHP code
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isBuiltInThrowableClass(ClassLikeStorage $storage): bool
+    {
+        $name_lc = strtolower($storage->name);
+
+        return $name_lc === 'exception'
+            || $name_lc === 'error'
+            || isset($storage->parent_classes['exception'])
+            || isset($storage->parent_classes['error']);
     }
 
     /**
@@ -1446,7 +1607,7 @@ final class CastAnalyzer
         };
 
         if ($type !== null && !$type->isNull() && self::cantExist($operand_type)) {
-            $type = Type::getNever()->setParentNodes($type->parent_nodes);
+            $type = self::getNeverFrom($operand_type)->setParentNodes($type->parent_nodes);
         }
 
         if ($type === null || $type->parent_nodes === [] || !($graph = $statements_analyzer->data_flow_graph)) {
@@ -1564,7 +1725,7 @@ final class CastAnalyzer
         };
         $message = 'Redundant cast (' . $cast . ') applied to ' . $maybe_type->getId();
 
-        if ($maybe_type->from_docblock) {
+        if ($maybe_type->from_docblock || $maybe_type->kind_from_docblock) {
             $issue = new RedundantCastGivenDocblockType(
                 $message . ' given docblock-provided type',
                 new CodeLocation($statements_analyzer, $stmt),

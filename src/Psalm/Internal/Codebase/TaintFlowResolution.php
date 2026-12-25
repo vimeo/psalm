@@ -333,6 +333,14 @@ final class TaintFlowResolution
     private array $unwalked_nodes = [];
 
     /**
+     * The nodes with edges in $walk_edges of what a specialized call gives a function-like, whose flows enter its body
+     * too: a `@psalm-flow` from a parameter says where it goes besides what the body does with it
+     *
+     * @var array<string, true>
+     */
+    private array $entering_nodes = [];
+
+    /**
      * Node id => row, for the nodes not registered in the graph (see getRow())
      *
      * @var array<string, string|DataFlowNode|null>
@@ -1106,7 +1114,7 @@ final class TaintFlowResolution
 
     /**
      * Sink id => predecessor id => origin id => taints already reported for that flow, the same for all the classes
-     * using a trait (see DataFlowNode::withoutTraitUser())
+     * using a trait or inheriting a method (see TaintFlowGraph::getReportedId())
      *
      * @var array<string, array<string, array<string, int>>>
      */
@@ -1253,6 +1261,17 @@ final class TaintFlowResolution
             if ($row !== null && !$this->isWalkedFrom($row)) {
                 $this->unwalked_nodes[$from_id] = true;
             }
+
+            if ($row !== null && str_contains($from_id, TaintFlowGraph::SPECIALIZATION_SEPARATOR)) {
+                $unspecialized_id = $this->table->getUnspecializedId($from_id, $row);
+
+                if ($unspecialized_id !== null
+                    && isset($this->forward_edges[$unspecialized_id])
+                    && DataFlowNode::isGivenToBody($unspecialized_id)
+                ) {
+                    $this->entering_nodes[$from_id] = true;
+                }
+            }
         }
 
         $this->forward_edges = [];
@@ -1311,6 +1330,7 @@ final class TaintFlowResolution
         $this->call_entries_reaching = [];
         $this->reported_pointers = [];
         $this->unwalked_nodes = [];
+        $this->entering_nodes = [];
         $this->copy_positions = [];
         $this->filter_ids = [];
         $this->entry_conditions = [];
@@ -1886,6 +1906,8 @@ final class TaintFlowResolution
 
         if ($depths !== $previous) {
             $this->observable_depths[$id] = $depths;
+            // moved to the end even if queued: left in its place, the nodes leading to it are usually raised more
+            unset($queue[$id]);
             $queue[$id] = true;
         }
     }
@@ -2902,8 +2924,8 @@ final class TaintFlowResolution
     }
 
     /**
-     * Follows the flows of a state: through the edges of its node, or else into the body of the call it
-     * enters, or out of the body it leaves.
+     * Follows the flows of a state: through the edges of its node, or else out of the body it leaves, and into the
+     * body of the call it enters (see $entering_nodes).
      */
     private function walk(int $state): void
     {
@@ -2955,11 +2977,15 @@ final class TaintFlowResolution
                 if (!$this->revealHiddenTaints($state)) {
                     $this->enterConvergence($state, $id);
                 }
-            } else {
-                $this->walkEdges($state, $id);
+
+                return;
             }
 
-            return;
+            $this->walkEdges($state, $id);
+
+            if (!isset($this->entering_nodes[$id])) {
+                return;
+            }
         }
 
         $row = $this->getRow($id);
@@ -5271,7 +5297,7 @@ final class TaintFlowResolution
      * A flow is identified by its origin and by the node it enters the sink from: the origin keeps distinct
      * sources apart where they share that node (e.g. two calls to a specialized function), the node keeps
      * distinct call sites of the same source apart. Each taint kind is reported once per flow, whichever
-     * classes using a trait it goes through the body of the trait for.
+     * classes using a trait or inheriting a method it goes through the body of the trait or of the method for.
      */
     private function reportFlows(): void
     {
@@ -5321,8 +5347,9 @@ final class TaintFlowResolution
         $predecessor_id = $this->state_nodes[$state];
 
         // each comparison is reported once at its location, with the flows of its own operands
-        $sink_key = $this->graph->isTimingSink($sink_id) ? $sink_id : DataFlowNode::withoutTraitUser($sink_id);
-        $predecessor_key = DataFlowNode::withoutTraitUser($predecessor_id);
+        $sink_key = $this->graph->isTimingSink($sink_id) ? $sink_id
+            : TaintFlowGraph::getReportedId($sink_id, $this->codebase);
+        $predecessor_key = TaintFlowGraph::getReportedId($predecessor_id, $this->codebase);
 
         for ($taint = 1; $taints !== 0; $taint <<= 1) {
             if (($taints & $taint) === 0) {
@@ -5332,7 +5359,10 @@ final class TaintFlowResolution
             $taints &= ~$taint;
 
             // most flows are ones already reported: find their origin without building the whole trace
-            $origin = DataFlowNode::withoutTraitUser($this->findOrigin($state, $link, $taint, $time));
+            $origin = TaintFlowGraph::getReportedId(
+                $this->findOrigin($state, $link, $taint, $time),
+                $this->codebase,
+            );
             $reported = $this->reported_flows[$sink_key][$predecessor_key][$origin] ?? 0;
 
             if (($reported & $taint) !== 0) {

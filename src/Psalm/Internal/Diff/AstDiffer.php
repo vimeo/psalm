@@ -138,6 +138,7 @@ abstract class AstDiffer
      * the whole code of another statement
      *
      * @param non-empty-string|null $regex
+     * @psalm-pure
      */
     protected static function signatureMatches(Node\Stmt $node, string $code, ?string $regex): bool
     {
@@ -157,9 +158,33 @@ abstract class AstDiffer
     }
 
     /**
+     * Whether the code of a statement, its docblock included, matches a regex
+     *
+     * @param non-empty-string|null $regex
+     * @psalm-pure
+     */
+    protected static function codeMatches(Node\Stmt $node, string $code, ?string $regex): bool
+    {
+        return $regex !== null && preg_match($regex, self::getStatementCode($node, $code)) === 1;
+    }
+
+    /**
+     * The code of a node, its docblock included
+     *
+     * @psalm-pure
+     */
+    protected static function getStatementCode(Node $node, string $code): string
+    {
+        [$start, $end] = self::getRange($node);
+
+        return substr($code, $start, $end - $start + 1);
+    }
+
+    /**
      * The start of the docblock of a node, or of the node without one, and its end
      *
      * @return array{int, int}
+     * @psalm-pure
      */
     protected static function getRange(Node $node): array
     {

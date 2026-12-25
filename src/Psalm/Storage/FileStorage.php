@@ -125,6 +125,15 @@ final class FileStorage
     public bool $strict_types = false;
 
     /**
+     * What the code outside classes gives the constructors it calls, for the names of the keyed stores of the taint
+     * analysis (see StringStartScanner)
+     *
+     * @internal
+     * @var array<string, string>
+     */
+    public array $string_starts = [];
+
+    /**
      * @var list<CodeIssue>
      */
     public array $docblock_issues = [];
@@ -150,9 +159,10 @@ final class FileStorage
     public array $type_aliases = [];
 
     /**
-     * Every `@psalm-import-type` of the file: two classes may import an alias of the same name
+     * The `@psalm-import-type` of each class-like of the file, by its name: two classes may import an alias of the
+     * same name
      *
-     * @var list<LinkableTypeAlias>
+     * @var array<string, list<LinkableTypeAlias>>
      */
     public array $type_imports = [];
 

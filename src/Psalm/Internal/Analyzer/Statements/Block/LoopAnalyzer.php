@@ -14,6 +14,8 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
@@ -45,6 +47,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
@@ -56,6 +59,7 @@ use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
 use function array_flip;
+use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
@@ -105,8 +109,6 @@ final class LoopAnalyzer
         bool $always_enters_loop = false,
         bool $only_last_condition_decides = false,
     ): void {
-        $traverser = new PhpParser\NodeTraverser;
-
         $loop_context = $loop_scope->loop_context;
         $loop_parent_context = $loop_scope->loop_parent_context;
 
@@ -114,10 +116,11 @@ final class LoopAnalyzer
 
         ConstFetchAnalyzer::declareLoopConstants($statements_analyzer, $loop_context, $loop_nodes);
 
-        $assignment_mapper = new AssignmentMapVisitor($loop_context->self, collects_feeding_var_ids: true);
-        $traverser->addVisitor($assignment_mapper);
-
-        $traverser->traverse($loop_nodes);
+        $assignment_mapper = AssignmentMapVisitor::collect(
+            $loop_nodes,
+            $loop_context->self,
+            collects_feeding_var_ids: true,
+        );
 
         $assignment_map = $assignment_mapper->getAssignmentMap();
 
@@ -153,7 +156,7 @@ final class LoopAnalyzer
         // variable (see FormulaGenerator::forgetItemsOfMixedVarsOf())
         $forgets_mixed_items = count($pre_conditions) === 1;
 
-        if ($pre_conditions) {
+        if ($pre_conditions !== []) {
             foreach ($pre_conditions as $i => $pre_condition) {
                 if ($i < $first_deciding_condition) {
                     $pre_condition_clauses[$i] = [];
@@ -185,6 +188,7 @@ final class LoopAnalyzer
             $stmts,
             $statements_analyzer->node_data,
             [],
+            is_analysed: false,
         );
 
         $does_always_break = $final_actions === [ScopeAnalyzer::ACTION_BREAK];
@@ -199,12 +203,14 @@ final class LoopAnalyzer
             $assignment_depth = self::getAssignmentMapDepth($first_var_id, $assignment_map);
         }
 
-        // what an iteration defines otherwise is seen by the next one
-        if ($assignment_depth === 0 && $assignment_mapper->getDefinedVarIds()) {
+        // what an iteration defines otherwise, or a call changes (`self::set()`), is seen by the next one
+        if ($assignment_depth === 0
+            && ($assignment_mapper->getDefinedVarIds() || $assignment_mapper->hasUnfollowedWrites())
+        ) {
             $assignment_depth = 1;
         }
 
-        if ($assignment_depth === 0 || $does_always_break) {
+        if ($assignment_depth === 0 || $does_always_break || $loop_scope->runs_once) {
             $statements_analyzer->resumeAnalysis();
 
             $continue_context = clone $loop_context;
@@ -377,7 +383,11 @@ final class LoopAnalyzer
             $string_passes = 0;
             $growing_string_var_ids = [];
             $propagation_passes = 0;
-            $feeding_var_ids = $assignment_mapper->getFeedingVarIds();
+            // each pass starts over with the same type for these: they carry nothing to the next one
+            $feeding_var_ids = array_diff_key(
+                $assignment_mapper->getFeedingVarIds(),
+                array_flip($always_assigned_before_loop_body_vars),
+            );
             $max_propagation_passes = count($feeding_var_ids);
             $previously_changed_feeding_var_ids = [];
             $bitwise_var_ids = $assignment_mapper->getBitwiseVarIds();
@@ -386,7 +396,7 @@ final class LoopAnalyzer
             // what the code not analysed writes may no longer be in the context, which is no change of its own
             $force_pass = $statements_analyzer->analysis_stopped;
             // what the variables held where the pass being checked started, before the conditions
-            $pass_start_types = self::copyWithoutReferences($pre_loop_context->vars_in_scope);
+            $pass_start_types = Context::copyVarsWithoutReferences($pre_loop_context->vars_in_scope);
             $settled = false;
 
             // what the post-expressions (`$i++`) assign starts the next iteration, after the continues
@@ -470,7 +480,7 @@ final class LoopAnalyzer
                             );
 
                             // if there's a change, invalidate related clauses
-                            $pre_loop_context->removeVarFromConflictingClauses($var_id);
+                            $pre_loop_context->removeVarFromConflictingClauses($var_id, is_written: false);
 
                             $loop_parent_context->possibly_assigned_var_ids[$var_id] = true;
                         }
@@ -482,7 +492,7 @@ final class LoopAnalyzer
                             $next_type = Type::combineUnionTypes($next_type, $loop_context->vars_in_scope[$var_id]);
 
                             // if there's a change, invalidate related clauses
-                            $pre_loop_context->removeVarFromConflictingClauses($var_id);
+                            $pre_loop_context->removeVarFromConflictingClauses($var_id, is_written: false);
                         }
 
                         // a pass that would start as the last one did goes the same way, so the variable keeps
@@ -662,7 +672,7 @@ final class LoopAnalyzer
                     self::startNextClosureCall($loop_scope, $continue_context, $pre_loop_context);
                 }
 
-                $pass_start_types = self::copyWithoutReferences($continue_context->vars_in_scope);
+                $pass_start_types = Context::copyVarsWithoutReferences($continue_context->vars_in_scope);
 
                 $analyzer->setMixedCountsForFile($statements_analyzer->getFilePath(), $original_mixed_counts);
                 $bounds_at_kept_pass_start = $type_variable_tracker->snapshotBounds();
@@ -720,7 +730,7 @@ final class LoopAnalyzer
 
                 // only compared when the pass may be followed by one for the data-flow graph
                 $vars_at_pass_start = $statements_analyzer->data_flow_graph && !$data_flow_pass_added
-                    ? self::copyWithoutReferences($continue_context->vars_in_scope)
+                    ? Context::copyVarsWithoutReferences($continue_context->vars_in_scope)
                     : [];
 
                 self::analyzeBody(
@@ -846,7 +856,7 @@ final class LoopAnalyzer
                             $continue_context->vars_in_scope[$var_id] = $widened_type;
                         }
 
-                        if ($widened_strings) {
+                        if ($widened_strings !== []) {
                             ++$max_passes;
                             $force_pass = true;
                         }
@@ -856,10 +866,10 @@ final class LoopAnalyzer
                 }
 
                 // the passes counted from the assignment map don't cover every chain of copies (`$a = $b; $b = $c;
-                // $c = "s";`): a type still changing in the last pass is carried to the variables it goes into by
-                // one more pass. Along a chain, the variables a pass changes aren't those the previous one changed:
-                // the same ones changing again keep changing on their own (`$e[$k] = [$e[$k] ?? null]`) and would
-                // never settle.
+                // $c = "s";`): a type still changing in the last pass is carried by one more pass to the variables it
+                // goes into, to where it is read and to the breaks. Along a chain, the variables a pass changes aren't
+                // those the previous one changed: the same ones changing again keep changing on their own
+                // (`$e[$k] = [$e[$k] ?? null]`) and would never settle.
                 if ($i + 1 === $max_passes && $propagation_passes < $max_propagation_passes) {
                     $changed_feeding_var_ids = self::getChangedVarIds(
                         $feeding_var_ids,
@@ -964,7 +974,7 @@ final class LoopAnalyzer
                 );
             }
 
-            if ($recorded_issues) {
+            if ($recorded_issues !== []) {
                 $first_pass_mixed_issues = $statements_analyzer->analysis_stopped
                     ? self::getMixedIssues($first_pass_issues)
                     : [];
@@ -1042,7 +1052,7 @@ final class LoopAnalyzer
                     $loop_context->vars_in_scope[$var_id],
                 );
 
-                $loop_parent_context->removeVarFromConflictingClauses($var_id);
+                $loop_parent_context->removeVarFromConflictingClauses($var_id, is_written: false);
             } else {
                 $loop_parent_context->vars_in_scope[$var_id]
                     = $loop_parent_context->vars_in_scope[$var_id]->addParentNodes(
@@ -1088,7 +1098,7 @@ final class LoopAnalyzer
                     if (($continue_context->parent_remove_vars[$var_id] ?? 0)
                         > ($loop_parent_context->parent_remove_vars[$var_id] ?? 0)
                     ) {
-                        $loop_parent_context->removeVarFromConflictingClauses($var_id);
+                        $loop_parent_context->removeVarFromConflictingClauses($var_id, is_written: false);
                     }
 
                     continue;
@@ -1100,7 +1110,7 @@ final class LoopAnalyzer
                         $continue_context->vars_in_scope[$var_id],
                     );
 
-                    $loop_parent_context->removeVarFromConflictingClauses($var_id);
+                    $loop_parent_context->removeVarFromConflictingClauses($var_id, is_written: false);
                 } else {
                     $loop_parent_context->vars_in_scope[$var_id] =
                         $loop_parent_context->vars_in_scope[$var_id]->setParentNodes([
@@ -1212,7 +1222,7 @@ final class LoopAnalyzer
             $written_item_types = [];
 
             // a loop is left once its deciding condition is false, and then both operands of an `||` ran
-            if (!$is_do && !$does_sometimes_break) {
+            if (!$does_sometimes_break) {
                 $written_when_false_var_ids = $loop_scope->condition_always_written_var_ids;
                 $assigned_types = [];
 
@@ -1232,6 +1242,16 @@ final class LoopAnalyzer
                     }
 
                     // what only the right operand of the `||` assigns is not in scope once the condition is evaluated
+                    if ($is_do) {
+                        $type = $inner_do_context->vars_in_scope[$var_id] ?? $assigned_types[$var_id] ?? null;
+
+                        if ($inner_do_context && $type !== null && self::isLoopVar($var_id)) {
+                            $inner_do_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(false);
+                        }
+
+                        continue;
+                    }
+
                     $type = $loop_parent_context->vars_in_scope[$var_id]
                         ?? $condition_written_var_ids[$var_id]
                         ?? $assigned_types[$var_id]
@@ -1302,17 +1322,6 @@ final class LoopAnalyzer
                 $always_assigned_unmodified_vars,
                 is_left_after_an_iteration: $pre_conditions === [],
             );
-
-            // a loop entered at least once whose body always returns or throws never goes on after it; a call of a
-            // function that never returns is only known to do so once the body was analysed
-            if ($pre_conditions === []
-                && ScopeAnalyzer::getControlActions($stmts, $statements_analyzer->node_data, []) === [
-                    ScopeAnalyzer::ACTION_END,
-                ]
-                && !ScopeAnalyzer::containsGoto($stmts)
-            ) {
-                $loop_parent_context->has_returned = true;
-            }
         }
 
         $loop_parent_context->releaseKeysReleasedOn(
@@ -1534,19 +1543,6 @@ final class LoopAnalyzer
     }
 
     /**
-     * A copy of the types of a context that writes through a reference don't change: a copied array shares its PHP
-     * references with the original
-     *
-     * @param array<string, Union> $vars_in_scope
-     * @return array<string, Union>
-     * @psalm-pure
-     */
-    private static function copyWithoutReferences(array $vars_in_scope): array
-    {
-        return array_map(static fn(Union $type): Union => $type, $vars_in_scope);
-    }
-
-    /**
      * @param array<string, Union> $before
      * @param array<string, Union> $after
      * @psalm-pure
@@ -1588,13 +1584,30 @@ final class LoopAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $condition,
     ): bool {
+        return self::getLiteralConditionType($statements_analyzer, $condition)?->isAlwaysTruthy() ?? false;
+    }
+
+    /**
+     * Whether a loop condition is a literal that is always falsy (`false`, `0`): a do-while then runs only once
+     */
+    public static function isAlwaysFalsyCondition(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $condition,
+    ): bool {
+        return self::getLiteralConditionType($statements_analyzer, $condition)?->isAlwaysFalsy() ?? false;
+    }
+
+    private static function getLiteralConditionType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $condition,
+    ): ?Union {
         return SimpleTypeInferer::infer(
             $statements_analyzer->codebase,
             new NodeDataProvider(),
             $condition,
             $statements_analyzer->getAliases(),
             $statements_analyzer,
-        )?->isAlwaysTruthy() ?? false;
+        );
     }
 
     /**
@@ -1608,7 +1621,7 @@ final class LoopAnalyzer
         array $stmts,
         LoopScope $loop_scope,
     ): void {
-        $loop_start = $loop_scope->body_start ?? ($stmts ? reset($stmts)->getStartFilePos() : 0);
+        $loop_start = $loop_scope->body_start ?? ($stmts !== [] ? reset($stmts)->getStartFilePos() : 0);
 
         foreach ($continue_context->branch_assigned_var_offsets as $var_id => [$assignment_after_branches]) {
             if ($assignment_after_branches >= $loop_start) {
@@ -1633,6 +1646,9 @@ final class LoopAnalyzer
         array $pre_conditions,
         array $post_expressions,
     ): void {
+        // read by ScopeAnalyzer::getControlActions()
+        $stmt->setAttribute('alwaysEntered', false);
+
         // the variables the condition is first evaluated with
         $entry_vars_in_scope = $context->vars_in_scope;
         $vars_possibly_in_scope_before_loop = $context->vars_possibly_in_scope;
@@ -1692,6 +1708,8 @@ final class LoopAnalyzer
                 $vars_possibly_in_scope_before_loop,
             );
 
+        $stmt->setAttribute('alwaysEntered', $always_enters_loop);
+
         if ($always_enters_loop) {
             self::keepReferencesReleasedOnEveryPath(
                 $context,
@@ -1726,12 +1744,41 @@ final class LoopAnalyzer
             self::addVarsWrittenByTheExitingCondition($context, $loop_scope);
         }
 
-        $for_context->loop_scope = null;
+        self::leaveLoop(
+            $statements_analyzer,
+            $context,
+            $inner_loop_context,
+            $loop_scope,
+            $stmt,
+            $entry_vars_in_scope,
+            $vars_possibly_in_scope_before_loop,
+            is_only_left_by_break: $while_true,
+            is_ever_left: $can_leave_loop,
+        );
+    }
 
-        if ($can_leave_loop) {
+    /**
+     * Gives the context after the loop what the loop may define, throw or leave unchecked
+     *
+     * @param array<string, Union> $entry_vars_in_scope the variables before the loop
+     * @param array<string, bool> $vars_possibly_in_scope_before_loop
+     * @param bool $is_only_left_by_break whether the loop is only left by a break (`while (true)`)
+     */
+    public static function leaveLoop(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        Context $inner_loop_context,
+        LoopScope $loop_scope,
+        PhpParser\Node\Stmt\Foreach_|PhpParser\Node\Stmt\For_|PhpParser\Node\Stmt\While_|PhpParser\Node\Stmt\Do_ $stmt,
+        array $entry_vars_in_scope,
+        array $vars_possibly_in_scope_before_loop,
+        bool $is_only_left_by_break = false,
+        bool $is_ever_left = true,
+    ): void {
+        if ($is_ever_left) {
             $context->vars_possibly_in_scope = [
                 ...$context->vars_possibly_in_scope,
-                ...$for_context->vars_possibly_in_scope,
+                ...$loop_scope->loop_context->vars_possibly_in_scope,
             ];
 
             self::addVarsPossiblyDefinedInLoop(
@@ -1739,7 +1786,7 @@ final class LoopAnalyzer
                 $inner_loop_context,
                 $loop_scope,
                 $vars_possibly_in_scope_before_loop,
-                $while_true,
+                $is_only_left_by_break,
             );
 
             self::addVarsDefinedByTheLoop($context, $entry_vars_in_scope, $stmt);
@@ -1753,21 +1800,38 @@ final class LoopAnalyzer
             $context->check_variables = false;
         }
 
-        // nothing after the loop runs if no break leaves it, or if it is always entered and its body always returns or
-        // throws; a goto may leave it either way
-        if ((!$can_leave_loop
-                || ($always_enters_loop
-                    && ScopeAnalyzer::getControlActions($stmt->stmts, $statements_analyzer->node_data, []) === [
-                        ScopeAnalyzer::ACTION_END,
-                    ]))
-            && !ScopeAnalyzer::containsGoto($stmt->stmts)
-        ) {
-            $context->has_returned = true;
+        if ($context->collect_exceptions) {
+            $context->mergeExceptions($loop_scope->loop_context);
+            $context->mergeExceptions($inner_loop_context);
         }
 
-        if ($context->collect_exceptions) {
-            $context->mergeExceptions($for_context);
-            $context->mergeExceptions($inner_loop_context);
+        // a call of a function that never returns is only known to do so once the body was analysed
+        $control_actions = ScopeAnalyzer::getControlActions(
+            [$stmt],
+            $statements_analyzer->node_data,
+            $context->break_types,
+        );
+
+        if (in_array(ScopeAnalyzer::ACTION_NONE, $control_actions, true)) {
+            return;
+        }
+
+        $leaves_switch = in_array(ScopeAnalyzer::ACTION_LEAVE_SWITCH, $control_actions, true);
+
+        // what makes the type of a condition always true may be changed out of sight (`while ($this->running)`, by a
+        // signal handler): the code after the loop is still analysed
+        if ($is_only_left_by_break
+            || $leaves_switch
+            || !array_intersect(
+                ScopeAnalyzer::getControlActions($stmt->stmts, $statements_analyzer->node_data, []),
+                [ScopeAnalyzer::ACTION_NONE, ScopeAnalyzer::ACTION_CONTINUE],
+            )
+        ) {
+            $context->has_returned = true;
+
+            if ($leaves_switch && $context->case_scope) {
+                $context->case_scope->has_nested_statement_leaving_it = true;
+            }
         }
     }
 
@@ -1779,7 +1843,7 @@ final class LoopAnalyzer
      *
      * @param array<string, Union> $entry_vars_in_scope
      */
-    public static function addVarsDefinedByTheLoop(
+    private static function addVarsDefinedByTheLoop(
         Context $context,
         array $entry_vars_in_scope,
         PhpParser\Node\Stmt $stmt,
@@ -1895,7 +1959,7 @@ final class LoopAnalyzer
         $skipped_write_var_ids = array_diff_key($overridden_var_ids, $always_written_var_ids);
         $vars_in_scope_with_skipped_writes = [];
 
-        if ($skipped_write_var_ids) {
+        if ($skipped_write_var_ids !== []) {
             $skipped_write_changed_var_ids = [];
 
             [$vars_in_scope_with_skipped_writes, $_] = Reconciler::reconcileKeyedTypes(
@@ -1933,7 +1997,7 @@ final class LoopAnalyzer
                     : $vars_in_scope_reconciled[$var_id];
             }
 
-            $context->removeVarFromConflictingClauses($var_id);
+            $context->removeVarFromConflictingClauses($var_id, is_written: false);
         }
     }
 
@@ -2141,12 +2205,12 @@ final class LoopAnalyzer
      *                                                                 no known type keep none
      * @param bool $is_only_left_by_break whether the loop is only left by a break (`while (true)`)
      */
-    public static function addVarsPossiblyDefinedInLoop(
+    private static function addVarsPossiblyDefinedInLoop(
         Context $context,
         Context $inner_context,
         LoopScope $loop_scope,
         array $vars_possibly_in_scope_before_loop,
-        bool $is_only_left_by_break = false,
+        bool $is_only_left_by_break,
     ): void {
         $is_left_after_an_iteration = !$is_only_left_by_break
             && $loop_scope->final_actions !== [ScopeAnalyzer::ACTION_BREAK];
@@ -2179,7 +2243,7 @@ final class LoopAnalyzer
                 $is_left_after_an_iteration ? [$at_breaks, $at_end, $at_continues] : [$at_breaks],
             ));
 
-            if ($types) {
+            if ($types !== []) {
                 $context->vars_in_scope[$var_id] = Type::combineUnionTypeArray($types, null)
                     ->setPossiblyUndefined(true);
                 $context->possibly_assigned_var_ids[$var_id] = true;
@@ -2904,7 +2968,7 @@ final class LoopAnalyzer
         bool $decides = true,
         bool $forgets_mixed_items = false,
     ): void {
-        $vars_before_condition = $is_do ? self::copyWithoutReferences($loop_context->vars_in_scope) : [];
+        $vars_before_condition = $is_do ? Context::copyVarsWithoutReferences($loop_context->vars_in_scope) : [];
         $pre_referenced_var_ids = $loop_context->cond_referenced_var_ids;
         $loop_context->cond_referenced_var_ids = [];
 
@@ -2920,6 +2984,12 @@ final class LoopAnalyzer
             $loop_context->assigned_var_ids,
             $assigned_by_previous_evaluation,
         );
+
+        // the body of `!($a || $b)` is analysed from where the condition started: both operands ran before it
+        $pre_condition_context = $decides
+            && IfConditionalAnalyzer::isWorthAnalyzingAgain($statements_analyzer, $pre_condition)
+            ? clone $loop_context
+            : null;
 
         $was_inside_conditional = $loop_context->inside_conditional;
         $stamps_before_condition = $loop_context->parent_remove_vars;
@@ -3000,6 +3070,25 @@ final class LoopAnalyzer
             }
         }
 
+        $rederived_var_ids = [];
+
+        if ($pre_condition_context !== null) {
+            $rederived_var_ids = array_filter(
+                $loop_context->assigned_var_ids,
+                static fn(int $offset): bool => $offset >= $condition_start && $offset <= $condition_end,
+            );
+
+            IfAnalyzer::addConditionallyAssignedVarsToContext(
+                $statements_analyzer,
+                $pre_condition,
+                $pre_condition_context,
+                $loop_context,
+                $rederived_var_ids,
+                true,
+                true,
+            );
+        }
+
         $new_referenced_var_ids = $loop_context->cond_referenced_var_ids;
         $loop_context->cond_referenced_var_ids = array_merge($pre_referenced_var_ids, $new_referenced_var_ids);
 
@@ -3018,12 +3107,13 @@ final class LoopAnalyzer
             $active_while_types,
         );
 
-        if ($reconcilable_while_types) {
+        if ($reconcilable_while_types !== []) {
             $changed_var_ids = [];
 
             [$loop_context->vars_in_scope, $loop_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_while_types,
-                $active_while_types,
+                // the types derived again already assume the condition
+                AndAnalyzer::removeAssignedVarIds($active_while_types, $rederived_var_ids),
                 $loop_context->vars_in_scope,
                 $loop_context->references_in_scope,
                 $changed_var_ids,
@@ -3046,7 +3136,7 @@ final class LoopAnalyzer
     }
 
     /**
-     * @param array<string, array<string, bool>>   $assignment_map
+     * @param array<string, array<string, true>> $assignment_map
      * @psalm-pure
      */
     private static function getAssignmentMapDepth(string $first_var_id, array $assignment_map): int
@@ -3107,16 +3197,11 @@ final class LoopAnalyzer
      */
     private static function getAssignedVarIds(array $exprs, ?string $this_class_name): array
     {
-        if (!$exprs) {
+        if ($exprs === []) {
             return [];
         }
 
-        $assignment_mapper = new AssignmentMapVisitor($this_class_name);
-        $traverser = new PhpParser\NodeTraverser;
-        $traverser->addVisitor($assignment_mapper);
-        $traverser->traverse($exprs);
-
-        return $assignment_mapper->getAssignedVarIds();
+        return AssignmentMapVisitor::collect($exprs, $this_class_name)->getAssignedVarIds();
     }
 
     /**
@@ -3243,22 +3328,37 @@ final class LoopAnalyzer
             }
 
             if (!isset($vars_at_start[$var_id])) {
-                if (!self::isReadWithItsDeclaredType($var_id, $vars_at_start, $vars_at_end)) {
+                if (!$vars_at_end[$var_id]->isNever()
+                    && !self::isReadWithItsDeclaredType($var_id, $vars_at_start, $vars_at_end)
+                ) {
                     $changed_var_ids[$var_id] = true;
                 }
 
                 continue;
             }
 
-            if (self::differ(
-                Type::combineUnionTypes($vars_at_start[$var_id], $vars_at_end[$var_id]),
-                $vars_at_start[$var_id],
-            )) {
+            $combined = Type::combineUnionTypes($vars_at_start[$var_id], $vars_at_end[$var_id]);
+
+            if (self::differ($combined, $vars_at_start[$var_id])
+                && !($combined->isInt() && self::isUnboundedIntRange($vars_at_start[$var_id]))
+            ) {
                 $changed_var_ids[$var_id] = true;
             }
         }
 
         return $changed_var_ids;
+    }
+
+    /**
+     * What a range the passes keep shifting is widened to (`int<min, max>`), which is any int
+     *
+     * @psalm-pure
+     */
+    private static function isUnboundedIntRange(Union $type): bool
+    {
+        $range = $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
+
+        return $range instanceof TIntRange && $range->min_bound === null && $range->max_bound === null;
     }
 
     /**
@@ -3327,7 +3427,7 @@ final class LoopAnalyzer
     /**
      * Types that read the same may still differ: closures made from different functions or methods do, and so do
      * an empty array an unanalyzed include may have filled, what comes from a type variable, arrays of different
-     * known sizes and mixed values of which one is known to be a number
+     * known sizes, mixed values of which one is known to be a number and a null or false that is ignored or not
      *
      * @psalm-pure
      */
@@ -3344,6 +3444,8 @@ final class LoopAnalyzer
             || $type->reference_free !== $other_type->reference_free
             || $type->closure_state !== $other_type->closure_state
             || $type->allow_mutations !== $other_type->allow_mutations
+            || $type->ignore_nullable_issues !== $other_type->ignore_nullable_issues
+            || $type->ignore_falsable_issues !== $other_type->ignore_falsable_issues
             || array_diff_key($type->getAtomicTypes(), $other_type->getAtomicTypes()) !== []
             || array_diff_key($other_type->getAtomicTypes(), $type->getAtomicTypes()) !== []
             || $type->containsFromTypeVariable() !== $other_type->containsFromTypeVariable()
@@ -3394,6 +3496,7 @@ final class LoopAnalyzer
      *
      * @param array<CodeIssue> $issues
      * @return array<int, list<CodeIssue>>
+     * @psalm-capabilities read-props
      */
     private static function getIssuesAtStop(StatementsAnalyzer $statements_analyzer, array $issues): array
     {
@@ -3422,6 +3525,7 @@ final class LoopAnalyzer
      * @param list<CodeIssue> $issues_at_stop the issues of the first pass that stopped there
      * @param array<CodeIssue> $issues
      * @return list<CodeIssue>
+     * @psalm-capabilities read-props
      */
     private static function mergeIssuesAtStop(
         array $issues_at_stop,
@@ -3459,6 +3563,9 @@ final class LoopAnalyzer
             || $issue instanceof MissingDependency;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function isIssueIn(CodeIssue $issue, PhpParser\Node $node): bool
     {
         return $issue->code_location->raw_file_start >= $node->getStartFilePos()
@@ -3559,10 +3666,7 @@ final class LoopAnalyzer
      */
     private static function getWrittenVarIds(array $nodes, ?string $this_class_name): array
     {
-        $visitor = new AssignmentMapVisitor($this_class_name);
-        $traverser = new PhpParser\NodeTraverser;
-        $traverser->addVisitor($visitor);
-        $traverser->traverse($nodes);
+        $visitor = AssignmentMapVisitor::collect($nodes, $this_class_name);
 
         return $visitor->getWrittenVarIds() + $visitor->getDefinedVarIds() + $visitor->getByRefArgVarIds();
     }

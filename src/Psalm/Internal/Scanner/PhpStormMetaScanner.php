@@ -5,19 +5,23 @@ declare(strict_types=1);
 namespace Psalm\Internal\Scanner;
 
 use PhpParser;
+use Psalm\CodeLocation;
 use Psalm\Codebase;
+use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
-use Psalm\Type;
+use Psalm\StatementsSource;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 use ReflectionProperty;
 
 use function count;
-use function is_string;
+use function explode;
+use function ltrim;
 use function str_contains;
 use function str_replace;
 use function strtolower;
@@ -37,156 +41,148 @@ final class PhpStormMetaScanner
         }
 
         $identifier = $args[0]->value;
+        $override = $args[1]->value;
 
-        if (!$args[1]->value instanceof PhpParser\Node\Expr\FuncCall
-            || !$args[1]->value->name instanceof PhpParser\Node\Name
+        if ((!$identifier instanceof PhpParser\Node\Expr\StaticCall
+                && !$identifier instanceof PhpParser\Node\Expr\FuncCall)
+            || !$override instanceof PhpParser\Node\Expr\FuncCall
+            || !$override->name instanceof PhpParser\Node\Name
         ) {
             return;
         }
 
+        $override_name = $override->name->toString();
         $map = [];
 
-        if ($args[1]->value->name->getParts() === ['map']
-            && $args[1]->value->getArgs()
-            && $args[1]->value->getArgs()[0]->value instanceof PhpParser\Node\Expr\Array_
-        ) {
-            foreach ($args[1]->value->getArgs()[0]->value->items as $array_item) {
-                $key = self::getMapKey($array_item->key, $codebase);
-                $value = self::getMapValue($array_item->value);
-
-                if ($key !== null && $value !== null) {
-                    $map[$key] = $value;
-                }
-            }
-        }
-
-        if (!$identifier instanceof PhpParser\Node\Expr\StaticCall
-            && !$identifier instanceof PhpParser\Node\Expr\FuncCall
-        ) {
-            return;
-        }
-
-        $identifier_offset = 0;
-
-        if ($identifier->getArgs() !== []) {
-            $identifier_offset_arg = $identifier->getArgs()[0]->value;
-
-            if (!$identifier_offset_arg instanceof PhpParser\Node\Scalar\Int_) {
-                return;
-            }
-
-            $identifier_offset = $identifier_offset_arg->value;
-        }
-
-        $override_name = $args[1]->value->name->toString();
-        $override_args = $args[1]->value->getArgs();
-
-        if ($map) {
-            $override_name = 'map';
-            $offset = $identifier_offset;
-        } elseif (($override_name === 'type' || $override_name === 'elementType')
-            && $override_args
-            && $override_args[0]->value instanceof PhpParser\Node\Scalar\Int_
-        ) {
-            $offset = $override_args[0]->value->value;
+        if ($override_name === 'map') {
+            $map = self::getMap($override->getArgs(), $codebase);
+            $offset = $map === [] ? null : self::getOffset($identifier->getArgs(), 0);
+        } elseif ($override_name === 'type' || $override_name === 'elementType') {
+            $offset = self::getOffset($override->getArgs(), null);
         } else {
             return;
         }
 
-        if ($identifier instanceof PhpParser\Node\Expr\StaticCall
-            && $identifier->class instanceof PhpParser\Node\Name\FullyQualified
-            && $identifier->name instanceof PhpParser\Node\Identifier
-        ) {
-            $meta_fq_classlike_name = $identifier->class->toString();
-
-            $meta_method_name = strtolower($identifier->name->name);
-
-            $codebase->methods->return_type_provider->registerClosure(
-                $meta_fq_classlike_name,
-                static function (
-                    MethodReturnTypeProviderEvent $event,
-                ) use (
-                    $override_name,
-                    $offset,
-                    $map,
-                    $meta_fq_classlike_name,
-                    $meta_method_name,
-                ): ?Union {
-                    $statements_analyzer = $event->getSource();
-                    if (!$statements_analyzer instanceof StatementsAnalyzer) {
-                        return Type::getMixed();
-                    }
-
-                    if ($meta_method_name !== $event->getMethodNameLowercase()
-                        || $meta_fq_classlike_name !== $event->getFqClasslikeName()
-                    ) {
-                        return null;
-                    }
-
-                    return self::resolveOverride(
-                        $statements_analyzer,
-                        $event->getCallArgs(),
-                        $override_name,
-                        $offset,
-                        $map,
-                    );
-                },
-            );
+        if ($offset === null) {
+            return;
         }
 
-        if ($identifier instanceof PhpParser\Node\Expr\FuncCall
-            && $identifier->name instanceof PhpParser\Node\Name\FullyQualified
-        ) {
-            $codebase->functions->return_type_provider->registerClosure(
-                strtolower($identifier->name->toString()),
-                static function (
-                    FunctionReturnTypeProviderEvent $event,
-                ) use (
-                    $override_name,
-                    $offset,
-                    $map,
-                ): ?Union {
-                    $statements_analyzer = $event->getStatementsSource();
-                    if (!$statements_analyzer instanceof StatementsAnalyzer) {
-                        return Type::getMixed();
-                    }
+        if ($identifier instanceof PhpParser\Node\Expr\StaticCall) {
+            if (!$identifier->class instanceof PhpParser\Node\Name
+                || !$identifier->name instanceof PhpParser\Node\Identifier
+            ) {
+                return;
+            }
 
-                    return self::resolveOverride(
-                        $statements_analyzer,
+            $method_name = strtolower($identifier->name->name);
+
+            $codebase->methods->return_type_provider->registerClosure(
+                self::getResolvedName($identifier->class),
+                static fn(MethodReturnTypeProviderEvent $event): ?Union
+                    => $method_name === $event->getMethodNameLowercase()
+                        ? self::resolveOverride(
+                            $event->getSource(),
+                            $event->getContext(),
+                            $event->getCodeLocation(),
+                            $event->getCallArgs(),
+                            $override_name,
+                            $offset,
+                            $map,
+                        )
+                        : null,
+            );
+        } elseif ($identifier->name instanceof PhpParser\Node\Name\FullyQualified) {
+            $codebase->functions->return_type_provider->registerClosure(
+                $identifier->name->toString(),
+                static fn(FunctionReturnTypeProviderEvent $event): ?Union
+                    => self::resolveOverride(
+                        $event->getStatementsSource(),
+                        $event->getContext(),
+                        $event->getCodeLocation(),
                         $event->getCallArgs(),
                         $override_name,
                         $offset,
                         $map,
-                    );
-                },
+                    ),
             );
         }
     }
 
     /**
-     * The string an item of a map() is for: a literal, or the value of a class constant
+     * The offset given as first argument, `$default` without arguments, null if it isn't a literal
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     * @psalm-mutation-free
      */
-    private static function getMapKey(?PhpParser\Node\Expr $key, Codebase $codebase): ?string
+    private static function getOffset(array $args, ?int $default): ?int
     {
-        if ($key instanceof PhpParser\Node\Scalar\String_) {
-            return $key->value;
+        if ($args === []) {
+            return $default;
         }
 
-        if (!$key instanceof PhpParser\Node\Expr\ClassConstFetch
-            || !$key->class instanceof PhpParser\Node\Name\FullyQualified
-            || !$key->name instanceof PhpParser\Node\Identifier
+        return $args[0]->value instanceof PhpParser\Node\Scalar\Int_ ? $args[0]->value->value : null;
+    }
+
+    /**
+     * The pattern map() gives for each value of the argument, see resolveMapOverride()
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     * @return array<string>
+     */
+    private static function getMap(array $args, Codebase $codebase): array
+    {
+        if ($args === [] || !$args[0]->value instanceof PhpParser\Node\Expr\Array_) {
+            return [];
+        }
+
+        $map = [];
+
+        foreach ($args[0]->value->items as $array_item) {
+            $key = $array_item->key === null ? null : self::getMapString($array_item->key, $codebase);
+            $pattern = self::getMapString($array_item->value, $codebase);
+
+            if ($key === null || $pattern === null) {
+                continue;
+            }
+
+            $map[$key] = $pattern;
+
+            // nothing else may name the classes of a pattern
+            foreach (explode('|', $pattern) as $part) {
+                if (!str_contains($part, '@')) {
+                    $codebase->scanner->queueClassLikeForScanning($part, store_failure: false);
+                }
+            }
+        }
+
+        return $map;
+    }
+
+    /**
+     * A key or a pattern of a map(): a literal, a `\Foo::class`, or a class constant that is a literal
+     */
+    private static function getMapString(PhpParser\Node\Expr $expr, Codebase $codebase): ?string
+    {
+        if ($expr instanceof PhpParser\Node\Scalar\String_) {
+            return $expr->value;
+        }
+
+        if (!$expr instanceof PhpParser\Node\Expr\ClassConstFetch
+            || !$expr->class instanceof PhpParser\Node\Name
+            || !$expr->name instanceof PhpParser\Node\Identifier
         ) {
             return null;
         }
 
-        $resolved_name = $key->class->getAttribute('resolvedName');
-        if (!$resolved_name) {
-            return null;
+        $class_name = self::getResolvedName($expr->class);
+
+        if (strtolower($expr->name->name) === 'class') {
+            return $class_name;
         }
 
         $constant_type = $codebase->classlikes->getClassConstantType(
-            $resolved_name,
-            $key->name->name,
+            $class_name,
+            $expr->name->name,
             ReflectionProperty::IS_PRIVATE,
         );
 
@@ -196,79 +192,86 @@ final class PhpStormMetaScanner
     }
 
     /**
-     * What an item of a map() gives: the object of a `\Foo::class`, or a pattern such as `'@'`
-     *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
-    private static function getMapValue(PhpParser\Node\Expr $value): Union|string|null
+    private static function getResolvedName(PhpParser\Node\Name $name): string
     {
-        if ($value instanceof PhpParser\Node\Scalar\String_) {
-            return $value->value;
-        }
-
-        if ($value instanceof PhpParser\Node\Expr\ClassConstFetch
-            && $value->class instanceof PhpParser\Node\Name\FullyQualified
-            && $value->name instanceof PhpParser\Node\Identifier
-            && strtolower($value->name->name) === 'class'
-        ) {
-            return new Union([new TNamedObject($value->class->toString())]);
-        }
-
-        return null;
+        return $name->getAttribute('resolvedName') ?? $name->toString();
     }
 
     /**
      * Returns null when the override does not apply, so that the call's return type is inferred as usual.
      *
      * @param list<PhpParser\Node\Arg> $call_args
-     * @param array<string, Union|string> $map
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @param array<string> $map
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private static function resolveOverride(
-        StatementsAnalyzer $statements_analyzer,
+        StatementsSource $source,
+        Context $context,
+        CodeLocation $code_location,
         array $call_args,
         string $override_name,
         int $offset,
         array $map,
     ): ?Union {
-        if (!isset($call_args[$offset])
-            || !($call_arg_type = $statements_analyzer->node_data->getType($call_args[$offset]->value))
+        if (!$source instanceof StatementsAnalyzer
+            || !isset($call_args[$offset])
+            || !($call_arg_type = $source->node_data->getType($call_args[$offset]->value))
         ) {
             return null;
         }
 
         return match ($override_name) {
-            'map' => self::resolveMapOverride($call_arg_type, $map),
+            'map' => self::resolveMapOverride($call_arg_type, $map, $source->codebase, $context, $code_location),
             'type' => $call_arg_type,
             default => self::resolveElementTypeOverride($call_arg_type),
         };
     }
 
     /**
-     * @param array<string, Union|string> $map
-     * @psalm-pure
+     * The pattern of the value of the argument, or the default one of `''`, is a union such as `@Factory|\Foo|null`,
+     * where `@` is that value. It doesn't apply if one of its classes doesn't exist.
+     *
+     * @param array<string> $map
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    private static function resolveMapOverride(Union $call_arg_type, array $map): ?Union
-    {
+    private static function resolveMapOverride(
+        Union $call_arg_type,
+        array $map,
+        Codebase $codebase,
+        Context $context,
+        CodeLocation $code_location,
+    ): ?Union {
         if (!$call_arg_type->isSingleStringLiteral()) {
             return null;
         }
 
-        $offset_arg_value = $call_arg_type->getSingleStringLiteral()->value;
+        $value = $call_arg_type->getSingleStringLiteral()->value;
+        $pattern = $map[$value] ?? $map[''] ?? null;
 
-        if (($mapped_type = $map[$offset_arg_value] ?? null) instanceof Union) {
-            return $mapped_type;
+        if ($pattern === null) {
+            return null;
         }
 
-        if (is_string($mapped_type = $map[''] ?? null) && str_contains($mapped_type, '@')) {
-            $mapped_type = str_replace('@', $offset_arg_value, $mapped_type);
+        $types = [];
 
-            if (!str_contains($mapped_type, '.')) {
-                return new Union([new TNamedObject($mapped_type)]);
+        foreach (explode('|', $pattern) as $part) {
+            if ($part === 'null') {
+                $types[] = new TNull();
+                continue;
             }
+
+            $class_name = ltrim(str_replace('@', $value, $part), '\\');
+
+            if (!$codebase->classlikes->classOrInterfaceOrEnumExists($class_name, $code_location, $context)) {
+                return null;
+            }
+
+            $types[] = new TNamedObject($class_name);
         }
 
-        return null;
+        return new Union($types);
     }
 
     /**

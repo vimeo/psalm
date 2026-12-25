@@ -196,7 +196,7 @@ jobs:
           COMPOSER_ROOT_VERSION: dev-master
 
       - name: Code Style Analysis with PHPCS
-        run: vendor/bin/phpcs -d memory_limit=512M
+        run: vendor/bin/phpcs -d memory_limit=512M --parallel=4
 
   tests:
     name: "Unit Tests - PHP ${{ matrix.php-version }} ${{ matrix.chunk }}/${{ matrix.count }}"
@@ -207,12 +207,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php-version:
-          - "8.2"
-          - "8.3"
-          - "8.4"
-          - "8.5"
-          - "8.6"
+        # Pull requests run the oldest and the newest supported PHP; pushes to branches run every version
+        php-version: ${{ fromJson(github.event_name == 'pull_request' && '["8.2", "8.6"]' || '["8.2", "8.3", "8.4", "8.5", "8.6"]') }}
         # count: every runner splits the tests into this many chunks; chunk: the one it runs
         count: [8]
         chunk: [1, 2, 3, 4, 5, 6, 7, 8]

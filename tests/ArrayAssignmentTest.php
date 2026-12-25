@@ -1710,6 +1710,87 @@ final class ArrayAssignmentTest extends TestCase
                     '$test===' => 'array<int|string, int>',
                 ],
             ],
+            'unsetUnderOneOfSeveralKeysKeepsTheOtherItems' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: int, c: string} $x
+                     * @param array{l: array{a: int, b: int, c: string}} $n
+                     */
+                    function f(array $x, array $n, bool $b): string {
+                        foreach (["a", "b"] as $k) {
+                            unset($x[$k]);
+                        }
+                        unset($n["l"][$b ? "a" : "b"]);
+
+                        return $x["c"] . $n["l"]["c"];
+                    }
+                    $two = [1 => "x", 2 => "y", 3 => "z"];
+                    unset($two[rand(0, 1) ? "1" : 2]);',
+                'assertions' => [
+                    '$two===' => "array{1?: 'x', 2?: 'y', 3: 'z'}",
+                ],
+            ],
+            'unsetUnderAnIntKeepsTheItemsUnderStrings' => [
+                'code' => '<?php
+                    /** @var int $i */
+                    $i = 0;
+                    /** @var int<5, 9> $range */
+                    $range = 5;
+                    /** @var string $s */
+                    $s = "";
+                    $int = ["a" => 1, 0 => 2];
+                    unset($int[$i]);
+                    $in_range = ["a" => 1, 0 => 2, 5 => 3];
+                    unset($in_range[$range]);
+                    $string = ["a" => 1, 0 => 2];
+                    unset($string[$s]);',
+                'assertions' => [
+                    '$int===' => 'array{0?: 2, a: 1}',
+                    '$in_range===' => 'array{0: 2, 5?: 3, a: 1}',
+                    '$string===' => 'array{0?: 2, a?: 1}',
+                ],
+            ],
+            'unsetUnderAKeyAListCannotHaveKeepsTheList' => [
+                'code' => '<?php
+                    /** @var int<5, 9> $range */
+                    $range = 5;
+                    $list = [1, 2];
+                    unset($list[$range]);
+                    $list[] = 3;
+                    /** @var list{int, ...<int>} $open */
+                    $open = [1];
+                    unset($open[-1]);',
+                'assertions' => [
+                    '$list===' => 'list{1, 2, 3}',
+                    '$open===' => 'non-empty-list<int>',
+                ],
+                'ignored_issues' => ['InvalidArrayOffset'],
+            ],
+            'unsetOfAListItemUnderAnIntegerString' => [
+                'code' => '<?php
+                    $last = [1, 2];
+                    unset($last["1"]);
+                    $appended = $last;
+                    $appended[] = 3;
+                    /** @var list{int, ...<int>} $open */
+                    $open = [1];
+                    unset($open["1"]);',
+                'assertions' => [
+                    '$last===' => 'list{1}',
+                    '$appended===' => 'array{0: 1, 2: 3}',
+                    '$open===' => 'array{0: int, ...<0|int<2, max>, int>}',
+                ],
+            ],
+            'unsetOfAnItemUnderAClassNameKeepsTheOtherClassNames' => [
+                'code' => '<?php
+                    class A {}
+                    class B {}
+                    $x = [A::class => 1, B::class => 2];
+                    unset($x[A::class]);',
+                'assertions' => [
+                    '$x===' => 'array{B::class: 2}',
+                ],
+            ],
             'appendAfterUnsetOfTheLastItemOfAListSkipsItsKey' => [
                 'code' => '<?php
                     $days = ["friday", "saturday", "monday"];
@@ -1926,6 +2007,92 @@ final class ArrayAssignmentTest extends TestCase
                     $a[] = "x";',
                 'assertions' => [
                     '$a===' => "array{0: 'z', 1: 'z', 3: 'x'}",
+                ],
+            ],
+            'foreachByReferenceKeepsAShapeNonEmpty' => [
+                'code' => '<?php
+                    /** @param non-empty-array{a?: int, b?: int} $a */
+                    function f(array $a): void {
+                        foreach ($a as &$v) {
+                            $v = "x";
+                        }
+                        unset($v);
+                        /** @psalm-check-type-exact $a = non-empty-array{a?: "x", b?: "x"} */;
+                    }
+
+                    /** @param non-empty-array{a?: array{x: int}, b?: array{x: int}} $a */
+                    function nested(array $a): void {
+                        foreach ($a as &$v) {
+                            $v["x"] = "y";
+                        }
+                        unset($v);
+                        /** @psalm-check-type-exact $a = non-empty-array{a?: array{x: "y"}, b?: array{x: "y"}} */;
+                    }
+
+                    /** @param array{a: int}|array{b: int} $a */
+                    function disjoint(array $a): void {
+                        foreach ($a as &$v) {
+                            $v = "x";
+                        }
+                        unset($v);
+                        /** @psalm-check-type-exact $a = non-empty-array{a?: "x", b?: "x"} */;
+                    }',
+            ],
+            'appendAfterUnsetAndAWriteUnderAnUnknownKey' => [
+                'code' => '<?php
+                    /** @param int<0, 1> $i */
+                    function f(int $i): void {
+                        $a = [1, 1, 1];
+                        unset($a[2]);
+                        $a[$i] = 5;
+                        $a[] = 6;
+                        /** @psalm-check-type-exact $a = array{0: 1|5, 1: 1|5, 3: 6} */;
+                    }',
+            ],
+            'appendAfterUnsetAndANarrowing' => [
+                'code' => '<?php
+                    /**
+                     * @param list{int, int, int} $a
+                     * @param array<int, 1> $b
+                     */
+                    function identical(array $a, array $b): void {
+                        unset($a[2]);
+                        if ($a === $b) {
+                            $a[] = 5;
+                            /** @psalm-check-type-exact $a = array{0: 1, 1: 1, ...<int<0, max>, 5>} */;
+                        }
+                    }
+
+                    /** @param list{0: int, 1?: int, 2?: int} $a */
+                    function smallerCount(array $a): void {
+                        unset($a[2]);
+                        if (count($a) < 2) {
+                            $a[] = 5;
+                            /** @psalm-check-type-exact $a = array{0: int, ...<int<0, max>, 5>} */;
+                        }
+                    }
+
+                    /**
+                     * @param list<int> $list
+                     * @param list{int, int, int} $a
+                     */
+                    function exactCount(array $list, array $a): void {
+                        unset($a[2]);
+                        $either = rand(0, 1) ? $list : $a;
+                        if (count($either) === 2) {
+                            $either[] = 5;
+                            /** @psalm-check-type-exact $either = array{0: int, 1: int, ...<int<0, max>, 5>} */;
+                        }
+                    }',
+            ],
+            'appendAfterUnsetAndAFunctionThatChangesTheCaseOfTheKeys' => [
+                'code' => '<?php
+                    $a = [1, 1, 1];
+                    unset($a[2]);
+                    $a = array_change_key_case($a);
+                    $a[] = 6;',
+                'assertions' => [
+                    '$a===' => 'list{1, 1, 6}',
                 ],
             ],
             'appendMayFillAMissingItemAfterTheLastIntKey' => [
@@ -2422,6 +2589,150 @@ final class ArrayAssignmentTest extends TestCase
                         return $roots;
                     }',
             ],
+            'variableWrittenByReferenceInTheKeyOfAnArrayItemIsDefinedInTheValue' => [
+                'code' => '<?php
+                    /** @return array<int, array<string>> */
+                    function matches(string $s): array {
+                        $out = [];
+                        $out[(int) preg_match("/(a)/", $s, $m)] = $m;
+
+                        return $out;
+                    }',
+            ],
+            'keyOfAnArrayItemWritingByReferenceIsEvaluatedBeforeTheValue' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function last(array &$list): int {
+                        return array_pop($list) ?? 0;
+                    }
+
+                    final class Stack {
+                        /** @param list<int> $list */
+                        public function last(array &$list): int {
+                            return array_pop($list) ?? 0;
+                        }
+                    }
+
+                    /** @param non-empty-list<int> $list */
+                    function builtin(array $list): array {
+                        $out = [];
+                        $out[array_pop($list)] = $list ? 1 : 2;
+
+                        return $out;
+                    }
+
+                    /** @param non-empty-list<int> $list */
+                    function ofTheProject(array $list): array {
+                        $out = [];
+                        $out[last($list)] = $list ? 1 : 2;
+
+                        return $out;
+                    }
+
+                    /** @param non-empty-list<int> $list */
+                    function method(array $list, Stack $stack): array {
+                        $out = [];
+                        $out[$stack->last($list)] = $list ? 1 : 2;
+
+                        return $out;
+                    }',
+            ],
+            'propertyWrittenByTheKeyOfAnArrayItemIsReadByTheValue' => [
+                'code' => '<?php
+                    final class Counter {
+                        private int $i = 0;
+
+                        private function next(): int {
+                            return ++$this->i;
+                        }
+
+                        public function run(): array {
+                            $this->i = 0;
+                            $out = [];
+                            $out[$this->next()] = $this->i === 0 ? "a" : "b";
+
+                            return $out;
+                        }
+                    }',
+            ],
+            'variableWrittenByReferenceInADynamicPropertyNameIsDefinedInTheValue' => [
+                'code' => '<?php
+                    function f(stdClass $o, string $s): void {
+                        $o->{"a" . (int) preg_match("/(a)/", $s, $m)} = $m;
+                    }',
+            ],
+            'variableWrittenByReferenceInTheCallAPropertyIsReachedFromIsDefinedInTheValue' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 0;
+                        public static int $j = 0;
+                    }
+
+                    /** @param-out int $n */
+                    function a(?int &$n): A {
+                        $n = 1;
+
+                        return new A();
+                    }
+
+                    a($n)->i = $n;
+                    a($m)::$j = $m;',
+            ],
+            'variableWrittenByReferenceInTheKeyOfAChainedAssignmentIsDefinedInTheValue' => [
+                'code' => '<?php
+                    /** @return array<int, array<string>> */
+                    function matches(string $s): array {
+                        $out = [];
+                        $a = $out[(int) preg_match("/(a)/", $s, $m)] = $m;
+
+                        return $out + [2 => $a];
+                    }',
+            ],
+            'keysOfAChainedAssignmentAreEvaluatedOnceInOrder' => [
+                'code' => '<?php
+                    $i = 0;
+                    $a = $b = [];
+                    $a[$i++] = $b[$i++] = $i;',
+                'assertions' => [
+                    '$a===' => 'array{0: 2}',
+                    '$b===' => 'array{1: 2}',
+                    '$i===' => '2',
+                ],
+            ],
+            'keyOfAnArrayItemReadsAVariableBeforeTheValueAssignsIt' => [
+                'code' => '<?php
+                    $i = 1;
+                    $a = [];
+                    $a[$i + 1] = $i = 5;',
+                'assertions' => [
+                    '$a===' => 'array{2: 5}',
+                ],
+            ],
+            'propertyHoldingTheTargetIsReadAfterTheValue' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?Node $next = null;
+                        public int $i = 0;
+                        /** @var array<string, int> */
+                        public array $items = [];
+                    }
+
+                    function f(Node $node, string $s): void {
+                        $node->next = null;
+                        $node->next->i = ($node->next = new Node())->i + 1;
+                        $node->next = null;
+                        $node->next->items[strtolower($s)] = ($node->next = new Node())->i + 1;
+                    }',
+            ],
+            'keysOfADestructuringAreEvaluatedAfterTheValue' => [
+                'code' => '<?php
+                    $i = 0;
+                    $a = [];
+                    [$a[$i + 0]] = [$i = 3];',
+                'assertions' => [
+                    '$a===' => 'array{3: 3}',
+                ],
+            ],
             'offsetAssignedToAPossiblyUndefinedShapeMakesItsOtherOffsetsOptional' => [
                 'code' => '<?php
                     function f(): void {
@@ -2640,6 +2951,231 @@ final class ArrayAssignmentTest extends TestCase
 
                         /** @psalm-check-type-exact $x = array{a: array{t: int, ...<string, 2>}} */;
                     }',
+            ],
+            'appendUnderANullableArrayKeepsTheItemsItHas' => [
+                'code' => '<?php
+                    /** @param array{x: list<int>}|null $a */
+                    function f(?array $a): bool {
+                        $a["x"][] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: non-empty-list<int>} */;
+
+                        return $a["x"][0] === 5;
+                    }
+
+                    /** @param null|array{x: list<int>} $a */
+                    function nullFirst(?array $a): void {
+                        $a["x"][] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: non-empty-list<int>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
+            'appendUnderANullablePropertyKeepsTheItemsItHas' => [
+                'code' => '<?php
+                    class A {
+                        /** @var array<string, list<int>>|null */
+                        private ?array $byName = null;
+
+                        public function f(): void {
+                            $this->byName["a"][] = 1;
+                            foreach ($this->byName["a"] as $v) {
+                                if ($v !== 1) {
+                                    echo $v;
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
+            'literalKeyWrittenUnderANullableArrayMakesTheOtherOffsetsOptional' => [
+                'code' => '<?php
+                    /** @param array{x: array{k: int, z: string}}|null $a */
+                    function f(?array $a): void {
+                        $a["x"]["k"] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: array{k: 1, z?: string}} */;
+                    }
+
+                    /**
+                     * @template T of array{x: array{k: int, z: string}}|null
+                     * @param T $a
+                     */
+                    function ofATemplate($a): string {
+                        $a["x"]["k"] = 1;
+
+                        return $a["x"]["z"] ?? "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
+            'variableKeyWrittenUnderANullableArrayKeepsTheOffsetsItHas' => [
+                'code' => '<?php
+                    /** @param array{x: array{z: string}}|null $a */
+                    function underALiteralKey(?array $a, string $k): void {
+                        $a["x"][$k] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: array{z?: 1|string, ...<string, 1>}} */;
+                    }
+
+                    /** @param array<string, array{id: int, n?: string}>|null $x */
+                    function underALoopKey(?array $x): void {
+                        foreach ($x ?? [] as $k => $_row) {
+                            $x[$k]["n"] = "n";
+                            echo $x[$k]["id"];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
+            'writeSeveralLevelsUnderANullableArrayKeepsWhatEachLevelHolds' => [
+                'code' => '<?php
+                    /** @param array{x: array{y: list<int>, o: int}}|null $a */
+                    function append(?array $a): void {
+                        $a["x"]["y"][] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: array{o?: int, y: non-empty-list<int>}} */;
+                    }
+
+                    /** @param array{x: array{y: array{k: int, z: string}, o: int}}|null $a */
+                    function literalKey(?array $a): void {
+                        $a["x"]["y"]["k"] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: array{o?: int, y: array{k: 1, z?: string}}} */;
+                    }
+
+                    /** @param array{x: array{y: list<int>}|null} $a */
+                    function nullInTheMiddle(array $a): void {
+                        $a["x"]["y"][] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: array{y: non-empty-list<int>}} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
+            'nestedWriteIntoANullableArrayAccessKeepsTheItemsItHas' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, array<string, int>>|null $a */
+                    function f(?ArrayAccess $a): void {
+                        $a["x"]["y"] = 1;
+
+                        /** @psalm-check-type-exact $a = ArrayAccess<string, array<string, int>>|array{x: array{y: 1, ...<string, int>}} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
+            'writeIntoAnArrayAccessItemThatMayBeMissingKeepsTheObject' => [
+                'code' => '<?php
+                    /** @param array{x: ArrayObject<int, int>}|null $a */
+                    function underNull(?array $a): void {
+                        $a["x"][1] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: ArrayObject<int, int>|array{1: 1}} */;
+                    }
+
+                    /** @param array{x?: ArrayObject<int, int>} $a */
+                    function optional(array $a): void {
+                        $a["x"][1] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: ArrayObject<int, int>|array{1: 1}} */;
+                    }
+
+                    /** @param array{x: ArrayObject<int, int>}|null $a */
+                    function underAKeyInAVariable(?array $a): void {
+                        $k = "x";
+                        $a[$k][1] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: ArrayObject<int, int>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
+            'writeIntoAnArrayAccessItemKnownToBeSetGivesTheObject' => [
+                'code' => '<?php
+                    /** @param array{x?: ArrayObject<int, int>} $a */
+                    function f(array $a): void {
+                        if (isset($a["x"])) {
+                            $a["x"][1] = 1;
+                            echo $a["x"]->count();
+                        }
+                    }
+
+                    /** @param array{x?: ArrayObject<int, int>} $a */
+                    function g(array $a): void {
+                        $a["x"] ??= new ArrayObject([1]);
+                        $a["x"][1] = 1;
+                        echo $a["x"]->count();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
+            'writeUnderSeveralLiteralKeysOfANullableArrayKeepsTheItemsApart' => [
+                'code' => '<?php
+                    /**
+                     * @param "x"|"y" $k
+                     * @param array{x: list<int>, y: list<string>}|null $a
+                     * @return list<int>
+                     */
+                    function append(?array $a, string $k): array {
+                        $a[$k][] = 1;
+
+                        return $a["x"] ?? [];
+                    }
+
+                    /**
+                     * @param "x"|"y" $k
+                     * @param array{x: array{i: int}, y: array{s: string}}|null $a
+                     */
+                    function literalKey(?array $a, string $k): void {
+                        $a[$k]["n"] = 1;
+
+                        /** @psalm-check-type-exact $a = array{x: array{i: int, n?: 1}, y: array{n?: 1, s: string}}|array{x?: array{n: 1}, y?: array{n: 1}} */;
+                    }
+
+                    /**
+                     * @template T of array{x: list<int>, y: list<string>}|null
+                     * @param T $a
+                     * @param "x"|"y" $k
+                     * @return list<int>
+                     */
+                    function ofATemplate($a, string $k): array {
+                        $a[$k][] = 1;
+
+                        return $a["x"] ?? [];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
+            'objectKeyWrittenIntoAnOptionalObjectStorageKeepsOnlyTheObject' => [
+                'code' => '<?php
+                    /** @param array{x?: SplObjectStorage<object, int>} $a */
+                    function optional(array $a, stdClass $o): int {
+                        $a["x"][$o] = 1;
+
+                        return $a["x"]->count();
+                    }
+
+                    /** @param array{x: SplObjectStorage<object, int>}|null $a */
+                    function underNull(?array $a, stdClass $o): int {
+                        $a["x"][$o] = 1;
+
+                        return $a["x"]->count();
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param array{x?: SplObjectStorage<T, int>} $a
+                     * @param T $o
+                     */
+                    function ofATemplate(array $a, object $o): int {
+                        $a["x"][$o] = 1;
+
+                        return $a["x"]->count();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
             ],
             'offsetZeroAssignedToANullableListKeepsItAList' => [
                 'code' => '<?php
@@ -3282,6 +3818,43 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'stringKeyOfAnArrayGivenToATemplatedIterableMayBeAnInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @param iterable<K, mixed> $values
+                     * @return list<K>
+                     */
+                    function keysOf(iterable $values): array {
+                        $keys = [];
+                        foreach ($values as $k => $_) {
+                            $keys[] = $k;
+                        }
+                        return $keys;
+                    }
+
+                    /**
+                     * @param array<string, int> $array
+                     * @param array{a: int, ...<string, int>} $shape
+                     * @param iterable<string, int> $iterable
+                     */
+                    function f(array $array, array $shape, iterable $iterable): void {
+                        foreach (keysOf($array) as $k) {
+                            echo (string) $k;
+                            echo is_int($k) ? 1 : 2;
+                        }
+
+                        foreach (keysOf($shape) as $k) {
+                            echo (string) $k;
+                            echo is_int($k) ? 1 : 2;
+                        }
+
+                        foreach (keysOf($iterable) as $k) {
+                            echo (string) $k;
+                            echo is_int($k) ? 1 : 2;
+                        }
+                    }',
+            ],
             'stringKeysListedByArrayKeysMayBeInts' => [
                 'code' => '<?php
                     /** @param array<string, int> $a */
@@ -3724,6 +4297,187 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['InvalidArrayOffset'],
+            ],
+            'nestedWriteUnderAnIntOrFloatKeyGivesIntKeys' => [
+                'code' => '<?php
+                    /** @return int|float */
+                    function code() { return 1.5; }
+
+                    $code = code();
+
+                    $groups = ["main" => ["items" => []]];
+                    $groups["main"]["items"][$code]["qty"] = 1;
+                    array_key_exists(1, $groups["main"]["items"]);
+
+                    $in_a_loop = ["items" => []];
+                    while (rand(0, 1)) {
+                        $in_a_loop["items"][$code]["qty"] = 1;
+                    }
+
+                    $each_level = [];
+                    $each_level[$code][$code][$code] = 1;
+
+                    $append_above = ["items" => []];
+                    $append_above["items"][][$code]["qty"] = 1;
+
+                    $append_below = ["items" => []];
+                    $append_below["items"][$code][] = 1;
+
+                    $known_item = ["items" => ["a" => ["qty" => 0]]];
+                    $known_item["items"][$code]["qty"] = 1;',
+                'assertions' => [
+                    '$groups===' => 'array{main: array{items: non-empty-array<int, array{qty: 1}>}}',
+                    '$in_a_loop===' => 'array{items: array<int, array{qty: 1}>}',
+                    '$each_level===' => 'non-empty-array<int, non-empty-array<int, non-empty-array<int, 1>>>',
+                    '$append_above===' => 'array{items: non-empty-list<non-empty-array<int, array{qty: 1}>>}',
+                    '$append_below===' => 'array{items: non-empty-array<int, non-empty-list<1>>}',
+                    '$known_item===' => 'array{items: array{a: array{qty: 0}, ...<int, array{qty: 1}>}}',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
+            'nestedWriteOfEachKindUnderAnIntOrFloatKeyGivesIntKeys' => [
+                'code' => '<?php
+                    final class Report {
+                        /** @var array<string, array<int, array<string, int>>> */
+                        public array $groups = [];
+                    }
+
+                    /** @return int|float */
+                    function code() { return 1.5; }
+
+                    $code = code();
+
+                    $report = new Report();
+                    $report->groups = ["items" => []];
+                    $report->groups["items"][$code]["qty"] = 1;
+                    $property = $report->groups;
+
+                    $coalesce = ["items" => []];
+                    if (rand(0, 1)) {
+                        $coalesce["items"][$code]["qty"] = 2;
+                    }
+                    $coalesce["items"][$code]["qty"] ??= 1;
+
+                    $concat = ["items" => []];
+                    $concat["items"][$code]["name"] = "a";
+                    $concat["items"][$code]["name"] .= "b";
+
+                    $sum = ["items" => []];
+                    $sum["items"][$code]["qty"] = 1;
+                    $sum["items"][$code]["qty"] += 1;
+
+                    $destructured = ["items" => []];
+                    [$destructured["items"][$code]["qty"]] = [1];
+
+                    $by_reference = ["items" => []];
+                    $items = &$by_reference["items"];
+                    $items[$code]["qty"] = 1;
+                    unset($items);
+
+                    $qty = 1;
+                    $bound = ["items" => []];
+                    $bound["items"][$code]["qty"] = &$qty;',
+                'assertions' => [
+                    '$property===' => 'array{items: non-empty-array<int, array{qty: 1}>}',
+                    '$coalesce===' => 'array{items: non-empty-array<int, array{qty: 1|2}>}',
+                    '$concat===' => 'array{items: non-empty-array<int, array{name: \'ab\'}>}',
+                    '$sum===' => 'array{items: non-empty-array<int, array{qty: 2}>}',
+                    '$destructured===' => 'array{items: non-empty-array<int, array{qty: 1}>}',
+                    '$by_reference===' => 'array{items: non-empty-array<int, array{qty: 1}>}',
+                    '$bound===' => 'array{items: non-empty-array<int, array{qty: 1}>}',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
+            'nestedWriteCastsItsKeyAsPhpDoes' => [
+                'code' => '<?php
+                    /** @return string|bool */
+                    function stringOrBool() { return true; }
+
+                    /** @return int|null */
+                    function intOrNull() { return null; }
+
+                    /** @return numeric-string */
+                    function numericString() { return "1"; }
+
+                    $bool = ["items" => []];
+                    $bool["items"][stringOrBool()]["qty"] = 1;
+
+                    $null = ["items" => []];
+                    $null["items"][intOrNull()]["qty"] = 1;
+
+                    $numeric_string = ["items" => []];
+                    $numeric_string["items"][numericString()]["qty"] = 1;',
+                'assertions' => [
+                    '$bool===' => 'array{items: non-empty-array<0|1|string, array{qty: 1}>}',
+                    '$null===' => 'array{items: non-empty-array<\'\'|int, array{qty: 1}>}',
+                    '$numeric_string===' => 'array{items: non-empty-array<int|numeric-string, array{qty: 1}>}',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset', 'PossiblyNullArrayOffset'],
+            ],
+            'nestedWriteDropsAnObjectOrArrayKey' => [
+                'code' => '<?php
+                    /** @return int|stdClass */
+                    function intOrObject() { return 1; }
+
+                    /** @return string|array<string> */
+                    function stringOrArray() { return "a"; }
+
+                    $object = ["items" => []];
+                    $object["items"][intOrObject()]["qty"] = 1;
+
+                    $array = ["items" => []];
+                    $array["items"][stringOrArray()]["qty"] = 1;',
+                'assertions' => [
+                    '$object===' => 'array{items: non-empty-array<int, array{qty: 1}>}',
+                    '$array===' => 'array{items: non-empty-array<string, array{qty: 1}>}',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
+            'writeCastsAResourceOrNumericKeyAndDropsAnIterableOne' => [
+                'code' => '<?php
+                    /** @return int|resource */
+                    function intOrResource() { return 1; }
+
+                    /** @return int|closed-resource */
+                    function intOrClosedResource() { return 1; }
+
+                    /** @return int|numeric */
+                    function intOrNumeric() { return 1; }
+
+                    /** @return int|iterable<string> */
+                    function intOrIterable() { return 1; }
+
+                    $resource = [];
+                    $resource[intOrResource()] = 1;
+                    array_key_exists(1, $resource);
+
+                    $nested_resource = ["items" => []];
+                    $nested_resource["items"][intOrResource()]["qty"] = 1;
+
+                    $closed_resource = [];
+                    $closed_resource[intOrClosedResource()] = 1;
+
+                    $numeric = [];
+                    $numeric[intOrNumeric()] = 1;
+
+                    $nested_numeric = ["items" => []];
+                    $nested_numeric["items"][intOrNumeric()]["qty"] = 1;
+
+                    $iterable = [];
+                    $iterable[intOrIterable()] = 1;
+
+                    $nested_iterable = ["items" => []];
+                    $nested_iterable["items"][intOrIterable()]["qty"] = 1;',
+                'assertions' => [
+                    '$resource===' => 'non-empty-array<int, 1>',
+                    '$nested_resource===' => 'array{items: non-empty-array<int, array{qty: 1}>}',
+                    '$closed_resource===' => 'non-empty-array<int, 1>',
+                    '$numeric===' => 'non-empty-array<int|numeric-string, 1>',
+                    '$nested_numeric===' => 'array{items: non-empty-array<int|numeric-string, array{qty: 1}>}',
+                    '$iterable===' => 'non-empty-array<int, 1>',
+                    '$nested_iterable===' => 'array{items: non-empty-array<int, array{qty: 1}>}',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
             ],
             'assignUnionOfLiterals' => [
                 'code' => '<?php
@@ -7018,6 +7772,26 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => ['PossiblyInvalidOperand'],
                 'php_version' => '8.1',
             ],
+            'unpackRenumbersTheIntKeys' => [
+                'code' => '<?php
+                    /** @param array<positive-int, string> $positive */
+                    function f(array $positive): void {
+                        $unpacked = ["id" => 1, ...$positive];
+                        /** @psalm-check-type-exact $unpacked = array{id: 1, ...<int<0, max>, string>} */;
+                        foreach ($unpacked as $key => $_) {
+                            if ($key === 0) {
+                            }
+                        }
+
+                        $after_int_key = [10 => "a", ...$positive];
+                        /** @psalm-check-type-exact $after_int_key = array{10: "a", ...<int<11, max>, string>} */;
+                        $after_negative_key = [-5 => "a", ...$positive];
+                        /** @psalm-check-type-exact $after_negative_key = array{-5: "a", ...<int<-4, max>, string>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'unpackKeepsClassStringKeys' => [
                 'code' => '<?php
                     final class A {}
@@ -9579,6 +10353,23 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
+            'variableSetToNullByReferenceInTheKeyOfAnArrayItem' => [
+                'code' => '<?php
+                    /** @param-out null $s */
+                    function clear(?string &$s): int {
+                        $s = null;
+
+                        return 1;
+                    }
+
+                    function f(string $s): array {
+                        $a = [];
+                        $a[clear($s)] = strlen($s);
+
+                        return $a;
+                    }',
+                'error_message' => 'NullArgument',
+            ],
             'writeUnderANullableStringKeyGivesTheShapeAStringKey' => [
                 'code' => '<?php
                     /** @param array{a: int} $a */
@@ -9596,6 +10387,70 @@ final class ArrayAssignmentTest extends TestCase
                     $days[] = "sunday";
                     echo $days[2];',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'unsetUnderOneOfSeveralKeysMayRemoveEach' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int, c: string} $x */
+                    function f(array $x, bool $b): int {
+                        unset($x[$b ? "a" : "b"]);
+                        return $x["b"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'unsetFromADocblockArrayKeepsItsTypeFromADocblock' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: string} $x */
+                    function f($x): void {
+                        unset($x["a"]);
+                        if (is_array($x)) {
+                            echo $x["b"];
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
+            'unsetFromANonEmptyDocblockArrayKeepsItsTypeFromADocblock' => [
+                'code' => '<?php
+                    /** @param non-empty-array<string, int> $x */
+                    function f($x): void {
+                        unset($x["a"]);
+                        if (is_array($x)) {
+                            echo count($x);
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
+            'unsetFromADocblockListKeepsItsTypeFromADocblock' => [
+                'code' => '<?php
+                    /** @param list{int, int} $x */
+                    function f(array $x): void {
+                        unset($x[1]);
+                        if (array_is_list($x)) {
+                            echo $x[0];
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unsetOfANestedOffsetForgetsTheResultsOfCallsGivenTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array{k: array{x?: string}} $a
+                     * @psalm-pure
+                     */
+                    function getX(array $a): ?string {
+                        return $a["k"]["x"] ?? null;
+                    }
+                    /** @param array{k: array{x?: string}} $a */
+                    function f(array $a): string {
+                        $r = &$a;
+                        if (getX($r) !== null) {
+                            unset($a["k"]["x"]);
+                            return getX($r);
+                        }
+                        return "";
+                    }',
+                'error_message' => 'NullableReturnStatement',
             ],
             'unsetOfAStringOffsetIsInvalid' => [
                 'code' => '<?php
@@ -9803,6 +10658,15 @@ final class ArrayAssignmentTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'nestedWriteUnderAnIntOrFloatKeyIsStillReported' => [
+                'code' => '<?php
+                    /** @param int|float $code */
+                    function f($code): void {
+                        $groups = ["items" => []];
+                        $groups["items"][$code]["qty"] = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
+            ],
             'trueKeyNextToAKnownKey' => [
                 'code' => '<?php
                     $flags = ["id" => 1, true => "x"];',
@@ -9880,6 +10744,17 @@ final class ArrayAssignmentTest extends TestCase
                         return $x["a"]["b"]["t"];
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'otherOffsetOfAnItemWrittenUnderANullableArrayIsPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param array{x: array{k: int, z: string}}|null $a */
+                    function f(?array $a): string {
+                        $a["x"]["k"] = 1;
+
+                        return $a["x"]["z"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+                'error_levels' => ['PossiblyNullArrayAssignment'],
             ],
             'nestedWriteUnderAComputedKeyDoesNotDefineTheWrittenKeyInTheOtherItems' => [
                 'code' => '<?php
@@ -10048,6 +10923,18 @@ final class ArrayAssignmentTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyInvalidPropertyAssignmentValue',
+            ],
+            'writeIntoAnOptionalArrayAccessItemOfAPropertyMayMakeAnArrayOfIt' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array{x?: ArrayObject<int, int>} */
+                        public array $q = [];
+
+                        public function w(): void {
+                            $this->q["x"][1] = 1;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
             ],
             'missingKeyReadAfterNestedAssignmentUnderMixed' => [
                 'code' => '<?php
@@ -11428,6 +12315,29 @@ final class ArrayAssignmentTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'stringKeyOfAGeneratorGivenToATemplatedIterableIsNoInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @param iterable<K, mixed> $values
+                     * @return list<K>
+                     */
+                    function keysOf(iterable $values): array {
+                        $keys = [];
+                        foreach ($values as $k => $_) {
+                            $keys[] = $k;
+                        }
+                        return $keys;
+                    }
+
+                    /** @param Generator<string, int> $generator */
+                    function f(Generator $generator): void {
+                        foreach (keysOf($generator) as $k) {
+                            echo is_int($k) ? 1 : 2;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'stringKeyCheckedForItsTypeMayBeAnIntAfterTheCheck' => [
                 'code' => '<?php

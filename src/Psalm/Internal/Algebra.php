@@ -54,6 +54,8 @@ use function str_starts_with;
 use function strcspn;
 use function substr;
 
+use const COUNT_RECURSIVE;
+
 /**
  * @internal
  */
@@ -122,7 +124,7 @@ final class Algebra
                 $new_orred_types[] = [$negation];
             }
 
-            if ($new_orred_types) {
+            if ($new_orred_types !== []) {
                 $negated_types[$key] = $new_orred_types;
             }
         }
@@ -219,6 +221,7 @@ final class Algebra
             }
         }
 
+        $possibility_counts = [];
         $simplified_clauses = [];
 
         foreach ($cloned_clauses as $clause_a) {
@@ -226,7 +229,19 @@ final class Algebra
                 foreach ($clause_a->possibilities as $var_id => $var_possibilities) {
                     foreach ($var_possibilities as $possibility_key => $_) {
                         foreach ($containable_clauses[$var_id][$possibility_key] ?? [] as $clause_b) {
-                            if ($clause_a !== $clause_b && $clause_a->contains($clause_b)) {
+                            if ($clause_a === $clause_b) {
+                                continue;
+                            }
+
+                            $a_count = $possibility_counts[$clause_a->hash]
+                                ??= count($clause_a->possibilities, COUNT_RECURSIVE) - count($clause_a->possibilities);
+                            $b_count = $possibility_counts[$clause_b->hash]
+                                ??= count($clause_b->possibilities, COUNT_RECURSIVE) - count($clause_b->possibilities);
+
+                            // a reconcilable clause with as many possibilities as another it contains is the same one
+                            if (($a_count > $b_count || ($a_count === $b_count && !$clause_a->reconcilable))
+                                && $clause_a->contains($clause_b)
+                            ) {
                                 continue 4;
                             }
                         }
@@ -250,9 +265,11 @@ final class Algebra
         if ($clause_count > 2 && $clause_count <= self::MAX_FORMULA_CLAUSES) {
             $clauses = array_values($simplified_clauses);
 
-            // two clauses only have a resolvent if each has a single possibility for a variable they share. Nothing
+            // two clauses only have a resolvent if they have single, opposite possibilities for a variable. Nothing
             // is left of the resolvent of two clauses on one variable: such a clause, of which a `match` or `switch`
             // makes one per arm, is only resolved with those on several variables
+            $single_possibilities = [];
+            $opposite_keys = [];
             $indexes_by_var_id = [];
             $several_variables_indexes_by_var_id = [];
 
@@ -263,10 +280,12 @@ final class Algebra
 
                 foreach ($clause->possibilities as $var_id => $possibilities) {
                     if (count($possibilities) === 1) {
-                        $indexes_by_var_id[$var_id][] = $i;
+                        $possibility_key = array_key_first($possibilities);
+                        $single_possibilities[$var_id][$possibility_key] = $possibilities[$possibility_key];
+                        $indexes_by_var_id[$var_id][$possibility_key][] = $i;
 
                         if (count($clause->possibilities) > 1) {
-                            $several_variables_indexes_by_var_id[$var_id][] = $i;
+                            $several_variables_indexes_by_var_id[$var_id][$possibility_key][] = $i;
                         }
                     }
                 }
@@ -277,14 +296,29 @@ final class Algebra
                     continue;
                 }
 
-                $candidates_by_var_id = count($clause_a->possibilities) > 1
+                $has_several_variables = count($clause_a->possibilities) > 1;
+                $candidates_by_var_id = $has_several_variables
                     ? $indexes_by_var_id
                     : $several_variables_indexes_by_var_id;
                 $other_indexes = [];
 
                 foreach ($clause_a->possibilities as $var_id => $possibilities) {
-                    if (count($possibilities) === 1) {
-                        foreach ($candidates_by_var_id[$var_id] ?? [] as $k) {
+                    if (count($possibilities) !== 1 || !isset($candidates_by_var_id[$var_id])) {
+                        continue;
+                    }
+
+                    $possibility_key = array_key_first($possibilities);
+                    // the next clauses with the same possibility are only resolved with some of the same clauses
+                    $keys = $opposite_keys[(int) $has_several_variables][$var_id][$possibility_key]
+                        ??= self::getOppositeKeysAfter(
+                            $i,
+                            $possibilities[$possibility_key],
+                            $single_possibilities[$var_id],
+                            $candidates_by_var_id[$var_id],
+                        );
+
+                    foreach ($keys as $opposite_key) {
+                        foreach ($candidates_by_var_id[$var_id][$opposite_key] as $k) {
                             if ($k > $i) {
                                 $other_indexes[$k] = true;
                             }
@@ -375,6 +409,7 @@ final class Algebra
             }
         }
 
+        $opposed_possibilities = [];
         $pending_clauses = $clauses;
 
         while ($pending_clauses !== []) {
@@ -392,7 +427,23 @@ final class Algebra
                 }
 
                 if (count($clause_a->possibilities) !== 1 || count($clause_a->possibilities[$clause_var]) !== 1) {
-                    $clause_a = self::removeOpposedVariables($clause_a, $clauses);
+                    foreach ($clause_a->possibilities as $var_id => $var_possibilities) {
+                        if (count($var_possibilities) !== 1 || count($present_possibilities[$var_id]) === 1) {
+                            continue;
+                        }
+
+                        $possibility_key = array_key_first($var_possibilities);
+
+                        // no clause says the opposite of a variable otherwise
+                        if ($opposed_possibilities[$var_id][$possibility_key] ??= self::isOpposed(
+                            $var_possibilities[$possibility_key],
+                            $present_possibilities[$var_id],
+                        )) {
+                            $clause_a = self::removeOpposedVariables($clause_a, $clauses);
+
+                            break;
+                        }
+                    }
 
                     if (count($clause_a->possibilities) !== 1) {
                         continue;
@@ -469,6 +520,48 @@ final class Algebra
         }
 
         return $clauses;
+    }
+
+    /**
+     * The keys of the possibilities that are the negation of the assertion, among those of a clause after $index
+     *
+     * @param array<string, Assertion> $possibilities
+     * @param array<string, non-empty-list<int>> $indexes_by_key the clauses that have each possibility
+     * @return list<string>
+     * @psalm-pure
+     */
+    private static function getOppositeKeysAfter(
+        int $index,
+        Assertion $assertion,
+        array $possibilities,
+        array $indexes_by_key,
+    ): array {
+        $opposite_keys = [];
+
+        foreach ($indexes_by_key as $possibility_key => $indexes) {
+            if ($indexes[count($indexes) - 1] > $index && $assertion->isNegationOf($possibilities[$possibility_key])) {
+                $opposite_keys[] = $possibility_key;
+            }
+        }
+
+        return $opposite_keys;
+    }
+
+    /**
+     * Whether one of the possibilities is the negation of the assertion
+     *
+     * @param array<string, Assertion> $possibilities
+     * @psalm-pure
+     */
+    private static function isOpposed(Assertion $assertion, array $possibilities): bool
+    {
+        foreach ($possibilities as $possibility) {
+            if ($assertion->isNegationOf($possibility)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -902,22 +995,7 @@ final class Algebra
             return $seed_clauses;
         }
 
-        $complexity_upper_bound = count($seed_clauses);
-
-        foreach ($clauses as $clause) {
-            $i = 0;
-            foreach ($clause->possibilities as $p) {
-                $i += count($p);
-            }
-
-            $complexity_upper_bound *= $i;
-
-            if ($complexity_upper_bound > self::MAX_COMBINATIONS) {
-                Perf\Collector::cap('algebra.group_impossibilities.upper_bound');
-
-                throw new ComplicatedExpressionException();
-            }
-        }
+        self::checkCombinations(count($seed_clauses), $clauses);
 
         while ($clauses) {
             $clause = array_pop($clauses);
@@ -1018,6 +1096,31 @@ final class Algebra
         }
 
         return $seed_clauses;
+    }
+
+    /**
+     * @param list<Clause> $clauses the clauses to group with the seed clauses, negated or not
+     * @throws ComplicatedExpressionException if grouping them could make too many clauses
+     * @psalm-pure
+     */
+    private static function checkCombinations(int $seed_clause_count, array $clauses): void
+    {
+        $complexity_upper_bound = $seed_clause_count;
+
+        foreach ($clauses as $clause) {
+            $i = 0;
+            foreach ($clause->possibilities as $p) {
+                $i += count($p);
+            }
+
+            $complexity_upper_bound *= $i;
+
+            if ($complexity_upper_bound > self::MAX_COMBINATIONS) {
+                Perf\Collector::cap('algebra.group_impossibilities.upper_bound');
+
+                throw new ComplicatedExpressionException();
+            }
+        }
     }
 
     /**
@@ -1227,6 +1330,18 @@ final class Algebra
      */
     public static function negateFormula(array $clauses, bool $exact = false): array
     {
+        // give up on a formula that is too complicated before negating all its clauses: groupImpossibilities() starts
+        // from the last one. With $exact, only the negations tell which clauses are left out
+        if (!$exact && count($clauses) > 1) {
+            $last_clause = array_pop($clauses)->calculateNegation();
+
+            $seeds = $last_clause->wedge ? [] : $last_clause->impossibilities ?? [];
+
+            self::checkCombinations(count($seeds, COUNT_RECURSIVE) - count($seeds), $clauses);
+
+            $clauses[] = $last_clause;
+        }
+
         $clauses_with_impossibilities = [];
         $partial = false;
 
@@ -1244,7 +1359,7 @@ final class Algebra
             $clauses_with_impossibilities[] = $negated_clause;
         }
 
-        $negated = $clauses_with_impossibilities
+        $negated = $clauses_with_impossibilities !== []
             ? self::groupImpossibilities($clauses_with_impossibilities)
             : [];
 

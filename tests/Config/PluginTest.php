@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PhpParser\Node\Expr\FuncCall;
+use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
@@ -70,7 +71,9 @@ use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
 use Psalm\Type;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
 use function array_fill_keys;
@@ -627,15 +630,22 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 /** @psalm-cli-only */
                 function prepare(): void {
                     require_once __DIR__ . "/once.php";
+                    require_once __DIR__ . "/once_with_include.php";
                 }
 
                 require_once __DIR__ . "/once.php";
+                require_once __DIR__ . "/once_with_include.php";
                 require __DIR__ . "/console_ns.php";
                 require __DIR__ . "/command_child.php";',
             'boot.php' => '<?php
                 import();',
             'once.php' => '<?php
                 import();',
+            'once_with_include.php' => '<?php
+                require __DIR__ . "/leaf.php";
+                import();',
+            'leaf.php' => '<?php
+                echo 1;',
             'console_ns.php' => '<?php
                 namespace App;
 
@@ -687,6 +697,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 'console.php:14 CliOnlyCall',
                 'console.php:15 TaintedHtml',
                 'once.php:2 CliOnlyCall',
+                'once_with_include.php:3 CliOnlyCall',
                 'web.php:3 CliOnlyCall',
                 'web.php:4 TaintedHtml',
             ],
@@ -1059,6 +1070,98 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
         // no issue, and no crash
         $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testPropertyProvidersOfAStaticProperty(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $plugin = new class implements
+            PropertyExistenceProviderInterface,
+            PropertyTypeProviderInterface,
+            PropertyVisibilityProviderInterface {
+            /**
+             * @psalm-pure
+             */
+            #[Override]
+            public static function getClassLikeNames(): array
+            {
+                return ['Foo', 'Bar'];
+            }
+
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function doesPropertyExist(PropertyExistenceProviderEvent $event): ?bool
+            {
+                return $event->getPropertyName() === 'magic' ? true : null;
+            }
+
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function getPropertyType(PropertyTypeProviderEvent $event): ?Union
+            {
+                return match ($event->getPropertyName()) {
+                    'untyped' => null,
+                    'widened' => new Union([new TInt(), new TString()]),
+                    default => Type::getInt(),
+                };
+            }
+
+            /**
+             * @psalm-pure
+             */
+            #[Override]
+            public static function isPropertyVisible(PropertyVisibilityProviderEvent $event): ?bool
+            {
+                return null;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class Foo {
+                    /** @var int */
+                    public static $widened = 0;
+                    public static int|string $declared = 0;
+                    public static string $untyped = "";
+                }
+
+                $magic = Foo::$magic;
+                $declared = Foo::$declared;
+                $untyped = Foo::$untyped;
+
+                final class Bar extends Foo {}
+
+                Foo::$widened = 1;
+                Bar::$widened = "x";
+                $widened = Foo::$widened;',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        self::assertSame('int', $context->vars_in_scope['$magic']->getId());
+        self::assertSame('int', $context->vars_in_scope['$declared']->getId());
+        self::assertSame('string', $context->vars_in_scope['$untyped']->getId());
+        self::assertSame("'x'", $context->vars_in_scope['$widened']->getId());
     }
 
     public function testMethodProvidersCanReadTheTypesOfTheCall(): void
@@ -5378,6 +5481,59 @@ final class PluginTest extends DeferredAnalyzerTestCase
         );
 
         $this->assertFalse($this->project_analyzer->getCodebase()->functions->dynamic_storage_provider->has('makeValue'));
+    }
+
+    public function testDynamicFunctionStoragesDoNotOutliveTheirCodebase(): void
+    {
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        foreach (['string' => Type::getString(), 'int' => Type::getInt()] as $expected_type => $return_type) {
+            $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+                TestConfig::loadFromXML(dirname(__DIR__, 2) . DIRECTORY_SEPARATOR, '<?xml version="1.0"?><psalm errorLevel="1"/>'),
+            );
+            $this->project_analyzer->getCodebase()->functions->dynamic_storage_provider->registerClosure(
+                'makeValue',
+                static function () use ($return_type): DynamicFunctionStorage {
+                    $storage = new DynamicFunctionStorage();
+                    $storage->return_type = $return_type;
+
+                    return $storage;
+                },
+            );
+
+            $this->addFile(
+                $file_path,
+                '<?php
+                /** @return mixed */
+                function makeValue() { return 1; }
+
+                $value = makeValue();
+                ',
+            );
+
+            $context = new Context();
+            $this->analyzeFile($file_path, $context);
+
+            $this->assertSame($expected_type, $context->vars_in_scope['$value']->getId());
+        }
+    }
+
+    public function testProviderHandlersAreThoseOfTheirCodebase(): void
+    {
+        $create_codebase = fn(): Codebase => $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(dirname(__DIR__, 2) . DIRECTORY_SEPARATOR, '<?xml version="1.0"?><psalm errorLevel="1"/>'),
+        )->getCodebase();
+
+        $codebase = $create_codebase();
+        $codebase->functions->existence_provider->registerClosure('makeValue', static fn(): bool => true);
+        $codebase->methods->existence_provider->registerClosure('SomeClass', static fn(): bool => true);
+
+        $other_codebase = $create_codebase();
+
+        $this->assertTrue($codebase->functions->existence_provider->has('makevalue'));
+        $this->assertTrue($codebase->methods->existence_provider->has('someclass'));
+        $this->assertFalse($other_codebase->functions->existence_provider->has('makevalue'));
+        $this->assertFalse($other_codebase->methods->existence_provider->has('someclass'));
     }
 
     public function testFunctionProvidersRegisteredWithAMixedCaseNameAreUsed(): void

@@ -678,6 +678,37 @@ final class ClassTest extends TestCase
                         }
                     }',
             ],
+            'parentConstructorOfAClassDeclaredAgainAfterTheIfInANamespaceIsTheOneOfTheIf' => [
+                'code' => '<?php
+                    namespace N {
+                        if (PHP_VERSION_ID >= 70000) {
+                            abstract class P {
+                                protected int $x;
+
+                                public function __construct() {
+                                    $this->x = 1;
+                                }
+                            }
+
+                            return;
+                        }
+
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {}
+                        }
+                    }
+
+                    namespace {
+                        final class C extends \N\P {
+                            public function __construct() {
+                                parent::__construct();
+                                echo $this->x;
+                            }
+                        }
+                    }',
+            ],
             'classDeclaredInAnIfOfANamespaceThatIsNotTakenIsNotAnalysed' => [
                 'code' => '<?php
                     namespace Foo;
@@ -812,6 +843,83 @@ final class ClassTest extends TestCase
                     '$a===' => 'bool',
                     '$b===' => 'int',
                 ],
+            ],
+            'existenceChecksAreReadWhateverTheirCaseAndTheBackslashOfTheirArgument' => [
+                'code' => '<?php
+                    namespace App;
+
+                    if (!Function_Exists("strtolower")) {
+                        final class A {}
+                    } else {
+                        final class A {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (!Class_Exists("ArrayObject")) {
+                        final class B {}
+                    } else {
+                        final class B {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (!DEFINED("PHP_EOL")) {
+                        final class C {}
+                    } else {
+                        final class C {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (!defined("\\PHP_EOL")) {
+                        final class D {}
+                    } else {
+                        final class D {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    $v = (new A())->v() + (new B())->v() + (new C())->v() + (new D())->v();',
+            ],
+            'classDeclaredUnderAComparisonWithThePhpVersionIsTheOneItSelects' => [
+                'code' => '<?php
+                    if (PHP_VERSION_ID >= 80100) {
+                        final class A {
+                            public function v(): int { return 1; }
+                        }
+                    } else {
+                        final class A {}
+                    }
+
+                    if (80100 > \PHP_VERSION_ID) {
+                        final class B {}
+                    } else {
+                        final class B {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (PHP_VERSION_ID > 80100) {
+                        final class C {}
+                    } else {
+                        final class C {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (80100 <= PHP_VERSION_ID) {
+                        final class D {
+                            public function v(): int { return 1; }
+                        }
+                    } else {
+                        final class D {}
+                    }
+
+                    $v = (new A())->v() + (new B())->v() + (new C())->v() + (new D())->v();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'paramNamedAsInOneOfTwoConflictingAncestors' => [
                 'code' => '<?php
@@ -3491,6 +3599,167 @@ final class ClassTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticMethodUsingNewStaticCalledSoThatStaticIsAConcreteClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function create(): static {
+                            return new static();
+                        }
+
+                        public function copy(): static {
+                            return new static();
+                        }
+
+                        public static function viaSelf(): static {
+                            return self::create();
+                        }
+
+                        public static function viaStatic(): static {
+                            return static::create();
+                        }
+                    }
+
+                    final class Sub extends Foo {
+                        public static function viaParent(): static {
+                            return parent::create();
+                        }
+
+                        public function viaNameFromAnInstance(): Foo {
+                            return Foo::copy();
+                        }
+                    }
+
+                    Sub::create();
+                    Sub::viaSelf();
+                    Sub::viaStatic();
+                    Sub::viaParent();
+                    (new Sub())->viaNameFromAnInstance();
+                    $f = Foo::create(...);
+
+                    /** @param class-string<Sub> $c */
+                    function make(string $c): Foo {
+                        return $c::create();
+                    }
+                    make(Sub::class);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticMethodUsingNewStaticOnlyForSubclassesCalledOnTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function create(): self {
+                            if (static::class === self::class) {
+                                return new DefaultFoo();
+                            }
+
+                            return new static();
+                        }
+                    }
+
+                    final class DefaultFoo extends Foo {}
+
+                    Foo::create();',
+            ],
+            'staticMethodUsingNewStaticInABranchOrAGeneratorCalledOnTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function ternary(): self {
+                            return self::class === static::class ? new DefaultFoo() : new static();
+                        }
+
+                        public static function param(string $type): self {
+                            if ($type === "default") {
+                                return new DefaultFoo();
+                            }
+
+                            return new static();
+                        }
+
+                        public static function reflection(): ?self {
+                            if ((new ReflectionClass(static::class))->isAbstract()) {
+                                return null;
+                            }
+
+                            return new static();
+                        }
+
+                        public static function coalesce(?self $s): self {
+                            return $s ?? new static();
+                        }
+
+                        public static function nullsafe(?Foo $s): ?self {
+                            return $s?->with(new static());
+                        }
+
+                        public function with(self $o): self {
+                            return $o;
+                        }
+
+                        /** @return Generator<int, static> */
+                        public static function generate(): Generator {
+                            yield new static();
+                        }
+                    }
+
+                    final class DefaultFoo extends Foo {}
+
+                    Foo::ternary();
+                    Foo::param("x");
+                    Foo::reflection();
+                    Foo::coalesce(null);
+                    Foo::nullsafe(null);
+                    Foo::generate();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'privateStaticMethodUsingNewStaticCalledOnAConcreteSubclassFromTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        private static function create(): static {
+                            return new static();
+                        }
+
+                        public static function make(): Foo {
+                            return Sub::create();
+                        }
+                    }
+
+                    final class Sub extends Foo {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodPassingNewStaticToAStaticCallOnANullsafeChainCalledOnTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public ?Foo $next = null;
+
+                        public static function nullsafe(?Foo $s): ?Foo {
+                            return $s?->next::of(new static());
+                        }
+
+                        public static function of(Foo $o): Foo {
+                            return $o;
+                        }
+                    }
+
+                    Foo::nullsafe(null);',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass'],
+                'php_version' => '8.0',
+            ],
             'staticOfAMethodOverriddenWithSelfIsBoundToTheCalledClass' => [
                 'code' => '<?php
                     abstract class Factory {
@@ -4943,6 +5212,75 @@ final class ClassTest extends TestCase
                     new A();',
                 'error_message' => 'AbstractInstantiation',
             ],
+            'staticMethodUsingNewStaticCalledOnTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function create(): static {
+                            return new static();
+                        }
+                    }
+
+                    Foo::create();',
+                'error_message' => 'AbstractInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:21 - Unable to instantiate an abstract class Foo: Foo::create() uses new static',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodPassingNewStaticToACallAfterOtherStatementsCalledOnTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function name(): string {
+                            $prefix = "a";
+                            echo $prefix;
+
+                            return get_class(new static());
+                        }
+                    }
+
+                    Foo::name();',
+                'error_message' => 'AbstractInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21 - Unable to instantiate an abstract class Foo: Foo::name() uses new static',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodUsingNewStaticCalledOnAnAbstractSubclass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function create(): static {
+                            return new static();
+                        }
+                    }
+
+                    abstract class Bar extends Foo {}
+
+                    Bar::create();',
+                'error_message' => 'AbstractInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:21 - Unable to instantiate an abstract class Bar: Bar::create() uses new static',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodUsingNewStaticCalledOnTheAbstractClassFromASubclass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function create(): static {
+                            return new static();
+                        }
+                    }
+
+                    final class Sub extends Foo {
+                        public static function make(): Foo {
+                            return Foo::create();
+                        }
+                    }',
+                'error_message' => 'AbstractInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36 - Unable to instantiate an abstract class Foo',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'abstractClassMethod' => [
                 'code' => '<?php
                     abstract class A {
@@ -5192,6 +5530,17 @@ final class ClassTest extends TestCase
                     interface NewI {}
                     class_alias("NewI", "OldI");
                     class A implements OldI {}',
+                'error_message' => 'DeprecatedInterface',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'interfaceAliasDeprecatedByTheDeclarationThatNeverRunsWithExtends' => [
+                'code' => '<?php
+                    if (false) {
+                        /** @deprecated */ interface OldI {}
+                    }
+                    interface NewI {}
+                    class_alias("NewI", "OldI");
+                    interface Child extends OldI {}',
                 'error_message' => 'DeprecatedInterface',
                 'error_levels' => ['TypeDoesNotContainType'],
             ],
@@ -5455,6 +5804,30 @@ final class ClassTest extends TestCase
                 'error_message' => 'DirectConstructorCall',
                 'error_levels' => [],
                 'php_version' => '8.4',
+            ],
+            'directConstructorCallOnAProperty' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct() {}
+                    }
+                    class B {
+                        public function __construct(public A $a) {}
+                    }
+                    (new B(new A))->a->__construct();
+                ',
+                'error_message' => 'DirectConstructorCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'directConstructorCallByALiteralName' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct() {}
+                    }
+                    $name = "__construct";
+                    (new A)->$name();
+                ',
+                'error_message' => 'DirectConstructorCall',
             ],
             'directConstructorCallOnThis' => [
                 'code' => '<?php

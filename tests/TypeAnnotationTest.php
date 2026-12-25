@@ -1456,6 +1456,38 @@ final class TypeAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'typeAliasOfAnotherDocblockInAPseudoMethod' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /** @psalm-type Index = int */
+                    final class Schema {}
+
+                    /**
+                     * @psalm-type Row = array{id: int}
+                     * @psalm-import-type Index from Schema
+                     */
+                    /**
+                     * @method void add(Row $row)
+                     * @method void remove(Index $index)
+                     * @method Row first()
+                     */
+                    final class Table {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    $table = new Table();
+                    $table->add(["id" => 1]);
+                    $table->remove(1);
+                    $row = $table->first();',
+                'assertions' => [
+                    '$row===' => 'array{id: int}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'offsetAccessOfAnImportedTypeAliasAsTheSubjectOfAConditional' => [
                 'code' => '<?php
                     /** @psalm-type Row = array{id: int, name: string} */
@@ -2197,6 +2229,43 @@ final class TypeAnnotationTest extends TestCase
                 ],
                 'ignored_issues' => ['InvalidDocblock', 'InvalidTypeImport', 'MixedAssignment'],
             ],
+            'invalidTypeImportsSuppressedByTheClass' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /**
+                     * @psalm-import-type Missing from A
+                     * @psalm-suppress InvalidTypeImport
+                     */
+                    final class NotDefined {}
+
+                    /**
+                     * @psalm-import-type Missing
+                     * @psalm-suppress InvalidTypeImport
+                     */
+                    final class Malformed {}
+
+                    /**
+                     * @psalm-import-type T from Unknown
+                     * @psalm-suppress UndefinedDocblockClass
+                     */
+                    interface FromUnknownClass {}
+
+                    /**
+                     * @psalm-import-type Missing from A
+                     * @psalm-suppress InvalidTypeImport
+                     */
+                    trait InATrait {}',
+            ],
+            'typeImportedFromAClassTheFileChecks' => [
+                'code' => '<?php
+                    if (!class_exists("Unknown")) {
+                        exit;
+                    }
+
+                    /** @psalm-import-type T from Unknown */
+                    final class A {}',
+            ],
             'recursiveTypeAliasInAnEarlierDocblock' => [
                 'code' => <<<'PHP'
                     <?php
@@ -2863,6 +2932,19 @@ final class TypeAnnotationTest extends TestCase
                      */
                     class User {}',
                 'error_message' => 'InvalidTypeImport',
+            ],
+            'invalidTypeImportSuppressedByAnotherClass' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-suppress InvalidTypeImport
+                     */
+                    final class A {}
+
+                    /**
+                     * @psalm-import-type Missing from A
+                     */
+                    final class B {}',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:43',
             ],
             'typeAliasesThatAreEachOther' => [
                 'code' => '<?php

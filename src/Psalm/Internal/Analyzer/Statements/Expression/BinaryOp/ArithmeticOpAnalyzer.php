@@ -32,11 +32,13 @@ use Psalm\Issue\StringIncrement;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualMinus;
 use Psalm\Node\Expr\BinaryOp\VirtualPlus;
+use Psalm\NodeTypeProvider;
 use Psalm\StatementsSource;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
@@ -56,6 +58,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_diff_key;
 use function array_values;
 use function count;
@@ -106,22 +109,11 @@ final class ArithmeticOpAnalyzer
         PhpParser\Node $parent,
         ?Union &$result_type = null,
         ?Context $context = null,
+        ?Codebase $codebase = null,
     ): void {
-        $codebase = $statements_source ? $statements_source->getCodebase() : null;
+        $codebase ??= $statements_source?->getCodebase();
 
-        $left_type = $nodes->getType($left);
-        $right_type = $nodes->getType($right);
-
-        if ($codebase) {
-            $left_type = $left_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $left_type) : null;
-            $right_type = $right_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $right_type) : null;
-        }
-
-        if ($left_type && $left_type->isNever()) {
-            $left_type = $right_type;
-        } elseif ($right_type && $right_type->isNever()) {
-            $right_type = $left_type;
-        }
+        [$left_type, $right_type] = self::getOperandTypes($codebase, $nodes->getType($left), $nodes->getType($right));
 
         if ($left_type && $right_type) {
             if (self::reportNullOperand($statements_source, $left, $left_type, 'Left')
@@ -217,15 +209,43 @@ final class ArithmeticOpAnalyzer
             self::reportInvalidOperand($statements_source, $left, $invalid_left_message, $has_valid_left_operand);
             self::reportInvalidOperand($statements_source, $right, $invalid_right_message, $has_valid_right_operand);
 
-            if ($string_increment_message !== null && $statements_source) {
-                IssueBuffer::maybeAdd(
-                    new StringIncrement(
-                        $string_increment_message,
-                        new CodeLocation($statements_source, $left),
-                    ),
-                    $statements_source->getSuppressedIssues(),
-                );
-            }
+            self::reportStringIncrement($statements_source, $left, $string_increment_message);
+        }
+    }
+
+    /**
+     * The types the operation is computed with: an operand that is never takes the type of the other one
+     *
+     * @return array{?Union, ?Union}
+     */
+    private static function getOperandTypes(?Codebase $codebase, ?Union $left_type, ?Union $right_type): array
+    {
+        if ($codebase) {
+            $left_type = $left_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $left_type) : null;
+            $right_type = $right_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $right_type) : null;
+        }
+
+        if ($left_type && $left_type->isNever()) {
+            return [$right_type, $right_type];
+        }
+
+        if ($right_type && $right_type->isNever()) {
+            return [$left_type, $left_type];
+        }
+
+        return [$left_type, $right_type];
+    }
+
+    private static function reportStringIncrement(
+        ?StatementsSource $statements_source,
+        PhpParser\Node\Expr $operand,
+        ?string $message,
+    ): void {
+        if ($message !== null && $statements_source) {
+            IssueBuffer::maybeAdd(
+                new StringIncrement($message, new CodeLocation($statements_source, $operand)),
+                $statements_source->getSuppressedIssues(),
+            );
         }
     }
 
@@ -1223,11 +1243,81 @@ final class ArithmeticOpAnalyzer
             }
         }
 
+        if ($has_range
+            && $parent instanceof PhpParser\Node\Expr\BinaryOp\Div
+            && ($quotients = self::getQuotientsOfIntRanges(
+                TIntRange::convertToIntRange($left_type_part),
+                TIntRange::convertToIntRange($right_type_part),
+            )) !== null
+        ) {
+            return $quotients;
+        }
+
         return self::getResultOfIntRanges(
             $parent,
             TIntRange::convertToIntRange($left_type_part),
             TIntRange::convertToIntRange($right_type_part),
         );
+    }
+
+    /**
+     * The quotients of the values of two bounded ranges with few enough of them: the range of those that are ints, and
+     * a float if any is not
+     *
+     * @psalm-pure
+     */
+    private static function getQuotientsOfIntRanges(TIntRange $dividend, TIntRange $divisor): ?Union
+    {
+        if ($dividend->min_bound === null
+            || $dividend->max_bound === null
+            || $divisor->min_bound === null
+            || $divisor->max_bound === null
+            || ((float) $dividend->max_bound - (float) $dividend->min_bound + 1.0)
+                * ((float) $divisor->max_bound - (float) $divisor->min_bound + 1.0) > TypeCombiner::LITERAL_LIMIT
+        ) {
+            return null;
+        }
+
+        $min_int = null;
+        $max_int = null;
+        $has_float = false;
+
+        $dividend_span = $dividend->max_bound - $dividend->min_bound;
+        $divisor_span = $divisor->max_bound - $divisor->min_bound;
+
+        // offsets from the lower bounds, as incrementing the largest int would give a float
+        for ($i = 0; $i <= $dividend_span; $i++) {
+            for ($j = 0; $j <= $divisor_span; $j++) {
+                $left = $dividend->min_bound + $i;
+                $right = $divisor->min_bound + $j;
+
+                // a division by zero throws
+                if ($right === 0) {
+                    continue;
+                }
+
+                $quotient = $left / $right;
+
+                if (is_int($quotient)) {
+                    $min_int = $min_int === null ? $quotient : min($min_int, $quotient);
+                    $max_int = $max_int === null ? $quotient : max($max_int, $quotient);
+                } else {
+                    $has_float = true;
+                }
+            }
+        }
+
+        $types = [];
+
+        if ($min_int !== null && $max_int !== null) {
+            $types[] = $min_int === $max_int ? new TLiteralInt($min_int) : new TIntRange($min_int, $max_int);
+        }
+
+        if ($has_float) {
+            $types[] = new TFloat();
+        }
+
+        return $types === [] ? null : new Union($types);
     }
 
     /**
@@ -1266,6 +1356,81 @@ final class ArithmeticOpAnalyzer
         }
 
         return $step > 0 ? new TIntRange($bound, null) : new TIntRange(null, $bound);
+    }
+
+    /**
+     * Marks the result of an operation when only a docblock says what kind of value it is: `$a | $b` is a string if
+     * both operands are strings, and `$a + $b` a float if one of them is
+     *
+     * @param ?PhpParser\Node $operation null for pow()
+     */
+    public static function withKindFromDocblock(
+        Union $result_type,
+        NodeTypeProvider $nodes,
+        PhpParser\Node\Expr $left,
+        PhpParser\Node\Expr $right,
+        ?PhpParser\Node $operation = null,
+    ): Union {
+        $is_bitwise = $operation !== null && self::isBitwiseOperator($operation);
+
+        if (!$is_bitwise && $operation !== null && self::isIntegerOperator($operation)) {
+            return $result_type;
+        }
+
+        $from_docblock = false;
+
+        foreach ([$left, $right] as $operand) {
+            $operand_type = $nodes->getType($operand);
+
+            if ($operand_type === null) {
+                continue;
+            }
+
+            // a division by zero never gives a value, whatever a docblock says of the operands
+            if ($result_type->isNever() && !$operand_type->isNever()) {
+                continue;
+            }
+
+            if (self::isKindFromDocblock($operand, $operand_type)) {
+                $from_docblock = true;
+            } elseif (self::settlesKind($operand_type, $is_bitwise)) {
+                return $result_type;
+            }
+        }
+
+        return $from_docblock ? $result_type->setProperties(['kind_from_docblock' => true]) : $result_type;
+    }
+
+    /**
+     * Whether only a docblock says what kind of value an operand is: PHP guarantees that of a cast
+     *
+     * @psalm-pure
+     */
+    public static function isKindFromDocblock(PhpParser\Node\Expr $operand, Union $type): bool
+    {
+        if ($type->isNever()) {
+            return $type->kind_from_docblock;
+        }
+
+        return !$operand instanceof PhpParser\Node\Expr\Cast && ($type->from_docblock || $type->kind_from_docblock);
+    }
+
+    /**
+     * Whether an operand gives the kind of the result whatever the other one is: a bitwise operation on a number is
+     * an int, and arithmetic on a float is a float
+     *
+     * @psalm-pure
+     */
+    private static function settlesKind(Union $operand_type, bool $is_bitwise): bool
+    {
+        return array_all(
+            $operand_type->getAtomicTypes(),
+            static fn(Atomic $part): bool => $part instanceof TNamedObject
+                || $part instanceof TFloat
+                || ($is_bitwise
+                    ? $part instanceof TInt || $part instanceof TBool || $part instanceof TNull
+                    : $part instanceof TArray || $part instanceof TKeyedArray),
+        );
     }
 
     /**

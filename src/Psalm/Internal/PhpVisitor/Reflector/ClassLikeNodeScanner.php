@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\PhpVisitor\Reflector;
 
+use Closure;
 use Exception;
 use InvalidArgumentException;
 use LogicException;
@@ -12,6 +13,7 @@ use PhpParser\Modifiers;
 use PhpParser\Node\Expr\BinaryOp\Concat;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
+use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\NodeFinder;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
@@ -20,7 +22,6 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
-use Psalm\Exception\IncorrectDocblockException;
 use Psalm\Exception\InvalidClasslikeOverrideException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
@@ -64,7 +65,6 @@ use Psalm\Issue\InvalidEnumBackingType;
 use Psalm\Issue\InvalidEnumCaseValue;
 use Psalm\Issue\InvalidTypeImport;
 use Psalm\Issue\MissingClassConstType;
-use Psalm\Issue\MissingDocblockType;
 use Psalm\Issue\MissingPropertyType;
 use Psalm\Issue\ParseError;
 use Psalm\IssueBuffer;
@@ -172,6 +172,7 @@ final class ClassLikeNodeScanner
 
         $is_classlike_overridden = false;
         $is_overriding_stub = false;
+        $is_replacing_reflection = false;
         $is_stub_file = $this->codebase->register_stub_files
             && $this->codebase->scanner->isStubFile($this->file_path);
         $doc_comment = $node->getDocComment();
@@ -276,8 +277,17 @@ final class ClassLikeNodeScanner
                     $storage = $this->storage = $duplicate_storage;
                     $this->codebase->classlike_storage_provider->makeNew($fq_classlike_name_lc);
                     $storage->populated = false;
-                    $storage->class_implements = []; // we do this because reflection reports
-                    $storage->parent_interfaces = [];
+
+                    // A stub keeps what it doesn't restate of the class. But reflection describes the class of the
+                    // running PHP version, with the inherited interfaces among its own: a bundled stub, written for the
+                    // analysed version, replaces that.
+                    if (!$duplicate_storage->location
+                        && (!$is_stub_file || $this->codebase->scanner->isBundledStubFile($this->file_path))
+                    ) {
+                        $is_replacing_reflection = true;
+                        $storage->class_implements = [];
+                        $storage->parent_interfaces = [];
+                    }
 
                     $this->repopulateDescendants($storage);
                 }
@@ -325,10 +335,11 @@ final class ClassLikeNodeScanner
         $storage->aliases = $this->aliases;
 
         if ($node instanceof PhpParser\Node\Stmt\Class_) {
-            $storage->abstract = $node->isAbstract();
-            $storage->final = $node->isFinal();
+            $storage->abstract = $node->isAbstract() || ($storage->abstract && !$is_replacing_reflection);
+            $storage->final = $node->isFinal() || ($storage->final && !$is_replacing_reflection);
+            $storage->final_from_docblock = $storage->final_from_docblock && !$node->isFinal();
             $storage->anonymous = $node->name === null;
-            $storage->readonly = $node->isReadonly();
+            $storage->readonly = $node->isReadonly() || $storage->readonly;
 
             $this->codebase->classlikes->addFullyQualifiedClassName($fq_classlike_name, $this->file_path);
 
@@ -417,17 +428,31 @@ final class ClassLikeNodeScanner
         }
 
         $docblock_info = null;
+        $report_error = static function (
+            DocblockParseException $e,
+        ) use (
+            $storage,
+            $fq_classlike_name,
+            $docblock_location,
+        ): void {
+            self::addDocblockIssue($storage, $e, $fq_classlike_name, $docblock_location);
+        };
+
         if ($doc_comment) {
             try {
-                $docblock_info = ClassLikeDocblockParser::parse(
-                    $node,
-                    $doc_comment,
-                    $this->aliases,
-                );
+                $docblock_info = ClassLikeDocblockParser::parse($doc_comment);
 
-                $this->type_aliases += $this->getImportedTypeAliases($docblock_info, $fq_classlike_name);
+                foreach ($docblock_info->errors as $e) {
+                    $report_error($e);
+                }
+
+                $this->type_aliases += $this->getImportedTypeAliases(
+                    $docblock_info->imported_types,
+                    $storage,
+                    $fq_classlike_name,
+                );
             } catch (DocblockParseException $e) {
-                self::addDocblockIssue($storage, $e, $fq_classlike_name, $docblock_location);
+                $report_error($e);
             }
 
             // Keep the stubbed definition loaded on every version for analysis, but record the
@@ -449,15 +474,18 @@ final class ClassLikeNodeScanner
                 && (str_contains($comment->getText(), '@psalm-import-type')
                     || str_contains($comment->getText(), '@phpstan-import-type'))
             ) {
-                try {
-                    $this->type_aliases += $this->getImportedTypeAliases(
-                        ClassLikeDocblockParser::parse($node, $comment, $this->aliases),
-                        $fq_classlike_name,
-                    );
-                } catch (DocblockParseException $e) {
-                    self::addDocblockIssue($storage, $e, $fq_classlike_name, $docblock_location);
-                }
+                $this->type_aliases += $this->getImportedTypeAliases(
+                    ClassLikeDocblockParser::getImportedTypes(
+                        DocComment::parsePreservingLength($comment, true),
+                        $comment,
+                        $report_error,
+                    ),
+                    $storage,
+                    $fq_classlike_name,
+                );
             }
+
+            $class_line_location = new CodeLocation($this->file_scanner, $node, null, true);
 
             try {
                 $type_aliases = self::getTypeAliasesFromComment(
@@ -465,6 +493,9 @@ final class ClassLikeNodeScanner
                     $this->aliases,
                     $this->type_aliases,
                     $fq_classlike_name,
+                    static function (DocblockParseException $e) use ($storage, $class_line_location): void {
+                        $storage->docblock_issues[] = new InvalidDocblock($e->getMessage(), $class_line_location);
+                    },
                 );
 
                 // a recursive alias is named where it is used, like an imported one
@@ -499,14 +530,11 @@ final class ClassLikeNodeScanner
                 $this->type_aliases += $used_type_aliases;
                 $this->classlike_type_aliases += $type_aliases;
             } catch (DocblockParseException | TypeParseTreeException $e) {
-                $storage->docblock_issues[] = new InvalidDocblock(
-                    $e->getMessage(),
-                    new CodeLocation($this->file_scanner, $node, null, true),
-                );
+                $storage->docblock_issues[] = new InvalidDocblock($e->getMessage(), $class_line_location);
             }
         }
 
-        if ($docblock_info) {
+        if ($docblock_info && $doc_comment) {
             if ($docblock_info->stub_override && !$is_classlike_overridden) {
                 throw new InvalidClasslikeOverrideException(
                     'Class/interface/trait ' . $fq_classlike_name . ' is marked as stub override,'
@@ -569,8 +597,8 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            $storage->sealed_properties = $docblock_info->sealed_properties;
-            $storage->sealed_methods = $docblock_info->sealed_methods;
+            $storage->sealed_properties = $docblock_info->sealed_properties ?? $storage->sealed_properties;
+            $storage->sealed_methods = $docblock_info->sealed_methods ?? $storage->sealed_methods;
 
             if ($docblock_info->inheritors) {
                 try {
@@ -604,12 +632,12 @@ final class ClassLikeNodeScanner
                         $storage->template_types ?: [],
                     );
 
-                    if ($property['tag'] !== 'property-read' && $property['tag'] !== 'psalm-property-read') {
+                    if ($property['tag'] !== 'property-read') {
                         $storage->pseudo_property_set_types[$property['name']] = $pseudo_property_type;
                         $storage->declared_pseudo_property_set_names[$property['name']] = true;
                     }
 
-                    if ($property['tag'] !== 'property-write' && $property['tag'] !== 'psalm-property-write') {
+                    if ($property['tag'] !== 'property-write') {
                         $storage->pseudo_property_get_types[$property['name']] = $pseudo_property_type;
                         $storage->declared_pseudo_property_get_names[$property['name']] = true;
                     }
@@ -621,7 +649,14 @@ final class ClassLikeNodeScanner
             // of this docblock only: the `@method`s of a stub replace those of the class it stubs
             $seen_pseudo_methods = ['static' => [], 'instance' => []];
 
-            foreach ($docblock_info->methods as $method) {
+            $pseudo_methods = $this->parsePseudoMethods($node, $doc_comment, $docblock_info, $report_error);
+
+            // a method whose tag can't be read would be undefined in a sealed class
+            if ($pseudo_methods !== [] && count($pseudo_methods) === count($docblock_info->methods)) {
+                $storage->sealed_methods ??= true;
+            }
+
+            foreach ($pseudo_methods as [$method, $is_psalm_tag]) {
                 $functionlike_node_scanner = new FunctionLikeNodeScanner(
                     $this->codebase,
                     $this->file_scanner,
@@ -641,8 +676,6 @@ final class ClassLikeNodeScanner
                     ...$storage->docblock_issues,
                     ...$pseudo_method_storage->docblock_issues,
                 ];
-
-                $is_psalm_tag = (bool) $method->getAttribute('psalm_tag');
 
                 if ($pseudo_method_storage->is_static) {
                     [$overloads, $seen_pseudo_methods['static']] = self::addPseudoMethodOverload(
@@ -679,8 +712,8 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            $storage->deprecated = $docblock_info->deprecated;
-            $storage->named_arguments = $docblock_info->named_arguments;
+            $storage->deprecated = $docblock_info->deprecated || $storage->deprecated;
+            $storage->named_arguments = $docblock_info->named_arguments ?? $storage->named_arguments;
 
             if (count($docblock_info->psalm_internal) !== 0) {
                 $storage->internal = $docblock_info->psalm_internal;
@@ -693,9 +726,8 @@ final class ClassLikeNodeScanner
                 $storage->final_from_docblock = true;
             }
 
-            $storage->preserve_constructor_signature = $docblock_info->consistent_constructor;
-
-            if ($storage->preserve_constructor_signature) {
+            if ($docblock_info->consistent_constructor) {
+                $storage->preserve_constructor_signature = true;
                 $has_constructor = false;
 
                 foreach ($node->stmts as $stmt) {
@@ -712,7 +744,8 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            $storage->enforce_template_inheritance = $docblock_info->consistent_templates;
+            $storage->enforce_template_inheritance = $docblock_info->consistent_templates
+                || $storage->enforce_template_inheritance;
 
             foreach ($docblock_info->mixins as $mixin) {
                 try {
@@ -787,11 +820,12 @@ final class ClassLikeNodeScanner
             } else {
                 $storage->capabilities = $docblock_info->capabilities & $storage->capabilities;
             }
-            $storage->has_mutations_annotation = $docblock_info->has_mutations_annotation;
+            $storage->has_mutations_annotation = $docblock_info->has_mutations_annotation
+                || $storage->has_mutations_annotation;
             // `@psalm-capabilities pure` and `@psalm-capabilities read-props` are specialized like
             // the `@psalm-pure` and `@psalm-mutation-free` they spell
-            $storage->taint_specialize = $docblock_info->taint_specialize;
-            $storage->cli_only = $docblock_info->cli_only;
+            $storage->taint_specialize = $docblock_info->taint_specialize || $storage->taint_specialize;
+            $storage->cli_only = $docblock_info->cli_only || $storage->cli_only;
 
             if ($docblock_info->cli_only_instances) {
                 if ($node instanceof PhpParser\Node\Stmt\Class_) {
@@ -803,14 +837,17 @@ final class ClassLikeNodeScanner
                     );
                 }
             }
-            $storage->taint_property_bag = $docblock_info->taint_property_bag;
-            $storage->specialize_instance = $docblock_info->taint_specialize
+            $storage->taint_property_bag = $docblock_info->taint_property_bag ?? $storage->taint_property_bag;
+            $storage->specialize_instance = $storage->specialize_instance
+                || $docblock_info->taint_specialize
                 || ($docblock_info->has_mutations_annotation
                     && $deferred_capabilities === []
                     && Capabilities::allowsAnyOf(Capabilities::MUTATION_FREE, $docblock_info->capabilities));
 
-            $storage->override_property_visibility = $docblock_info->override_property_visibility;
-            $storage->override_method_visibility = $docblock_info->override_method_visibility;
+            $storage->override_property_visibility = $docblock_info->override_property_visibility
+                || $storage->override_property_visibility;
+            $storage->override_method_visibility = $docblock_info->override_method_visibility
+                || $storage->override_method_visibility;
 
             $storage->suppressed_issues = $docblock_info->suppressed_issues;
             $storage->docblock_suppressed_issues = $docblock_info->suppressed_issues;
@@ -819,7 +856,7 @@ final class ClassLikeNodeScanner
                 $storage->description = $docblock_info->description;
             }
 
-            $storage->public_api = $docblock_info->public_api;
+            $storage->public_api = $docblock_info->public_api || $storage->public_api;
         }
 
         foreach ($node->stmts as $node_stmt) {
@@ -1194,6 +1231,57 @@ final class ClassLikeNodeScanner
         $storage->template_defaults[$purity_template] = $default;
     }
 
+    /**
+     * The `@method`s of the docblock of $node, and whether each is a `@psalm-method`
+     *
+     * @param Closure(DocblockParseException): void $report what to do with a malformed one
+     * @return list<array{ClassMethod, bool}>
+     */
+    private function parsePseudoMethods(
+        PhpParser\Node\Stmt\ClassLike $node,
+        PhpParser\Comment\Doc $doc_comment,
+        ClassLikeDocblockComment $docblock_info,
+        Closure $report,
+    ): array {
+        if ($docblock_info->methods === []) {
+            return [];
+        }
+
+        // the purity templates of the class, for `Closure[P]` in a signature: only their names matter here, the types
+        // are printed back into the docblock of a pseudo-method
+        $purity_template_map = array_fill_keys($docblock_info->purity_templates, ['' => Type::getImpure()]);
+        // the class's other templates, for its parameter types
+        $param_template_map = $purity_template_map
+            + array_fill_keys(array_column($docblock_info->templates, 0), true);
+        $type_alias_names = array_fill_keys(array_keys($this->type_aliases), true);
+
+        $methods = [];
+
+        foreach ($docblock_info->methods as ['entry' => $entry, 'offset' => $offset, 'psalm_tag' => $is_psalm_tag]) {
+            try {
+                $method = PseudoMethodParser::parse(
+                    $this->codebase,
+                    $this->aliases,
+                    $node,
+                    $doc_comment,
+                    $entry,
+                    $offset,
+                    $purity_template_map,
+                    $param_template_map,
+                    $type_alias_names,
+                );
+            } catch (DocblockParseException $e) {
+                $report($e);
+
+                continue;
+            }
+
+            $methods[] = [$method, $is_psalm_tag];
+        }
+
+        return $methods;
+    }
+
     private static function addDocblockIssue(
         ClassLikeStorage $storage,
         Exception $e,
@@ -1334,7 +1422,7 @@ final class ClassLikeNodeScanner
             );
         }
 
-        $classlike_storage->type_aliases = $converted_aliases;
+        $classlike_storage->type_aliases = $converted_aliases + $classlike_storage->type_aliases;
 
         return $classlike_storage;
     }
@@ -1438,7 +1526,7 @@ final class ClassLikeNodeScanner
             $storage->parent_classes + $storage->parent_interfaces,
         );
 
-        if ($counts) {
+        if ($counts !== []) {
             $storage->template_type_extends_count = [...$storage->template_type_extends_count ?? [], ...$counts];
         }
     }
@@ -1458,7 +1546,7 @@ final class ClassLikeNodeScanner
             $storage->class_implements,
         );
 
-        if ($counts) {
+        if ($counts !== []) {
             $storage->template_type_implements_count = [...$storage->template_type_implements_count ?? [], ...$counts];
         }
     }
@@ -1478,7 +1566,7 @@ final class ClassLikeNodeScanner
             $storage->used_traits,
         );
 
-        if ($counts) {
+        if ($counts !== []) {
             $storage->template_type_uses_count = [...$storage->template_type_uses_count ?? [], ...$counts];
         }
     }
@@ -1738,22 +1826,23 @@ final class ClassLikeNodeScanner
 
             $taint_source_types = $this->getTaintSources($comments, $storage, $stmt_line_location, 'constant') ?? 0;
 
-            try {
-                $var_comments = CommentAnalyzer::getTypeFromComment(
-                    $this->codebase,
-                    $comment,
-                    $this->file_scanner,
-                    $this->aliases,
-                    [],
-                    $this->type_aliases,
-                );
+            $var_comments = CommentAnalyzer::getTypeFromComment(
+                $this->codebase,
+                $comment,
+                $this->file_scanner,
+                $this->aliases,
+                [],
+                $this->type_aliases,
+                static function (DocblockParseException $e) use ($storage, $stmt_line_location): void {
+                    $storage->docblock_issues[] = FunctionLikeDocblockParser::getDocblockIssue(
+                        $e,
+                        null,
+                        $stmt_line_location,
+                    );
+                },
+            );
 
-                $var_comment = array_pop($var_comments);
-            } catch (IncorrectDocblockException $e) {
-                $storage->docblock_issues[] = new MissingDocblockType($e->getMessage(), $stmt_line_location);
-            } catch (DocblockParseException $e) {
-                $storage->docblock_issues[] = new InvalidDocblock($e->getMessage(), $stmt_line_location);
-            }
+            $var_comment = array_pop($var_comments);
         }
 
         // the value a stub gives to a constant is the one of the build it was written for: its docblock type is
@@ -1835,7 +1924,7 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            // the resolver can't express some values, like a concat of a magic constant: the inferred type is all
+            // the resolver can't express some values, like a concat of a cast: the inferred type is all
             $unresolved_node = $inferred_type
                 && !$this->hasOperationOfUnknownParts($const->value, $existing_constants, $fq_classlike_name)
                 ? null
@@ -2057,18 +2146,16 @@ final class ClassLikeNodeScanner
             if ($comment) {
                 try {
                     $comments = DocComment::parsePreservingLength($comment);
-
-                    if (isset($comments->tags['deprecated'])) {
-                        $deprecated = true;
-                    }
-
-                    $taint_source_types = $this->getTaintSources($comments, $storage, $case_location, 'constant') ?? 0;
                 } catch (DocblockParseException $e) {
-                    $storage->docblock_issues[] = new InvalidDocblock(
-                        $e->getMessage(),
-                        $case_location,
-                    );
+                    $storage->docblock_issues[] = new InvalidDocblock($e->getMessage(), $case_location);
+                    $comments = DocComment::parsePreservingLength($comment, true);
                 }
+
+                if (isset($comments->tags['deprecated'])) {
+                    $deprecated = true;
+                }
+
+                $taint_source_types = $this->getTaintSources($comments, $storage, $case_location, 'constant') ?? 0;
             }
             $storage->enum_cases[$stmt->name->name] = new EnumCaseStorage(
                 $enum_value,
@@ -2151,41 +2238,42 @@ final class ClassLikeNodeScanner
 
             $taint_source_types = $this->getTaintSources($docblock, $storage, $stmt_line_location, 'property');
 
-            try {
-                $var_comments = CommentAnalyzer::getTypeFromComment(
-                    $this->codebase,
-                    $comment,
-                    $this->file_scanner,
-                    $this->aliases,
-                    $this->class_template_types,
-                    $this->type_aliases,
+            $var_comments = CommentAnalyzer::getTypeFromComment(
+                $this->codebase,
+                $comment,
+                $this->file_scanner,
+                $this->aliases,
+                $this->class_template_types,
+                $this->type_aliases,
+                static function (DocblockParseException $e) use ($storage, $stmt_line_location): void {
+                    $storage->docblock_issues[] = FunctionLikeDocblockParser::getDocblockIssue(
+                        $e,
+                        null,
+                        $stmt_line_location,
+                    );
+                },
+            );
+
+            $var_comment = array_pop($var_comments);
+
+            // a static property is one slot for a class and its children, so no binding of a class template
+            // holds for it
+            if ($stmt->isStatic() && $var_comment->type && $this->class_template_types) {
+                $bound_type = TemplateInferredTypeReplacer::replace(
+                    $var_comment->type,
+                    new TemplateResult([], $this->class_template_types),
+                    null,
                 );
 
-                $var_comment = array_pop($var_comments);
-
-                // a static property is one slot for a class and its children, so no binding of a class template
-                // holds for it
-                if ($stmt->isStatic() && $var_comment?->type && $this->class_template_types) {
-                    $bound_type = TemplateInferredTypeReplacer::replace(
-                        $var_comment->type,
-                        new TemplateResult([], $this->class_template_types),
-                        null,
+                if ($bound_type->getId() !== $var_comment->type->getId()) {
+                    $storage->docblock_issues[] = new InvalidDocblock(
+                        'A class template cannot be used in the type of a static property: '
+                            . 'the class declaring it shares it with its child classes',
+                        $stmt_line_location,
                     );
 
-                    if ($bound_type->getId() !== $var_comment->type->getId()) {
-                        $storage->docblock_issues[] = new InvalidDocblock(
-                            'A class template cannot be used in the type of a static property: '
-                                . 'the class declaring it shares it with its child classes',
-                            $stmt_line_location,
-                        );
-
-                        $var_comment->type = $bound_type;
-                    }
+                    $var_comment->type = $bound_type;
                 }
-            } catch (IncorrectDocblockException $e) {
-                $storage->docblock_issues[] = new MissingDocblockType($e->getMessage(), $stmt_line_location);
-            } catch (DocblockParseException $e) {
-                $storage->docblock_issues[] = new InvalidDocblock($e->getMessage(), $stmt_line_location);
             }
         }
 
@@ -2490,14 +2578,18 @@ final class ClassLikeNodeScanner
     }
 
     /**
+     * @param list<array{line_number: int, start_offset: int, end_offset: int, parts: list<string>}> $imported_types
      * @return array<string, LinkableTypeAlias>
      */
-    private function getImportedTypeAliases(ClassLikeDocblockComment $comment, string $fq_classlike_name): array
-    {
+    private function getImportedTypeAliases(
+        array $imported_types,
+        ClassLikeStorage $storage,
+        string $fq_classlike_name,
+    ): array {
         /** @var array<string, LinkableTypeAlias> $results */
         $results = [];
 
-        foreach ($comment->imported_types as $import_type_entry) {
+        foreach ($imported_types as $import_type_entry) {
             $imported_type_data = $import_type_entry['parts'];
             $location = new DocblockTypeLocation(
                 $this->file_scanner,
@@ -2518,7 +2610,7 @@ final class ClassLikeNodeScanner
                 || $imported_type_data[1] !== 'from'
                 || $imported_type_data[2] === ''
             ) {
-                $this->file_storage->docblock_issues[] = new InvalidTypeImport($invalid_import, $location);
+                $storage->docblock_issues[] = new InvalidTypeImport($invalid_import, $location);
                 continue;
             }
 
@@ -2528,7 +2620,7 @@ final class ClassLikeNodeScanner
             if (count($imported_type_data) >= 4 && $imported_type_data[3] === 'as') {
                 // long form
                 if (empty($imported_type_data[4])) {
-                    $this->file_storage->docblock_issues[] = new InvalidTypeImport(
+                    $storage->docblock_issues[] = new InvalidTypeImport(
                         'Invalid import in docblock for ' . $fq_classlike_name
                         . ', expecting "as <TypeName>", got "'
                         . $imported_type_data[3] . ' ' . ($imported_type_data[4] ?? '') . '" instead.',
@@ -2546,7 +2638,7 @@ final class ClassLikeNodeScanner
             );
 
             if (ltrim($declaring_fq_classlike_name, '\\') === '') {
-                $this->file_storage->docblock_issues[] = new InvalidTypeImport($invalid_import, $location);
+                $storage->docblock_issues[] = new InvalidTypeImport($invalid_import, $location);
                 continue;
             }
 
@@ -2571,14 +2663,16 @@ final class ClassLikeNodeScanner
 
     /**
      * @param  array<string, TypeAlias> $type_aliases
+     * @param Closure(DocblockParseException): void $report what to do with an unknown `@psalm-` tag
      * @return array<string, InlineTypeAlias>
-     * @throws DocblockParseException if there was a problem parsing the docblock
+     * @throws DocblockParseException if an alias is malformed
      */
     public static function getTypeAliasesFromComment(
         PhpParser\Comment\Doc $comment,
         Aliases $aliases,
         ?array $type_aliases,
         ?string $self_fqcln,
+        Closure $report,
     ): array {
         $text = $comment->getText();
 
@@ -2587,7 +2681,12 @@ final class ClassLikeNodeScanner
             return [];
         }
 
-        $parsed_docblock = DocComment::parsePreservingLength($comment);
+        try {
+            $parsed_docblock = DocComment::parsePreservingLength($comment);
+        } catch (DocblockParseException $e) {
+            $report($e);
+            $parsed_docblock = DocComment::parsePreservingLength($comment, true);
+        }
 
         if (!isset($parsed_docblock->tags['psalm-type']) && !isset($parsed_docblock->tags['phpstan-type'])) {
             return [];

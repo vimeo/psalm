@@ -83,19 +83,18 @@ final class ArrayFindReturnTypeProvider implements FunctionReturnTypeProviderInt
                 $is_key ? ArrayAnalyzer::getReadKeyType($found_type) : $found_type,
                 $is_key ? 1 : 0,
                 !$is_key,
-                false,
             );
         }
 
+        // the null of an element is still reported
+        $ignore_null = $statements_source->getCodebase()->config->ignore_internal_nullable_issues
+            && ($found_type->ignore_nullable_issues || !$found_type->isNullable());
+
         // no element may satisfy the callback
         $found_type = $found_type->isNever()
-            ? Type::getNull($from_docblock)->getBuilder()
-            : $found_type->getBuilder()->addType(new TNull);
+            ? Type::getNull($from_docblock)
+            : $found_type->getBuilder()->addType(new TNull)->freeze();
 
-        if ($statements_source->getCodebase()->config->ignore_internal_nullable_issues) {
-            $found_type->ignore_nullable_issues = true;
-        }
-
-        return $found_type->freeze();
+        return $found_type->setProperties(['ignore_nullable_issues' => $ignore_null]);
     }
 }

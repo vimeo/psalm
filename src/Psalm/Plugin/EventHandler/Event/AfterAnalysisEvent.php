@@ -12,7 +12,7 @@ use Psalm\SourceControl\SourceControlInfo;
  * @psalm-immutable
  * @api
  */
-final class AfterAnalysisEvent
+final readonly class AfterAnalysisEvent
 {
     /**
      * @param array<string, list<IssueData>> $issues where string key is a filepath
@@ -20,10 +20,10 @@ final class AfterAnalysisEvent
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly Codebase $codebase,
-        private readonly array $issues,
-        private readonly array $build_info,
-        private readonly ?SourceControlInfo $source_control_info = null,
+        private Codebase $codebase,
+        private array $issues,
+        private array $build_info,
+        private ?SourceControlInfo $source_control_info = null,
     ) {
     }
 

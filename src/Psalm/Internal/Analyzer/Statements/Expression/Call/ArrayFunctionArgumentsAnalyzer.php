@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -652,6 +653,8 @@ final class ArrayFunctionArgumentsAnalyzer
                 $node_data->unmarkEvaluated($evaluated_operands);
             }
 
+            ArrayAssignmentAnalyzer::forgetClausesOfWrittenLocation($statements_analyzer, $array_arg, $context);
+
             // the arguments are checked with the array the call was given
             if ($array_arg_type_before_call) {
                 $node_data->setType($array_arg, $array_arg_type_before_call);
@@ -838,7 +841,7 @@ final class ArrayFunctionArgumentsAnalyzer
         $spliced_type = match (true) {
             $array_type !== null => new Union([$array_type]),
             // the array of a loop's first pass is not known yet: what it becomes is not an array of unknown items
-            $array_arg_type?->isNever() => Type::getNever(),
+            $array_arg_type?->isNever() === true => CastAnalyzer::getNeverFrom($array_arg_type),
             default => Type::getArray(),
         };
 
@@ -1097,7 +1100,7 @@ final class ArrayFunctionArgumentsAnalyzer
      *
      * @psalm-external-mutation-free
      */
-    private static function renumberIntKeys(Atomic $type, int $max_shaped_array_size): Atomic
+    public static function renumberIntKeys(Atomic $type, int $max_shaped_array_size): Atomic
     {
         if (!$type instanceof TArray) {
             return $type;
@@ -1178,7 +1181,7 @@ final class ArrayFunctionArgumentsAnalyzer
 
                     array_shift($array_properties);
 
-                    if (!$array_properties) {
+                    if ($array_properties === []) {
                         $array_atomic_types []= $array_atomic_type->fallback_params
                             ? Type::getListAtomic($array_atomic_type->fallback_params[1])
                             : Type::getEmptyArrayAtomic();
@@ -1195,7 +1198,7 @@ final class ArrayFunctionArgumentsAnalyzer
 
                     array_pop($array_properties);
 
-                    if (!$array_properties) {
+                    if ($array_properties === []) {
                         $array_atomic_types []= Type::getEmptyArrayAtomic()->setNextKey($array_atomic_type->next_key);
                     } else {
                         // if the popped element was optional, an earlier one may have been removed instead
@@ -1229,7 +1232,7 @@ final class ArrayFunctionArgumentsAnalyzer
             $array_atomic_types[] = $array_atomic_type;
         }
 
-        if (!$array_atomic_types) {
+        if ($array_atomic_types === []) {
             throw new AssertionError("We must have some types here!");
         }
 
@@ -1374,21 +1377,14 @@ final class ArrayFunctionArgumentsAnalyzer
                 foreach ($function_id_parts as $function_id_part) {
                     [$callable_fq_class_name, $method_name] = explode('::', $function_id_part);
 
-                    switch ($callable_fq_class_name) {
-                        case 'self':
-                        case 'static':
-                        case 'parent':
-                            $container_class = $statements_analyzer->getFQCLN();
+                    $callable_fq_class_name = CallableStringResolver::getClassInScope(
+                        $codebase,
+                        $callable_fq_class_name,
+                        $context->self,
+                    );
 
-                            if ($callable_fq_class_name === 'parent') {
-                                $container_class = $statements_analyzer->getParentFQCLN();
-                            }
-
-                            if (!$container_class) {
-                                continue 2;
-                            }
-
-                            $callable_fq_class_name = $container_class;
+                    if ($callable_fq_class_name === null) {
+                        continue;
                     }
 
                     if (!$codebase->classOrInterfaceExists($callable_fq_class_name, null, $context)) {
@@ -1485,6 +1481,27 @@ final class ArrayFunctionArgumentsAnalyzer
     }
 
     /**
+     * The count for the signature requiring the fewest arguments, when a builtin function has several
+     *
+     * @return int<0, max>
+     */
+    private static function getRequiredParamCountOfCallable(TClosure|TCallable $callable): int
+    {
+        $required_param_count = self::getRequiredParamCount($callable->params ?? []);
+
+        if ($callable->callable_id !== null) {
+            foreach (InternalCallMapHandler::getCallablesFromCallMap($callable->callable_id) ?? [] as $signature) {
+                $required_param_count = min(
+                    $required_param_count,
+                    self::getRequiredParamCount($signature->params ?? []),
+                );
+            }
+        }
+
+        return $required_param_count;
+    }
+
+    /**
      * @param  array<int, TArray|null> $array_arg_types
      */
     private static function checkClosureTypeArgs(
@@ -1505,7 +1522,7 @@ final class ArrayFunctionArgumentsAnalyzer
             throw new UnexpectedValueException('Closure params should not be null here');
         }
 
-        $required_param_count = self::getRequiredParamCount($closure_params);
+        $required_param_count = self::getRequiredParamCountOfCallable($closure_type);
         // a variadic parameter, or func_get_args(), takes any number of arguments
         $accepts_any_count = false;
 
@@ -1550,19 +1567,13 @@ final class ArrayFunctionArgumentsAnalyzer
             return $closure_type;
         }
 
-        if ($required_param_count > $max_closure_param_count) {
-            $argument_text = $max_closure_param_count === 1 ? 'one argument' : $max_closure_param_count . ' arguments';
-
-            IssueBuffer::maybeAdd(
-                new TooFewArguments(
-                    'The callable passed to ' . $method_id . ' will be called with ' . $argument_text . ', expecting '
-                        . $required_param_count,
-                    new CodeLocation($statements_analyzer, $closure_arg),
-                    $method_id,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-
+        if (!self::checkRequiredParamCount(
+            $statements_analyzer,
+            $method_id,
+            $closure_arg,
+            $required_param_count,
+            $max_closure_param_count,
+        )) {
             return $closure_type;
         }
 
@@ -1639,6 +1650,35 @@ final class ArrayFunctionArgumentsAnalyzer
     }
 
     /**
+     * @return bool Whether the callback requires no more arguments than the function calls it with
+     */
+    private static function checkRequiredParamCount(
+        StatementsAnalyzer $statements_analyzer,
+        string $method_id,
+        PhpParser\Node\Arg $closure_arg,
+        int $required_param_count,
+        int $argument_count,
+    ): bool {
+        if ($required_param_count <= $argument_count) {
+            return true;
+        }
+
+        $argument_text = $argument_count === 1 ? 'one argument' : $argument_count . ' arguments';
+
+        IssueBuffer::maybeAdd(
+            new TooFewArguments(
+                'The callable passed to ' . $method_id . ' will be called with ' . $argument_text . ', expecting '
+                    . $required_param_count,
+                new CodeLocation($statements_analyzer, $closure_arg),
+                $method_id,
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+
+        return false;
+    }
+
+    /**
      * Checks the parameters of the callback of array_walk() and array_walk_recursive() against the value, the key and
      * the extra argument it is called with
      */
@@ -1673,6 +1713,17 @@ final class ArrayFunctionArgumentsAnalyzer
             $callable = self::getArrayWalkCallable($statements_analyzer, $context, $callback_atomic);
 
             if ($callable === null || $callable->params === null) {
+                continue;
+            }
+
+            // the callback is never called for an empty array
+            if (!$element_types[1]->isNever() && !self::checkRequiredParamCount(
+                $statements_analyzer,
+                $method_id,
+                $callback_arg,
+                self::getRequiredParamCountOfCallable($callable),
+                count($input_types),
+            )) {
                 continue;
             }
 
@@ -1924,7 +1975,12 @@ final class ArrayFunctionArgumentsAnalyzer
             ]);
         }
 
-        return CallableTypeComparator::getCallableFromAtomic(
+        return CallableTypeComparator::getRelativeCallable(
+            $statements_analyzer->codebase,
+            $callback_atomic,
+            null,
+            $context->self,
+        ) ?? CallableTypeComparator::getCallableFromAtomic(
             $statements_analyzer->codebase,
             $callback_atomic,
             null,

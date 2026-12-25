@@ -32,15 +32,8 @@ final class ClassDocblockManipulator extends DocblockManipulator
         string $file_path,
         ClassLike $stmt,
     ): self {
-        if (isset(self::$manipulators[$file_path][$stmt->getLine()])) {
-            return self::$manipulators[$file_path][$stmt->getLine()];
-        }
-
-        $manipulator
-            = self::$manipulators[$file_path][$stmt->getLine()]
-            = new self($project_analyzer, $stmt, $file_path);
-
-        return $manipulator;
+        return self::$manipulators[$file_path][(int) $stmt->getAttribute('startFilePos')]
+            ??= new self($project_analyzer, $stmt, $file_path);
     }
 
     private function __construct(
@@ -70,7 +63,7 @@ final class ClassDocblockManipulator extends DocblockManipulator
 
         self::replacePurityTags($parsed_docblock, Capabilities::toClassAnnotation($capabilities));
 
-        return $parsed_docblock->render($this->indentation);
+        return $this->renderDocblock($parsed_docblock);
     }
 
     /**

@@ -1801,6 +1801,126 @@ final class MethodSignatureTest extends TestCase
                     }
                     new B(1);',
             ],
+            'constructorFittingTheAbstractOneOfTheGrandparent' => [
+                'code' => '<?php
+                    abstract class A {
+                        abstract public function __construct(int $a);
+                    }
+
+                    class B extends A {
+                        public function __construct(int $a, int $b = 0) {}
+                    }
+
+                    class C extends B {
+                        public function __construct(int|string $a) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'constructorTakingTheDocblockOfTheParentAndNotTheAbstractOne' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @param non-empty-string $a */
+                        abstract public function __construct(string $a);
+                    }
+
+                    class B extends A {
+                        /** @param string $a */
+                        public function __construct(string $a) { echo $a; }
+                    }
+
+                    class C extends B {
+                        public function __construct(string $a, public int $n = 0) { parent::__construct($a); }
+                    }
+
+                    function create(string $s): C { return new C($s); }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'constructorFittingTheFirstAbstractOneOnly' => [
+                'code' => '<?php
+                    abstract class A { abstract public function __construct(int $a); }
+                    abstract class B extends A { abstract public function __construct(int $a, string $b = ""); }
+                    class C extends B { public function __construct(int $a, string $b = "") {} }
+                    class D extends C { public function __construct(int $a) {} }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'constructorFittingTheOneOfTheInterfaceTheAbstractOneImplements' => [
+                'code' => '<?php
+                    interface I { public function __construct(int $a); }
+                    abstract class A implements I { abstract public function __construct(int $a, string $b = ""); }
+                    class B extends A { public function __construct(int $a, string $b = "") {} }
+                    class C extends B { public function __construct(int $a) {} }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'constructorOfTheClassInPlaceOfTheOneOfATraitTheParentUses' => [
+                'code' => '<?php
+                    trait HasFinal { final public function __construct() {} }
+                    class OwnConstructor {
+                        use HasFinal;
+
+                        public function __construct(int $a) {}
+                    }
+
+                    class A extends OwnConstructor {
+                        public function __construct(string $a) {}
+                    }
+
+                    trait HasAbstract { abstract public function __construct(int $a); }
+                    class B {
+                        use HasAbstract;
+
+                        public function __construct(int $a) {}
+                    }
+
+                    class C extends B {
+                        public function __construct(string $a) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'privateConstructorThatIsNotFinalMayDiffer' => [
+                'code' => '<?php
+                    abstract class A {
+                        private function __construct(int $a) {}
+                    }
+
+                    class B extends A {
+                        private function __construct(string $a) {}
+                    }
+
+                    /** @final */
+                    class C {
+                        private function __construct(int $a) {}
+                    }
+
+                    /** @psalm-suppress InvalidExtendClass */
+                    class D extends C {
+                        public function __construct(string $a) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'newStaticWithTheFinalConstructorOfATrait' => [
+                'code' => '<?php
+                    trait T { final public function __construct() {} }
+                    class A {
+                        use T;
+
+                        public static function create(): static { return new static(); }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nonAbstractConstructorMayDiffer' => [
                 'code' => '<?php
                     abstract class A {
@@ -2569,6 +2689,101 @@ final class MethodSignatureTest extends TestCase
                     trait T { public function f(self $x): void {} }
                     class P { use T; }
                     class C extends P { public function f(P $x): void {} }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'traitMethodUnderAnAliasFittingTheParent' => [
+                'code' => '<?php
+                    class P {
+                        public function wider(int $a): void {}
+                        private function hidden(int $a): void {}
+                        public function redeclared(int $a): void {}
+                        public function __construct(int $a) {}
+                    }
+
+                    trait T {
+                        public function f(int|string $a, int $b = 1): void {}
+                        public function g(string $a): void {}
+                        public function init(string $a, string $b): void {}
+                    }
+
+                    class C extends P {
+                        use T { f as wider; g as hidden; g as redeclared; init as __construct; }
+
+                        public function redeclared(int $a): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'aliasTheParentGivesToAMethodOfATraitTheChildUsesToo' => [
+                'code' => '<?php
+                    trait T { public function f(self $x): void {} }
+                    class P { use T { f as g; } }
+                    class C extends P {
+                        use T;
+
+                        public function f(P $x): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInATraitTheParentUsesToo' => [
+                'code' => '<?php
+                    trait T {
+                        public function __construct(?self $x = null) {}
+                        public function givesSelf(): self { return $this; }
+                        public function redeclared(self $x): void {}
+                        private function hidden(self $x): void {}
+                    }
+
+                    class P { use T; }
+
+                    class C extends P {
+                        use T;
+
+                        public function redeclared(P $x): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInAnOverrideReturningWhatTheTraitMethodOfTheParentDoes' => [
+                'code' => '<?php
+                    trait T {
+                        public function f(): self { return $this; }
+
+                        /** @return list<self> */
+                        public function documented(): array { return []; }
+                    }
+
+                    class P { use T; }
+
+                    class C extends P {
+                        use T;
+
+                        public function f(): P { return $this; }
+
+                        /** @return list<P> */
+                        public function documented(): array { return []; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodAnnotationOfATraitMethodTheParentUsesToo' => [
+                'code' => '<?php
+                    trait T {
+                        /** @param static $x */
+                        public function f(P $x): self { return $this; }
+                    }
+
+                    class P { use T; }
+
+                    /** @method C f(P $x) */
+                    class C extends P { use T; }',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -4030,6 +4245,106 @@ final class MethodSignatureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'traitMethodUnderAnAliasWithADifferentParamType' => [
+                'code' => '<?php
+                    class P { public function g(int $a): void {} }
+                    trait T { public function f(string $a): void {} }
+                    class C extends P { use T { f as g; } }',
+                'error_message' => 'Argument 1 of T::f has wrong type \'string\', expecting \'int\' as defined by P::g',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'traitMethodUnderTheSecondAliasOfANestedTraitWithADifferentReturnType' => [
+                'code' => '<?php
+                    class P { public function h(): int { return 1; } }
+                    trait T { public function f(): string { return ""; } }
+                    trait U { use T { f as g; f as h; } }
+                    class C extends P { use U; }',
+                'error_message' => 'Method T::f with return type \'string\' is different to return type \'int\' of inherited method P::h',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'traitMethodLessVisibleUnderAnAlias' => [
+                'code' => '<?php
+                    class P { public function g(int $a): void {} }
+                    trait T { public function f(int $a): void {} }
+                    class C extends P { use T { f as protected g; } }',
+                'error_message' => 'OverriddenMethodAccess',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'traitMethodUnderAnAliasOfAFinalMethod' => [
+                'code' => '<?php
+                    class P { final public function g(): void {} }
+                    trait T { public function f(): void {} }
+                    class C extends P { use T { f as g; } }',
+                'error_message' => 'Method P::g is declared final and cannot be overridden',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'traitConstructorUnderAnAliasWithMoreParams' => [
+                'code' => '<?php
+                    class P {
+                        /** @return void */
+                        public function g(int $a) {}
+                    }
+
+                    trait T { public function __construct(int $a, int $b) {} }
+
+                    class C extends P { use T { __construct as g; } }',
+                'error_message' => 'Method T::__construct has more required parameters than parent method P::g',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInAMethodOfATraitTheParentUsesToo' => [
+                'code' => '<?php
+                    trait T { public function f(self $x): void {} }
+                    class P { use T; }
+                    class C extends P { use T; }',
+                'error_message' => 'Argument 1 of T::f has wrong type \'C\', expecting \'P\' as defined by T::f',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInAnOverrideOfAMethodOfATraitTheParentUsesToo' => [
+                'code' => '<?php
+                    trait T { public function f(self $x): void {} }
+                    class P { use T; }
+                    class C extends P {
+                        use T;
+
+                        public function f(self $x): void {}
+                    }',
+                'error_message' => 'Argument 1 of C::f has wrong type \'C\', expecting \'P\' as defined by T::f',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'documentedSelfInAnOverrideOfAMethodOfATraitTheParentUsesToo' => [
+                'code' => '<?php
+                    trait T {
+                        /** @param list<self> $x */
+                        public function f(array $x): void {}
+                    }
+
+                    class P { use T; }
+
+                    class C extends P {
+                        use T;
+
+                        /** @param list<self> $x */
+                        public function f(array $x): void {}
+                    }',
+                'error_message' => 'Argument 1 of C::f has the more specific type \'list<C>\', expecting \'list<P>\' as defined by T::f',
+            ],
+            'parentInAMethodOfATraitTheParentUsesToo' => [
+                'code' => '<?php
+                    class Q {}
+                    trait T { public function f(parent $x): void {} }
+                    class P extends Q { use T; }
+                    class C extends P { use T; }',
+                'error_message' => 'Argument 1 of T::f has wrong type \'P\', expecting \'Q\' as defined by T::f',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'instanceMethodInPlaceOfAStaticAbstractOneOfATraitBefore80' => [
                 'code' => '<?php
                     trait T { abstract public static function f(): void; }
@@ -4647,6 +4962,92 @@ final class MethodSignatureTest extends TestCase
                     }',
                 'error_message' => 'ConstructorSignatureMismatch',
             ],
+            'abstractConstructorTheParentImplements' => [
+                'code' => '<?php
+                    abstract class A { abstract public function __construct(int $a); }
+                    class B extends A { public function __construct(int $a) {} }
+                    class C extends B { public function __construct(string $a) {} }',
+                'error_message' => 'Argument 1 of C::__construct has wrong type \'string\', expecting \'int\' as defined by A::__construct',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'abstractConstructorImplementedSeveralClassesAbove' => [
+                'code' => '<?php
+                    abstract class A { abstract public function __construct(int $a); }
+                    class B extends A { public function __construct(int $a) {} }
+                    class C extends B {}
+                    class D extends C { public function __construct() {} }',
+                'error_message' => 'Method D::__construct has fewer parameters than parent method A::__construct',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'abstractConstructorOfATraitTheGrandparentUses' => [
+                'code' => '<?php
+                    trait T { abstract public function __construct(int $a); }
+                    abstract class A { use T; }
+                    class B extends A { public function __construct(int $a) {} }
+                    class C extends B { public function __construct(string $a) {} }',
+                'error_message' => 'Argument 1 of C::__construct has wrong type \'string\', expecting \'int\' as defined by T::__construct',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'constructorDocumentedMoreNarrowlyThanTheAbstractOneOfTheGrandparent' => [
+                'code' => '<?php
+                    abstract class A { abstract public function __construct(string $a); }
+                    class B extends A { public function __construct(string $a) {} }
+                    class C extends B {
+                        /** @param non-empty-string $a */
+                        public function __construct(string $a) {}
+                    }',
+                'error_message' => 'MoreSpecificImplementedParamType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'constructorNotFittingTheOneOfAnInterface' => [
+                'code' => '<?php
+                    interface I { public function __construct(int $a); }
+                    abstract class A implements I { abstract public function __construct(int $a); }
+                    class B extends A { public function __construct(int $a) {} }
+                    class C extends B { public function __construct(string $a) {} }',
+                'error_message' => 'expecting \'int\' as defined by I::__construct',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'finalPrivateConstructor' => [
+                'code' => '<?php
+                    abstract class A { final private function __construct() {} }
+                    class B extends A { private function __construct() {} }',
+                'error_message' => 'Method A::__construct is declared final and cannot be overridden',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'finalPrivateConstructorOfTheGrandparent' => [
+                'code' => '<?php
+                    abstract class A { final private function __construct() {} }
+                    class B extends A {}
+                    class C extends B { public function __construct() {} }',
+                'error_message' => 'Method A::__construct is declared final and cannot be overridden',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'finalConstructorOfATraitTheParentUses' => [
+                'code' => '<?php
+                    trait T { final public function __construct() {} }
+                    class A { use T; }
+                    class B extends A { public function __construct() {} }',
+                'error_message' => 'Method T::__construct is declared final and cannot be overridden',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'finalConstructorThatIsTheAliasOfATraitMethod' => [
+                'code' => '<?php
+                    trait T { final public function init(): void {} }
+                    class A { use T { init as __construct; } }
+                    class B extends A { public function __construct() {} }',
+                'error_message' => 'Method T::init is declared final and cannot be overridden',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'inconsistentConstructorImplicitParentConstructor' => [
                 'code' => '<?php
                     /**
@@ -4880,6 +5281,30 @@ final class MethodSignatureTest extends TestCase
                         }
                     }',
                 'error_message' => 'MethodSignatureMismatch',
+            ],
+            'narrowerBoolParamOfANativeMethod' => [
+                'code' => '<?php
+                    class Date extends DateTime {
+                        /** @param true $absolute */
+                        public function diff(DateTimeInterface $targetObject, bool $absolute = true): DateInterval {
+                            return parent::diff($targetObject, $absolute);
+                        }
+                    }',
+                'error_message' => 'MoreSpecificImplementedParamType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'narrowerIntRangeParamOfANativeMethod' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int<0, max>, bool> */
+                    final class Flags implements ArrayAccess {
+                        /** @param positive-int $offset */
+                        public function offsetExists($offset): bool { return $offset > 1; }
+                        public function offsetGet($offset): bool { return true; }
+                        public function offsetSet($offset, $value): void {}
+                        public function offsetUnset($offset): void {}
+                    }',
+                'error_message' => 'MoreSpecificImplementedParamType',
             ],
             'nativeMysqliRequiresReturnSignature' => [
                 'code' => '<?php

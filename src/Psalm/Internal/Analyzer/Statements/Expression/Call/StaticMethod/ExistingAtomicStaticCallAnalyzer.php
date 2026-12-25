@@ -39,6 +39,7 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\IndexedAccessOffsetExpander;
+use Psalm\Issue\AbstractInstantiation;
 use Psalm\Issue\AbstractMethodCall;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\UnusedMethodCall;
@@ -116,7 +117,7 @@ final class ExistingAtomicStaticCallAnalyzer
             $context,
             $lhs_type_part,
             $method_id,
-            $class_storage,
+            $codebase->classlike_storage_provider->get($method_id->fq_class_name),
             $class_storage,
         );
 
@@ -145,15 +146,15 @@ final class ExistingAtomicStaticCallAnalyzer
         $template_result = new TemplateResult($class_template_types, $class_lower_bounds);
         $template_result->receiver_bindings = $found_generic_params ?? [];
 
-        if ($class_template_types) {
+        if ($class_template_types !== []) {
             $template_result->constructed_class = $class_storage->name;
         }
 
         if ($inferred_template_result) {
-            $template_result->lower_bounds += array_diff_key(
+            $template_result->addMissingLowerBounds(array_diff_key(
                 $inferred_template_result->lower_bounds,
                 $class_template_fallbacks,
-            );
+            ));
         }
 
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
@@ -179,7 +180,7 @@ final class ExistingAtomicStaticCallAnalyzer
         // the arguments, the hints of closure params and the conditionals of the return type are read with `static` of
         // the call only when it is that class: forwarding calls and template classes keep `static` as declared
         if ($static_is_called_class) {
-            $template_result->static_class_type = $method_id->fq_class_name;
+            $template_result->static_class_type = $class_storage->name;
             $template_result->static_class_is_final = true;
         }
 
@@ -195,7 +196,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 $context,
                 $method_storage->overloads,
                 $method_storage,
-                $method_id->fq_class_name,
+                $class_storage->name,
                 $static_is_called_class || $class_storage->final,
             );
         }
@@ -209,6 +210,7 @@ final class ExistingAtomicStaticCallAnalyzer
             $statements_analyzer,
             $static_is_called_class,
             $overload,
+            called_class_storage: $class_storage,
         ) !== false;
 
         AttributesAnalyzer::analyzeStaticGetAttributesCall($statements_analyzer, $method_id, $stmt);
@@ -266,13 +268,14 @@ final class ExistingAtomicStaticCallAnalyzer
                 $method_id,
                 $declaring_method_id ?? $method_id,
                 $declaring_method_storage,
+                $class_storage,
             );
         }
 
         // in a trait, the class using it
         $called_class = $stmt->class instanceof PhpParser\Node\Name && $stmt->class->getParts() === ['parent']
             ? $context->self ?? (string) $statements_analyzer->getFQCLN()
-            : $method_id->fq_class_name;
+            : $class_storage->name;
 
         $return_type_candidate = self::getReturnTypeOfProvider(
             $statements_analyzer,
@@ -302,6 +305,14 @@ final class ExistingAtomicStaticCallAnalyzer
 
         if ($method_storage) {
             self::checkAbstractCall($statements_analyzer, $stmt, $method_id, $code_location);
+            self::checkStaticInstantiation(
+                $statements_analyzer,
+                $stmt,
+                $method_id,
+                $method_storage,
+                $class_storage,
+                $code_location,
+            );
 
             ReturnsThisAnalyzer::markCallReturningThis(
                 $codebase,
@@ -502,6 +513,7 @@ final class ExistingAtomicStaticCallAnalyzer
         MethodIdentifier $method_id,
         MethodIdentifier $declaring_method_id,
         MethodStorage $method_storage,
+        ClassLikeStorage $class_storage,
     ): void {
         $codebase = $statements_analyzer->codebase;
 
@@ -542,7 +554,7 @@ final class ExistingAtomicStaticCallAnalyzer
         if ($static_property_mutations !== [] && !$context->collect_initializations) {
             $context->resetMutatedStaticProperties(
                 $static_property_mutations,
-                self::forwardsStatic($stmt) && $context->self !== null ? $context->self : $method_id->fq_class_name,
+                self::forwardsStatic($stmt) && $context->self !== null ? $context->self : $class_storage->name,
                 $codebase->methods->getAppearingMethodId($method_id)->fq_class_name
                     ?? $declaring_method_id->fq_class_name,
                 $codebase,
@@ -735,7 +747,7 @@ final class ExistingAtomicStaticCallAnalyzer
         $declared_return_type = $method_storage->return_type;
         $signature_return_type = $method_storage->signature_return_type;
 
-        return $codebase->find_unused_variables
+        return $codebase->reportsUselessCode()
             && !$context->inside_conditional
             && !$context->inside_general_use
             && !$context->inside_throw
@@ -1002,6 +1014,34 @@ final class ExistingAtomicStaticCallAnalyzer
     }
 
     /**
+     * Reports a call naming an abstract class of a static method using `new static`: `static` is that class there
+     *
+     * @param ClassLikeStorage $class_storage the class the call names, which $method_id may not when the method is
+     *                                        private to the calling class
+     */
+    private static function checkStaticInstantiation(
+        StatementsAnalyzer $statements_analyzer,
+        StaticCall $stmt,
+        MethodIdentifier $method_id,
+        MethodStorage $method_storage,
+        ClassLikeStorage $class_storage,
+        CodeLocation $code_location,
+    ): void {
+        if (!self::namesTheClass($stmt) || !$method_storage->instantiates_static || !$class_storage->abstract) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new AbstractInstantiation(
+                'Unable to instantiate an abstract class ' . $class_storage->name . ': '
+                    . $statements_analyzer->codebase->methods->getCasedMethodId($method_id) . '() uses new static',
+                $code_location,
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
      * What `static` stands for in the signature of the method $stmt calls on $fq_class_name, and whether it is that
      * class exactly
      *
@@ -1184,7 +1224,7 @@ final class ExistingAtomicStaticCallAnalyzer
         ClassLikeStorage $class_storage,
     ): ?array {
         $runs_on_this = self::namesTheClass($stmt) && self::runsOnThis($codebase, $context, $method_id);
-        $forwarded_inside_the_class = $method_id->fq_class_name === $context->self
+        $forwarded_inside_the_class = $class_storage->name === $context->self
             && ($runs_on_this || !self::namesTheClass($stmt));
 
         $found_generic_params = ClassTemplateParamCollector::collect(

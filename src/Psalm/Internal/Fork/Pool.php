@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Fork;
 
 use Amp\Cancellation;
+use Amp\CancelledException;
 use Amp\Future;
 use Amp\Parallel\Context\Context;
 use Amp\Parallel\Context\ContextFactory;
@@ -21,11 +22,13 @@ use Amp\Parallel\Worker\WorkerPool;
 use Amp\Serialization\NativeSerializer;
 use Amp\Serialization\Serializer;
 use Amp\Sync\ChannelException;
+use Amp\TimeoutCancellation;
 use AssertionError;
 use Closure;
 use Override;
 use Psalm\Config;
 use Psalm\Internal\Crash\CrashContext;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\Perf;
 use Psalm\Progress\Progress;
 use Revolt\EventLoop;
@@ -103,7 +106,7 @@ final class Pool
         $this->pool = new ContextWorkerPool(
             $threads,
             new ContextWorkerFactory(
-                contextFactory: new class() implements ContextFactory {
+                contextFactory: new class implements ContextFactory {
                     /**
                      * @psalm-mutation-free
                      */
@@ -152,6 +155,8 @@ final class Pool
      *        killed after it, so the pool can't be used again.
      * @param ?Closure(TFinal):void $consume Takes the result of the final task of each worker, while the other workers
      *        may still run their tasks
+     * @return int the number of tasks that ran: past the deadline of the run, no task starts, and a worker whose task
+     *         runs longer than Deadline::GRACE_SECONDS after it is killed without its final task
      */
     public function run(
         array $process_task_data_iterator,
@@ -160,7 +165,7 @@ final class Pool
         ?Closure $message_handler = null,
         ?Task $final_task = null,
         ?Closure $consume = null,
-    ): void {
+    ): int {
         if (($final_task === null) !== ($consume === null)) {
             throw new AssertionError('A final task needs a consumer of its results');
         }
@@ -187,6 +192,8 @@ final class Pool
         $next = 0;
         $done = 0;
         $failed = false;
+        // a worker was killed at the deadline, which amphp reports as an error of the event loop
+        $killed = false;
 
         $loops = [];
         foreach ($workers as $worker) {
@@ -202,10 +209,22 @@ final class Pool
                 &$next,
                 &$done,
                 &$failed,
+                &$killed,
             ): void {
                 try {
-                    while (!$failed && $next < $total) {
-                        $result = $this->runTask($worker, $main_task, $files[$next++], $message_handler);
+                    while (!$failed && $next < $total && !Deadline::passed()) {
+                        $file = $files[$next++];
+
+                        try {
+                            $result = $this->runTask($worker, $main_task, $file, $message_handler);
+                        } catch (CancelledException) {
+                            // the results the worker has not sent yet are lost with it
+                            Deadline::addInFlight($file);
+                            $killed = true;
+                            $worker->kill();
+
+                            return;
+                        }
 
                         if (++$done % 10 === 0) {
                             $percent = (int) (($done * 100) / $total);
@@ -245,7 +264,7 @@ final class Pool
         try {
             await($loops);
 
-            if ($uncaught !== null) {
+            if ($uncaught !== null && !$killed) {
                 $failed = true;
 
                 throw $uncaught;
@@ -258,6 +277,8 @@ final class Pool
 
             EventLoop::setErrorHandler($previous_error_handler);
         }
+
+        return $done;
     }
 
     /**
@@ -289,10 +310,23 @@ final class Pool
             );
         });
 
+        if ($message_handler !== null) {
+            $result = $this->pumpMessages($execution, $result, $message_handler);
+        }
+
+        $remaining_seconds = Deadline::getRemainingSeconds();
+
         try {
-            return $message_handler === null
-                ? $result->await()
-                : $this->pumpMessages($execution, $result, $message_handler)->await();
+            return $result->await(
+                $remaining_seconds === null
+                    ? null
+                    : new TimeoutCancellation($remaining_seconds + Deadline::GRACE_SECONDS),
+            );
+        } catch (CancelledException $e) {
+            // the task fails once its worker is killed
+            $result->ignore();
+
+            throw $e;
         } finally {
             EventLoop::cancel($id);
         }

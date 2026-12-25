@@ -39,12 +39,13 @@ use function array_map;
 use function array_merge;
 use function array_merge_recursive;
 use function array_shift;
+use function array_slice;
 use function array_unique;
 use function array_values;
 use function in_array;
 use function is_string;
 use function preg_match;
-use function strpos;
+use function str_contains;
 use function strtolower;
 
 use const PHP_INT_MAX;
@@ -82,7 +83,10 @@ final class TryAnalyzer
         }
 
         if ($stmt->finally) {
-            $try_context->finally_scope = new FinallyScope($try_context->vars_in_scope, $context->try_scope);
+            $try_context->finally_scope = new FinallyScope(
+                Context::copyVarsInScope($try_context->vars_in_scope),
+                $context->try_scope,
+            );
         }
 
         $assigned_var_ids = $try_context->assigned_var_ids;
@@ -166,7 +170,7 @@ final class TryAnalyzer
         $try_context->vars_possibly_in_scope = $context->vars_possibly_in_scope;
         // what was checked before the try does not hold in a catch for a variable the body changed
         $try_scope->addChanges($context->parent_remove_vars);
-        $try_context->parent_remove_vars = $try_scope->parent_remove_vars;
+        $try_context->markVarsChangedWith($try_scope->parent_remove_vars);
         $try_context->possibly_thrown_exceptions = $context->possibly_thrown_exceptions;
 
         $try_leaves_loop = $context->loop_scope && ScopeAnalyzer::leavesScope($context->loop_scope->final_actions);
@@ -199,33 +203,21 @@ final class TryAnalyzer
         // the code after the try is reached only where the checks of the body were made unless a catch goes on
         $definitely_newly_assigned_var_ids = $newly_assigned_var_ids + $checks_of_try;
         $continuing_catch_contexts = [];
-        $earlier_catch_classes = [];
 
         // what the catches throw runs the finally and leaves the try
         $try_scope->catch_classes = [];
 
         foreach ($stmt->catches as $i => $catch) {
-            $catch_context = clone $original_context;
-            $catch_context->has_returned = false;
-            $catch_context->try_scope = $try_scope;
-
-            $changed_var_ids = $newly_assigned_var_ids + self::addThrownVarsToCatch(
+            $catch_context = self::createCatchContext(
                 $statements_analyzer,
-                $stmt->stmts,
+                $stmt,
+                $i,
                 $try_scope,
-                $try_scope->catch_classes_by_catch[$i],
-                $earlier_catch_classes,
-                $catch_context,
+                $context,
+                $original_context,
+                $old_context,
+                $newly_assigned_var_ids,
             );
-
-            $earlier_catch_classes = [...$earlier_catch_classes, ...$try_scope->catch_classes_by_catch[$i]];
-
-            // an exception this catch throws takes them to the catches around the try
-            $try_scope->var_ids_changed_before_catch = $changed_var_ids;
-
-            self::addVarsBeforeTryToCatch($catch_context, $old_context, $newly_assigned_var_ids);
-
-            self::enterCatch($statements_analyzer, $stmt, $catch, $catch_context, $context, $original_context);
 
             $added_suppressions = array_values(
                 array_diff(self::ISSUES_SUPPRESSED_IN_CATCHES, $statements_analyzer->getSuppressedIssues()),
@@ -311,7 +303,10 @@ final class TryAnalyzer
 
                 // an exception thrown after this try takes them to the catches around it, even from a branch that never
                 // reaches the end of their body
-                foreach (array_intersect_key($catch_context->vars_in_scope, $changed_var_ids) as $var_id => $type) {
+                foreach (array_intersect_key(
+                    $catch_context->vars_in_scope,
+                    $try_scope->var_ids_changed_before_catch,
+                ) as $var_id => $type) {
                     $outer_try_scope?->addOverwrittenNodes($var_id, $type->parent_nodes);
                 }
             } else {
@@ -322,7 +317,7 @@ final class TryAnalyzer
             $try_context->finally_scope?->addVarsAtExit($catch_context->vars_in_scope, $statements_analyzer->codebase);
         }
 
-        if ($continuing_catch_contexts) {
+        if ($continuing_catch_contexts !== []) {
             // after the try, the records of the body hold only merged with those of the catches that go on
             IfElseAnalyzer::mergeArraysBeforeItemWrites(
                 $context,
@@ -340,6 +335,14 @@ final class TryAnalyzer
         ) {
             $context->loop_scope->final_actions[] = ScopeAnalyzer::ACTION_NONE;
         }
+
+        // before the finally, which may assign them again
+        $jumps_back = $statements_analyzer->addVarsOfJumpsBack(
+            $stmt,
+            $context,
+            $old_context->parent_remove_vars,
+            $definitely_newly_assigned_var_ids,
+        );
 
         $finally_has_returned = false;
 
@@ -363,12 +366,15 @@ final class TryAnalyzer
 
         $context->mergeExceptions($old_context);
 
-        $context->has_returned = ($try_block_never_completes && $continuing_catch_contexts === [])
+        $context->has_returned = ($try_block_never_completes && $continuing_catch_contexts === [] && !$jumps_back)
             || $finally_has_returned;
 
         return null;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function createTryScope(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\TryCatch $stmt,
@@ -599,6 +605,46 @@ final class TryAnalyzer
         return $checks_of_try;
     }
 
+    /**
+     * @param array<string, int> $newly_assigned_var_ids
+     */
+    private static function createCatchContext(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\TryCatch $stmt,
+        int $catch_index,
+        TryScope $try_scope,
+        Context $context,
+        Context $original_context,
+        Context $old_context,
+        array $newly_assigned_var_ids,
+    ): Context {
+        $catch_context = clone $original_context;
+        $catch_context->has_returned = false;
+        $catch_context->try_scope = $try_scope;
+
+        // an exception this catch throws takes them to the catches around the try
+        $try_scope->var_ids_changed_before_catch = $newly_assigned_var_ids + self::addThrownVarsToCatch(
+            $statements_analyzer,
+            $stmt->stmts,
+            $try_scope,
+            $try_scope->catch_classes_by_catch[$catch_index],
+            array_merge(...array_slice($try_scope->catch_classes_by_catch, 0, $catch_index)),
+            $catch_context,
+        );
+
+        self::addVarsBeforeTryToCatch($catch_context, $old_context, $newly_assigned_var_ids);
+        self::enterCatch(
+            $statements_analyzer,
+            $stmt,
+            $stmt->catches[$catch_index],
+            $catch_context,
+            $context,
+            $original_context,
+        );
+
+        return $catch_context;
+    }
+
     private static function enterCatch(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\TryCatch $stmt,
@@ -669,8 +715,8 @@ final class TryAnalyzer
         foreach ($catch_context->vars_in_scope as $var_id => $type) {
             if (!isset($old_context->vars_in_scope[$var_id])
                 && ($var_id[0] ?? '') !== '#'
-                && (strpos($var_id, '->') !== false || strpos($var_id, '::$') !== false)
-                && strpos($var_id, '[') === false
+                && (str_contains($var_id, '->') || str_contains($var_id, '::$'))
+                && !str_contains($var_id, '[')
             ) {
                 // a property or a memoized call is not a variable that may not be defined: what the body only
                 // fetched or checked is not known where it threw, what it assigned is
@@ -1008,7 +1054,10 @@ final class TryAnalyzer
         $finally_context->possibly_assigned_var_ids = [];
         $finally_context->possibly_thrown_exceptions = [];
 
-        $finally_context->vars_in_scope = $finally_scope->vars_in_scope;
+        // __clone() only separates the variables of a context with references
+        $finally_context->vars_in_scope = $finally_context->references_in_scope === []
+            ? Context::copyVarsWithoutReferences($finally_scope->vars_in_scope)
+            : $finally_scope->vars_in_scope;
 
         // the finally may run from anywhere in the body: dropped without marking them changed, the clauses
         // still hold after the try, which is only reached from the end of the body or of a catch
@@ -1083,7 +1132,8 @@ final class TryAnalyzer
         $context->intersectReleasedReferences($finally_context);
         $context->removeClausesOfVarsChangedIn($finally_context);
 
-        foreach ($finally_scope->returns as $pending_return) {
+        // a `finally` that leaves replaces the returns before it
+        foreach ($finally_context->has_returned ? [] : $finally_scope->returns as $pending_return) {
             $pending_return = $pending_return->afterFinally(
                 $finally_context->vars_in_scope,
                 $finally_context->assigned_var_ids,
@@ -1107,8 +1157,12 @@ final class TryAnalyzer
 
             if ($type_after_finally !== null) {
                 $context->vars_in_scope[$var_id] = $type_after_finally;
+                $context->vars_possibly_in_scope[$var_id] = true;
             }
         }
+
+        $context->assigned_var_ids = [...$context->assigned_var_ids, ...$finally_context->assigned_var_ids];
+        $context->possibly_assigned_var_ids += $finally_context->possibly_assigned_var_ids;
 
         // what the finally forgot by assigning its object, array or key isn't known after the try
         foreach ($context->getItemsForgottenIn(
@@ -1467,7 +1521,7 @@ final class TryAnalyzer
      */
     private static function leavesThroughFinally(array $stmts): bool
     {
-        $visitor = new class () extends PhpParser\NodeVisitorAbstract {
+        $visitor = new class extends PhpParser\NodeVisitorAbstract {
             public bool $leaves = false;
 
             private int $loop_depth = 0;
@@ -1534,8 +1588,8 @@ final class TryAnalyzer
      */
     private static function isProperty(string $var_id): bool
     {
-        return (strpos($var_id, '->') !== false || strpos($var_id, '::$') !== false)
-            && strpos($var_id, '[') === false;
+        return (str_contains($var_id, '->') || str_contains($var_id, '::$'))
+            && !str_contains($var_id, '[');
     }
 
     /**

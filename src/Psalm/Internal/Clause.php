@@ -424,12 +424,26 @@ final class Clause implements Stringable
             return $this;
         }
 
+        $creating_conditional_id = $this->creating_conditional_id === $from_conditional_id
+            ? $to_conditional_id
+            : $this->creating_conditional_id;
+        $creating_object_id = $this->creating_object_id === $from_conditional_id
+            ? $to_conditional_id
+            : $this->creating_object_id;
+
+        // only the hash of a wedge or of a clause that is not reconcilable holds an id
+        if (!$this->wedge && $this->reconcilable) {
+            $clause = clone $this;
+            $clause->creating_conditional_id = $creating_conditional_id;
+            $clause->creating_object_id = $creating_object_id;
+
+            return $clause;
+        }
+
         return new self(
             $this->possibilities,
-            $this->creating_conditional_id === $from_conditional_id
-                ? $to_conditional_id
-                : $this->creating_conditional_id,
-            $this->creating_object_id === $from_conditional_id ? $to_conditional_id : $this->creating_object_id,
+            $creating_conditional_id,
+            $creating_object_id,
             $this->wedge,
             $this->reconcilable,
             $this->generated,
@@ -442,15 +456,10 @@ final class Clause implements Stringable
      */
     public function asGenerated(): self
     {
-        return new self(
-            $this->possibilities,
-            $this->creating_conditional_id,
-            $this->creating_object_id,
-            $this->wedge,
-            $this->reconcilable,
-            true,
-            $this->redefined_vars,
-        );
+        $clause = clone $this;
+        $clause->generated = true;
+
+        return $clause;
     }
 
     /**
@@ -467,13 +476,13 @@ final class Clause implements Stringable
     ): ?self {
         $possibilities = $this->possibilities;
 
-        if ($var_possibilities) {
+        if ($var_possibilities !== []) {
             $possibilities[$var_id] = $var_possibilities;
         } else {
             unset($possibilities[$var_id]);
         }
 
-        if (!$possibilities) {
+        if ($possibilities === []) {
             return null;
         }
 
@@ -535,7 +544,7 @@ final class Clause implements Stringable
                 }
             }
 
-            if ($impossibility) {
+            if ($impossibility !== []) {
                 $impossibilities[$var_id] = $impossibility;
             }
         }

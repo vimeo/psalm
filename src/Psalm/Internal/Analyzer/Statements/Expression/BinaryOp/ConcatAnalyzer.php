@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements\Expression\BinaryOp;
 
-use AssertionError;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
@@ -61,13 +60,13 @@ use Psalm\Type\Union;
 use function array_any;
 use function array_values;
 use function count;
-use function in_array;
 use function preg_match;
 use function rtrim;
 use function str_replace;
+use function str_starts_with;
+use function strcspn;
 use function strlen;
 use function strpbrk;
-use function strtolower;
 use function substr;
 
 /**
@@ -134,9 +133,7 @@ final class ConcatAnalyzer
 
     /**
      * Whether the left operand of the concatenation is a value in a string literal: a literal leaving a string
-     * literal open (`"[@id='" . $id`, not `"[@a='x'" . $id`), followed by a value that isn't built here from other
-     * parts, which could hold quotes of their own, and doesn't start with one. A string the concatenation is put after
-     * is assumed to leave no literal open, and a value a quote of the code is in the middle of isn't told apart.
+     * literal open followed by a value (see isQuotedValue())
      */
     public static function isQuotedOperand(
         StatementsAnalyzer $statements_analyzer,
@@ -144,55 +141,88 @@ final class ConcatAnalyzer
     ): bool {
         $left = $stmt->left;
 
-        if (!$left instanceof PhpParser\Node\Expr\BinaryOp\Concat
-            || $left->right instanceof PhpParser\Node\Expr\BinaryOp\Concat
-            || $left->right instanceof PhpParser\Node\Scalar\InterpolatedString
-            || ($left->right instanceof PhpParser\Node\Expr\FuncCall
-                && $left->right->name instanceof PhpParser\Node\Name
-                && in_array(
-                    strtolower($left->right->name->toString()),
-                    ['sprintf', 'vsprintf', 'implode', 'join', 'str_replace', 'strtr', 'substr_replace'],
-                    true,
-                ))
-        ) {
+        if (!$left instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
             return false;
         }
 
         $opening_type = $statements_analyzer->node_data->getType($left->left);
-        $value_type = $statements_analyzer->node_data->getType($left->right);
 
-        if (!$opening_type
-            || !$opening_type->allStringLiterals()
-            || $opening_type->isFromTypeVariable()
-            || !$value_type
-            || $value_type->allStringLiterals()
+        return $opening_type
+            && $opening_type->allStringLiterals()
+            && !$opening_type->isFromTypeVariable()
+            && self::isQuotedValue($statements_analyzer, self::getLiteralValues($opening_type), $left->right);
+    }
+
+    /**
+     * Whether $value, already analyzed, is in a string literal that all of $openings, the literal strings that can be
+     * before it, leave open (`"[@id='" . $id`, not `"[@a='x'" . $id`). A value built here from other parts could hold
+     * quotes of their own, or start with one. A value a quote of the code is in the middle of isn't told apart.
+     *
+     * @param list<string> $openings
+     */
+    public static function isQuotedValue(
+        StatementsAnalyzer $statements_analyzer,
+        array $openings,
+        PhpParser\Node\Expr $value,
+    ): bool {
+        if ($value instanceof PhpParser\Node\Expr\BinaryOp\Concat
+            || $value instanceof PhpParser\Node\Scalar\InterpolatedString
+            || ($value instanceof PhpParser\Node\Expr\FuncCall
+                && $value->name instanceof PhpParser\Node\Name
+                && $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                    $value->name,
+                    $statements_analyzer,
+                    ['sprintf', 'vsprintf', 'implode', 'join', 'str_replace', 'strtr', 'substr_replace'],
+                ) !== null)
         ) {
             return false;
         }
 
-        foreach (self::getLiteralValues($opening_type) as $opening) {
+        $value_type = $statements_analyzer->node_data->getType($value);
+
+        if (!$value_type || $value_type->allStringLiterals()) {
+            return false;
+        }
+
+        foreach ($openings as $opening) {
             if (self::getOpenLiteralQuote($opening) === null) {
                 return false;
             }
         }
 
         // a value starting with a quote of its own (`$value = "' or @b=" . $id`) ends the literal
-        $start = TaintStore::getKnownStart($statements_analyzer, $left->right);
+        $start = TaintStore::getKnownStart($statements_analyzer, $value);
 
         return $start === null || strpbrk($start, '\'"') === false;
     }
 
     /**
-     * The quote of the string literal the text leaves open, if any
+     * The quote of the XPath string literal the text leaves open, if any. The first quote of the text may end a literal
+     * opened before it (`"' and @b="`, `"-x' and @b="`): it only opens one after an operator, a parenthesis or a
+     * bracket, or at the start of the text, and if what follows it can't be what follows a literal.
      *
      * @psalm-pure
      */
     private static function getOpenLiteralQuote(string $text): ?string
     {
+        $offset = strcspn($text, '\'"');
+        $before = rtrim(substr($text, 0, $offset));
+        $after = substr($text, $offset + 1);
+
+        // no literal is open before the start of a query
+        if ((!str_starts_with($text, '//')
+                && preg_match('~^(?:\s*[)\]]|\s+(?:and|or|div|mod)\b)~', $after) === 1)
+            || ($before === ''
+                ? preg_match('~^(?:\s*[=<>!|+*,]|\s+-|(?:and|or)\b)~', $after) === 1
+                : preg_match('~(?:[=<>(\[,+*-]|(?:^|[\s)\]])(?:and|or|div|mod))$~', $before) !== 1)
+        ) {
+            return null;
+        }
+
         $quote = null;
         $length = strlen($text);
 
-        for ($offset = 0; $offset < $length; $offset++) {
+        for (; $offset < $length; $offset++) {
             $character = $text[$offset];
 
             if ($quote === null && ($character === '\'' || $character === '"')) {
@@ -260,28 +290,56 @@ final class ConcatAnalyzer
     }
 
     /**
-     * Adds the sinks of position $context (see StringContext) for a value with $parent_nodes at $location, a part of
-     * the string being built, which can't carry $removed_taints
+     * Adds the sinks of the positions $contexts (see StringContext) for a value with $parent_nodes at $location, put
+     * in each of them in the string being built, which can't carry $removed_taints
      *
+     * @param list<StringContext> $contexts
      * @param array<string, DataFlowNode> $parent_nodes
      */
     public static function addPositionSinks(
         StatementsAnalyzer $statements_analyzer,
-        StringContext $context,
+        array $contexts,
         array $parent_nodes,
         int $removed_taints,
         CodeLocation $location,
     ): void {
-        $sink_taints = $context->getSinkTaints() & ~$removed_taints;
         $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
 
-        if ($sink_taints === 0 || $graph === null || $parent_nodes === []) {
+        if ($graph === null || $parent_nodes === []) {
+            return;
+        }
+
+        $sink_taints = 0;
+        $restored_taints = 0;
+        $attribute = '';
+
+        // one sink for all the positions, named after the first one with a URL if any, so none is reported twice
+        foreach ($contexts as $context) {
+            $context_taints = $context->getSinkTaints() & ~$removed_taints;
+
+            if ($context_taints === 0) {
+                continue;
+            }
+
+            if ($sink_taints === 0 || ($context_taints & ~$sink_taints & TaintKind::INPUT_URL_SCHEME) !== 0) {
+                $attribute = $context->getAttribute();
+            }
+
+            $sink_taints |= $context_taints;
+
+            // an unquoted value has no scheme to restore
+            if (($context_taints & TaintKind::INPUT_URL_SCHEME) !== 0) {
+                $restored_taints |= $context->getPositionRestoredTaints();
+            }
+        }
+
+        if ($sink_taints === 0) {
             return;
         }
 
         $sink = DataFlowNode::getForTaint(
             (($sink_taints & TaintKind::INPUT_URL_SCHEME) !== 0 ? 'URL' : 'unquoted value')
-                . ' of attribute ' . $context->getAttribute(),
+                . ' of attribute ' . $attribute,
             $location,
             $sink_taints,
         );
@@ -289,31 +347,8 @@ final class ConcatAnalyzer
         $graph->addSink($sink);
 
         foreach ($parent_nodes as $parent_node) {
-            $graph->addPath($parent_node, $sink, 'arg', 0, $removed_taints, 0, $context->getPositionRestoredTaints());
+            $graph->addPath($parent_node, $sink, 'arg', 0, $removed_taints, 0, $restored_taints);
         }
-    }
-
-    /**
-     * Adds the sinks of position $context for the value of $expr, already analyzed, a part of the string being built
-     */
-    public static function addPositionSinksForExpression(
-        StatementsAnalyzer $statements_analyzer,
-        StringContext $context,
-        PhpParser\Node\Expr $expr,
-    ): void {
-        $type = $statements_analyzer->node_data->getType($expr);
-
-        if ($type === null || $context->getSinkTaints() === 0) {
-            return;
-        }
-
-        self::addPositionSinks(
-            $statements_analyzer,
-            $context,
-            $type->parent_nodes,
-            $type->getTaintsToRemove($statements_analyzer->codebase->getInputTaints()),
-            new CodeLocation($statements_analyzer, $expr),
-        );
     }
 
     /**
@@ -401,34 +436,32 @@ final class ConcatAnalyzer
         return $values;
     }
 
+    /**
+     * Checks both operands, already analyzed, and returns the type of the result, or null if neither tells it
+     */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $left,
         PhpParser\Node\Expr $right,
         Context $context,
-        ?Union &$result_type = null,
-    ): void {
+    ): ?Union {
+        $codebase = $statements_analyzer->codebase;
         $left_type = $statements_analyzer->node_data->getType($left);
         $right_type = $statements_analyzer->node_data->getType($right);
 
         if ($left_type && $right_type) {
-            $codebase = $statements_analyzer->codebase;
-
             $left_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $left_type);
             $right_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $right_type);
-            $result_type = Type::getString();
 
             if ($left_type->hasMixed() || $right_type->hasMixed()) {
-                $result_type = self::analyzeOperandsWithAMixedOne(
+                return self::analyzeOperandsWithAMixedOne(
                     $statements_analyzer,
                     $left,
                     $right,
                     $left_type,
                     $right_type,
                     $context,
-                ) ?? $result_type;
-
-                return;
+                );
             }
 
             $statements_analyzer->countMixed($context, false);
@@ -436,70 +469,69 @@ final class ConcatAnalyzer
             self::analyzeOperand($statements_analyzer, $left, $left_type, 'Left', $context);
             self::analyzeOperand($statements_analyzer, $right, $right_type, 'Right', $context);
 
-            // If both types are specific literals, combine them into new literals
-            $literal_concat = false;
-
-            $left_literals = self::expandIntRange($left_type);
-            $right_literals = self::expandIntRange($right_type);
-
-            if ($left_literals->allSpecificLiterals() && $right_literals->allSpecificLiterals()) {
-                $left_type_parts = $left_literals->getAtomicTypes();
-                $right_type_parts = $right_literals->getAtomicTypes();
-                $combinations = count($left_type_parts) * count($right_type_parts);
-                if ($combinations >= self::MAX_LITERALS) {
-                    Perf\Collector::cap('concat.literal_combinations');
-                } else {
-                    $literal_concat = true;
-                    $result_type_parts = [];
-                    $config = Config::getInstance();
-
-                    foreach ($left_type_parts as $left_type_part) {
-                        foreach ($right_type_parts as $right_type_part) {
-                            $literal = LiteralCast::toString($left_type_part->value)
-                                . LiteralCast::toString($right_type_part->value);
-                            if (strlen($literal) >= $config->max_string_length) {
-                                // Literal too long, use non-literal type instead
-                                Perf\Collector::cap('literal_string.length');
-                                $literal_concat = false;
-                                break 2;
-                            }
-
-                            $result_type_parts[] = Type::getAtomicStringFromLiteral($literal);
-                        }
-                    }
-
-                    if ($literal_concat) {
-                        if ($result_type_parts === []) {
-                            throw new AssertionError("The number of parts cannot be 0!");
-                        }
-
-                        $result_type = new Union($result_type_parts);
-                    }
-                }
-            }
-
-            if (!$literal_concat) {
-                $result_type = self::getTypeFromRefinements(self::concatRefinements(
+            $result_type = self::concatSpecificLiterals($left_type, $right_type)
+                ?? self::getTypeFromRefinements(self::concatRefinements(
                     $codebase,
                     self::getRefinements($codebase, $left_type),
                     $right_type,
                 ));
-            }
-        } elseif ($left_type || $right_type) {
-            /**
-             * @var Union $known_operand
-             */
+        } else {
             $known_operand = $right_type ?? $left_type;
-
-            $result_type = self::getResultTypeFromKnownOperand(
-                $statements_analyzer->codebase,
-                $known_operand,
-            ) ?? $result_type;
+            $result_type = $known_operand ? self::getResultTypeFromKnownOperand($codebase, $known_operand) : null;
         }
 
         if ($left_type?->isFromTypeVariable() === true || $right_type?->isFromTypeVariable() === true) {
             $result_type = $result_type?->setFromTypeVariable(true);
         }
+
+        return $result_type;
+    }
+
+    /**
+     * The literals two operands made only of specific literals (or small int ranges) give, null for other operands or
+     * if the literals are too many or too long
+     */
+    private static function concatSpecificLiterals(Union $left_type, Union $right_type): ?Union
+    {
+        $left_type = self::expandIntRange($left_type);
+
+        if (!$left_type->allSpecificLiterals()) {
+            return null;
+        }
+
+        $right_type = self::expandIntRange($right_type);
+
+        if (!$right_type->allSpecificLiterals()) {
+            return null;
+        }
+
+        $left_parts = $left_type->getAtomicTypes();
+        $right_parts = $right_type->getAtomicTypes();
+
+        if (count($left_parts) * count($right_parts) >= self::MAX_LITERALS) {
+            Perf\Collector::cap('concat.literal_combinations');
+
+            return null;
+        }
+
+        $max_string_length = Config::getInstance()->max_string_length;
+        $result_parts = [];
+
+        foreach ($left_parts as $left_part) {
+            foreach ($right_parts as $right_part) {
+                $literal = LiteralCast::toString($left_part->value) . LiteralCast::toString($right_part->value);
+
+                if (strlen($literal) >= $max_string_length) {
+                    Perf\Collector::cap('literal_string.length');
+
+                    return null;
+                }
+
+                $result_parts[] = Type::getAtomicStringFromLiteral($literal);
+            }
+        }
+
+        return new Union($result_parts);
     }
 
     /**
@@ -761,9 +793,12 @@ final class ConcatAnalyzer
         Union $right_type,
         Context $context,
     ): ?Union {
-        [$side, $operand, $operand_type] = $left_type->hasMixed()
-            ? ['Left', $left, $left_type]
-            : ['Right', $right, $right_type];
+        $left_operand = ['Left', $left, $left_type];
+        $right_operand = ['Right', $right, $right_type];
+
+        [[$side, $operand, $operand_type], [$other_side, $other_operand, $other_operand_type]] = $left_type->hasMixed()
+            ? [$left_operand, $right_operand]
+            : [$right_operand, $left_operand];
 
         self::reportMixedOperand(
             $statements_analyzer,
@@ -774,10 +809,6 @@ final class ConcatAnalyzer
         );
 
         // what the other operand can be concatenated with doesn't depend on the mixed one
-        [$other_side, $other_operand, $other_operand_type] = $left_type->hasMixed()
-            ? ['Right', $right, $right_type]
-            : ['Left', $left, $left_type];
-
         if (!$other_operand_type->hasMixed()) {
             self::analyzeOperand(
                 $statements_analyzer,
@@ -845,10 +876,8 @@ final class ConcatAnalyzer
             );
         }
 
-        $operand_type_match = true;
-        $operand_concat_safe = true;
-        $has_valid_operand = false;
-        $comparison_result = new TypeComparisonResult();
+        $has_valid_type = false;
+        $has_invalid_type = false;
 
         // a callable is concatenated as the string it may be, not as the array or the object
         $operand_atomic_types = AtomicParts::splitCallables(self::getAtomicTypesOfTemplatesWithABound(
@@ -864,7 +893,7 @@ final class ConcatAnalyzer
                     new CodeLocation($statements_analyzer, $operand),
                 );
 
-                $has_valid_operand = true;
+                $has_valid_type = true;
 
                 continue;
             }
@@ -885,25 +914,29 @@ final class ConcatAnalyzer
                 continue;
             }
 
-            $operand_type_part_match = AtomicTypeComparator::isContainedBy(
+            if ($operand_type_part instanceof TString
+                || $operand_type_part instanceof TInt
+                || $operand_type_part instanceof TArrayKey
+            ) {
+                $has_valid_type = true;
+
+                continue;
+            }
+
+            $comparison_result = new TypeComparisonResult();
+
+            if (AtomicTypeComparator::isContainedBy(
                 $codebase,
                 $operand_type_part,
-                new TString,
+                new TString(),
                 false,
                 false,
                 $comparison_result,
-            );
-
-            $operand_type_match = $operand_type_match && $operand_type_part_match;
-
-            if (!($operand_type_part instanceof TInt
-                || $operand_type_part instanceof TString
-                || $operand_type_part instanceof TArrayKey)
-            ) {
-                $operand_concat_safe = false;
+            ) || ($comparison_result->scalar_type_match_found && !$config->strict_binary_operands)) {
+                $has_valid_type = true;
+            } else {
+                $has_invalid_type = true;
             }
-
-            $has_valid_operand = $has_valid_operand || $operand_type_part_match;
 
             if ($comparison_result->to_string_cast && $config->strict_binary_operands) {
                 IssueBuffer::maybeAdd(
@@ -926,28 +959,16 @@ final class ConcatAnalyzer
             }
         }
 
-        if (!$operand_type_match
-            && (!$comparison_result->scalar_type_match_found
-                || (!$operand_concat_safe && $config->strict_binary_operands)
-            )
-        ) {
-            if ($has_valid_operand) {
-                IssueBuffer::maybeAdd(
-                    new PossiblyInvalidOperand(
-                        'Cannot concatenate with a ' . $operand_type,
-                        new CodeLocation($statements_analyzer, $operand),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } else {
-                IssueBuffer::maybeAdd(
-                    new InvalidOperand(
-                        'Cannot concatenate with a ' . $operand_type,
-                        new CodeLocation($statements_analyzer, $operand),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
+        if ($has_invalid_type) {
+            $message = 'Cannot concatenate with a ' . $operand_type;
+            $location = new CodeLocation($statements_analyzer, $operand);
+
+            IssueBuffer::maybeAdd(
+                $has_valid_type
+                    ? new PossiblyInvalidOperand($message, $location)
+                    : new InvalidOperand($message, $location),
+                $statements_analyzer->getSuppressedIssues(),
+            );
         }
     }
 }

@@ -80,6 +80,8 @@ final class MethodCallPurityAnalyzer
      * Whether mutations of the receiver's own state are fine for the caller: the receiver is
      * pure-compatible or external-mutation-free, so nobody else can see it change. `$this` never
      * is, even where its type is reference-free: mutating it mutates the caller's own instance.
+     *
+     * @psalm-capabilities read-props
      */
     public static function receiverAllowsInternalMutations(
         StatementsAnalyzer $statements_analyzer,
@@ -114,6 +116,7 @@ final class MethodCallPurityAnalyzer
      * with $receiver_is_fresh.
      *
      * @return CapabilitySet
+     * @psalm-capabilities read-props
      */
     public static function getMethodCapabilities(
         StatementsAnalyzer $statements_analyzer,
@@ -420,6 +423,7 @@ final class MethodCallPurityAnalyzer
      *
      * @param CapabilitySet $method_capabilities
      * @return CapabilitySet
+     * @psalm-capabilities read-props
      */
     public static function getReceiverCallCapabilities(
         StatementsAnalyzer $statements_analyzer,
@@ -587,15 +591,23 @@ final class MethodCallPurityAnalyzer
             'method ' . $cased_method_id,
         );
 
-        if ($call_is_mutation_free) {
-            self::memoize($codebase, $stmt, $method_id, $method_storage, $class_storage, $context, $config, $result);
-        }
+        self::memoize(
+            $codebase,
+            $stmt,
+            $method_id,
+            $method_storage,
+            $class_storage,
+            $context,
+            $config,
+            $result,
+            $call_is_mutation_free,
+        );
 
         if (!$context->inside_unset
             && $method_storage->isMutationFree()
             && $call_is_mutation_free
         ) {
-            if ($codebase->find_unused_variables
+            if ($codebase->reportsUselessCode()
                 && !$context->inside_conditional
                 && !$context->inside_general_use
                 && !$context->inside_throw
@@ -889,9 +901,17 @@ final class MethodCallPurityAnalyzer
             $class_template_params,
         );
 
-        if (Capabilities::allowsAnyOf(Capabilities::MUTATION_FREE, $method_capabilities)) {
-            self::memoize($codebase, $stmt, $method_id, $method_storage, $class_storage, $context, $config, $result);
-        }
+        self::memoize(
+            $codebase,
+            $stmt,
+            $method_id,
+            $method_storage,
+            $class_storage,
+            $context,
+            $config,
+            $result,
+            Capabilities::allowsAnyOf(Capabilities::MUTATION_FREE, $method_capabilities),
+        );
 
         self::forgetMemoizedCalls(
             $codebase,
@@ -928,7 +948,7 @@ final class MethodCallPurityAnalyzer
     }
 
     /**
-     * Records whether the call, which is mutation-free, returns what the same call returned before
+     * Records whether the call returns what the same call returned before
      */
     private static function memoize(
         Codebase $codebase,
@@ -939,8 +959,15 @@ final class MethodCallPurityAnalyzer
         Context $context,
         Config $config,
         AtomicMethodCallAnalysisResult $result,
+        bool $call_is_mutation_free,
     ): void {
-        if ($context->inside_unset || !$method_storage->isMutationFree()) {
+        if ($context->inside_unset) {
+            return;
+        }
+
+        if (!$call_is_mutation_free || !$method_storage->isMutationFree()) {
+            self::markUnmemoizable($stmt, $result);
+
             return;
         }
 
@@ -978,6 +1005,7 @@ final class MethodCallPurityAnalyzer
             if ($context->inside_conditional
                 && !$method_storage->assertions
                 && !$method_storage->if_true_assertions
+                && !$result->has_unmemoizable_call
             ) {
                 $stmt->setAttribute('memoizable', true);
 
@@ -991,6 +1019,23 @@ final class MethodCallPurityAnalyzer
             if (!$class_is_mutation_free) {
                 $result->memoized_result_has_mutations = true;
             }
+        } else {
+            self::markUnmemoizable($stmt, $result);
+        }
+    }
+
+    /**
+     * One method that may return something else each time is enough for the call to do so, whatever the methods of the
+     * other types of the receiver do
+     */
+    public static function markUnmemoizable(
+        PhpParser\Node\Expr\MethodCall $stmt,
+        AtomicMethodCallAnalysisResult $result,
+    ): void {
+        $result->has_unmemoizable_call = true;
+
+        if ($stmt->hasAttribute('memoizable')) {
+            $stmt->setAttribute('memoizable', false);
         }
     }
 
@@ -1387,7 +1432,7 @@ final class MethodCallPurityAnalyzer
             }
         }
 
-        return $kept_types ? new Union($kept_types) : $declared_type;
+        return $kept_types !== [] ? new Union($kept_types) : $declared_type;
     }
 
     /**

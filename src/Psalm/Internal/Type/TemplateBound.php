@@ -58,6 +58,25 @@ final class TemplateBound
     }
 
     /**
+     * Records where the bound was put on a type variable, for the issues raised against it
+     *
+     * @param array<string> $suppressed_issues
+     * @psalm-external-mutation-free
+     */
+    public function recordAt(?CodeLocation $pos, array $suppressed_issues, int $recorded_order): void
+    {
+        $this->pos = $pos;
+        $this->suppressed_issues = $suppressed_issues;
+        $this->recorded_order = $recorded_order;
+    }
+
+    /**
+     * True for a lower bound that another alternative of the same union binds deeper (the `list{1}` a bare `T` takes
+     * beside the `1` of `iterable<T>`): it only counts if the deeper one says nothing
+     */
+    public bool $has_deeper_alternative = false;
+
+    /**
      * True for a lower bound that only mirrors an invariant argument's upper
      * bound (e.g. `Box<`_0>` passed to `Box<string>`): a requirement, not a
      * value the variable holds, so reconciliation ignores it as content.

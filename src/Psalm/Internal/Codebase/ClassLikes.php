@@ -68,13 +68,18 @@ use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 use ReflectionClass;
 use ReflectionProperty;
 use UnexpectedValueException;
 
+use function array_any;
+use function array_diff_key;
 use function array_filter;
 use function array_key_exists;
+use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_values;
 use function count;
@@ -630,6 +635,93 @@ final class ClassLikes
     }
 
     /**
+     * The classes each class implementing the interface extends: those its `@psalm-require-extends` and those of the
+     * interfaces it extends name, without the ones another of them extends
+     *
+     * @return list<string>
+     * @psalm-mutation-free
+     */
+    public function getRequiredParentClasses(string $fq_interface_name): array
+    {
+        $interface_name_lc = $this->getUnAliasedNameLc($fq_interface_name);
+
+        if (!$this->classlike_storage_provider->has($interface_name_lc)) {
+            return [];
+        }
+
+        $storage = $this->classlike_storage_provider->get($interface_name_lc);
+
+        if (!$storage->is_interface) {
+            return [];
+        }
+
+        $required_classes = [];
+
+        foreach ([$interface_name_lc, ...array_keys($storage->parent_interfaces)] as $name_lc) {
+            $requirement = $this->classlike_storage_provider->has($name_lc)
+                ? $this->classlike_storage_provider->get($name_lc)->extension_requirement
+                : null;
+
+            if ($requirement !== null) {
+                $required_class = $this->getUnAliasedName($requirement);
+
+                if ($this->classlike_storage_provider->has($required_class)) {
+                    $required_classes[strtolower($required_class)] = $this->classlike_storage_provider
+                        ->get($required_class);
+                }
+            }
+        }
+
+        return array_values(array_map(
+            static fn(ClassLikeStorage $required): string => $required->name,
+            array_filter(
+                $required_classes,
+                static fn(ClassLikeStorage $required): bool => !array_any(
+                    $required_classes,
+                    static fn(ClassLikeStorage $other): bool
+                        => isset($other->parent_classes[strtolower($required->name)]),
+                ),
+            ),
+        ));
+    }
+
+    /**
+     * An object of an interface that requires its implementing classes to extend a class is an object of that class
+     * too: `SampleInterface&SomeClass`
+     *
+     * @psalm-mutation-free
+     */
+    public function withRequiredParentClass(TNamedObject $object): TNamedObject
+    {
+        $parts = [$object, ...$object->extra_types];
+
+        foreach ($parts as $part) {
+            if (!$part instanceof TNamedObject) {
+                continue;
+            }
+
+            foreach ($this->getRequiredParentClasses($part->value) as $required_class) {
+                foreach ($parts as $other_part) {
+                    if ($other_part instanceof TNamedObject
+                        && $this->classlike_storage_provider->has($other_part->value)
+                        && (strtolower($this->classlike_storage_provider->get($other_part->value)->name)
+                                === strtolower($required_class)
+                            || $this->classExtends($other_part->value, $required_class))
+                    ) {
+                        continue 2;
+                    }
+                }
+
+                $required_object = new TNamedObject($required_class);
+                $object = $object->addIntersectionType($required_object);
+                $parts[] = $required_object;
+            }
+        }
+
+        return $object;
+    }
+
+    /**
      * @return array<lowercase-string, string>   all interfaces extended by $interface_name
      * @psalm-mutation-free
      */
@@ -928,12 +1020,16 @@ final class ClassLikes
                             $classlike_storage->suppressed_issues,
                         );
                     }
-                    $this->checkMethodParamReferences($classlike_storage);
+
+                    // the uses of the params are only recorded then
+                    if ($codebase->find_unused_variables) {
+                        $this->checkMethodParamReferences($classlike_storage);
+                    }
                 }
 
                 self::checkClassMustBeFinal($project_analyzer, $classlike_storage);
                 $this->findPossibleMethodParamTypes($classlike_storage);
-            } elseif (!$classlike_storage->trait_used) {
+            } elseif (!isset($codebase->analyzer->used_traits[$fq_class_name_lc])) {
                 continue;
             }
 
@@ -1059,16 +1155,46 @@ final class ClassLikes
     private function getProjectClassLikes(): Generator
     {
         foreach ($this->existing_classlikes_lc as $fq_class_name_lc => $_) {
-            if (!$this->classlike_storage_provider->has($fq_class_name_lc)) {
-                continue;
-            }
+            $storage = $this->getProjectClassLike($fq_class_name_lc);
 
-            $storage = $this->classlike_storage_provider->get($fq_class_name_lc);
-
-            if ($storage->location && $this->config->isInProjectDirs($storage->location->file_path)) {
+            if ($storage !== null) {
                 yield $fq_class_name_lc => $storage;
             }
         }
+    }
+
+    /**
+     * @param lowercase-string $fq_class_name_lc
+     * @psalm-capabilities read-props
+     */
+    private function getProjectClassLike(string $fq_class_name_lc): ?ClassLikeStorage
+    {
+        if (!isset($this->existing_classlikes_lc[$fq_class_name_lc])
+            || !$this->classlike_storage_provider->has($fq_class_name_lc)
+        ) {
+            return null;
+        }
+
+        $storage = $this->classlike_storage_provider->get($fq_class_name_lc);
+
+        return $storage->location && $this->config->isInProjectDirs($storage->location->file_path) ? $storage : null;
+    }
+
+    /**
+     * The parent of a class, if it is a class of the project too and doesn't extend that class itself
+     *
+     * @param lowercase-string $fq_class_name_lc
+     * @psalm-capabilities read-props
+     */
+    private function getProjectParent(ClassLikeStorage $classlike_storage, string $fq_class_name_lc): ?ClassLikeStorage
+    {
+        if ($classlike_storage->parent_class === null) {
+            return null;
+        }
+
+        $parent_storage = $this->getProjectClassLike(strtolower($classlike_storage->parent_class));
+
+        return isset($parent_storage->parent_classes[$fq_class_name_lc]) ? null : $parent_storage;
     }
 
     private function rebuildStructuralEdges(CodeUseGraph $code_use_graph): void
@@ -1105,16 +1231,32 @@ final class ClassLikes
 
         foreach ($this->getProjectClassLikes() as $fq_class_name_lc => $classlike_storage) {
             $class_node = CodeUseGraph::classNode($fq_class_name_lc);
+            $parent_storage = $this->getProjectParent($classlike_storage, $fq_class_name_lc);
 
             // calls to an overridden parent or interface method may end up in the overriding method
             foreach ($classlike_storage->declaring_method_ids as $method_name => $declaring_method_id) {
+                $is_implicitly_called = isset(self::IMPLICITLY_CALLED_METHODS[$method_name]);
+
+                if ($parent_storage !== null
+                    && !$is_implicitly_called
+                    && self::isInherited($classlike_storage, $parent_storage, $method_name, $declaring_method_id)
+                    && self::overridesNothingElse(
+                        $classlike_storage,
+                        $parent_storage,
+                        $method_name,
+                        $declaring_method_id,
+                    )
+                ) {
+                    continue;
+                }
+
                 $method_id_lc = strtolower((string) $declaring_method_id);
                 $method_node = CodeUseGraph::functionLikeNode($method_id_lc);
                 $return_node = CodeUseGraph::functionLikeReturnNode($method_id_lc);
 
                 $code_use_graph->addEdge($return_node, $method_node, CodeUseGraph::EDGE_RETURN);
 
-                if (isset(self::IMPLICITLY_CALLED_METHODS[$method_name])) {
+                if ($is_implicitly_called) {
                     $code_use_graph->addEdge($class_node, $method_node, CodeUseGraph::EDGE_IMPLICIT_CALL);
                 }
 
@@ -1164,27 +1306,7 @@ final class ClassLikes
                     $code_use_graph->addEdge($return_node, $appearing_return_node, CodeUseGraph::EDGE_OVERRIDE);
                 }
 
-                $parent_method_ids = $classlike_storage->overridden_method_ids[$method_name] ?? [];
-
-                // the method ids are keyed by the cased name of the class declaring them
-                foreach ($classlike_storage->class_implements as $fq_interface_name_lc => $fq_interface_name) {
-                    if (!isset($parent_method_ids[$fq_interface_name])) {
-                        try {
-                            $interface_storage = $this->classlike_storage_provider->get($fq_interface_name_lc);
-                        } catch (InvalidArgumentException) {
-                            continue;
-                        }
-
-                        if (isset($interface_storage->methods[$method_name])) {
-                            $parent_method_ids[$fq_interface_name_lc] = new MethodIdentifier(
-                                $interface_storage->name,
-                                $method_name,
-                            );
-                        }
-                    }
-                }
-
-                foreach ($parent_method_ids as $parent_method_id) {
+                foreach ($classlike_storage->overridden_method_ids[$method_name] ?? [] as $parent_method_id) {
                     $parent_method_id_lc = strtolower((string) $parent_method_id);
 
                     $code_use_graph->addEdge(
@@ -1200,6 +1322,48 @@ final class ClassLikes
                 }
             }
         }
+    }
+
+    /**
+     * Whether the method a class inherits overrides only itself and what it overrides in the parent
+     *
+     * @param lowercase-string $method_name
+     * @psalm-mutation-free
+     */
+    private static function overridesNothingElse(
+        ClassLikeStorage $classlike_storage,
+        ClassLikeStorage $parent_storage,
+        string $method_name,
+        MethodIdentifier $declaring_method_id,
+    ): bool {
+        $parent_overridden_ids = $parent_storage->overridden_method_ids[$method_name] ?? [];
+
+        foreach ($classlike_storage->overridden_method_ids[$method_name] ?? [] as $fq_class_name => $overridden_id) {
+            if ($overridden_id !== $declaring_method_id
+                && ($parent_overridden_ids[$fq_class_name] ?? null) !== $overridden_id
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether a method is the one its parent has, rather than one the class declares or imports from a trait
+     *
+     * @param lowercase-string $method_name
+     * @psalm-mutation-free
+     */
+    private static function isInherited(
+        ClassLikeStorage $classlike_storage,
+        ClassLikeStorage $parent_storage,
+        string $method_name,
+        MethodIdentifier $declaring_method_id,
+    ): bool {
+        return ($parent_storage->declaring_method_ids[$method_name] ?? null) === $declaring_method_id
+            && ($parent_storage->appearing_method_ids[$method_name] ?? null)
+                === ($classlike_storage->appearing_method_ids[$method_name] ?? null);
     }
 
     /**
@@ -1794,7 +1958,7 @@ final class ClassLikes
                 [$source_namespace, $uses_flipped, $migrated_source_fqcln] = self::getMigratedNames(
                     $codebase,
                     $source,
-                    [strtolower($fq_class_name) => $new_fq_class_name],
+                    $calling_fq_class_name,
                 );
 
                 $replacement = Type::getStringFromFQCLN(
@@ -1867,18 +2031,57 @@ final class ClassLikes
         return false;
     }
 
-    /**
-     * The namespace of $source, its `use` names and its class once the classes of $class_transforms are renamed
-     *
-     * @param array<lowercase-string, string> $class_transforms
-     * @return array{?string, array<lowercase-string, string>, ?string}
-     */
-    private static function getMigratedNames(
+    public function handleNativeTypeInMigration(
         Codebase $codebase,
         StatementsSource $source,
-        array $class_transforms,
+        PhpParser\Node\ComplexType|PhpParser\Node\Identifier|PhpParser\Node\Name|null $type,
+        Context $context,
+    ): void {
+        if ($type instanceof PhpParser\Node\NullableType) {
+            $this->handleNativeTypeInMigration($codebase, $source, $type->type, $context);
+        } elseif ($type instanceof PhpParser\Node\UnionType || $type instanceof PhpParser\Node\IntersectionType) {
+            foreach ($type->types as $inner_type) {
+                $this->handleNativeTypeInMigration($codebase, $source, $inner_type, $context);
+            }
+        } elseif ($type instanceof PhpParser\Node\Name) {
+            // self and parent keep their meaning, unless their method goes to another class
+            if ($type->toLowerString() === 'static'
+                || ($type->isSpecialClassName()
+                    && !isset($codebase->methods_to_move[$context->calling_method_id ?? '']))
+            ) {
+                return;
+            }
+
+            $resolved_name = ClassLikeAnalyzer::getFQCLNFromNameObject($type, $source->getAliases());
+
+            if ($resolved_name === 'self' && $context->self !== null) {
+                $resolved_name = $context->self;
+            } elseif ($resolved_name === 'parent') {
+                $resolved_name = $source->getParentFQCLN() ?? $resolved_name;
+            }
+
+            $this->handleClassLikeReferenceInMigration(
+                $codebase,
+                $source,
+                $type,
+                $resolved_name,
+                $context,
+                false,
+                true,
+            );
+        }
+    }
+
+    /**
+     * The namespace of $source, its `use` names and its class $fq_class_name once the classes are renamed
+     *
+     * @return array{?string, array<lowercase-string, string>, ?string}
+     */
+    public static function getMigratedNames(
+        Codebase $codebase,
+        StatementsSource $source,
+        ?string $fq_class_name,
     ): array {
-        $fq_class_name = $source->getFQCLN();
         $namespace = $source->getNamespace();
         $migrated_fq_class_name = $fq_class_name === null
             ? null
@@ -1889,17 +2092,13 @@ final class ClassLikes
         }
 
         $uses_flipped = $source->getAliasedClassesFlipped();
-        $uses_flipped_replaceable = $source->getAliasedClassesFlippedReplaceable();
 
-        foreach ($class_transforms as $old_fq_class_name => $new_fq_class_name) {
-            $alias = $uses_flipped_replaceable[$old_fq_class_name] ?? null;
+        foreach ($source->getAliasedClassesFlippedReplaceable() as $old_fq_class_name => $alias) {
+            $new_fq_class_name = $codebase->class_transforms[$old_fq_class_name] ?? null;
 
-            if ($alias !== null) {
+            if ($new_fq_class_name !== null) {
                 unset($uses_flipped[$old_fq_class_name]);
-                $uses_flipped[strtolower($new_fq_class_name)]
-                    = self::getShortName($old_fq_class_name) === strtolower($alias)
-                        ? self::getShortName($new_fq_class_name)
-                        : $alias;
+                $uses_flipped[strtolower($new_fq_class_name)] = $alias;
             }
         }
 
@@ -1909,7 +2108,7 @@ final class ClassLikes
     /**
      * @psalm-pure
      */
-    private static function getShortName(string $fq_class_name): string
+    public static function getShortName(string $fq_class_name): string
     {
         return substr($fq_class_name, (int) strrpos('\\' . $fq_class_name, '\\'));
     }
@@ -1955,7 +2154,7 @@ final class ClassLikes
             [$source_namespace, $uses_flipped, $migrated_source_fqcln] = self::getMigratedNames(
                 $codebase,
                 $source,
-                $codebase->class_transforms,
+                $calling_fq_class_name,
             );
 
             foreach ($codebase->class_transforms as $old_fq_class_name => $new_fq_class_name) {
@@ -2026,7 +2225,7 @@ final class ClassLikes
             return;
         }
 
-        $tags = DocComment::parsePreservingLength($docblock)->combined_tags;
+        $tags = DocComment::parsePreservingLength($docblock, true)->combined_tags;
 
         foreach (['template', 'template-covariant', 'template-contravariant'] as $tag) {
             foreach ($tags[$tag] ?? [] as $offset => $_) {
@@ -2230,6 +2429,7 @@ final class ClassLikes
         }
 
         $potential_calls = [];
+        $code_use_graph = $this->file_reference_provider->code_use_graph;
 
         foreach ($this->getProjectClassLikes() as $fq_class_name_lc => $class_storage) {
             if ($class_storage->is_trait) {
@@ -2238,13 +2438,23 @@ final class ClassLikes
 
             $class_node = CodeUseGraph::classNode($fq_class_name_lc);
             $class_references = $mixed_member_names[$fq_class_name_lc . '::'] ?? [];
-            $inherited_references = $class_references;
+            $inherited_references = self::getDynamicReferences($class_storage, $fq_class_name_lc, $mixed_member_names);
 
-            foreach ($class_storage->parent_classes as $parent_class) {
-                $inherited_references += $mixed_member_names[strtolower($parent_class) . '::'] ?? [];
-            }
-            foreach ($class_storage->class_implements as $interface_name_lc => $_) {
-                $inherited_references += $mixed_member_names[$interface_name_lc . '::'] ?? [];
+            // A class using its parent makes the calls collected for the parent possible once it is reached.
+            $parent_storage = $this->getProjectParent($class_storage, $fq_class_name_lc);
+            $added_references = [];
+
+            if ($parent_storage !== null) {
+                $parent_class_lc = strtolower($parent_storage->name);
+
+                if ($code_use_graph->hasUse($class_node, CodeUseGraph::classNode($parent_class_lc))) {
+                    $added_references = array_diff_key(
+                        $inherited_references,
+                        self::getDynamicReferences($parent_storage, $parent_class_lc, $mixed_member_names),
+                    );
+                } else {
+                    $parent_storage = null;
+                }
             }
 
             foreach ($class_storage->appearing_method_ids as $method_name => $appearing_method_id) {
@@ -2275,10 +2485,21 @@ final class ClassLikes
                 $visibility = $class_storage->trait_visibility_map[$method_name]
                     ?? $method_storage->visibility;
 
-                $references = $mixed_member_names[$method_name] ?? [];
-                $references += $visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
-                    ? $class_references
-                    : $inherited_references;
+                if ($visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+                    $references = ($mixed_member_names[$method_name] ?? []) + $class_references;
+                } elseif ($parent_storage !== null
+                    && self::isInherited($class_storage, $parent_storage, $method_name, $method_id)
+                    // a method named like its class is a constructor, though the ids stay those of the inherited one
+                    && !isset($class_storage->methods[$method_name])
+                    && ($parent_storage->methods[$method_name] ?? $method_storage) === $method_storage
+                    && ($parent_storage->trait_visibility_map[$method_name] ?? null)
+                        === ($class_storage->trait_visibility_map[$method_name] ?? null)
+                ) {
+                    $references = $added_references;
+                } else {
+                    $references = ($mixed_member_names[$method_name] ?? []) + $inherited_references;
+                }
+
                 if ($references === []) {
                     continue;
                 }
@@ -2345,6 +2566,32 @@ final class ClassLikes
         }
 
         return $potential_calls;
+    }
+
+    /**
+     * The code calling a method of the class, or of a class-like it inherits from, by a dynamic name
+     *
+     * @param lowercase-string $fq_class_name_lc
+     * @param array<string, array<string, bool>> $mixed_member_names
+     * @return array<string, bool>
+     * @psalm-mutation-free
+     */
+    private static function getDynamicReferences(
+        ClassLikeStorage $class_storage,
+        string $fq_class_name_lc,
+        array $mixed_member_names,
+    ): array {
+        $references = $mixed_member_names[$fq_class_name_lc . '::'] ?? [];
+
+        foreach ($class_storage->parent_classes as $parent_class) {
+            $references += $mixed_member_names[strtolower($parent_class) . '::'] ?? [];
+        }
+
+        foreach ($class_storage->class_implements as $interface_name_lc => $_) {
+            $references += $mixed_member_names[$interface_name_lc . '::'] ?? [];
+        }
+
+        return $references;
     }
 
     /**
@@ -3295,7 +3542,7 @@ final class ClassLikes
 
         $filtered_constants_by_visibility = array_filter(
             $resolved_constants,
-            fn(ClassConstantStorage $resolved_constant) => $this->filterConstantNameByVisibility(
+            fn(ClassConstantStorage $resolved_constant): bool => $this->filterConstantNameByVisibility(
                 $resolved_constant,
                 $visibility,
             ),

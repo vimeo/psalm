@@ -11,32 +11,35 @@ use Psalm\Exception\ScopeAnalysisException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
+use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Clause;
+use Psalm\Internal\Scope\IfConditionalScope;
 use Psalm\Internal\Scope\IfScope;
+use Psalm\Internal\Scope\TernaryBranch;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Node\Expr\VirtualTernary;
-use Psalm\Node\Stmt\VirtualExpression;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_diff_assoc;
+use function array_diff_key;
 use function array_fill_keys;
-use function array_filter;
-use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
 use function count;
+use function in_array;
 use function spl_object_id;
-use function str_contains;
 
 /**
  * @internal
@@ -74,6 +77,8 @@ final class TernaryAnalyzer
         $if_scope = new IfScope();
 
         $context->calculateClauseNegations();
+        $pre_cond_vars = $context->vars_in_scope;
+        $pre_cond_assigned_var_ids = $context->assigned_var_ids;
         $pre_cond_clauses = $context->clauses;
         $pre_cond_reconciled_clauses = $context->reconciled_expression_clauses;
         $pre_cond_remove_vars = $context->parent_remove_vars;
@@ -132,7 +137,7 @@ final class TernaryAnalyzer
 
         $changed_var_ids = [];
 
-        if ($reconcilable_if_types) {
+        if ($reconcilable_if_types !== []) {
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_if_types,
                 AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
@@ -156,16 +161,20 @@ final class TernaryAnalyzer
             }
         }
 
-        $if_start_vars = $if_context->vars_in_scope;
+        // variables bound by reference would change with those of the branch
+        $if_start_vars = $if_context->references_in_scope
+            ? Context::copyVarsInScope($if_context->vars_in_scope)
+            : $if_context->vars_in_scope;
         $if_start_assigned_var_ids = $if_context->assigned_var_ids;
 
         $t_else_context = clone $context;
+        IfConditionalAnalyzer::narrowVarsWhereFalse($statements_analyzer, $if_conditional_scope, $t_else_context);
 
         // the else runs when every operand of an `||` was evaluated and falsy, so what they assigned is known there
         $else_rederived_var_ids = array_fill_keys(array_keys($reassigned_var_ids), 1)
-            + array_filter($assigned_in_conditional_var_ids);
+            + $assigned_in_conditional_var_ids;
 
-        if ($else_rederived_var_ids !== [] && $pre_condition_context !== null) {
+        if ($pre_condition_context !== null) {
             IfAnalyzer::addConditionallyAssignedVarsToContext(
                 $statements_analyzer,
                 $stmt->cond,
@@ -177,14 +186,22 @@ final class TernaryAnalyzer
         }
 
         if ($stmt->if) {
+            $pre_if_vars_in_scope = $if_context->vars_in_scope;
+            $pre_if_remove_vars = $if_context->parent_remove_vars;
+
             if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->if, $if_context) === false) {
                 return false;
             }
 
-            $context->cond_referenced_var_ids = [
-                ...$context->cond_referenced_var_ids,
-                ...$if_context->cond_referenced_var_ids,
-            ];
+            AndAnalyzer::recordPropertiesForgottenBy(
+                $statements_analyzer,
+                $stmt->if,
+                $if_context,
+                $pre_if_vars_in_scope,
+                $pre_if_remove_vars,
+            );
+
+            $context->cond_referenced_var_ids += $if_context->cond_referenced_var_ids;
         }
 
         $t_else_context->clauses = $if_scope->addNegatedClauses(
@@ -207,360 +224,309 @@ final class TernaryAnalyzer
                 new CodeLocation($statements_analyzer, $stmt->else),
             );
 
-            $t_else_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
-                $t_else_context->clauses,
-                $changed_var_ids,
-                $t_else_context->vars_in_scope,
-                $statements_analyzer,
-            )[0];
+            if ($changed_var_ids) {
+                $t_else_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
+                    $t_else_context->clauses,
+                    $changed_var_ids,
+                    $t_else_context->vars_in_scope,
+                    $statements_analyzer,
+                )[0];
+            }
         }
 
-        $else_start_vars = $t_else_context->vars_in_scope;
+        $else_start_vars = $t_else_context->references_in_scope
+            ? Context::copyVarsInScope($t_else_context->vars_in_scope)
+            : $t_else_context->vars_in_scope;
         $else_start_assigned_var_ids = $t_else_context->assigned_var_ids;
+
+        $pre_else_vars_in_scope = $t_else_context->vars_in_scope;
+        $pre_else_remove_vars = $t_else_context->parent_remove_vars;
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->else, $t_else_context) === false) {
             return false;
         }
 
+        AndAnalyzer::recordPropertiesForgottenBy(
+            $statements_analyzer,
+            $stmt->else,
+            $t_else_context,
+            $pre_else_vars_in_scope,
+            $pre_else_remove_vars,
+        );
+
         // a branch that never finishes (throw, exit) leaves the other one as the only way past the ternary
         $if_type = $stmt->if ? $statements_analyzer->node_data->getType($stmt->if) : null;
         $else_type = $statements_analyzer->node_data->getType($stmt->else);
-        $if_exits = $if_type !== null && $if_type->isNever();
-        $else_exits = $else_type !== null && $else_type->isNever();
+        $if_exits = ScopeAnalyzer::neverReturns($if_type);
+        $else_exits = ScopeAnalyzer::neverReturns($else_type);
 
-        if (!$if_exits) {
-            $context->removeClausesOfVarsChangedIn($if_context);
-        }
-
-        if (!$else_exits) {
-            $context->removeClausesOfVarsChangedIn($t_else_context);
-        }
-
-        // what a branch forgot by assigning its object or array isn't known after the ternary
-        if (!$if_exits) {
-            foreach ($context->getItemsForgottenIn($if_context, $pre_cond_remove_vars) as $forgotten_var_id) {
-                $context->remove($forgotten_var_id, false);
-            }
-        }
-
-        if (!$else_exits) {
-            foreach ($context->getItemsForgottenIn($t_else_context, $pre_cond_remove_vars) as $forgotten_var_id) {
-                $context->remove($forgotten_var_id, false);
-            }
-        }
-
-        if ($if_exits !== $else_exits) {
-            $completing_context = $if_exits ? $t_else_context : $if_context;
-
-            $context->detachReferencesReboundIn(
-                $completing_context,
-                $statements_analyzer,
-                $if_exits ? [$stmt->else] : ($stmt->if ? [$stmt->if] : []),
-            );
-
-            foreach ($completing_context->getRedefinedVars($context->vars_in_scope) as $var_id => $type) {
-                $context->vars_in_scope[$var_id] = $type;
-            }
-
-            foreach ($completing_context->assigned_var_ids as $var_id => $assigned_at) {
-                if (isset($completing_context->vars_in_scope[$var_id])) {
-                    $context->vars_in_scope[$var_id] = $completing_context->vars_in_scope[$var_id];
-                    // an enclosing ternary needs to know the variable is assigned wherever this one completes
-                    $context->assigned_var_ids[$var_id] = $assigned_at;
-                }
-            }
-
-            $context->vars_possibly_in_scope = [
-                ...$context->vars_possibly_in_scope,
-                ...$completing_context->vars_possibly_in_scope,
-            ];
-
-            $context->null_array_offsets_read = $completing_context->null_array_offsets_read;
-
-            $context->cond_referenced_var_ids = [
-                ...$context->cond_referenced_var_ids,
-                ...$completing_context->cond_referenced_var_ids,
-            ];
-
-            $context->keepReferencesPossiblyBoundIn($completing_context);
-            $context->keepReferencesReleasedOnEveryPath($completing_context->released_references);
-
-            $context->possibly_assigned_var_ids += $completing_context->possibly_assigned_var_ids;
-
-            return self::setResultType($statements_analyzer, $stmt, $context);
-        }
-
-        $context->detachReferencesReboundIn($if_context, $statements_analyzer, $stmt->if ? [$stmt->if] : []);
-        $context->detachReferencesReboundIn($t_else_context, $statements_analyzer, [$stmt->else]);
-
-        $context->mergeConstraintsOfReferencesReboundIn($if_context, $stmt->if ? [$stmt->if] : [], $codebase);
-        $context->mergeConstraintsOfReferencesReboundIn($t_else_context, [$stmt->else], $codebase);
-
-        $context->keepReferencesPossiblyBoundIn($if_context);
-        $context->keepReferencesPossiblyBoundIn($t_else_context);
-        $context->keepReferencesReleasedOnEveryPath(
-            array_intersect_key($if_context->released_references, $t_else_context->released_references),
-        );
-
-        // the branches start with the assignments made before the ternary
-        $assign_var_ifs = array_diff_assoc($if_context->assigned_var_ids, $context->assigned_var_ids);
-        $assign_var_else = array_diff_assoc($t_else_context->assigned_var_ids, $context->assigned_var_ids);
-        $assign_all = array_intersect_key($assign_var_ifs, $assign_var_else);
-
-        //if the same var was assigned in both branches
-        foreach ($assign_all as $var_id => $_) {
-            if (isset($if_context->vars_in_scope[$var_id])
-                && isset($t_else_context->vars_in_scope[$var_id])
-                && !(self::keepsOuterMixedType(
-                    $statements_analyzer,
-                    $context,
-                    $if_context,
-                    $var_id,
-                    $stmt->if,
-                    $assigned_in_conditional_var_ids,
-                ) && self::keepsOuterMixedType(
-                    $statements_analyzer,
-                    $context,
-                    $t_else_context,
-                    $var_id,
-                    $stmt->else,
-                    $assigned_in_conditional_var_ids + $else_rederived_var_ids,
-                ))
-            ) {
-                $context->vars_in_scope[$var_id] = Type::combineUnionTypes(
-                    $if_context->vars_in_scope[$var_id],
-                    $t_else_context->vars_in_scope[$var_id],
-                );
-
-                // an enclosing ternary needs to know the variable is assigned in both of its branches too
-                $context->assigned_var_ids[$var_id] = $if_context->assigned_var_ids[$var_id];
-            }
-        }
-
-        self::mergeRedefinedVars(
-            $statements_analyzer,
-            $context,
+        $if_branch = new TernaryBranch(
             $if_context,
-            $t_else_context,
+            $stmt->if,
             $if_start_vars,
             $if_start_assigned_var_ids,
+            $assigned_in_conditional_var_ids,
+            $statements_analyzer,
+        );
+        $else_branch = new TernaryBranch(
+            $t_else_context,
+            $stmt->else,
             $else_start_vars,
             $else_start_assigned_var_ids,
-            $assigned_in_conditional_var_ids,
-            $assigned_in_conditional_var_ids + $else_rederived_var_ids,
-            $stmt,
+            $else_rederived_var_ids,
+            $statements_analyzer,
         );
 
-        // an enclosing ternary needs to know what either branch possibly assigned
-        $context->possibly_assigned_var_ids += $if_context->possibly_assigned_var_ids
-            + $t_else_context->possibly_assigned_var_ids;
+        self::mergeBranches(
+            $statements_analyzer,
+            $context,
+            $if_scope,
+            $if_conditional_scope,
+            match (true) {
+                // when both exit, the code after the ternary never runs, whatever it gets
+                $if_exits === $else_exits => [$if_branch, $else_branch],
+                $if_exits => [$else_branch],
+                default => [$if_branch],
+            },
+            $pre_cond_vars,
+            $pre_cond_clauses,
+            $pre_cond_remove_vars,
+            $pre_cond_assigned_var_ids,
+        );
 
-        $vars_possibly_in_scope_before = $context->vars_possibly_in_scope;
-
-        $context->mergeVariableChecks($if_context);
-        $context->mergeVariableChecks($t_else_context);
-
-        $context->vars_possibly_in_scope = [
-            ...$context->vars_possibly_in_scope,
-            ...$if_context->vars_possibly_in_scope,
-            ...$t_else_context->vars_possibly_in_scope,
-        ];
-
-        // a variable only one branch assigns keeps the type it has there, possibly undefined; not when the other
-        // branch may define it too (with a type it doesn't know), or when it was possibly defined before the
-        // branches (by the condition, too)
-        $branches = [
-            [$if_context, $assign_var_ifs, $t_else_context],
-            [$t_else_context, $assign_var_else, $if_context],
-        ];
-
-        foreach ($branches as [$branch_context, $branch_assigned_var_ids, $other_context]) {
-            foreach ($branch_assigned_var_ids as $var_id => $_) {
-                if (!isset($branch_context->vars_in_scope[$var_id])
-                    || isset($assign_all[$var_id])
-                    || isset($context->vars_in_scope[$var_id])
-                    || isset($vars_possibly_in_scope_before[$var_id])
-                    || isset($other_context->vars_possibly_in_scope[$var_id])
-                    || str_contains($var_id, '[')
-                    || str_contains($var_id, '->')
-                    || str_contains($var_id, '::')
-                ) {
-                    continue;
-                }
-
-                $context->vars_in_scope[$var_id] = $branch_context->vars_in_scope[$var_id]->setPossiblyUndefined(true);
-            }
+        if ($if_exits !== $else_exits) {
+            $context->phantom_functions += GuardedClasses::functionsWhenResult(
+                $statements_analyzer,
+                $stmt->cond,
+                $else_exits,
+            );
         }
 
-        // every way past the ternary goes through one of its branches
-        $context->null_array_offsets_read = array_intersect_key(
-            $if_context->null_array_offsets_read,
-            $t_else_context->null_array_offsets_read,
-        );
+        self::setResultType($statements_analyzer, $stmt, $context);
 
-        $context->cond_referenced_var_ids = [
-            ...$context->cond_referenced_var_ids,
-            ...$t_else_context->cond_referenced_var_ids,
-        ];
-
-        return self::setResultType($statements_analyzer, $stmt, $context);
+        return true;
     }
 
     /**
-     * Merges into the outer context the variables that the branches changed
+     * Gives the outer context what the branches reaching the end of the ternary leave
      *
-     * @param array<string, Union> $if_start_vars
-     * @param array<string, int> $if_start_assigned_var_ids
-     * @param array<string, Union> $else_start_vars
-     * @param array<string, int> $else_start_assigned_var_ids
-     * @param array<string, mixed> $if_condition_assigned_var_ids
-     * @param array<string, mixed> $else_condition_assigned_var_ids
+     * @param non-empty-list<TernaryBranch> $branches
+     * @param array<string, Union> $pre_cond_vars
+     * @param list<Clause> $pre_cond_clauses
+     * @param array<string, int> $pre_cond_remove_vars
+     * @param array<string, int> $pre_cond_assigned_var_ids
      */
-    private static function mergeRedefinedVars(
+    private static function mergeBranches(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
-        Context $if_context,
-        Context $t_else_context,
-        array $if_start_vars,
-        array $if_start_assigned_var_ids,
-        array $else_start_vars,
-        array $else_start_assigned_var_ids,
-        array $if_condition_assigned_var_ids,
-        array $else_condition_assigned_var_ids,
-        PhpParser\Node\Expr\Ternary $stmt,
+        IfScope $if_scope,
+        IfConditionalScope $if_conditional_scope,
+        array $branches,
+        array $pre_cond_vars,
+        array $pre_cond_clauses,
+        array $pre_cond_remove_vars,
+        array $pre_cond_assigned_var_ids,
     ): void {
-        $redef_var_ifs = array_keys($if_context->getRedefinedVars($context->vars_in_scope));
-        $redef_var_else = array_keys($t_else_context->getRedefinedVars($context->vars_in_scope));
-        $redef_all = array_intersect($redef_var_ifs, $redef_var_else);
+        $codebase = $statements_analyzer->codebase;
+        $assigned_in_conditional_var_ids = $if_conditional_scope->assigned_in_conditional_var_ids;
 
-        $if_narrowed_var_ids = self::getOnlyNarrowedVarIds(
-            $context,
-            $if_context,
-            $if_start_vars,
-            $if_start_assigned_var_ids,
-            $if_condition_assigned_var_ids,
-            $redef_var_ifs,
-        );
-        $else_narrowed_var_ids = self::getOnlyNarrowedVarIds(
-            $context,
-            $t_else_context,
-            $else_start_vars,
-            $else_start_assigned_var_ids,
-            $else_condition_assigned_var_ids,
-            $redef_var_else,
-        );
+        foreach ($branches as $branch) {
+            $context->removeClausesOfVarsChangedIn($branch->context, $statements_analyzer);
 
-        //these vars were changed in both branches
-        foreach ($redef_all as $redef_var_id) {
-            // when no branch leaves it mixed, the union of their types is all it can be
-            $is_mixed_in_a_branch = $if_context->vars_in_scope[$redef_var_id]->hasMixed()
-                || $t_else_context->vars_in_scope[$redef_var_id]->hasMixed();
-
-            if ($is_mixed_in_a_branch && self::keepsOuterMixedType(
-                $statements_analyzer,
-                $context,
-                $if_context,
-                $redef_var_id,
-                $stmt->if,
-                $if_condition_assigned_var_ids,
-            ) && self::keepsOuterMixedType(
-                $statements_analyzer,
-                $context,
-                $t_else_context,
-                $redef_var_id,
-                $stmt->else,
-                $else_condition_assigned_var_ids,
-            ) || isset($if_narrowed_var_ids[$redef_var_id], $else_narrowed_var_ids[$redef_var_id])) {
-                $context->vars_in_scope[$redef_var_id] = $context->vars_in_scope[$redef_var_id]
-                    ->addParentNodes($if_context->vars_in_scope[$redef_var_id]->parent_nodes)
-                    ->addParentNodes($t_else_context->vars_in_scope[$redef_var_id]->parent_nodes);
-
-                continue;
+            // what a branch forgot by assigning its object or array isn't known after the ternary
+            foreach ($context->getItemsForgottenIn($branch->context, $pre_cond_remove_vars) as $forgotten_var_id) {
+                $context->remove($forgotten_var_id, false);
             }
-
-            $context->vars_in_scope[$redef_var_id] = Type::combineUnionTypes(
-                $if_context->vars_in_scope[$redef_var_id],
-                $t_else_context->vars_in_scope[$redef_var_id],
-            );
         }
 
-        //these vars were changed in the if and existed before
-        foreach ($redef_var_ifs as $redef_var_ifs_id) {
-            if (!isset($context->vars_in_scope[$redef_var_ifs_id])) {
-                continue;
+        foreach ($branches as $branch) {
+            $context->detachReferencesReboundIn($branch->context, $statements_analyzer, $branch->nodes);
+
+            if (count($branches) > 1) {
+                $context->mergeConstraintsOfReferencesReboundIn($branch->context, $branch->nodes, $codebase);
             }
-
-            if (isset($if_narrowed_var_ids[$redef_var_ifs_id])
-                || self::keepsOuterMixedType(
-                    $statements_analyzer,
-                    $context,
-                    $if_context,
-                    $redef_var_ifs_id,
-                    $stmt->if,
-                    $if_condition_assigned_var_ids,
-                )
-            ) {
-                $context->vars_in_scope[$redef_var_ifs_id] = $context->vars_in_scope[$redef_var_ifs_id]
-                    ->addParentNodes($if_context->vars_in_scope[$redef_var_ifs_id]->parent_nodes);
-
-                continue;
-            }
-
-            $context->vars_in_scope[$redef_var_ifs_id] = Type::combineUnionTypes(
-                $context->vars_in_scope[$redef_var_ifs_id],
-                $if_context->vars_in_scope[$redef_var_ifs_id],
-            );
         }
 
-        //these vars were changed in the else and existed before
-        foreach ($redef_var_else as $redef_var_else_id) {
-            if (!isset($context->vars_in_scope[$redef_var_else_id])) {
-                continue;
-            }
+        $assigned_var_ids = null;
 
-            if (isset($else_narrowed_var_ids[$redef_var_else_id])
-                || self::keepsOuterMixedType(
-                    $statements_analyzer,
-                    $context,
-                    $t_else_context,
-                    $redef_var_else_id,
-                    $stmt->else,
-                    $else_condition_assigned_var_ids,
-                )
-            ) {
-                $context->vars_in_scope[$redef_var_else_id] = $context->vars_in_scope[$redef_var_else_id]
-                    ->addParentNodes($t_else_context->vars_in_scope[$redef_var_else_id]->parent_nodes);
+        foreach ($branches as $branch) {
+            // the branches start with the assignments made before the ternary
+            $branch_assigned_var_ids = array_diff_assoc($branch->context->assigned_var_ids, $context->assigned_var_ids);
 
-                continue;
-            }
+            $context->keepReferencesPossiblyBoundIn($branch->context);
+            $if_scope->addBranchReachingTheEnd($branch->context);
 
-            $context->vars_in_scope[$redef_var_else_id] = Type::combineUnionTypes(
-                $context->vars_in_scope[$redef_var_else_id],
-                $t_else_context->vars_in_scope[$redef_var_else_id],
+            IfAnalyzer::recordNewVars(
+                $statements_analyzer,
+                $if_scope,
+                $branch->context,
+                $context,
+                $branch_assigned_var_ids,
+                array_diff_key($branch->context->possibly_assigned_var_ids, $context->possibly_assigned_var_ids),
+                $assigned_in_conditional_var_ids,
+                $branch->nodes,
+                $branch->writes,
             );
+
+            $assigned_var_ids = $assigned_var_ids === null
+                ? $branch_assigned_var_ids
+                : array_intersect_key($assigned_var_ids, $branch_assigned_var_ids);
+        }
+
+        // the variables assigned wherever the ternary completes
+        $if_scope->assigned_var_ids = $assigned_var_ids;
+
+        if (count($branches) > 1) {
+            // what both branches only know from the condition (`isset($a['k'])`) isn't kept: it was only checked
+            foreach ($if_scope->new_vars ?? [] as $var_id => $_) {
+                foreach ($branches as $branch) {
+                    if (!$branch->leavesUntouched($var_id)) {
+                        continue 2;
+                    }
+                }
+
+                unset($if_scope->new_vars[$var_id]);
+            }
+
+            self::mergeChangedVars($statements_analyzer, $context, $branches, $assigned_var_ids);
+        } else {
+            $branch_vars = $branches[0]->context->vars_in_scope;
+            $changed_vars = $branches[0]->context->getRedefinedVars($context->vars_in_scope)
+                + array_intersect_key($assigned_var_ids, $branch_vars);
+
+            foreach ($changed_vars as $var_id => $_) {
+                $context->vars_in_scope[$var_id] = $branch_vars[$var_id];
+            }
+        }
+
+        // an enclosing ternary needs to know them too
+        foreach ($branches as $branch) {
+            $assigned_var_ids = array_intersect_key($assigned_var_ids, $branch->context->vars_in_scope);
+        }
+
+        foreach ($assigned_var_ids as $var_id => $assigned_at) {
+            $context->assigned_var_ids[$var_id] = $assigned_at;
+        }
+
+        IfElseAnalyzer::addNewVars(
+            $statements_analyzer,
+            $context,
+            $if_scope,
+            $pre_cond_vars,
+            $context->vars_possibly_in_scope,
+            $assigned_in_conditional_var_ids,
+        );
+
+        foreach ($if_scope->end_contexts as $branch_context) {
+            $context->mergeVariableChecks($branch_context);
+            $context->vars_possibly_in_scope += $branch_context->vars_possibly_in_scope;
+            // an enclosing ternary needs to know what either branch possibly assigned
+            $context->possibly_assigned_var_ids += $branch_context->possibly_assigned_var_ids;
+            $context->cond_referenced_var_ids += $branch_context->cond_referenced_var_ids;
+        }
+
+        // every way past the ternary goes through one of its branches
+        $context->null_array_offsets_read = $if_scope->null_array_offsets_read ?? [];
+        $context->keepReferencesReleasedOnEveryPath($if_scope->released_references ?? []);
+
+        // inside a condition, the clauses about the variables it changed are still there
+        if ($context->inside_conditional) {
+            return;
+        }
+
+        IfElseAnalyzer::addClausesOfEveryBranch(
+            $context,
+            $if_scope->end_contexts,
+            $pre_cond_clauses,
+            $statements_analyzer,
+            $pre_cond_assigned_var_ids,
+        );
+
+        if (in_array($if_conditional_scope->if_context, $if_scope->end_contexts, true)) {
+            IfElseAnalyzer::addConditionallyDefinedVarClauses(
+                $context,
+                $if_conditional_scope->if_context,
+                IfElseAnalyzer::withoutClausesChangedInOtherBranches(
+                    $if_scope->negated_clauses,
+                    $if_conditional_scope->if_context,
+                    $if_conditional_scope->post_if_context,
+                    $if_scope->end_contexts,
+                ),
+                $pre_cond_vars,
+            );
+        }
+    }
+
+    /**
+     * Merges into the outer context the variables it has that one of the two branches, or both, changed
+     *
+     * @param non-empty-list<TernaryBranch> $branches
+     * @param array<string, int> $assigned_var_ids the variables both branches assign
+     */
+    private static function mergeChangedVars(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        array $branches,
+        array $assigned_var_ids,
+    ): void {
+        /** @var array<string, non-empty-list<TernaryBranch>> $branches_by_var_id */
+        $branches_by_var_id = [];
+
+        foreach ($branches as $branch) {
+            $changed_vars = $branch->context->getRedefinedVars($context->vars_in_scope)
+                + array_intersect_key($assigned_var_ids, $branch->context->vars_in_scope, $context->vars_in_scope);
+
+            foreach ($changed_vars as $var_id => $_) {
+                $branches_by_var_id[$var_id][] = $branch;
+            }
+        }
+
+        foreach ($branches_by_var_id as $var_id => $changing_branches) {
+            $outer_type = $context->vars_in_scope[$var_id];
+            $changed_in_both = count($changing_branches) > 1;
+            $only_narrowed = true;
+            $keeps_outer_mixed = $outer_type->hasMixed();
+            $has_mixed = false;
+
+            foreach ($changing_branches as $branch) {
+                $only_narrowed = $only_narrowed && self::isOnlyNarrowed($branch, $var_id);
+                $keeps_outer_mixed = $keeps_outer_mixed
+                    && self::keepsOuterMixedType($statements_analyzer, $context, $branch, $var_id);
+                $has_mixed = $has_mixed || $branch->context->vars_in_scope[$var_id]->hasMixed();
+            }
+
+            // when both branches change it and none leaves it mixed, the union of their types is all it can be
+            if ($only_narrowed || ($keeps_outer_mixed && ($has_mixed || !$changed_in_both))) {
+                $type = $outer_type;
+
+                foreach ($changing_branches as $branch) {
+                    $type = $type->addParentNodes($branch->context->vars_in_scope[$var_id]->parent_nodes);
+                }
+            } else {
+                $type = $changed_in_both ? null : $outer_type;
+
+                foreach ($changing_branches as $branch) {
+                    $type = Type::combineUnionTypes($type, $branch->context->vars_in_scope[$var_id]);
+                }
+            }
+
+            $context->vars_in_scope[$var_id] = $type;
         }
     }
 
     /**
      * A mixed variable that a branch only narrowed, or wrote at some of its offsets, is still just mixed after the
      * ternary: merging the narrowed type back in would only produce a `mixed|Foo` union, as IfAnalyzer avoids
-     *
-     * @param array<string, mixed> $condition_assigned_var_ids
      */
     private static function keepsOuterMixedType(
         StatementsAnalyzer $statements_analyzer,
         Context $outer_context,
-        Context $branch_context,
+        TernaryBranch $branch,
         string $var_id,
-        ?PhpParser\Node\Expr $branch,
-        array $condition_assigned_var_ids,
     ): bool {
-        if (!isset($outer_context->vars_in_scope[$var_id], $branch_context->vars_in_scope[$var_id])) {
-            return false;
-        }
-
         $codebase = $statements_analyzer->codebase;
         $outer_type = $outer_context->vars_in_scope[$var_id];
+        $branch_context = $branch->context;
         $branch_type = $branch_context->vars_in_scope[$var_id];
 
         // the branch context starts as a copy of the outer one, which can have assigned the variable earlier
@@ -568,66 +534,35 @@ final class TernaryAnalyzer
             && isset($branch_context->possibly_assigned_var_ids[$var_id])
                 === isset($outer_context->possibly_assigned_var_ids[$var_id])
         ) {
-            return $outer_type->hasMixed() && UnionTypeComparator::isContainedBy($codebase, $branch_type, $outer_type);
+            return UnionTypeComparator::isContainedBy($codebase, $branch_type, $outer_type);
         }
 
-        return $branch !== null
-            && !isset($condition_assigned_var_ids[$var_id])
+        return !isset($branch->cond_assigned_var_ids[$var_id])
             && IfAnalyzer::isNarrowedMixed($codebase, $branch_type, $outer_type)
-            && !(new BranchWrites([new VirtualExpression($branch)], $statements_analyzer))->mayAssignAsAWhole($var_id);
+            && !$branch->writes->mayAssignAsAWhole($var_id);
     }
 
     /**
-     * The variables that only the condition narrowed in this branch, and that the branch then left untouched. They
-     * keep their outer type, as IfAnalyzer does: the condition doesn't change their value, and the narrowing says
-     * nothing about the paths through the other branch
+     * Whether only the condition narrowed the variable in this branch, which then left it untouched. It keeps its
+     * outer type, as IfAnalyzer does: the condition doesn't change its value, and the narrowing says nothing about the
+     * paths through the other branch
      *
-     * @param array<string, Union> $start_vars the branch's variables once the condition is applied
-     * @param array<string, int> $start_assigned_var_ids
-     * @param array<string, mixed> $condition_assigned_var_ids
-     * @param list<string> $redefined_var_ids
-     * @return array<string, true>
      * @psalm-capabilities read-props
      */
-    private static function getOnlyNarrowedVarIds(
-        Context $outer_context,
-        Context $branch_context,
-        array $start_vars,
-        array $start_assigned_var_ids,
-        array $condition_assigned_var_ids,
-        array $redefined_var_ids,
-    ): array {
-        $narrowed_var_ids = [];
-
-        foreach ($redefined_var_ids as $var_id) {
-            if (!isset($condition_assigned_var_ids[$var_id])
-                && isset(
-                    $start_vars[$var_id],
-                    $branch_context->vars_in_scope[$var_id],
-                    $outer_context->vars_in_scope[$var_id],
-                )
-                && ($branch_context->assigned_var_ids[$var_id] ?? null)
-                    === ($start_assigned_var_ids[$var_id] ?? null)
-                && $branch_context->vars_in_scope[$var_id]->equals($start_vars[$var_id])
-            ) {
-                $narrowed_var_ids[$var_id] = true;
-            }
-        }
-
-        return $narrowed_var_ids;
+    private static function isOnlyNarrowed(TernaryBranch $branch, string $var_id): bool
+    {
+        return !isset($branch->cond_assigned_var_ids[$var_id]) && $branch->leavesUntouched($var_id);
     }
 
     private static function setResultType(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Ternary $stmt,
         Context $context,
-    ): bool {
+    ): void {
         $lhs_type = null;
         $stmt_cond_type = $statements_analyzer->node_data->getType($stmt->cond);
         if ($stmt->if) {
-            if ($stmt_if_type = $statements_analyzer->node_data->getType($stmt->if)) {
-                $lhs_type = $stmt_if_type;
-            }
+            $lhs_type = $statements_analyzer->node_data->getType($stmt->if);
         } elseif ($stmt_cond_type) {
             $if_return_type_reconciled = AssertionReconciler::reconcile(
                 new Truthy(),
@@ -644,29 +579,23 @@ final class TernaryAnalyzer
         }
 
         if ($lhs_type && ($stmt_else_type = $statements_analyzer->node_data->getType($stmt->else))) {
-            if ($stmt_cond_type !== null && $stmt_cond_type->isFromTypeVariable()) {
+            $stmt_type = match (true) {
+                $stmt_cond_type?->isAlwaysFalsy() => $stmt_else_type,
+                $stmt_cond_type?->isAlwaysTruthy() => $lhs_type,
+                default => Type::combineUnionTypes($lhs_type, $stmt_else_type),
+            };
+
+            if ($stmt_cond_type?->isFromTypeVariable()) {
                 // its type doesn't tell which of them the value is
-                $stmt_type = match (true) {
-                    $stmt_cond_type->isAlwaysFalsy() => $stmt_else_type,
-                    $stmt_cond_type->isAlwaysTruthy() => $lhs_type,
-                    default => Type::combineUnionTypes($lhs_type, $stmt_else_type),
-                };
                 $stmt_type = $stmt_type->addParentNodes([
                     ...($stmt->if ? $lhs_type : $stmt_cond_type)->parent_nodes,
                     ...$stmt_else_type->parent_nodes,
-                ]);
-                $statements_analyzer->node_data->setType($stmt, $stmt_type->setFromTypeVariable(true));
-            } elseif ($stmt_cond_type !== null && $stmt_cond_type->isAlwaysFalsy()) {
-                $statements_analyzer->node_data->setType($stmt, $stmt_else_type);
-            } elseif ($stmt_cond_type !== null && $stmt_cond_type->isAlwaysTruthy()) {
-                $statements_analyzer->node_data->setType($stmt, $lhs_type);
-            } else {
-                $statements_analyzer->node_data->setType($stmt, Type::combineUnionTypes($lhs_type, $stmt_else_type));
+                ])->setFromTypeVariable(true);
             }
         } else {
-            $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+            $stmt_type = Type::getMixed();
         }
 
-        return true;
+        $statements_analyzer->node_data->setType($stmt, $stmt_type);
     }
 }
