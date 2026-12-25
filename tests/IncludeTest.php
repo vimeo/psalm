@@ -491,6 +491,33 @@ final class IncludeTest extends TestCase
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php',
                 ],
             ],
+            'functionCalledInTheFileDeclaringItThatIsRequiredThroughAVariable' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        require_once __DIR__ . "/helpers.php";
+
+                        function addOne(int $i): int {
+                            return $i + 1;
+                        }
+
+                        function addThree(int $i): int {
+                            return addOne(double($i));
+                        }',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'helpers.php' => '<?php
+                        function double(int $i): int {
+                            return $i * 2;
+                        }',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php' => '<?php
+                        function load(): void {
+                            $file = __DIR__ . "/file1.php";
+                            require $file;
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+            ],
             'namespacedRequireFunction' => [
                 'files' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
@@ -3073,6 +3100,51 @@ final class IncludeTest extends TestCase
             array_map(
                 static fn(IssueData $issue): string => $issue->type,
                 IssueBuffer::getIssuesDataForFile((string) getcwd() . DIRECTORY_SEPARATOR . 'main.php'),
+            ),
+        );
+    }
+
+    public function testFunctionsOfAFileRequiredThroughAVariableAreKnownToItsAnalysisFromTheIncluder(): void
+    {
+        $this->project_analyzer->trackTaintedInputs();
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'main.php', '<?php
+            function load(): void {
+                $file = __DIR__ . "/inc.php";
+                require $file;
+            }');
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'inc.php', '<?php
+            /** @psalm-flow ($value) -> Store::$data[$key] */
+            function store_set(string $key, string $value): void {}
+
+            /** @psalm-flow Store::$data[$key] -> return */
+            function store_get(string $key): string {
+                return "";
+            }
+
+            function data_key(string $id): string {
+                return "data_" . $id;
+            }
+
+            /** @var string $input */
+            $input = $_GET["x"];
+            store_set("other", $input);
+
+            function read(string $id): void {
+                echo store_get(data_key($id));
+            }');
+
+        $this->assertSame([], $this->analyzeIncluder());
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $this->assertNotNull($codebase->taint_flow_graph);
+        $codebase->taint_flow_graph->connectSinksAndSources($codebase->progress);
+
+        // the key data_key() returns starts with "data_", so it is not the key the tainted value is stored under
+        $this->assertSame(
+            [],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile((string) getcwd() . DIRECTORY_SEPARATOR . 'inc.php'),
             ),
         );
     }
