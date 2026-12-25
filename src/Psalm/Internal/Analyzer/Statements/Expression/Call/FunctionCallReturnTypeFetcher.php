@@ -3093,6 +3093,12 @@ final class FunctionCallReturnTypeFetcher
                 )
                 : [[], 0, [], []];
 
+            // the pairs hold no character of a path, until these are decoded: they keep the shadow that tells it, like
+            // base64url (see TaintShadows)
+            if ($function_id === 'http_build_query') {
+                $arg_position_removed_taints[0] = TaintKind::INPUT_FILE | TaintKind::SHADOW_FILE;
+            }
+
             if (!self::taintUndoneEncoding(
                 $statements_analyzer,
                 $taint_flow_graph,

@@ -82,6 +82,7 @@ final class CleanedValuesTest extends TestCase
 
     /**
      * @return iterable<string, array{string}>
+     * @psalm-pure
      */
     public static function providerCleanedValues(): iterable
     {
@@ -548,6 +549,92 @@ final class CleanedValuesTest extends TestCase
             echo $message->plain(); // TaintedHtml, TaintedTextWithQuotes
             shell_exec($message->parse()); // TaintedShell
             echo html_entity_decode($message->parse()); // TaintedHtml, TaintedTextWithQuotes
+        '];
+        yield 'what is written in an array or an object through a reference' => ['<?php
+            /** @param array<string, string> $c */
+            function set(array &$c): void { $c["a"] = (string) $_POST["b"]; }
+
+            function read(): void {
+                $a = $_GET;
+                if (preg_match("/^[0-9]+$/D", $a["a"])) { echo $a["a"]; }
+            }
+
+            function referencedBefore(): void {
+                $a = $_GET;
+                $b = &$a;
+                if (preg_match("/^[0-9]+$/D", $a["a"])) {
+                    $b["a"] = (string) $_POST["b"];
+                    echo $a["a"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+
+            function referencedAfter(): void {
+                $a = $_GET;
+                if (preg_match("/^[0-9]+$/D", $a["a"]["b"])) {
+                    $b = &$a["a"];
+                    $b["b"] = (string) $_POST["b"];
+                    echo $a["a"]["b"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+
+            function passed(): void {
+                $a = $_GET;
+                if (preg_match("/^[0-9]+$/D", $a["a"])) {
+                    set($a);
+                    echo $a["a"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+        '];
+
+        yield 'a property written under an unknown name' => ['<?php
+            final class A {
+                public string $a = "";
+                /** @var array<string, string> */
+                public array $b = [];
+
+                public function test(string $name): void {
+                    $this->a = (string) $_GET["a"];
+                    if (preg_match("/^[0-9]+$/D", $this->a)) {
+                        echo $this->a;
+                        $this->$name = (string) $_GET["b"];
+                        echo $this->a; // TaintedHtml, TaintedTextWithQuotes
+                    }
+
+                    $this->b = $_GET;
+                    if (preg_match("/^[0-9]+$/D", $this->b["a"])) {
+                        echo $this->b["a"];
+                        $this->$name["a"] = (string) $_GET["b"];
+                        echo $this->b["a"]; // TaintedHtml, TaintedTextWithQuotes
+                    }
+                }
+            }
+            (new A())->test("a");
+        '];
+
+        yield 'patterns PHP refuses' => ['<?php
+            $a = (string) $_GET["a"];
+            if (!preg_match("/[^a-z\/]/", $a)) { echo $a; }
+            if (!preg_match("#[^a-z/]#", $a)) { echo $a; }
+            if (!preg_match("/[^a-z/]/", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (!preg_match("{[^a-z}]}", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+        '];
+
+        yield 'the keys of an array whose characters are replaced' => ['<?php
+            foreach (explode(",", (string) $_GET["a"]) as $a) { echo preg_replace("/\W/", "", $a); }
+            echo implode(preg_replace("/\W/", "", explode(",", (string) $_GET["a"])));
+            foreach (preg_replace("/\W/", "", $_GET) as $a => $_) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            foreach (str_replace(["<", "\"", "\'"], "", $_GET) as $a => $_) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+        '];
+
+        yield 'a scheme whose colon is an entity' => ['<?php
+            $a = (string) $_GET["a"];
+            echo "<a href=\"" . preg_replace("/[^\w;=\/]/", "", $a) . "\">";
+            echo "<a href=\"" . preg_replace("/[^\w&;=\/]/", "", $a) . "\">"; // TaintedUrlScheme
+        '];
+
+        yield 'a query decoded after http_build_query()' => ['<?php
+            readfile("/a?" . http_build_query($_GET));
+            readfile(strtr(http_build_query($_GET), ["%2F" => "/"])); // TaintedFile
         '];
     }
 }

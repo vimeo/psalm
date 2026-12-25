@@ -405,11 +405,13 @@ final class StaticPropertyFetchAnalyzer
             false,
         );
 
-        if ($type_in_scope !== null) {
+        if ($type_in_scope !== null && $var_id !== null) {
             $stmt_type = NarrowedTaints::narrowRead(
                 $statements_analyzer,
                 $stmt_type,
                 $type_in_scope->narrowed_taints,
+                $var_id,
+                $context,
             );
         }
 

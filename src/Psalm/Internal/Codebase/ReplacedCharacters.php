@@ -8,6 +8,8 @@ use PhpParser\Node\Arg;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\PatternCharacters;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Union;
 
@@ -22,11 +24,13 @@ use function strpbrk;
  * The taints preg_replace() and str_replace() remove from a string by replacing the characters they need
  *
  * @internal
+ * @psalm-immutable
  */
 final class ReplacedCharacters
 {
     /**
      * @param array<int, Arg> $args
+     * @psalm-capabilities read-props
      */
     public static function getRemovedTaints(
         StatementsAnalyzer $statements_analyzer,
@@ -49,7 +53,13 @@ final class ReplacedCharacters
             ArgumentsAnalyzer::getArgByPositionOrName($args, 1, $is_pattern ? 'replacement' : 'replace'),
         );
 
-        if ($searched === null || $replacements === null) {
+        $subject_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 2, 'subject');
+
+        if ($searched === null
+            || $replacements === null
+            || $subject_arg === null
+            || self::isArrayWithUnknownKeys($statements_analyzer->node_data->getType($subject_arg->value))
+        ) {
             return 0;
         }
 
@@ -71,6 +81,25 @@ final class ReplacedCharacters
         return $kept_characters === null || strpbrk($replacements, '$\\') !== false
             ? 0
             : PatternCharacters::getTaintsOfTextNotIn($kept_characters . $replacements);
+    }
+
+    /**
+     * Whether the subject is an array with keys Psalm doesn't know: both functions replace the characters of its items,
+     * not those of its keys
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isArrayWithUnknownKeys(?Union $type): bool
+    {
+        return $type !== null && $type->isArray() && array_any(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => match (true) {
+                $atomic instanceof TKeyedArray => $atomic->fallback_params !== null
+                    && !$atomic->fallback_params[0]->isInt(),
+                $atomic instanceof TArray => !$atomic->type_params[0]->isInt(),
+                default => true,
+            },
+        );
     }
 
     /**
@@ -97,6 +126,7 @@ final class ReplacedCharacters
      * The literal string, or list of literal strings, given to a parameter
      *
      * @return string|list<string>|null
+     * @psalm-capabilities read-props
      */
     private static function getLiterals(StatementsAnalyzer $statements_analyzer, ?Arg $arg): string|array|null
     {
@@ -132,7 +162,7 @@ final class ReplacedCharacters
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getLiteral(Union $type): ?string
     {

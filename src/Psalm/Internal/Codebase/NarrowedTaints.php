@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
+use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Type\TaintKind;
@@ -11,6 +12,7 @@ use Psalm\Type\Union;
 
 use function str_contains;
 use function str_ends_with;
+use function str_starts_with;
 
 /**
  * The taints a check removed from a value (`preg_match('/^[0-9]+$/D', $a['k'])`), which the nodes of its type hold
@@ -63,6 +65,39 @@ final class NarrowedTaints
     }
 
     /**
+     * Whether an array or object holding what is read at $key is a reference, or has one: a write through the other one
+     * doesn't change the type of $key
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isHolderReferenced(string $key, Context $context): bool
+    {
+        foreach ([$context->references_in_scope, $context->referenced_counts] as $references) {
+            foreach ($references as $var_id => $_) {
+                if (str_starts_with($key, $var_id . '[') || str_starts_with($key, $var_id . '->')) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Forgets what checks said of the properties of $object_id: one of them, not known which, is written
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    public static function forgetProperties(Context $context, string $object_id): void
+    {
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            if ($type->narrowed_taints !== 0 && str_starts_with($var_id, $object_id . '->')) {
+                $context->vars_in_scope[$var_id] = $type->setProperties(['narrowed_taints' => 0]);
+            }
+        }
+    }
+
+    /**
      * The taints as Union::$narrowed_taints holds them: those only a whole value can't carry are told by their shadows
      *
      * @psalm-pure
@@ -81,8 +116,13 @@ final class NarrowedTaints
         StatementsAnalyzer $statements_analyzer,
         Union $read_type,
         int $encoded_taints,
+        string $key,
+        Context $context,
     ): Union {
-        if ($encoded_taints === 0 || !$graph = $statements_analyzer->getDataFlowGraphWithSuppressed()) {
+        if ($encoded_taints === 0
+            || self::isHolderReferenced($key, $context)
+            || !$graph = $statements_analyzer->getDataFlowGraphWithSuppressed()
+        ) {
             return $read_type;
         }
 

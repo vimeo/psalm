@@ -392,8 +392,12 @@ final class UnionTest extends TestCase
         $builder = $union->getBuilder();
         $frozen = $builder->freeze();
 
-        // the cache of the type is not carried over
-        $expected = $flag === 'checked' ? false : $value;
+        // neither the cache of the type is carried over, nor what a check said of the value it was the type of
+        $expected = match ($flag) {
+            'checked' => false,
+            'narrowed_taints' => 0,
+            default => $value,
+        };
         self::assertSame($expected, $builder->{$flag});
         self::assertSame($expected, $frozen->{$flag});
     }

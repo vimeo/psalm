@@ -186,6 +186,12 @@ final class DynamicPropertyTaints
             return;
         }
 
+        $object_id = ExpressionIdentifier::getExtendedVarId($stmt->var, $context->self, $statements_analyzer);
+
+        if ($object_id !== null) {
+            NarrowedTaints::forgetProperties($context, $object_id);
+        }
+
         $codebase = $statements_analyzer->codebase;
 
         // a list, a loop, an element or a reference sets a value that no expression gives as it is. A `@var` may change
