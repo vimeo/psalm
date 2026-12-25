@@ -667,6 +667,8 @@ final class LoopAnalyzer
 
                 $continue_context->clauses = $pre_loop_context->clauses;
                 $continue_context->byref_constraints = $pre_loop_context->byref_constraints;
+                // the pass starts without the variables the previous one defined
+                $continue_context->included_files = [];
 
                 if ($loop_scope->iterations_are_closure_calls) {
                     self::startNextClosureCall($loop_scope, $continue_context, $pre_loop_context);
@@ -1474,9 +1476,6 @@ final class LoopAnalyzer
         if (Perf\Collector::$enabled) {
             Perf\Collector::work('loop.body_passes');
         }
-
-        // a pass starts without the variables the previous one defined
-        $continue_context->included_files = [];
 
         $statements_analyzer->analyze($stmts, $continue_context, null, $loop_scope->body_start);
 

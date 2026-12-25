@@ -11,7 +11,9 @@ use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use Psalm\Aliases;
 use Psalm\Codebase;
+use Psalm\Config;
 use Psalm\FileSource;
+use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\PhpVisitor\ReflectorVisitor;
 use Psalm\Progress\Progress;
@@ -74,17 +76,7 @@ class FileScanner implements FileSource
             }
         }
 
-        if ($file_storage->has_extra_statements && self::onlyDeclaresAndIncludes($stmts)) {
-            $file_storage->has_extra_statements = false;
-
-            foreach (self::getTopLevelStatements($stmts) as $stmt) {
-                if (self::isInclude($stmt)) {
-                    $file_storage->has_extra_statements = true;
-                    $file_storage->only_declares_and_includes = true;
-                    break;
-                }
-            }
-        }
+        $file_storage->only_includes = self::getOnlyIncludes($stmts, $file_storage->file_path, $codebase->config);
 
         if ($this->will_analyze) {
             $progress->debug('Deep scanning ' . $file_storage->file_path . "\n");
@@ -132,39 +124,49 @@ class FileScanner implements FileSource
     }
 
     /**
-     * Whether the statements outside the functions and the classes do nothing but include other files
+     * The files the statements outside the functions and the classes include, an empty string for a path that is not
+     * known, or null if these statements do anything else
      *
-     * @param list<PhpParser\Node\Stmt> $stmts
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @return list<string>|null
      */
-    private static function onlyDeclaresAndIncludes(array $stmts): bool
+    private static function getOnlyIncludes(array $stmts, string $file_path, Config $config): ?array
     {
-        foreach (self::getTopLevelStatements($stmts) as $stmt) {
-            if (!$stmt instanceof PhpParser\Node\Stmt\ClassLike
+        $included_files = [];
+
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\Namespace_) {
+                $included_in_namespace = self::getOnlyIncludes($stmt->stmts, $file_path, $config);
+
+                if ($included_in_namespace === null) {
+                    return null;
+                }
+
+                $included_files = [...$included_files, ...$included_in_namespace];
+            } elseif ($stmt instanceof PhpParser\Node\Stmt\Expression
+                && $stmt->expr instanceof PhpParser\Node\Expr\Include_
+            ) {
+                $included_files[] = IncludeAnalyzer::getIncludedFilePath($stmt->expr->expr, null, $file_path, $config)
+                    ?? '';
+            } elseif (!$stmt instanceof PhpParser\Node\Stmt\ClassLike
                 && !$stmt instanceof PhpParser\Node\Stmt\Function_
                 && !$stmt instanceof PhpParser\Node\Stmt\Use_
                 && !$stmt instanceof PhpParser\Node\Stmt\GroupUse
-                && !$stmt instanceof PhpParser\Node\Stmt\Declare_
                 && !$stmt instanceof PhpParser\Node\Stmt\Nop
-                && !self::isInclude($stmt)
+                && !($stmt instanceof PhpParser\Node\Stmt\Declare_ && $stmt->stmts === null)
             ) {
-                return false;
+                return null;
             }
 
             foreach ($stmt->getComments() as $comment) {
                 // these tags give variables of the code including the file a type
                 if (preg_match('/@(?:(?:psalm|phpstan)-)?var\b|@psalm-scope-this\b/', $comment->getText()) === 1) {
-                    return false;
+                    return null;
                 }
             }
         }
 
-        return true;
-    }
-
-    /** @psalm-pure */
-    private static function isInclude(PhpParser\Node\Stmt $stmt): bool
-    {
-        return $stmt instanceof PhpParser\Node\Stmt\Expression && $stmt->expr instanceof PhpParser\Node\Expr\Include_;
+        return $included_files;
     }
 
     /**

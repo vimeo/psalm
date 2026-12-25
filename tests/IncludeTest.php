@@ -199,6 +199,12 @@ final class IncludeTest extends TestCase
             '<?php',
             $files,
         ];
+
+        yield 'includesInFunctionsAndOutsideOfThem' => [
+            '<?php use Foo\Bar;' . $includes . 'function {name}(): void {' . $includes . '}',
+            '<?php',
+            $files,
+        ];
     }
 
     /**
@@ -759,6 +765,13 @@ final class IncludeTest extends TestCase
                             }
                         }
 
+                        function inCondition(int $n): void {
+                            while ($n-- > 0 && (require_once("settings.php"))) {
+                                echo $x;
+                                require_once("settings.php");
+                            }
+                        }
+
                         function inWhile(int $n): void {
                             $previous = 0;
                             while ($n-- > 0) {
@@ -824,6 +837,53 @@ final class IncludeTest extends TestCase
                         require("values.php");',
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'values.php' => '<?php
                         $x = 5;',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
+                ],
+            ],
+            'docblockOfADeclareWithABlockTypesTheVariablesOfEachIncluder' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php' => '<?php
+                        function first(): string {
+                            require("template.php");
+                            return $title;
+                        }
+
+                        function second(): string {
+                            require("template.php");
+                            return $title;
+                        }',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'template.php' => '<?php
+                        /** @var string $title */
+                        declare(ticks=1) {
+                            function render(): void {}
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
+                ],
+            ],
+            'variablesOfAFileIncludedThroughAChainInEachFunction' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php' => '<?php
+                        function first(): string {
+                            require("template.php");
+                            return $title;
+                        }
+
+                        function second(): string {
+                            require("template.php");
+                            return $title;
+                        }',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'template.php' => '<?php
+                        use Foo\Bar;
+                        require_once("chain.php");',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'chain.php' => '<?php
+                        declare(strict_types=1);
+                        require_once("values.php");',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'values.php' => '<?php
+                        $title = "a";',
                 ],
                 'files_to_check' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',

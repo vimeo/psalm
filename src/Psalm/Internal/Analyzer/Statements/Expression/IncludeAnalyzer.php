@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 use AssertionError;
 use PhpParser;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\FileIncludeException;
@@ -32,6 +33,7 @@ use Symfony\Component\Filesystem\Path;
 
 use function array_filter;
 use function array_map;
+use function array_pop;
 use function array_values;
 use function constant;
 use function defined;
@@ -60,6 +62,9 @@ use const PHP_EOL;
  */
 final class IncludeAnalyzer
 {
+    /** @var array<string, bool> what onlyDeclares() found since the analysis of the current root file started */
+    private static array $only_declaring_files = [];
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Include_ $stmt,
@@ -137,13 +142,7 @@ final class IncludeAnalyzer
         $codebase = $statements_analyzer->codebase;
         $config = $codebase->config;
 
-        if ($config->ignore_include_side_effects
-            // a file outside of the analyzed ones
-            || !$codebase->file_storage_provider->has($path_to_file)
-            || $config->mustBeIgnored($path_to_file)
-            // a file Psalm itself runs
-            || in_array(realpath($path_to_file), get_included_files(), true)
-        ) {
+        if ($config->ignore_include_side_effects || !self::isAnalyzed($codebase, $path_to_file)) {
             self::markScopeSeenByUnanalyzedFile($statements_analyzer, $stmt, $context);
 
             return;
@@ -170,8 +169,9 @@ final class IncludeAnalyzer
 
         if ($statements_analyzer->hasAlreadyRequiredFilePath($path_to_file)
             && (!$included_file_storage->has_extra_statements
+                || self::onlyDeclares($codebase, $path_to_file)
                 // the variables the files it includes set are still in this scope
-                || ($included_file_storage->only_declares_and_includes
+                || ($included_file_storage->only_includes !== null
                     && $is_include_once
                     && isset($context->included_files[$path_to_file]))
                 || ($config->respect_include_once
@@ -186,6 +186,66 @@ final class IncludeAnalyzer
         $context->included_files[$path_to_file] = true;
 
         self::analyzeIncludedCode($statements_analyzer, $stmt, $path_to_file, $context, $cli_only);
+    }
+
+    private static function isAnalyzed(Codebase $codebase, string $path_to_file): bool
+    {
+        // a file outside of the analyzed ones
+        return $codebase->file_storage_provider->has($path_to_file)
+            && !$codebase->config->mustBeIgnored($path_to_file)
+            // a file Psalm itself runs
+            && !in_array(realpath($path_to_file), get_included_files(), true);
+    }
+
+    /**
+     * Whether the file and all those it includes only declare functions and classes: including it again does nothing,
+     * in any scope
+     */
+    private static function onlyDeclares(Codebase $codebase, string $path_to_file): bool
+    {
+        if (isset(self::$only_declaring_files[$path_to_file])) {
+            return self::$only_declaring_files[$path_to_file];
+        }
+
+        $files_to_check = [$path_to_file];
+        $checked_files = [];
+
+        while ($files_to_check !== []) {
+            $file = array_pop($files_to_check);
+
+            if (isset($checked_files[$file]) || (self::$only_declaring_files[$file] ?? false)) {
+                continue;
+            }
+
+            $file_storage = self::isAnalyzed($codebase, $file) ? $codebase->file_storage_provider->get($file) : null;
+
+            if ($file_storage === null
+                || $file_storage->only_includes === null
+                || !$file_storage->deep_scan
+                || $file_storage->has_visitor_issues
+            ) {
+                self::$only_declaring_files[$path_to_file] = false;
+
+                return false;
+            }
+
+            $checked_files[$file] = true;
+            $files_to_check = [...$files_to_check, ...$file_storage->only_includes];
+        }
+
+        self::$only_declaring_files = $checked_files + self::$only_declaring_files;
+
+        return true;
+    }
+
+    /**
+     * Starts the analysis of a file and those it includes
+     *
+     * @psalm-capabilities write-globals
+     */
+    public static function startFile(): void
+    {
+        self::$only_declaring_files = [];
     }
 
     private static function analyzeIncludedCode(
