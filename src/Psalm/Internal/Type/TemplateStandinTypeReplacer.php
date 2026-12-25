@@ -163,6 +163,32 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
+     * Records which union atom (its standin-replaced atomics) found again each lower bound repeated after the first
+     * $repeated_count, with the depth of the bound, or $depth
+     *
+     * @param list<Atomic> $handled_atomics
+     * @param array<string, array<string, list<array{Atomic, TemplateBound, int, list<Atomic>}>>> $repeated_bounds
+     * @psalm-capabilities read-props|write-refs
+     */
+    private static function recordRepeatedBoundsSince(
+        TemplateResult $template_result,
+        int $repeated_count,
+        Atomic $atomic_type,
+        array $handled_atomics,
+        ?int $depth,
+        array &$repeated_bounds,
+    ): void {
+        foreach (array_slice($template_result->repeated_lower_bounds, $repeated_count) as [$name, $class, $bound]) {
+            $repeated_bounds[$name][$class][] = [
+                $atomic_type,
+                $bound,
+                $depth ?? $bound->appearance_depth,
+                $handled_atomics,
+            ];
+        }
+    }
+
+    /**
      * Records which union atom (its standin-replaced atomics and input type) produced each lower bound
      * added after $bound_counts was taken
      *
@@ -711,18 +737,16 @@ final class TemplateStandinTypeReplacer
                 $bound_sources,
             );
 
-            if ($atom_bound_counts !== null
-                && count($template_result->repeated_lower_bounds) > $repeated_count
-            ) {
-                foreach (array_slice($template_result->repeated_lower_bounds, $repeated_count) as [$name, $class, $bound]) {
-                    $repeated_bounds[$name][$class][] = [
-                        $atomic_type,
-                        $bound,
-                        // as setDepthOfBoundsAddedSince() does for the new bounds
-                        $bound_counts !== null ? $depth : $bound->appearance_depth,
-                        $handled_atomics,
-                    ];
-                }
+            if ($atom_bound_counts !== null) {
+                self::recordRepeatedBoundsSince(
+                    $template_result,
+                    $repeated_count,
+                    $atomic_type,
+                    $handled_atomics,
+                    // as setDepthOfBoundsAddedSince() does for the new bounds
+                    $bound_counts !== null ? $depth : null,
+                    $repeated_bounds,
+                );
             }
         }
 
