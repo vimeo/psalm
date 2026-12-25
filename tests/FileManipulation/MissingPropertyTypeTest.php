@@ -7,6 +7,10 @@ namespace Psalm\Tests\FileManipulation;
 use Override;
 use Psalm\Tests\TestConfig;
 
+use function array_map;
+use function implode;
+use function range;
+
 /**
  * @psalm-immutable
  */
@@ -119,6 +123,51 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                             } else {
                                 $this->v = "hello";
                             }
+                        }
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addArrayTypeForABigDefault' => [
+                'input' => '<?php
+                    class A {
+                        public $tags = [' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => $i", range(0, 100))) . '];
+
+                        public function reset(): void {
+                            $this->tags = null;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        public ?array $tags = [' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => $i", range(0, 100))) . '];
+
+                        public function reset(): void {
+                            $this->tags = null;
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addArrayDocblockForABigDefault56' => [
+                'input' => '<?php
+                    class A {
+                        public $tags = [' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => $i", range(0, 100))) . '];
+
+                        public function reset(): void {
+                            $this->tags = null;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /**
+                         * @var array|null
+                         */
+                        public $tags = [' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => $i", range(0, 100))) . '];
+
+                        public function reset(): void {
+                            $this->tags = null;
                         }
                     }',
                 'php_version' => '5.6',
