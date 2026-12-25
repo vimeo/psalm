@@ -979,12 +979,21 @@ final class ArgumentAnalyzer
                 $non_iterable = true;
             } else {
                 $key_type = $codebase->getKeyValueParamsForTraversableObject($atomic_type)[0];
+                $key_comparison_result = new TypeComparisonResult();
                 if (!UnionTypeComparator::isContainedBy(
                     $codebase,
                     $key_type,
                     Type::getArrayKey(),
+                    false,
+                    false,
+                    $key_comparison_result,
                 )) {
-                    $invalid_key = true;
+                    // keys of an unknown type are most often ints, which PHP takes
+                    if ($key_comparison_result->type_coerced_from_mixed) {
+                        $possibly_matches = true;
+                    } else {
+                        $invalid_key = true;
+                    }
 
                     continue;
                 }
