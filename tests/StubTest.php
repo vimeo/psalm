@@ -693,7 +693,10 @@ final class StubTest extends DeferredAnalyzerTestCase
 
                 // a method and `@method` of the real class the stub leaves out
                 $not_in_stub = DB::notInStub();
-                $child_not_in_stub = ChildDB::notInStub();',
+                $child_not_in_stub = ChildDB::notInStub();
+
+                // the docblock of the stub needs the __invoke() ChildDB inherits while the stub is scanned
+                $callback = DB::options()["callback"]();',
         );
 
         $this->assertContextVars(
@@ -706,6 +709,7 @@ final class StubTest extends DeferredAnalyzerTestCase
                 '$trait_alias===' => 'int',
                 '$not_in_stub===' => 'non-empty-string',
                 '$child_not_in_stub===' => 'non-empty-string',
+                '$callback===' => 'int',
             ],
             $context,
         );

@@ -53,6 +53,11 @@ class DB extends Facade
     public function inheritedOnInstance(): string
     {
     }
+
+    /** @return array{callback: ChildDB}&array{callback: callable} */
+    public static function options(): array
+    {
+    }
 }
 
 class Cache extends Store
