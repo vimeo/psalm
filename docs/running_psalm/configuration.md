@@ -852,6 +852,14 @@ assert(count($d) < 500); // $d: list<int>
 `array_merge()` and `array_replace()` also return a shape of up to this many keys when they add no item under a new int key,
 and so does `array_fill()` with literal arguments.
 
+`MissingPropertyType` and `--alter` suggest a shorter type for an array that holds more types than this, nested ones included:
+```php
+class A {
+    private $small = ["a" => 1, "b" => 2];  // consider array{a: int, b: int}
+    private $big = [1, 2, /* ... */ 300];   // consider list<int>
+}
+```
+
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
 
 #### maxDisjointShapes

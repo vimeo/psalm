@@ -202,8 +202,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
     public const PROPERTY_HOOK_ATTRIBUTE = 'psalm-property-hook';
 
-    private const MAX_SUGGESTED_ARRAY_SIZE = 100;
-
     /**
      * Whether the class uses a trait that can't be loaded, directly or through another trait: it may have any member
      */
@@ -3190,7 +3188,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if (($atomic_type instanceof TArray || $atomic_type instanceof TKeyedArray)
-                && ExceedsSizeVisitor::exceeds($atomic_type, self::MAX_SUGGESTED_ARRAY_SIZE)
+                && ExceedsSizeVisitor::exceeds($atomic_type, $codebase->config->max_shaped_array_size)
             ) {
                 $atomic_type = self::getArrayOfItsValues($atomic_type, $codebase)
                     ?? new TArray([Type::getArrayKey(), Type::getMixed()]);
@@ -3226,7 +3224,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         foreach ($value_types as &$value_type) {
             // the values may share a big type: combining them would go through it once per key
-            if (ExceedsSizeVisitor::exceeds($value_type, self::MAX_SUGGESTED_ARRAY_SIZE)) {
+            if (ExceedsSizeVisitor::exceeds($value_type, $codebase->config->max_shaped_array_size)) {
                 return null;
             }
 
@@ -3242,7 +3240,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             ? Type::getListAtomic($value_type)
             : new TArray([$key_type, $value_type]);
 
-        return ExceedsSizeVisitor::exceeds($short_type, self::MAX_SUGGESTED_ARRAY_SIZE) ? null : $short_type;
+        return ExceedsSizeVisitor::exceeds($short_type, $codebase->config->max_shaped_array_size) ? null : $short_type;
     }
 
     private function analyzePromotedPropertyHooks(
