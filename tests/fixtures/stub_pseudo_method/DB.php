@@ -20,6 +20,16 @@ class DB extends Facade
     {
         return 'a';
     }
+
+    public function __invoke(): int
+    {
+        return 1;
+    }
+
+    public static function options(): array
+    {
+        return ['callback' => new ChildDB()];
+    }
 }
 
 class ChildDB extends DB

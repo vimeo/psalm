@@ -1137,8 +1137,9 @@ final class Populator
 
         $dependent_classlikes[$fq_classlike_name_lc] = true;
 
-        // a storage populated again still holds the `@method`s it inherited the last time
+        // a storage populated again still holds the `@method`s and method ids it inherited the last time
         self::removeInheritedPseudoMethods($storage);
+        self::removeInheritedMethodIds($storage);
         MethodSignatureInheritor::reset($storage);
         self::removePseudoMethodsShadowedByStub($storage);
         $this->resolveAliasesOfTemplatedParents($storage);
@@ -2039,6 +2040,24 @@ final class Populator
                 ->methods[$declaring_method_id->method_name] ?? null)?->visibility;
 
         return $visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC;
+    }
+
+    /**
+     * A stub may since have declared the method in a nearer ancestor than the one it was inherited from
+     */
+    private static function removeInheritedMethodIds(ClassLikeStorage $storage): void
+    {
+        foreach ($storage->inherited_method_sources as $method_name => $_) {
+            if (!isset($storage->methods[$method_name])) {
+                unset(
+                    $storage->declaring_method_ids[$method_name],
+                    $storage->appearing_method_ids[$method_name],
+                    $storage->inheritable_method_ids[$method_name],
+                );
+            }
+        }
+
+        $storage->inherited_method_sources = [];
     }
 
     private static function removeInheritedPseudoMethods(ClassLikeStorage $storage): void
