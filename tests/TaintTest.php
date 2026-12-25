@@ -399,6 +399,33 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * The array before the first write under a key is kept for the next writes under it: with the nodes of all of them,
+     * the edges of the graph grow with the square of their number.
+     */
+    public function testManyWritesUnderAComputedKeyKeepOneNodeOfTheArray(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $code = "<?php\n\$k = \$_SERVER['argc'] . 'k';\n\$a = [];\n\$a[\$k]['first'] = \$_GET['x'];\n";
+        for ($i = 0; $i < 50; $i++) {
+            $code .= "\$a[\$k]['k$i'] = __DIR__ . '/File$i.php';\n";
+        }
+        $code .= "echo \$a[\$k]['first'];\n";
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->trackTaintedInputs();
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context, false);
+
+        self::assertCount(1, $context->vars_in_scope['$a']->parent_nodes);
+        self::assertContains(
+            'TaintedHtml',
+            array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($file_path)),
+        );
+    }
+
+    /**
      * A reference assignment used as an expression must retain the taint of the returned value.
      */
     public function testReturnedReferenceAssignmentExpressionPreservesTaint(): void
