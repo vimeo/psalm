@@ -15,6 +15,7 @@ use function count;
 use function explode;
 use function file_get_contents;
 use function implode;
+use function in_array;
 use function is_array;
 use function is_readable;
 use function is_string;
@@ -28,11 +29,13 @@ use function str_contains;
 use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
+use function strcmp;
 use function strlen;
-use function strpos;
 use function strtolower;
 use function substr;
 use function trim;
+
+use const PREG_UNMATCHED_AS_NULL;
 
 /**
  * The code of a project that its users don't get: what only composer.json's autoload-dev loads, and the paths that
@@ -42,6 +45,10 @@ use function trim;
  */
 final readonly class UnshippedCode
 {
+    private const CHARACTER_CLASS_NAMES = [
+        'alnum', 'alpha', 'blank', 'cntrl', 'digit', 'graph', 'lower', 'print', 'punct', 'space', 'upper', 'xdigit',
+    ];
+
     /**
      * @param list<array{string, string}> $namespaces lowercase namespace prefixes of autoload, with the directory of
      *     each
@@ -90,7 +97,7 @@ final readonly class UnshippedCode
             if ($pattern === null
                 || $pattern === ''
                 || $pattern[0] === '#'
-                || $pattern[0] === '['
+                || str_starts_with($pattern, '[attr]')
                 || $pattern[0] === '"'
             ) {
                 continue;
@@ -120,7 +127,10 @@ final readonly class UnshippedCode
                 continue;
             }
 
-            $export_ignore_rules[] = [self::globToRegex($pattern), $basename, $directory_only, $export_ignore];
+            $regex = self::globToRegex($pattern);
+            if ($regex !== null) {
+                $export_ignore_rules[] = [$regex, $basename, $directory_only, $export_ignore];
+            }
         }
 
         return new self(
@@ -285,10 +295,10 @@ final readonly class UnshippedCode
     /**
      * Translates a pattern of .gitattributes, which follows the rules of .gitignore.
      *
-     * @return non-empty-string
+     * @return non-empty-string|null null if the pattern has an invalid character class: git matches nothing with it
      * @psalm-pure
      */
-    private static function globToRegex(string $pattern): string
+    private static function globToRegex(string $pattern): ?string
     {
         $regex = '';
         $length = strlen($pattern);
@@ -316,11 +326,14 @@ final readonly class UnshippedCode
                 $regex .= '[^/]*';
             } elseif ($char === '?') {
                 $regex .= '[^/]';
-            } elseif ($char === '[' && ($end = strpos($pattern, ']', $i + 2)) !== false) {
-                $class = substr($pattern, $i + 1, $end - $i - 1);
-                $class = str_replace('#', '\\#', $class);
-                $regex .= '[' . (str_starts_with($class, '!') ? '^' . substr($class, 1) : $class) . ']';
-                $i = $end;
+            } elseif ($char === '[') {
+                $class = self::characterClassToRegex($pattern, $i);
+                if ($class === null) {
+                    return null;
+                }
+
+                [$class_regex, $i] = $class;
+                $regex .= $class_regex;
             } elseif ($char === '\\' && $i + 1 < $length) {
                 $regex .= preg_quote($pattern[++$i], '#');
             } else {
@@ -329,5 +342,54 @@ final readonly class UnshippedCode
         }
 
         return '#^' . $regex . '$#';
+    }
+
+    /**
+     * @return array{string, int}|null the regex of the class that starts at $offset, and the offset of its last "]"
+     * @psalm-pure
+     */
+    private static function characterClassToRegex(string $pattern, int $offset): ?array
+    {
+        $offset++;
+        $negated = in_array($pattern[$offset] ?? '', ['!', '^'], true);
+        if ($negated) {
+            $offset++;
+        }
+
+        // a class never matches "/", even when it is negated
+        $regex = '(?!/)[' . ($negated ? '^' : '');
+
+        // a "]" at the start of the class doesn't end it
+        do {
+            // [:name:], a range or a character
+            if (preg_match(
+                '~\G(?:\[:([^]]*):\]|\\\\?(.)(?:-(?!\])\\\\?(.))?)~s',
+                $pattern,
+                $matches,
+                PREG_UNMATCHED_AS_NULL,
+                $offset,
+            ) !== 1) {
+                return null;
+            }
+
+            [$item, $name, $first, $last] = $matches;
+            $offset += strlen($item);
+
+            if ($name !== null) {
+                if (!in_array($name, self::CHARACTER_CLASS_NAMES, true)) {
+                    return null;
+                }
+
+                $regex .= $item;
+            } else {
+                $regex .= preg_quote((string) $first, '#');
+                // git only matches the first character of a reversed range
+                if ($last !== null && strcmp((string) $first, $last) <= 0) {
+                    $regex .= '-' . preg_quote($last, '#');
+                }
+            }
+        } while (($pattern[$offset] ?? '') !== ']');
+
+        return [$regex . ']', $offset];
     }
 }
