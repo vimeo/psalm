@@ -2120,11 +2120,236 @@ final class AssertAnnotationTest extends TestCase
                         return $a !== null || $b !== null;
                     }
 
-                    function f(?int $x, ?int $y): void {
+                    function notIdenticalToFalse(?int $x, ?int $y): void {
                         if ($ok = (either($x, $y) !== false)) {
+                            /** @psalm-check-type-exact $x = int|null */;
                             /** @psalm-check-type-exact $y = int|null */;
+                        } else {
+                            /** @psalm-check-type-exact $x = null */;
+                            /** @psalm-check-type-exact $y = null */;
+                        }
+                    }
+
+                    function identicalToTrue(?int $x, ?int $y): void {
+                        if ($ok = (either($x, $y) === true)) {
+                            /** @psalm-check-type-exact $x = int|null */;
+                            /** @psalm-check-type-exact $y = int|null */;
+                        } else {
+                            /** @psalm-check-type-exact $x = null */;
+                            /** @psalm-check-type-exact $y = null */;
                         }
                     }',
+            ],
+            'comparisonAssignedInAConditionDoesNotNegateSeveralAssertIfFalseOfOneVariable' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-false !null $a
+                     * @psalm-assert-if-false !string $a
+                     */
+                    function notAnInt(int|string|null $a): bool {
+                        return !is_int($a);
+                    }
+
+                    function f(int|string|null $x): void {
+                        if ($ok = (notAnInt($x) !== false)) {
+                            /** @psalm-check-type-exact $x = null|string */;
+                        } else {
+                            /** @psalm-check-type-exact $x = int */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'comparisonAssignedInAConditionNegatesASingleAssertIfFalse' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-false null $a */
+                    function hasValue(?int $a): bool {
+                        return $a !== null;
+                    }
+
+                    function f(?int $x): void {
+                        if ($ok = (hasValue($x) !== false)) {
+                            /** @psalm-check-type-exact $x = int */;
+                        } else {
+                            /** @psalm-check-type-exact $x = null */;
+                        }
+                    }',
+            ],
+            'comparisonAssignedInAConditionWithSeveralAssertIfFalseKeepsWhereTheCallReturnedFalse' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true !null $a
+                     * @psalm-assert-if-false null $a
+                     * @psalm-assert-if-false null $b
+                     */
+                    function first(?int $a, ?int $b): bool {
+                        if ($a === null && $b !== null) {
+                            throw new Exception();
+                        }
+
+                        return $a !== null;
+                    }
+
+                    function f(?int $x, ?int $y): void {
+                        if ($ok = (first($x, $y) !== true)) {
+                            /** @psalm-check-type-exact $x = null */;
+                            /** @psalm-check-type-exact $y = null */;
+                        } else {
+                            /** @psalm-check-type-exact $x = int */;
+                        }
+                    }',
+            ],
+            'comparisonAssignedInAConditionDoesNotNegateAssertIfFalseOfSomeReceivers' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert-if-false null $a */
+                        public function check(?int $a): bool {
+                            return $a !== null;
+                        }
+                    }
+
+                    final class B {
+                        /**
+                         * @psalm-assert-if-false null $a
+                         * @psalm-assert-if-false null $b
+                         */
+                        public function check(?int $a, ?int $b = null): bool {
+                            return $a !== null || $b !== null;
+                        }
+                    }
+
+                    function f(A|B $o, ?int $x): void {
+                        if ($ok = ($o->check($x) !== false)) {
+                            /** @psalm-check-type-exact $x = int|null */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'comparisonWithFalseOfACallNotReturningOnlyBoolKeepsEveryAssertIfFalse' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-false null $a
+                     * @psalm-assert-if-false null $b
+                     */
+                    function orFalse(?int $a, ?int $b): int|false {
+                        return $a === null && $b === null ? false : 0;
+                    }
+
+                    /**
+                     * @psalm-assert-if-false null $a
+                     * @psalm-assert-if-false null $b
+                     */
+                    function orNull(?int $a, ?int $b): ?bool {
+                        if ($a === null && $b === null) {
+                            return false;
+                        }
+
+                        return $a === null ? null : true;
+                    }
+
+                    /**
+                     * @psalm-assert-if-false null $a
+                     * @psalm-assert-if-false null $b
+                     */
+                    function objectOrFalse(?int $a, ?int $b): stdClass|false {
+                        return $a === null && $b === null ? false : new stdClass();
+                    }
+
+                    function identicalOfObject(?int $x, ?int $y): void {
+                        if (objectOrFalse($x, $y) === false) {
+                            /** @psalm-check-type-exact $x = null */;
+                            /** @psalm-check-type-exact $y = null */;
+                        }
+                    }
+
+                    function identical(?int $x, ?int $y): void {
+                        if (orFalse($x, $y) === false) {
+                            /** @psalm-check-type-exact $x = null */;
+                            /** @psalm-check-type-exact $y = null */;
+                        }
+                    }
+
+                    function assignedIdentical(?int $x, ?int $y): void {
+                        if ($ok = (orNull($x, $y) === false)) {
+                            /** @psalm-check-type-exact $x = null */;
+                            /** @psalm-check-type-exact $y = null */;
+                        }
+                    }
+
+                    function notIdentical(?int $x, ?int $y): void {
+                        if (orFalse($x, $y) !== false) {
+                            /** @psalm-check-type-exact $x = int|null */;
+                            /** @psalm-check-type-exact $y = int|null */;
+                        } else {
+                            /** @psalm-check-type-exact $x = null */;
+                            /** @psalm-check-type-exact $y = null */;
+                        }
+                    }
+
+                    function assignedNotIdentical(?int $x, ?int $y): void {
+                        if ($ok = (orNull($x, $y) !== false)) {
+                            /** @psalm-check-type-exact $x = int|null */;
+                            /** @psalm-check-type-exact $y = int|null */;
+                        } else {
+                            /** @psalm-check-type-exact $x = null */;
+                            /** @psalm-check-type-exact $y = null */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'identicalToFalseKeepsEveryAssertIfFalseOfAConditionalArgument' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-false !null $a
+                     * @psalm-assert-if-false !null $b
+                     */
+                    function missing(?int $a, ?int $b): int|false {
+                        return $a !== null && $b !== null ? false : 1;
+                    }
+
+                    function f(?int $b): void {
+                        if (missing(rand(0, 1) ? 1 : null, $b) === false) {
+                            /** @psalm-check-type-exact $b = int */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'notIdenticalToFalseKeepsTheCommonAssertIfFalseOfSeveralReceivers' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert-if-false null $a */
+                        public function check(?int $a): int|false {
+                            return $a === null ? false : 1;
+                        }
+                    }
+
+                    final class B {
+                        /**
+                         * @psalm-assert-if-false null $a
+                         * @psalm-assert-if-false null $b
+                         */
+                        public function check(?int $a, ?int $b = null): int|false {
+                            return $a === null && $b === null ? false : 1;
+                        }
+                    }
+
+                    function f(A|B $o, ?int $x): void {
+                        if ($o->check($x) !== false) {
+                            /** @psalm-check-type-exact $x = int|null */;
+                        } else {
+                            /** @psalm-check-type-exact $x = null */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'repeatedAssignmentInAConditionKeepsItsAssertions' => [
                 'code' => '<?php
