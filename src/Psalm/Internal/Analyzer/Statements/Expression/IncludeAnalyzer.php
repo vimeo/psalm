@@ -169,11 +169,11 @@ final class IncludeAnalyzer
 
         if ($statements_analyzer->hasAlreadyRequiredFilePath($path_to_file)
             && (!$included_file_storage->has_extra_statements
-                || self::onlyDeclares($codebase, $path_to_file)
                 // the variables the files it includes set are still in this scope
                 || ($included_file_storage->only_includes !== null
                     && $is_include_once
                     && isset($context->included_files[$path_to_file]))
+                || self::onlyDeclares($codebase, $path_to_file)
                 || ($config->respect_include_once
                     && $is_include_once
                     // its top-level code analyzed as command-line code may run outside of it from here
@@ -230,7 +230,12 @@ final class IncludeAnalyzer
             }
 
             $checked_files[$file] = true;
-            $files_to_check = [...$files_to_check, ...$file_storage->only_includes];
+
+            foreach ($file_storage->only_includes as $included_file) {
+                if (!isset($checked_files[$included_file])) {
+                    $files_to_check[] = $included_file;
+                }
+            }
         }
 
         self::$only_declaring_files = $checked_files + self::$only_declaring_files;

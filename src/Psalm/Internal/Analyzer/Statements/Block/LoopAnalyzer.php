@@ -2879,6 +2879,8 @@ final class LoopAnalyzer
         bool $forgets_mixed_items,
     ): void {
         $body_stopped = $statements_analyzer->analysis_stopped;
+        // a `continue` gets here without what the body includes after it
+        $context->included_files = [];
 
         if ($body_stopped) {
             IssueBuffer::startRecording();
