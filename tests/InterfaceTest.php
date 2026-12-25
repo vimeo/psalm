@@ -2179,16 +2179,42 @@ final class InterfaceTest extends TestCase
             'interfacePropertyOfAnAbstractClassReadWithTheGetHookOfTheExtendedInterface' => [
                 'code' => '<?php
                     interface Readable {
-                        public int $x { get; }
+                        public int|string $x { get; }
                     }
 
                     interface Both extends Readable {
                         public int $x { set; }
                     }
 
+                    interface OtherReadable {
+                        public int|string $x { get; }
+                    }
+
+                    interface Writable {
+                        public int|string $x { set; }
+                    }
+
                     abstract class M implements Both {}
 
+                    abstract class ChildFirst implements Both, Readable {}
+
+                    abstract class BeforeAnother implements Both, OtherReadable {}
+
+                    abstract class AfterAnother implements Writable, Both {}
+
                     function f(M $m): int {
+                        return $m->x;
+                    }
+
+                    function g(ChildFirst $m): int {
+                        return $m->x;
+                    }
+
+                    function h(BeforeAnother $m): int {
+                        return $m->x;
+                    }
+
+                    function i(AfterAnother $m): int {
                         return $m->x;
                     }',
                 'assertions' => [],

@@ -2441,21 +2441,32 @@ final class Populator
     }
 
     /**
-     * Whether the interface has a get hook for the property, which the other interface declares without one
+     * Whether the interface has a get hook for the property, which the other interface doesn't have
      *
      * @psalm-capabilities read-props
      */
     private function addsGetHook(string $property_name, string $interface, string $other_class): bool
     {
-        if (!$this->classlike_storage_provider->has($other_class)) {
-            return false;
+        return $this->classlike_storage_provider->has($other_class)
+            && $this->classlike_storage_provider->get($other_class)->is_interface
+            && !$this->hasGetHook($property_name, $other_class)
+            && $this->hasGetHook($property_name, $interface);
+    }
+
+    /**
+     * Whether the interface declares a get hook for the property or inherits one
+     *
+     * @psalm-capabilities read-props
+     */
+    private function hasGetHook(string $property_name, string $interface): bool
+    {
+        foreach ([$interface, ...$this->classlike_storage_provider->get($interface)->parent_interfaces] as $name) {
+            if (($this->classlikes->getStorageFor($name)->properties[$property_name] ?? null)?->hook_get !== null) {
+                return true;
+            }
         }
 
-        $other_storage = $this->classlike_storage_provider->get($other_class);
-
-        return $other_storage->is_interface
-            && $other_storage->properties[$property_name]->hook_get === null
-            && $this->classlike_storage_provider->get($interface)->properties[$property_name]->hook_get !== null;
+        return false;
     }
 
     /**
