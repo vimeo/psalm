@@ -645,18 +645,22 @@ final class ArrayFetchAnalyzer
         $key = $offset_type->isSingleStringLiteral() && !$offset_type->isFromTypeVariable()
             ? $offset_type->getSingleStringLiteral()->value
             : null;
+        $whole_removed_taints = 0;
+
         if ($var instanceof PhpParser\Node\Expr\Variable && $var->name === '_SERVER') {
             if ($key !== null && !ServerVariableTaints::isUserControlled($key)) {
                 return;
             }
 
             $label = $key === null ? '$_SERVER[]' : '$_SERVER[\'' . $key . '\']';
+            $whole_removed_taints = $key === null ? 0 : ServerVariableTaints::getTaintsRemovedWhileWhole($key);
         } elseif (ServerVariableTaints::isServerParamsCall($statements_analyzer, $var)) {
             if ($key !== null && !ServerVariableTaints::isUserControlled($key)) {
                 return;
             }
 
             $label = 'getServerParams()' . ($key === null ? '[]' : '[\'' . $key . '\']');
+            $whole_removed_taints = $key === null ? 0 : ServerVariableTaints::getTaintsRemovedWhileWhole($key);
         } elseif ($var instanceof PhpParser\Node\Expr\ArrayDimFetch
             && $var->var instanceof PhpParser\Node\Expr\Variable
             && $var->var->name === '_FILES'
@@ -673,7 +677,8 @@ final class ArrayFetchAnalyzer
         $taint_source = DataFlowNode::getForTaint(
             $label,
             new CodeLocation($statements_analyzer, $var),
-            $statements_analyzer->codebase->getInputTaints(),
+            $statements_analyzer->codebase->getInputTaints() & ~$whole_removed_taints
+                | TaintShadows::of($whole_removed_taints),
         );
         $graph->addSource($taint_source);
 

@@ -34,6 +34,8 @@ final class CleanedValuesTest extends TestCase
         $this->project_analyzer->setPhpVersion('8.1', 'tests');
         $this->testConfig->throw_exception = false;
         $this->project_analyzer->trackTaintedInputs();
+        // the escapes of htmlspecialchars()
+        $this->testConfig->initializePlugins($this->project_analyzer);
     }
 
     #[DataProvider('providerCleanedValues')]
@@ -512,6 +514,21 @@ final class CleanedValuesTest extends TestCase
             if (preg_match("/(\w+)/", $a, $b)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             if (preg_match("/\/(\w+)/", $a, $b)) { unlink($b[0]); } // TaintedFile
             if (preg_match("/\w+/", $a, $b)) { $b[0](); } // TaintedCallable
+        '];
+
+        yield 'request paths in a URL attribute' => ['<?php
+            echo "<form action=\"" . htmlspecialchars($_SERVER["PHP_SELF"]) . "\">";
+            echo "<form action=\"" . htmlspecialchars((string) $_SERVER["REQUEST_URI"]) . "\">";
+            echo "<form action=\"" . htmlspecialchars((string) $_SERVER["REDIRECT_REQUEST_URI"]) . "\">";
+
+            echo "<form action=\"" . $_SERVER["PHP_SELF"] . "\">"; // TaintedHtml, TaintedTextWithQuotes
+            header("Location: " . (string) $_SERVER["REQUEST_URI"]); // TaintedRedirect
+            file_get_contents((string) $_SERVER["REQUEST_URI"]); // TaintedFile, TaintedSSRF
+            $path = (string) $_SERVER["PATH_INFO"];
+            echo "<a href=\"" . htmlspecialchars(substr($path, 1)) . "\">"; // TaintedUrlScheme
+            echo "<a href=\"" . htmlspecialchars(ltrim($path, "/")) . "\">"; // TaintedUrlScheme
+            echo "<a href=\"" . htmlspecialchars(explode("/", $path)[1] ?? "") . "\">"; // TaintedUrlScheme
+            echo "<a href=\"" . htmlspecialchars((string) $_SERVER["HTTP_REFERER"]) . "\">"; // TaintedUrlScheme
         '];
     }
 }
