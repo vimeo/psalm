@@ -1114,6 +1114,7 @@ final class PreloaderList {
         \Psalm\Internal\Provider\ReturnTypeProvider\DateTimeModifyReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\DirnameReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\DomNodeAppendChild::class,
+        \Psalm\Internal\Provider\ReturnTypeProvider\DomXPathQueryReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\FgetcsvReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\FilterArrayReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\FilterInputReturnTypeProvider::class,
