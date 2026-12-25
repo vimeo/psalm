@@ -2277,10 +2277,14 @@ final class AtomicPropertyFetchAnalyzer
             $class_storage->final,
         );
 
+        // an object without type arguments takes its own class's templates, which its parents' are given in terms of
         if (!$lhs_type_part instanceof TGenericObject
             && count($template_types = $declaring_class_storage->getClassTemplateTypes()) !== 0
         ) {
-            $lhs_type_part = new TGenericObject($lhs_type_part->value, $template_types);
+            $lhs_type_part = new TGenericObject(
+                $lhs_type_part->value,
+                $class_storage->getClassTemplateTypes() ?: $template_types,
+            );
         }
 
         if ($lhs_type_part instanceof TGenericObject) {
