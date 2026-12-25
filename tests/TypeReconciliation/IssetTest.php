@@ -3585,6 +3585,30 @@ final class IssetTest extends TestCase
                         return (string) $d[$a][$b][$c];
                     }',
             ],
+            'nestedOffsetWithVariableKeysCheckedByIssetIsReadInTheElse' => [
+                'code' => '<?php
+                    function foo(array $d, string $a, string $b, string $c): string {
+                        if (!isset($d[$a][$b][$c])) {
+                            echo "missing";
+                        } else {
+                            return (string) $d[$a][$b][$c];
+                        }
+
+                        return "";
+                    }',
+            ],
+            'nestedOffsetWithVariableKeysCheckedByIssetIsReadInAnElseif' => [
+                'code' => '<?php
+                    function foo(array $d, string $a, string $b, string $c, bool $z): string {
+                        if (!isset($d[$a][$b][$c])) {
+                            echo "missing";
+                        } elseif ($z) {
+                            return (string) $d[$a][$b][$c];
+                        }
+
+                        return "";
+                    }',
+            ],
             'issetOnStringArrayShouldInformArrayness' => [
                 'code' => '<?php
                     /**
@@ -6794,6 +6818,20 @@ final class IssetTest extends TestCase
                 'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'nestedOffsetWithVariableKeysCheckedByIssetIsNotRememberedAfterAnElseThatFallsThrough' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, mixed>> $d */
+                    function foo(array $d, string $a, string $b, string $c): string {
+                        if (!isset($d[$a][$b][$c])) {
+                            echo "missing";
+                        } else {
+                            echo "found";
+                        }
+
+                        return (string) $d[$a][$b][$c];
+                    }',
+                'error_message' => 'MixedArrayAccess',
             ],
             'offsetOfAValueThatMayBeMixedIsNotRememberedAfterAnIssetCheck' => [
                 'code' => '<?php

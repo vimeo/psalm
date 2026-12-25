@@ -262,6 +262,7 @@ final class ElseIfAnalyzer
                     $types_before,
                     $cond_referenced_var_ids,
                     $reconcilable_elseif_types,
+                    $if_scope,
                 );
             }
         }

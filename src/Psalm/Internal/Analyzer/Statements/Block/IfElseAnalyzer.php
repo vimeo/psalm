@@ -465,6 +465,16 @@ final class IfElseAnalyzer
 
         self::addBranchAssignmentOffsets($context, $if_scope);
 
+        // past the if, a kept offset of a mixed array is only known where every branch reaching the end still has it
+        foreach ($if_scope->kept_offsets_of_mixed_arrays as $var_id => $kept_types) {
+            foreach ($if_scope->end_contexts as $end_context) {
+                if (!in_array($end_context->vars_in_scope[$var_id] ?? null, $kept_types, true)) {
+                    $context->removePossibleReference($var_id);
+                    break;
+                }
+            }
+        }
+
         self::addClausesOfEveryBranch(
             $context,
             $if_scope->end_contexts,
