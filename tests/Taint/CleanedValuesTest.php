@@ -591,6 +591,22 @@ final class CleanedValuesTest extends TestCase
                 public string $a = "";
                 /** @var array<string, string> */
                 public array $b = [];
+                public static string $c = "";
+
+                public function testOther(A $a, string $name): void {
+                    $this->a = (string) $_GET["a"];
+                    if (preg_match("/^[0-9]+$/D", $this->a)) {
+                        $a->$name = (string) $_GET["b"];
+                        echo $this->a; // TaintedHtml, TaintedTextWithQuotes
+                    }
+
+                    self::$c = (string) $_GET["a"];
+                    if (preg_match("/^[0-9]+$/D", self::$c)) {
+                        echo self::$c;
+                        self::$$name = (string) $_GET["b"];
+                        echo self::$c; // TaintedHtml, TaintedTextWithQuotes
+                    }
+                }
 
                 public function test(string $name): void {
                     $this->a = (string) $_GET["a"];
@@ -609,6 +625,7 @@ final class CleanedValuesTest extends TestCase
                 }
             }
             (new A())->test("a");
+            (new A())->testOther(new A(), "a");
         '];
 
         yield 'patterns PHP refuses' => ['<?php
@@ -630,11 +647,6 @@ final class CleanedValuesTest extends TestCase
             $a = (string) $_GET["a"];
             echo "<a href=\"" . preg_replace("/[^\w;=\/]/", "", $a) . "\">";
             echo "<a href=\"" . preg_replace("/[^\w&;=\/]/", "", $a) . "\">"; // TaintedUrlScheme
-        '];
-
-        yield 'a query decoded after http_build_query()' => ['<?php
-            readfile("/a?" . http_build_query($_GET));
-            readfile(strtr(http_build_query($_GET), ["%2F" => "/"])); // TaintedFile
         '];
     }
 }

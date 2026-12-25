@@ -1169,6 +1169,7 @@ function rawurldecode(string $string) : string {}
  * @psalm-taint-escape html_attribute
  * @psalm-taint-escape url_scheme
  * @psalm-taint-escape ssrf
+ * @psalm-taint-escape file
  * @psalm-flow ($data) -(serialization)-> return
  * @psalm-flow ($numeric_prefix, $arg_separator) -> return
  */

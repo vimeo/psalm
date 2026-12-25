@@ -217,7 +217,7 @@ final class PatternCharacters
     {
         $split = self::splitDelimiters($pattern, 'iumsDUS');
 
-        if ($split === null || str_contains($pattern, "\0") || @preg_match($pattern, '') === false) {
+        if ($pattern === '' || $split === null || str_contains($pattern, "\0") || @preg_match($pattern, '') === false) {
             return null;
         }
 

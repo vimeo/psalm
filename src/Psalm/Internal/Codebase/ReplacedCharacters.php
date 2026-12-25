@@ -87,7 +87,7 @@ final class ReplacedCharacters
      * Whether the subject is an array with keys Psalm doesn't know: both functions replace the characters of its items,
      * not those of its keys
      *
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function isArrayWithUnknownKeys(?Union $type): bool
     {
