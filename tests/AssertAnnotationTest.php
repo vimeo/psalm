@@ -9363,7 +9363,7 @@ final class AssertAnnotationTest extends TestCase
                         $t->check($x);
                         /** @psalm-check-type-exact $x = int|string */;
                         if ($t->accepts($y)) {
-                            /** @psalm-check-type-exact $y = int|string|null */;
+                            /** @psalm-check-type-exact $y = int|string */;
                         }
                     }
 
