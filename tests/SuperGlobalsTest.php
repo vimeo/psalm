@@ -118,6 +118,44 @@ final class SuperGlobalsTest extends TestCase
             'assertions' => [],
             'ignored_issues' => ['DeprecatedSyntax'],
         ];
+        yield 'http_response_header set before the request' => [
+            'code' => '<?php
+                function status(string $url): string {
+                    $http_response_header = [];
+                    file_get_contents($url);
+                    if (isset($http_response_header[0])) {
+                        return $http_response_header[0];
+                    }
+                    return "";
+                }
+
+                /** @return list<string> */
+                function headers(string $url): array {
+                    $http_response_header = null;
+                    $stream = fopen($url, "r");
+                    if (is_array($http_response_header)) {
+                        return $http_response_header;
+                    }
+                    return $stream ? ["opened"] : [];
+                }
+
+                function statusOfAFailure(string $url): string {
+                    $http_response_header = [];
+                    if (get_headers($url) !== false) {
+                        return "";
+                    }
+                    return isset($http_response_header[0]) ? $http_response_header[0] : "";
+                }
+
+                function local(string $url): void {
+                    $http_response_header = [];
+                    file_put_contents($url, "");
+                    /** @psalm-check-type-exact $http_response_header = array<never, never> */;
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['DeprecatedSyntax'],
+        ];
 
         yield 'COOKIE keys can be ints' => [
             'code' => '<?php

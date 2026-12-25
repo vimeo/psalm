@@ -94,6 +94,22 @@ final class NamedFunctionCallHandler
     /** the stream filters whose parameters can't be an object */
     private const ARRAY_PARAMETER_FILTERS = ['zlib.deflate', 'zlib.inflate', 'bzip2.compress', 'bzip2.decompress'];
 
+    /** the functions that write $http_response_header in the calling scope when they open an http URL */
+    private const FUNCTIONS_OPENING_A_URL = [
+        'copy' => true,
+        'file' => true,
+        'file_get_contents' => true,
+        'fopen' => true,
+        'get_headers' => true,
+        'get_meta_tags' => true,
+        'getimagesize' => true,
+        'hash_file' => true,
+        'md5_file' => true,
+        'readfile' => true,
+        'sha1_file' => true,
+        'simplexml_load_file' => true,
+    ];
+
     /** the number of filters a php://filter URL can chain without the filter.max_filter_count context option */
     private const MAX_FILTERS = 16;
 
@@ -312,6 +328,19 @@ final class NamedFunctionCallHandler
 
         if (($function_id === 'parse_str' || $function_id === 'mb_parse_str') && count($stmt->getArgs()) < 2) {
             AssignmentAnalyzer::markAllCapturedByRefWritten($statements_analyzer, $context);
+        }
+
+        $response_header_type = $context->vars_in_scope['$http_response_header'] ?? null;
+        if ($response_header_type !== null && isset(self::FUNCTIONS_OPENING_A_URL[$function_id])) {
+            $context->remove('$http_response_header');
+            $context->vars_in_scope['$http_response_header'] = Type::combineUnionTypes(
+                $response_header_type,
+                new Union([Type::getNonEmptyListAtomic(Type::getNonFalsyString())]),
+                $codebase,
+            );
+            $context->vars_possibly_in_scope['$http_response_header'] = true;
+            $context->assigned_var_ids['$http_response_header'] = (int) $stmt->getAttribute('startFilePos');
+            $context->possibly_assigned_var_ids['$http_response_header'] = true;
         }
 
         if ($function_id === 'compact') {
