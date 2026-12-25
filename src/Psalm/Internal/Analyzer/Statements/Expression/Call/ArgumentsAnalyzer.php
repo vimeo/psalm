@@ -1305,7 +1305,7 @@ final class ArgumentsAnalyzer
 
                 $missing = array_diff_key(array_intersect_key($needed_templates[$offset], $bound_later), $bound_before);
 
-                if ($missing) {
+                if ($missing !== []) {
                     $waits_for[$offset] = $missing;
                 }
             }
@@ -1313,7 +1313,7 @@ final class ArgumentsAnalyzer
             $bound_before += $bound_templates[$offset];
         }
 
-        if (!$waits_for) {
+        if ($waits_for === []) {
             return $args;
         }
 
@@ -2156,7 +2156,7 @@ final class ArgumentsAnalyzer
                 }
             }
 
-            return $element_params ? new Union([new TCallable($element_params)]) : $param_type;
+            return $element_params !== [] ? new Union([new TCallable($element_params)]) : $param_type;
         }
 
         $function_id = strtolower((string) $method_id);
@@ -3080,7 +3080,7 @@ final class ArgumentsAnalyzer
                 }
             }
 
-            if (!$bounds) {
+            if ($bounds === []) {
                 return $type;
             }
 
@@ -3671,7 +3671,7 @@ final class ArgumentsAnalyzer
 
         $has_packed_var = array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack);
 
-        $last_param = $function_params
+        $last_param = $function_params !== []
             ? $function_params[count($function_params) - 1]
             : null;
 
@@ -5653,7 +5653,7 @@ final class ArgumentsAnalyzer
             $class_generic_params,
         );
 
-        if (!$template_types) {
+        if ($template_types === []) {
             // the parameters are still written to through a `*`, and `static` has the type arguments of the receiver
             return $template_result->star_bindings !== []
                 || $template_result->static_class_type instanceof TGenericObject

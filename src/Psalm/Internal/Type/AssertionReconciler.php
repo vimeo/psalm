@@ -286,7 +286,7 @@ final class AssertionReconciler extends Reconciler
                 $shape_issues = IssueBuffer::clearRecordingLevel();
                 IssueBuffer::stopRecording();
 
-                if (!$shape_issues) {
+                if ($shape_issues === []) {
                     return $result_type ?? $existing_var_type;
                 }
             }
@@ -993,7 +993,7 @@ final class AssertionReconciler extends Reconciler
         }
 
         $codebase = $statements_analyzer->codebase;
-        $other_type = $other_types ? new Union($other_types) : null;
+        $other_type = $other_types !== [] ? new Union($other_types) : null;
 
         if ($other_type !== null
             && self::filterTypeWithAnother($codebase, $other_type, new Union([$assertion->string_type])) !== null
@@ -1014,7 +1014,7 @@ final class AssertionReconciler extends Reconciler
             $passing_types = [...$passing_types, ...array_values($string_type->getAtomicTypes())];
         }
 
-        if ($passing_types) {
+        if ($passing_types !== []) {
             return TypeCombiner::combine($passing_types, $codebase);
         }
 
@@ -1197,7 +1197,7 @@ final class AssertionReconciler extends Reconciler
                 }
             }
 
-            if (!$narrowed_atomics) {
+            if ($narrowed_atomics === []) {
                 continue;
             }
 
@@ -1242,7 +1242,7 @@ final class AssertionReconciler extends Reconciler
             ? self::getZeroStringTypes($codebase, $existing_var_type, $zero)
             : [];
 
-        if (!$zero_types) {
+        if ($zero_types === []) {
             return self::reconcile(
                 ($assertion instanceof IsLooselyEqual) === ($assertion->type instanceof TTrue)
                     ? new Truthy()
@@ -1332,7 +1332,7 @@ final class AssertionReconciler extends Reconciler
             if ($atomic_type instanceof TTemplateParam) {
                 $as_zero_types = self::getZeroStringTypes($codebase, $atomic_type->as, $zero);
 
-                if ($as_zero_types) {
+                if ($as_zero_types !== []) {
                     $zero_types[] = $atomic_type->replaceAs(new Union($as_zero_types));
                 }
             } elseif (!$atomic_type instanceof TMixed
@@ -1443,7 +1443,7 @@ final class AssertionReconciler extends Reconciler
                 }
             }
 
-            if ($acceptable_atomic_types) {
+            if ($acceptable_atomic_types !== []) {
                 $acceptable_atomic_types =
                     !$narrowed && count($acceptable_atomic_types) === count($existing_var_type->getAtomicTypes())
                         ? $existing_var_type
@@ -1469,7 +1469,7 @@ final class AssertionReconciler extends Reconciler
                 }
             }
 
-            if ($acceptable_atomic_types) {
+            if ($acceptable_atomic_types !== []) {
                 return new Union($acceptable_atomic_types);
             }
         }
@@ -1496,7 +1496,7 @@ final class AssertionReconciler extends Reconciler
                 ];
             }
 
-            if ($acceptable_atomic_types) {
+            if ($acceptable_atomic_types !== []) {
                 return new Union($acceptable_atomic_types);
             }
         } else {
@@ -1845,7 +1845,7 @@ final class AssertionReconciler extends Reconciler
             return null;
         }
 
-        if ($refined_types) {
+        if ($refined_types !== []) {
             $refined_type = new Union($refined_types);
             $failed_reconciliation = Reconciler::RECONCILIATION_OK;
             $impossible = false;
@@ -1868,7 +1868,7 @@ final class AssertionReconciler extends Reconciler
             }
         }
 
-        return $kept_types ? new Union($kept_types) : Type::getNever();
+        return $kept_types !== [] ? new Union($kept_types) : Type::getNever();
     }
 
     /**
@@ -2042,7 +2042,7 @@ final class AssertionReconciler extends Reconciler
             ];
         }
 
-        return $matching_atomic_types ? new Union($matching_atomic_types) : null;
+        return $matching_atomic_types !== [] ? new Union($matching_atomic_types) : null;
     }
 
     /**
@@ -2876,7 +2876,7 @@ final class AssertionReconciler extends Reconciler
         if ($existing_var_type_part instanceof TTemplateParam) {
             $narrowed_bound = self::getAcceptableBoundParts($codebase, $existing_var_type_part->as, $new_type_part);
 
-            if ($narrowed_bound) {
+            if ($narrowed_bound !== []) {
                 $existing_var_type_part = $existing_var_type_part->replaceAs(new Union($narrowed_bound));
             }
 
@@ -2921,7 +2921,7 @@ final class AssertionReconciler extends Reconciler
             // `T of U` with `U of A|FinalB`
             $nested_bound = self::getAcceptableBoundParts($codebase, $bound_part->as, $new_type_part);
 
-            return $nested_bound ? [$bound_part->replaceAs(new Union($nested_bound))] : [];
+            return $nested_bound !== [] ? [$bound_part->replaceAs(new Union($nested_bound))] : [];
         }
 
         $acceptable_bound_parts = [];
@@ -4400,7 +4400,7 @@ final class AssertionReconciler extends Reconciler
             }
         }
 
-        if ($other_types) {
+        if ($other_types !== []) {
             $narrowed_others = self::handleLiteralEquality(
                 $statements_analyzer,
                 $assertion,
@@ -4418,7 +4418,7 @@ final class AssertionReconciler extends Reconciler
             }
         }
 
-        if (!$narrowed_types) {
+        if ($narrowed_types === []) {
             if (!$is_single && $var_id !== null && $code_location) {
                 self::triggerIssueForImpossible(
                     $existing_var_type,
@@ -5160,7 +5160,7 @@ final class AssertionReconciler extends Reconciler
                         true,
                     );
 
-                    if ($narrowed_class_strings) {
+                    if ($narrowed_class_strings !== []) {
                         return new Union($narrowed_class_strings);
                     }
                 }
@@ -5208,7 +5208,7 @@ final class AssertionReconciler extends Reconciler
                         false,
                     );
 
-                    if ($narrowed_class_strings) {
+                    if ($narrowed_class_strings !== []) {
                         return new Union($narrowed_class_strings);
                     }
                 }

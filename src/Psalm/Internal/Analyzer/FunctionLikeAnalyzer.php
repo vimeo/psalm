@@ -898,7 +898,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
             }
 
-            if ($asserted_types) {
+            if ($asserted_types !== []) {
                 /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
                 $this->checkOutputTypeTemplates(
                     (new Union($asserted_types))->setFromDocblock(),
@@ -1421,7 +1421,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $this->has_unanalyzed_code,
         );
 
-        if (!$inferred_return_types) {
+        if ($inferred_return_types === []) {
             return true;
         }
 
@@ -3421,7 +3421,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                 if ($inherits_docblock_type && $signature_type) {
                     $checked_types = array_diff_key($param_type->getAtomicTypes(), $signature_type->getAtomicTypes());
-                    $checked_type = $checked_types ? new Union($checked_types) : null;
+                    $checked_type = $checked_types !== [] ? new Union($checked_types) : null;
                 }
 
                 if ($function_param->type_location && !$inherited_type) {

@@ -586,7 +586,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         }
 
         return self::finishReconciliation(
-            $remaining_types
+            $remaining_types !== []
                 ? TypeCombiner::combine($remaining_types)->setProperties([
                     'ignore_falsable_issues' => $existing_var_type->ignore_falsable_issues,
                     'ignore_nullable_issues' => $existing_var_type->ignore_nullable_issues,
@@ -654,7 +654,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 }
             }
 
-            $list = $properties
+            $list = $properties !== []
                 ? $array_type->withItems($properties, null)
                 : Type::getEmptyArrayAtomic();
             $narrowed_type->removeType('array');
@@ -925,7 +925,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
         if ($redundant || !$types) {
             return self::finishReconciliation(
-                $types ? $existing_var_type : null,
+                $types !== [] ? $existing_var_type : null,
                 $redundant,
                 $report,
                 $existing_var_type,
@@ -1090,7 +1090,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             return null;
         }
 
-        if ($remaining_types) {
+        if ($remaining_types !== []) {
             return new Union($remaining_types);
         }
 

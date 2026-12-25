@@ -362,7 +362,7 @@ final class InstancePropertyAssignmentAnalyzer
             ];
         }
 
-        if (!$assigned_properties) {
+        if ($assigned_properties === []) {
             return;
         }
 

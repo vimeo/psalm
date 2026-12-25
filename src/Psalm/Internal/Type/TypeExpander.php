@@ -1930,7 +1930,7 @@ final class TypeExpander
             $properties[$key] = $value;
         }
 
-        if (!$properties) {
+        if ($properties === []) {
             return $shape->type === 'object'
                 ? [new TObject($shape->from_docblock)]
                 : [new TArray(
