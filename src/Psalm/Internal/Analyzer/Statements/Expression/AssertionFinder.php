@@ -376,6 +376,7 @@ final class AssertionFinder
         bool $inside_conditional = true,
     ): array {
         $if_types = [];
+        $conditional = self::withoutErrorSuppress($conditional);
 
         if ($conditional instanceof PhpParser\Node\Expr\Instanceof_) {
             return self::getAndCheckInstanceofAssertions(
@@ -1318,7 +1319,7 @@ final class AssertionFinder
 
         $first_var_name = $first_arg !== null
             ? ExpressionIdentifier::getExtendedVarId(
-                $first_arg->value,
+                self::withoutErrorSuppress($first_arg->value),
                 $this_class_name,
                 $source,
             )
@@ -5270,6 +5271,8 @@ final class AssertionFinder
         ?string $this_class_name,
         StatementsAnalyzer $source,
     ): ?string {
+        $expr = self::withoutErrorSuppress($expr);
+
         if ($expr instanceof PhpParser\Node\Expr\Cast\String_) {
             $type = $source->node_data->getType($expr->expr);
 
@@ -5283,10 +5286,24 @@ final class AssertionFinder
                 }
             }
 
-            $expr = $expr->expr;
+            $expr = self::withoutErrorSuppress($expr->expr);
         }
 
         return ExpressionIdentifier::getExtendedVarId($expr, $this_class_name, $source);
+    }
+
+    /**
+     * The expression whose value `@$expr` is
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function withoutErrorSuppress(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
+    {
+        while ($expr instanceof PhpParser\Node\Expr\ErrorSuppress) {
+            $expr = $expr->expr;
+        }
+
+        return $expr;
     }
 
     /**
