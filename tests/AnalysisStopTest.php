@@ -685,6 +685,17 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 11', 'UnanalyzedCode 12'],
             ],
+            'variableBoundByReferenceWrittenByExtractAfterAStopInTheLastExpressionsOfAFor' => [
+                '<?php
+                    function f(array $a): void {
+                        $b = &$a;
+                        for ($i = 0; $i < 3; $i++, new Missing(), extract($a)) {
+                            echo $i;
+                        }
+                        echo 1;
+                    }',
+                ['UndefinedClass 4', 'UnanalyzedCode 7'],
+            ],
             'matchOnAVariableAssignedAfterAStopInALoop' => [
                 '<?php
                     /** @param list<int> $l */
