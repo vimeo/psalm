@@ -106,6 +106,8 @@ use Psalm\Node\Expr\BinaryOp\VirtualShiftLeft;
 use Psalm\Node\Expr\BinaryOp\VirtualShiftRight;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualAssign;
+use Psalm\Node\Scalar\VirtualInt;
+use Psalm\Node\Scalar\VirtualString;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
@@ -1991,12 +1993,21 @@ final class AssignmentAnalyzer
         PhpParser\Node\Expr\AssignOp $stmt,
         Context $context,
     ): bool {
+        $left = $stmt->var;
+
+        // `$list[] .= $value` reads no item: the operation takes null, which counts as an empty string or as 0
+        if ($left instanceof PhpParser\Node\Expr\ArrayDimFetch && $left->dim === null) {
+            $left = $stmt instanceof PhpParser\Node\Expr\AssignOp\Concat
+                ? new VirtualString('', $left->getAttributes())
+                : new VirtualInt(0, $left->getAttributes());
+        }
+
         if ($stmt instanceof PhpParser\Node\Expr\AssignOp\BitwiseAnd) {
-            $operation = new VirtualBitwiseAnd($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualBitwiseAnd($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\BitwiseOr) {
-            $operation = new VirtualBitwiseOr($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualBitwiseOr($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\BitwiseXor) {
-            $operation = new VirtualBitwiseXor($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualBitwiseXor($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Coalesce) {
             // the offsets `??=` reads may be missing: it creates them
             for ($var = $stmt->var; $var instanceof PhpParser\Node\Expr\ArrayDimFetch; $var = $var->var) {
@@ -2010,23 +2021,23 @@ final class AssignmentAnalyzer
 
             $operation = new VirtualCoalesce($stmt->var, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Concat) {
-            $operation = new VirtualConcat($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualConcat($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Div) {
-            $operation = new VirtualDiv($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualDiv($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Minus) {
-            $operation = new VirtualMinus($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualMinus($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Mod) {
-            $operation = new VirtualMod($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualMod($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Mul) {
-            $operation = new VirtualMul($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualMul($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Plus) {
-            $operation = new VirtualPlus($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualPlus($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Pow) {
-            $operation = new VirtualPow($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualPow($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\ShiftLeft) {
-            $operation = new VirtualShiftLeft($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualShiftLeft($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\ShiftRight) {
-            $operation = new VirtualShiftRight($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualShiftRight($left, $stmt->expr, $stmt->getAttributes());
         } else {
             throw new UnexpectedValueException('Unknown assign op');
         }
