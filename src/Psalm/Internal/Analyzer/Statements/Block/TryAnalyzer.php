@@ -317,7 +317,7 @@ final class TryAnalyzer
             $try_context->finally_scope?->addVarsAtExit($catch_context->vars_in_scope, $statements_analyzer->codebase);
         }
 
-        if ($continuing_catch_contexts) {
+        if ($continuing_catch_contexts !== []) {
             // after the try, the records of the body hold only merged with those of the catches that go on
             IfElseAnalyzer::mergeArraysBeforeItemWrites(
                 $context,

@@ -545,7 +545,7 @@ final class TypeVariableTracker
                 static fn(TemplateBound $bound): bool => $bound->equality_bound_classlike !== null,
             );
 
-            if (!$bounds_with_equality) {
+            if ($bounds_with_equality === []) {
                 return $nested_bounds;
             }
 

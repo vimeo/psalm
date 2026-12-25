@@ -221,7 +221,7 @@ final class Creator
 
             $replacements = self::getPsr4Or0Paths($current_dir, $composer_json);
 
-            if (!$replacements) {
+            if ($replacements === []) {
                 throw new ConfigCreationException(
                     'Could not located any PSR-0 or PSR-4-compatible paths in ' . $composer_json_location,
                 );
@@ -243,7 +243,7 @@ final class Creator
             $composer_json['autoload']['psr-0'] ?? [],
         );
 
-        if (!$psr_paths) {
+        if ($psr_paths === []) {
             return self::guessPhpFileDirs($current_dir);
         }
 

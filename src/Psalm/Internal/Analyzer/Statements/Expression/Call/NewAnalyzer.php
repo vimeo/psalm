@@ -1945,7 +1945,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
         }
 
-        return $new_types ? Type::combineUnionTypeArray($new_types, $codebase) : null;
+        return $new_types !== [] ? Type::combineUnionTypeArray($new_types, $codebase) : null;
     }
 
     /**
@@ -2511,7 +2511,7 @@ final class NewAnalyzer extends CallAnalyzer
                     }
                 }
 
-                if ($equality_bounds) {
+                if ($equality_bounds !== []) {
                     $generic_param_type = TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
                         $equality_bounds,
                         $codebase,

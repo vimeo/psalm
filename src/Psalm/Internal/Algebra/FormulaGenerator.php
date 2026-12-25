@@ -524,7 +524,7 @@ final class FormulaGenerator
             );
         }
 
-        if (!$clauses) {
+        if ($clauses === []) {
             $possibilities = [$conditional_ref => [(string) $truthy => $truthy]];
             $non_empty_string_comparison = AssertionFinder::getOneWayNonEmptyStringLengthComparison(
                 $conditional,
@@ -625,7 +625,7 @@ final class FormulaGenerator
         // value that follows the assignment
         $right_assigned_ids = self::getAssignedTargetIds($right, $this_class_name, self::getNodeData($source));
 
-        if ($right_assigned_ids) {
+        if ($right_assigned_ids !== []) {
             $left_clauses = self::renameAssignedHaystacks(
                 self::withoutClausesMentioning($left_clauses, $right_assigned_ids),
                 $right_assigned_ids,
@@ -658,7 +658,7 @@ final class FormulaGenerator
             ? self::getAssignedVarIds($right, $this_class_name, self::getNodeData($source))
             : [];
 
-        if ($right_assigned_var_ids) {
+        if ($right_assigned_var_ids !== []) {
             $right_clauses = array_map(
                 static fn(Clause $clause): Clause => $clause->wedge || !$clause->reconcilable
                     ? new Clause(
@@ -1529,8 +1529,8 @@ final class FormulaGenerator
             ? self::getClausesOfAssertions($failing, $conditional_object_id, $creating_object_id)
             : [];
 
-        if (!$failing_clauses) {
-            if ($clauses) {
+        if ($failing_clauses === []) {
+            if ($clauses !== []) {
                 return $clauses;
             }
 

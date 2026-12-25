@@ -93,7 +93,7 @@ final class TemporaryUpdateTest extends TestCase
             $config->setCustomErrorLevel($error_type, $error_level);
         }
 
-        if (!$file_stages) {
+        if ($file_stages === []) {
             throw new UnexpectedValueException('$file_stages should not be empty');
         }
 

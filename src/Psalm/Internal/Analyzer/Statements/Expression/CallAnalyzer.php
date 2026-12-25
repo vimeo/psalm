@@ -394,7 +394,7 @@ abstract class CallAnalyzer
             $function_storage,
         );
 
-        if (!$param_property_mutations) {
+        if ($param_property_mutations === []) {
             return;
         }
 
@@ -852,7 +852,7 @@ abstract class CallAnalyzer
             );
         }
 
-        if ($intersection_method_ids) {
+        if ($intersection_method_ids !== []) {
             $method_params = self::widenIntersectionParams(
                 $codebase,
                 $statements_analyzer,
@@ -2560,7 +2560,7 @@ abstract class CallAnalyzer
                 $assertions = self::removeThisAssertions($assertions);
             }
 
-            if (!$assertions) {
+            if ($assertions === []) {
                 continue;
             }
 
@@ -2851,7 +2851,7 @@ abstract class CallAnalyzer
             }
         }
 
-        if ($type_assertions) {
+        if ($type_assertions !== []) {
             $template_type_map = [];
             $changed_var_ids = [];
 
@@ -3163,7 +3163,7 @@ abstract class CallAnalyzer
                         static fn($lower_bound): bool => (bool)$lower_bound->equality_bound_classlike,
                     );
 
-                    if (!$bounds_with_equality) {
+                    if ($bounds_with_equality === []) {
                         continue;
                     }
 
