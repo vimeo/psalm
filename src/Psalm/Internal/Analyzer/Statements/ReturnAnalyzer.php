@@ -1141,7 +1141,7 @@ final class ReturnAnalyzer
                 }
             }
 
-            if ($generator_types) {
+            if ($generator_types !== []) {
                 $has_generator = true;
                 $return_types = [...$return_types, ...$generator_types];
             } else {
@@ -1696,11 +1696,12 @@ final class ReturnAnalyzer
     }
 
     /**
-     * PHP can't take a reference of a nullsafe chain
+     * Whether an expression is a link of a chain with a nullsafe access, which PHP skips with the rest of the chain
+     * when the object is null, and can't take a reference of
      *
      * @psalm-capabilities read-props
      */
-    private static function isNullsafeChain(PhpParser\Node\Expr $expr): bool
+    public static function isNullsafeChain(PhpParser\Node\Expr $expr): bool
     {
         while (true) {
             if ($expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch

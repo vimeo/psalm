@@ -58,7 +58,6 @@ use Psalm\Issue\ImmutableDependency;
 use Psalm\Issue\ImplementationRequirementViolation;
 use Psalm\Issue\InaccessibleMethod;
 use Psalm\Issue\InaccessibleProperty;
-use Psalm\Issue\InternalClass;
 use Psalm\Issue\InvalidEnumCaseValue;
 use Psalm\Issue\InvalidExtendClass;
 use Psalm\Issue\InvalidInterfaceImplementation;
@@ -1846,7 +1845,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     && !self::isReservedClassName($atomic->value, $codebase),
             );
 
-            if ($signature_classes) {
+            if ($signature_classes !== []) {
                 /** @psalm-suppress UnusedMethodCall This call has the side effect of creating issues */
                 (new Union($signature_classes))->check(
                     $statements_source,
@@ -2237,7 +2236,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     'PropertyNotSetInConstructor',
                 );
 
-                if ($existing_issues) {
+                if ($existing_issues !== []) {
                     IssueBuffer::addIssues([$this->getFilePath() => $existing_issues]);
                     continue;
                 }
@@ -2272,7 +2271,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
         }
 
-        if (!$uninitialized_properties) {
+        if ($uninitialized_properties === []) {
             return;
         }
 
@@ -2822,6 +2821,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $this->checkTraitAdaptations($aliases, $stmt, $storage, $previous_trait_analyzer);
 
+        // a trait used by a trait is reported in that trait, so its suppressions apply too
+        $use_suppressed_issues = $storage->suppressed_issues + $this->getSuppressedIssues();
+        if ($previous_trait_analyzer !== null) {
+            $use_suppressed_issues = $previous_trait_analyzer->storage->suppressed_issues + $use_suppressed_issues;
+        }
+
         $previous_context_include_location = $class_context->include_location;
 
         foreach ($stmt->traits as $trait_name) {
@@ -2884,9 +2889,17 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                 : ''),
                         new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
                     ),
-                    $storage->suppressed_issues + $this->getSuppressedIssues(),
+                    $use_suppressed_issues,
                 );
             }
+
+            self::checkInternalInheritance(
+                $trait_storage,
+                $fq_trait_name,
+                ($previous_trait_analyzer ?? $this)->getFQCLN(),
+                new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
+                $use_suppressed_issues,
+            );
 
             if ($trait_storage->extension_requirement !== null) {
                 $extension_requirement = $codebase->classlikes->getUnAliasedName(
@@ -3187,7 +3200,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         array $hooks,
         Context $class_context,
     ): void {
-        if (!$hooks) {
+        if ($hooks === []) {
             return;
         }
 
@@ -3503,10 +3516,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $global_context ? clone $global_context : null,
         );
 
-        if ($stmt->name->name !== '__construct'
-            && $config->reportIssueInFile('InvalidReturnType', $source->getFilePath())
-            && $class_context->self
-        ) {
+        if ($stmt->name->name !== '__construct' && $class_context->self) {
             self::analyzeClassMethodReturnType(
                 $stmt,
                 $method_analyzer,
@@ -3993,6 +4003,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
+            self::checkInternalInheritance(
+                $interface_storage,
+                $fq_interface_name,
+                $fq_class_name,
+                $code_location,
+                $suppressed_issues,
+            );
+
             $this->checkTemplateParams(
                 $interface_storage,
                 $code_location,
@@ -4327,18 +4345,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
-            if (!NamespaceAnalyzer::isWithinAny($fq_class_name, $parent_class_storage->internal)) {
-                IssueBuffer::maybeAdd(
-                    new InternalClass(
-                        $parent_fq_class_name . ' is internal to '
-                            . InternalClass::listToPhrase($parent_class_storage->internal)
-                            . ' but called from ' . $fq_class_name,
-                        $code_location,
-                        $parent_fq_class_name,
-                    ),
-                    $suppressed_issues,
-                );
-            }
+            self::checkInternalInheritance(
+                $parent_class_storage,
+                $parent_fq_class_name,
+                $fq_class_name,
+                $code_location,
+                $suppressed_issues,
+            );
 
             if (!Capabilities::allowsAnyOf($parent_class_storage->capabilities, $storage->capabilities)) {
                 IssueBuffer::maybeAdd(

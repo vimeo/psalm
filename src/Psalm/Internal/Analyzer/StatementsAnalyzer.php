@@ -489,7 +489,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         ?Context $global_context = null,
         ?int $block_start = null,
     ): ?bool {
-        if (!$stmts) {
+        if ($stmts === []) {
             return null;
         }
 
@@ -1624,7 +1624,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             );
         }
 
-        if ($new_issues) {
+        if ($new_issues !== []) {
             $this->removeSuppressedIssues($new_issues);
         }
 

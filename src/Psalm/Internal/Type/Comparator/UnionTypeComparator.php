@@ -17,6 +17,7 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClassString;
@@ -451,6 +452,7 @@ final class UnionTypeComparator
                 if ($ignore_false
                     && $container_type_part instanceof TFalse
                     && !$input_type_part instanceof TFalse
+                    && $input_type_part::class !== TBool::class
                 ) {
                     continue;
                 }
@@ -1102,7 +1104,7 @@ final class UnionTypeComparator
             }
         }
 
-        if (!$container_cases) {
+        if ($container_cases === []) {
             return $input_parts;
         }
 
@@ -1416,7 +1418,7 @@ final class UnionTypeComparator
             static fn(Atomic $container_part): bool => !$container_part instanceof TCallable,
         );
 
-        if (!$other_parts) {
+        if ($other_parts === []) {
             return false;
         }
 

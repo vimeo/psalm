@@ -189,7 +189,7 @@ final class OverlayOracleTest extends TestCase
 
         $filesystem = new Filesystem();
         $filesystem->dumpFile(self::$project . '/changed', $changed);
-        $process = self::psalm(['--overlay=' . $file . '=changed', '--output-format=json'], $new_issues ? 2 : 0);
+        $process = self::psalm(['--overlay=' . $file . '=changed', '--output-format=json'], $new_issues !== [] ? 2 : 0);
         /** @var array{new_issues: list<IssueArray>} $answer */
         $answer = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
 

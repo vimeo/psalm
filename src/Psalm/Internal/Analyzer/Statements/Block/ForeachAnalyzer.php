@@ -1992,7 +1992,7 @@ final class ForeachAnalyzer
             }
         }
 
-        if ($raw_object_types) {
+        if ($raw_object_types !== []) {
             $message = 'Possibly undesired iteration over regular object ' . reset($raw_object_types);
             $location = new CodeLocation($statements_analyzer, $expr);
 

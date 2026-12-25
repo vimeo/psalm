@@ -435,7 +435,7 @@ final class ReturnTypeAnalyzer
             )
             : null;
 
-        if (!$inferred_return_type_parts) {
+        if ($inferred_return_type_parts === []) {
             $did_explicitly_return = true;
         }
 
@@ -494,7 +494,7 @@ final class ReturnTypeAnalyzer
         }
         $inferred_return_type_parts = array_values($inferred_return_type_parts);
 
-        $inferred_return_type = $inferred_return_type_parts
+        $inferred_return_type = $inferred_return_type_parts !== []
             ? Type::combineUnionTypeArray($inferred_return_type_parts, $codebase)
             : Type::getVoid();
 
@@ -541,17 +541,19 @@ final class ReturnTypeAnalyzer
             return;
         }
 
+        // Psalter can be given a path with ignored files, and a method may come from an ignored trait
         $write_return_type = static fn(
             Union $type,
             bool $docblock_only = false,
-        ): bool => self::addOrUpdateReturnType(
-            $function,
-            $project_analyzer,
-            $type,
-            $source,
-            $docblock_only || self::isDocblockOnlyFix($project_analyzer, $unsafe_return_type, $type),
-            $function_like_storage,
-        );
+        ): bool => $codebase->config->mustBeIgnored($source->getFilePath())
+            || self::addOrUpdateReturnType(
+                $function,
+                $project_analyzer,
+                $type,
+                $source,
+                $docblock_only || self::isDocblockOnlyFix($project_analyzer, $unsafe_return_type, $type),
+                $function_like_storage,
+            );
 
         if (!$return_type) {
             if ($function instanceof Closure || $function instanceof ArrowFunction) {
@@ -755,7 +757,7 @@ final class ReturnTypeAnalyzer
                     return;
                 }
 
-                if (IssueBuffer::accepts(
+                IssueBuffer::maybeAdd(
                     new InvalidReturnType(
                         'The declared return type \''
                         . $declared_return_type->getId()
@@ -765,9 +767,9 @@ final class ReturnTypeAnalyzer
                     ),
                     $suppressed_issues,
                     true,
-                )) {
-                    return;
-                }
+                );
+
+                return;
             }
 
             // the purity of the generator a generator function-like returns is the declared one:

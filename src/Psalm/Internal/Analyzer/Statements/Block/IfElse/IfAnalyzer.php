@@ -81,7 +81,7 @@ final class IfAnalyzer
             $omit_keys += array_intersect_key($cond_referenced_var_ids, $clause->possibilities);
         }
 
-        if (!$omit_keys) {
+        if ($omit_keys === []) {
             return $cond_referenced_var_ids;
         }
 
@@ -113,6 +113,8 @@ final class IfAnalyzer
     ): ?bool {
         $cond_referenced_var_ids = $if_conditional_scope->cond_referenced_var_ids;
 
+        $restored_var_ids = self::restoreVarsWhereFallenThrough($stmt, $if_context);
+
         $active_if_types = [];
 
         $reconcilable_if_types = Algebra::getTruthsFromFormula(
@@ -134,7 +136,7 @@ final class IfAnalyzer
         $changed_var_ids = [];
 
         // if the if has an || in the conditional, we cannot easily reason about it
-        if ($reconcilable_if_types) {
+        if ($reconcilable_if_types !== []) {
             $types_before = $if_context->vars_in_scope;
 
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
@@ -173,6 +175,14 @@ final class IfAnalyzer
             }
         }
 
+        self::narrowRestoredVars(
+            $statements_analyzer,
+            $stmt->cond,
+            $if_context,
+            $restored_var_ids,
+            $reconcilable_if_types,
+        );
+
         $outer_context->vars_possibly_in_scope =
             $if_context->vars_possibly_in_scope + $outer_context->vars_possibly_in_scope;
 
@@ -183,7 +193,7 @@ final class IfAnalyzer
         $assigned_var_ids = $if_context->assigned_var_ids;
         $possibly_assigned_var_ids = $if_context->possibly_assigned_var_ids;
         $if_context->assigned_var_ids = [];
-        $if_context->possibly_assigned_var_ids = [];
+        $if_context->possibly_assigned_var_ids = $restored_var_ids;
 
         if ($statements_analyzer->analyze(
             $stmt->stmts,
@@ -289,7 +299,7 @@ final class IfAnalyzer
             array_diff_key($if_conditional_scope->assigned_in_conditional_var_ids, $outer_context->vars_in_scope),
         ));
 
-        if ($vars_to_update) {
+        if ($vars_to_update !== []) {
             // update() replaces the part of the type that enters the if, which is only known when the code skipping
             // the if cannot see the same values (unlike with `if ($b || $a === null)`). Without an else, the type
             // after the if is then the one at the end of its body or at the start of the implicit else. A mixed
@@ -361,6 +371,85 @@ final class IfAnalyzer
         );
 
         return null;
+    }
+
+    /**
+     * The statements of a case that falls through run before the conditions of the next cases, so without what these
+     * assign
+     *
+     * @return array<string, bool> the variables given back the type from before those conditions
+     */
+    private static function restoreVarsWhereFallenThrough(PhpParser\Node\Stmt\If_ $stmt, Context $if_context): array
+    {
+        /** @var array<string, ?Union> $restore_vars */
+        $restore_vars = $stmt->getAttribute('switchFallthroughRestoreVars', []);
+        $restored_var_ids = [];
+
+        foreach ($restore_vars as $var_id => $restored_type) {
+            if ($restored_type === null) {
+                unset($if_context->vars_in_scope[$var_id]);
+            } else {
+                $if_context->vars_in_scope[$var_id] = $restored_type;
+            }
+
+            $restored_var_ids[$var_id] = true;
+        }
+
+        return $restored_var_ids;
+    }
+
+    /**
+     * The clauses of the context lack those that narrowed the type a restored variable had while the condition was
+     * analysed, as the left of an `&&` does
+     *
+     * @param array<string, bool> $restored_var_ids
+     * @param array<string, mixed> $reconciled_types the variables narrowed by the clauses of the context
+     */
+    private static function narrowRestoredVars(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $cond,
+        Context $if_context,
+        array $restored_var_ids,
+        array $reconciled_types,
+    ): void {
+        $var_ids = array_diff_key($restored_var_ids, $reconciled_types);
+        $var_ids = array_intersect_key($var_ids, $if_context->vars_in_scope);
+
+        if (!$var_ids) {
+            return;
+        }
+
+        $cond_id = spl_object_id($cond);
+        $truths = array_intersect_key(
+            Algebra::getTruthsFromFormula(FormulaGenerator::getFormula(
+                $cond_id,
+                $cond_id,
+                $cond,
+                $if_context->self,
+                $statements_analyzer,
+                $statements_analyzer->codebase,
+            )),
+            $var_ids,
+        );
+
+        if (!$truths) {
+            return;
+        }
+
+        $changed_var_ids = [];
+
+        // without a location, as the case reported what is wrong with its condition
+        [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
+            $truths,
+            [],
+            $if_context->vars_in_scope,
+            $if_context->references_in_scope,
+            $changed_var_ids,
+            [],
+            $statements_analyzer,
+            $statements_analyzer->getTemplateTypeMap() ?? [],
+            $if_context->inside_loop,
+        );
     }
 
     /**
@@ -479,7 +568,7 @@ final class IfAnalyzer
         // this filters out coercions to expected types in ArgumentAnalyzer
         $assigned_in_conditional_var_ids = array_filter($assigned_in_conditional_var_ids);
 
-        if (!$assigned_in_conditional_var_ids) {
+        if ($assigned_in_conditional_var_ids === []) {
             return;
         }
 
@@ -728,7 +817,7 @@ final class IfAnalyzer
                 : $type;
         }
 
-        $branch_range = $branch_nodes
+        $branch_range = $branch_nodes !== []
             ? [
                 $branch_nodes[array_key_first($branch_nodes)]->getStartFilePos(),
                 $branch_nodes[array_key_last($branch_nodes)]->getEndFilePos(),

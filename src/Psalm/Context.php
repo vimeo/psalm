@@ -384,7 +384,8 @@ final class Context
     public array $negated_phantom_classes = [];
 
     /**
-     * A list of functions checked with function_exists
+     * The functions, and the methods whatever their class (`::method`, `::$` when their name isn't known), checked with
+     * function_exists, method_exists and is_callable
      *
      * @var array<lowercase-string,true>
      */
@@ -1287,7 +1288,7 @@ final class Context
             $keys[] = $key;
         }
 
-        if (!$keys) {
+        if ($keys === []) {
             return;
         }
 
@@ -1648,7 +1649,7 @@ final class Context
         $references = array_keys($this->references_in_scope, $var_id, true);
         unset($this->referenced_counts[$var_id]);
 
-        if (!$references) {
+        if ($references === []) {
             return;
         }
 
@@ -3073,7 +3074,7 @@ final class Context
             }
         }
 
-        if (!$vars_to_remove) {
+        if ($vars_to_remove === []) {
             return;
         }
 

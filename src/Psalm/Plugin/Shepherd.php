@@ -9,6 +9,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\VersionUtils;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\AfterAnalysisInterface;
@@ -93,6 +94,13 @@ final class Shepherd implements AfterAnalysisInterface
         AfterAnalysisEvent $event,
     ): void {
         $progress = $event->getCodebase()->progress;
+
+        if (Deadline::hasStopped()) {
+            $progress->warning('Results not sent to Shepherd: the analysis stopped at its --timeout');
+
+            return;
+        }
+
         $endpoint = $event->getCodebase()->config->shepherd_endpoint;
         $scheme = strtolower((string) parse_url($endpoint, PHP_URL_SCHEME));
 

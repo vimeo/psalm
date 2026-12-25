@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -136,7 +137,7 @@ final class TernaryAnalyzer
 
         $changed_var_ids = [];
 
-        if ($reconcilable_if_types) {
+        if ($reconcilable_if_types !== []) {
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_if_types,
                 AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
@@ -292,6 +293,14 @@ final class TernaryAnalyzer
             $pre_cond_remove_vars,
             $pre_cond_assigned_var_ids,
         );
+
+        if ($if_exits !== $else_exits) {
+            $context->phantom_functions += GuardedClasses::functionsWhenResult(
+                $statements_analyzer,
+                $stmt->cond,
+                $else_exits,
+            );
+        }
 
         self::setResultType($statements_analyzer, $stmt, $context);
 
