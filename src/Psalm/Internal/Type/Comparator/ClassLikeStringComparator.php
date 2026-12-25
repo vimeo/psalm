@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TCallableObject;
@@ -17,6 +18,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TUnknownClassString;
+use Psalm\Type\Union;
 
 use function ltrim;
 
@@ -126,6 +128,19 @@ final class ClassLikeStringComparator
     }
 
     /**
+     * @return list<TClassString>
+     * @psalm-pure
+     */
+    public static function expandUnionBound(TTemplateParamClass $class_string): array
+    {
+        $union_bound = $class_string->getEffectiveUnionBound();
+
+        return $union_bound === null
+            ? []
+            : TypeLocalizer::getClassStringsOf($union_bound->getAtomicTypes(), $class_string);
+    }
+
+    /**
      * @param TClassString|TLiteralClassString $input_type_part
      * @param TClassString|TLiteralClassString $container_type_part
      */
@@ -180,9 +195,17 @@ final class ClassLikeStringComparator
             return false;
         }
 
+        $container_union_bound = $container_type_part instanceof TTemplateParamClass
+            ? $container_type_part->getEffectiveUnionBound()
+            : null;
+        $input_union_bound = $input_type_part instanceof TTemplateParamClass
+            ? $input_type_part->getEffectiveUnionBound()
+            : null;
+
         $is_unbounded = $container_type_part instanceof TClassString
             && $container_type_part->as === 'object'
-            && !$container_type_part->as_type;
+            && !$container_type_part->as_type
+            && $container_union_bound === null;
 
         // a class name is not the name of an enum, nor of an interface
         if ($container_type_part instanceof TClassString
@@ -202,6 +225,7 @@ final class ClassLikeStringComparator
         if ($input_type_part instanceof TClassString
             && $input_type_part->as === 'object'
             && !$input_type_part->as_type
+            && $input_union_bound === null
         ) {
             if ($atomic_comparison_result) {
                 $atomic_comparison_result->type_coerced = true;
@@ -228,6 +252,18 @@ final class ClassLikeStringComparator
                     ? $input_type_part->as
                     : $input_type_part->value,
             );
+
+        if ($container_union_bound !== null || $input_union_bound !== null) {
+            return UnionTypeComparator::isContainedBy(
+                $codebase,
+                $input_union_bound ?? new Union([$fake_input_object]),
+                $container_union_bound ?? new Union([$fake_container_object]),
+                false,
+                false,
+                $atomic_comparison_result,
+                $allow_interface_equality,
+            );
+        }
 
         $isContainedBy = AtomicTypeComparator::isContainedBy(
             $codebase,

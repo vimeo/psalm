@@ -2329,7 +2329,7 @@ return array (
       'new' => 
       array (
         0 => 'string',
-        'input' => 'string',
+        'string' => 'string',
         'mode=' => '3|4',
       ),
     ),

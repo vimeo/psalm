@@ -99,7 +99,6 @@ use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
-use function array_find;
 use function array_intersect_key;
 use function array_key_exists;
 use function array_key_first;
@@ -819,33 +818,56 @@ final class TypeParser
     ): TTemplateParamClass {
         $as_type = null;
         $template_bound = null;
+        $union_bound = null;
 
-        // the first type of the bound that has a class name, or any object
-        $bound = $as->hasMixed()
-            ? new TObject($from_docblock)
-            : array_find(
-                $as->getAtomicTypes(),
-                static fn(Atomic $t): bool => $t instanceof TObject
-                    || $t instanceof TIterable
-                    || $t instanceof TTemplateParam
-                    || $t instanceof TNamedObject,
-            );
+        if (!$as->hasMixed()) {
+            $bounds = [];
+            $has_object = false;
 
-        if ($bound === null) {
-            throw new TypeParseTreeException(
-                'Invalid templated classname \'' . $as->getSingleAtomic()->getId() . '\'',
-            );
-        }
+            foreach ($as->getAtomicTypes() as $t) {
+                if ($t instanceof TObject) {
+                    $has_object = true;
 
-        if ($bound instanceof TIterable) {
-            $as_type = new TGenericObject('Traversable', $bound->type_params, false, false, [], $from_docblock);
-            $as = $as->getBuilder()->substitute(new Union([$bound]), new Union([$as_type]))->freeze();
-        } elseif ($bound instanceof TTemplateParam) {
-            $template_bound = $bound;
-            $bound_type = $bound->as->isSingleAtomic() ? $bound->as->getSingleAtomic() : null;
-            $as_type = $bound_type instanceof TNamedObject ? $bound_type : null;
-        } elseif ($bound instanceof TNamedObject) {
-            $as_type = $bound;
+                    break;
+                }
+
+                if ($t instanceof TIterable) {
+                    $traversable = new TGenericObject(
+                        'Traversable',
+                        $t->type_params,
+                        false,
+                        false,
+                        [],
+                        $from_docblock,
+                    );
+                    $as = $as->getBuilder()->substitute(new Union([$t]), new Union([$traversable]))->freeze();
+                    $bounds[] = $traversable;
+                } elseif ($t instanceof TTemplateParam || $t instanceof TNamedObject) {
+                    $bounds[] = $t;
+                }
+            }
+
+            if (!$has_object) {
+                if ($bounds === []) {
+                    throw new TypeParseTreeException(
+                        'Invalid templated classname \'' . $as->getSingleAtomic()->getId() . '\'',
+                    );
+                }
+
+                if (count($bounds) === 1) {
+                    $bound = $bounds[0];
+
+                    if ($bound instanceof TTemplateParam) {
+                        $template_bound = $bound;
+                        $bound_type = $bound->as->isSingleAtomic() ? $bound->as->getSingleAtomic() : null;
+                        $as_type = $bound_type instanceof TNamedObject ? $bound_type : null;
+                    } else {
+                        $as_type = $bound;
+                    }
+                } else {
+                    $union_bound = new Union($bounds);
+                }
+            }
         }
 
         return new TTemplateParamClass(
@@ -857,6 +879,7 @@ final class TypeParser
             $is_interface,
             $is_enum,
             $template_bound,
+            union_bound: $union_bound,
         );
     }
 
@@ -1125,7 +1148,7 @@ final class TypeParser
             }
         }
 
-        if (!$generic_params) {
+        if ($generic_params === []) {
             throw new TypeParseTreeException('No generic params provided for type');
         }
 
@@ -1865,7 +1888,7 @@ final class TypeParser
             $atomic_types[] = new TNull($from_docblock);
         }
 
-        if (!$atomic_types) {
+        if ($atomic_types === []) {
             throw new TypeParseTreeException(
                 'No atomic types found',
             );
@@ -3442,7 +3465,7 @@ final class TypeParser
         }
 
         if ($type === 'object') {
-            return $constant_keys
+            return $constant_keys !== []
                 ? new TShapeWithConstantKeys($properties, $constant_keys, [], 'object', false, null, $from_docblock)
                 : new TObjectWithProperties($properties, [], [], $from_docblock);
         }
@@ -3473,7 +3496,7 @@ final class TypeParser
             return new TArray([Type::getNever($from_docblock), Type::getNever($from_docblock)], $from_docblock);
         }
 
-        if (!$properties) {
+        if ($properties === []) {
             $is_list = $type === 'list';
         }
 
@@ -3505,7 +3528,7 @@ final class TypeParser
             }
         }
 
-        if (!$properties) {
+        if ($properties === []) {
             $fallback_params ??= [
                 $is_list ? Type::getListKey($from_docblock) : Type::getArrayKey($from_docblock),
                 Type::getMixed(false, $from_docblock),
@@ -3522,7 +3545,7 @@ final class TypeParser
                 : new TArray($fallback_params, $from_docblock);
         }
 
-        if ($constant_keys) {
+        if ($constant_keys !== []) {
             return new TShapeWithConstantKeys(
                 $properties,
                 $constant_keys,
@@ -3575,7 +3598,7 @@ final class TypeParser
     ): TObjectWithProperties {
         $narrowed_from = $first->narrowed_from + $second->narrowed_from;
 
-        if ($narrowed_from) {
+        if ($narrowed_from !== []) {
             $first_declared = $first->narrowed_from + $first->properties;
             $second_declared = $second->narrowed_from + $second->properties;
             $declared = self::mergeProperties($first_declared, $second_declared, $codebase);

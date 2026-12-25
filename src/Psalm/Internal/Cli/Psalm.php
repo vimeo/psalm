@@ -20,6 +20,7 @@ use Psalm\Internal\CliUtils;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\ReferenceMapGenerator;
 use Psalm\Internal\Composer;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\Fork\ThreadCount;
 use Psalm\Internal\IncludeCollector;
@@ -32,6 +33,7 @@ use Psalm\Internal\Provider\FileStorageCacheProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Stubs\Generator\StubsGenerator;
+use Psalm\Internal\Testing\TestRun;
 use Psalm\Internal\VersionUtils;
 use Psalm\IssueBuffer;
 use Psalm\Progress\DebugProgress;
@@ -105,6 +107,7 @@ use const STDERR;
 require_once __DIR__ . '/../ErrorHandler.php';
 require_once __DIR__ . '/../CliUtils.php';
 require_once __DIR__ . '/../Composer.php';
+require_once __DIR__ . '/../Deadline.php';
 require_once __DIR__ . '/../IncludeCollector.php';
 require_once __DIR__ . '/../../IssueBuffer.php';
 require_once __DIR__ . '/../../Report.php';
@@ -170,9 +173,12 @@ final class Psalm
         'stats',
         'threads:',
         'scan-threads:',
+        'timeout:',
         'update-baseline',
         'use-baseline:',
         'use-ini-defaults',
+        'test::',
+        'test-receipt:',
         'version',
         'php-version:',
         'generate-json-map:',
@@ -243,6 +249,9 @@ final class Psalm
         self::startPerformanceCollector($options, $given_option_names);
 
         $min_type_coverage = self::parseMinTypeCoverageOption($options);
+
+        // before the autoloaders of the project, which may block too
+        self::startDeadline($options);
 
         CliUtils::setMemoryLimit($options);
 
@@ -383,6 +392,8 @@ final class Psalm
             );
         }
 
+        $receipt_path = self::initTest($options, $paths_to_check !== null, $overlay_cwd);
+
         if ($paths_to_check !== null && isset($options['min-type-coverage'])) {
             fwrite(STDERR, 'Cannot check the minimum type coverage when checking specific files' . PHP_EOL);
             exit(1);
@@ -496,6 +507,10 @@ final class Psalm
         );
 
         $project_analyzer->record_references = isset($options['record-references']);
+
+        $project_analyzer->test_run = isset($options['test'])
+            ? new TestRun($project_analyzer->getCodebase(), $receipt_path)
+            : null;
 
         $start_time = microtime(true);
 
@@ -746,6 +761,80 @@ final class Psalm
 
         fwrite(STDERR, '--min-type-coverage expects a percentage from 0 to 100 with at most two decimals' . PHP_EOL);
         exit(1);
+    }
+
+    private static function startDeadline(array $options): void
+    {
+        if (!isset($options['timeout'])) {
+            return;
+        }
+
+        if (!is_string($options['timeout']) || !preg_match('/^[1-9][0-9]{0,8}\z/', $options['timeout'])) {
+            fwrite(STDERR, '--timeout expects a number of seconds, once' . PHP_EOL);
+            exit(1);
+        }
+
+        // these read or write what a stopped run leaves incomplete (the short options aren't synced yet)
+        $complete_run_options = [
+            'init',
+            'i',
+            'set-baseline',
+            'update-baseline',
+            'find-references-to',
+            'generate-stubs',
+            'generate-json-map',
+            'dump-taint-graph',
+            'test',
+        ];
+
+        foreach ($complete_run_options as $name) {
+            if (isset($options[$name])) {
+                fwrite(STDERR, '--timeout cannot be used with ' . ($name === 'i' ? '-' : '--') . $name . PHP_EOL);
+                exit(1);
+            }
+        }
+
+        Deadline::start((int) $options['timeout']);
+    }
+
+    /**
+     * @param array<string, false|list<false|string>|string> $options
+     * @param-out array<string, false|list<false|string>|string> $options
+     * @return ?string the absolute path of the receipt that `--test-receipt=PATH` asks for
+     */
+    private static function initTest(array &$options, bool $has_paths, string $cwd): ?string
+    {
+        $test = $options['test'] ?? null;
+        $receipt = $options['test-receipt'] ?? null;
+
+        if ($test === null && $receipt === null) {
+            return null;
+        }
+
+        $path = is_string($receipt) ? Path::makeAbsolute($receipt, $cwd) : null;
+        $error = match (true) {
+            $test === null => '--test-receipt needs --test',
+            $test !== false => '--test takes no value',
+            $path === null && $receipt !== null => '--test-receipt takes one path',
+            $path !== null && file_exists($path) => $path . ' already exists',
+            $has_paths || isset($options['set-baseline']) || isset($options['update-baseline'])
+                || isset($options['clear-cache']) || isset($options['clear-global-cache'])
+                || isset($options['consolidate-cache'])
+                => '--test cannot be combined with file paths, --set-baseline, --update-baseline, --clear-cache,'
+                    . ' --clear-global-cache or --consolidate-cache',
+            default => null,
+        };
+
+        if ($error !== null) {
+            fwrite(STDERR, $error . PHP_EOL);
+            exit(1);
+        }
+
+        // the baseline hides errors, and a server must not reuse the issues of this run, which hold its witnesses
+        $options['ignore-baseline'] = false;
+        $options['no-reference-cache'] = false;
+
+        return $path;
     }
 
     /**
@@ -1104,7 +1193,7 @@ final class Psalm
     ): never {
         $issues_by_file = IssueBuffer::getIssuesData();
 
-        if (!$issues_by_file) {
+        if ($issues_by_file === []) {
             $init_level = 1;
         } else {
             $codebase = $project_analyzer->getCodebase();
@@ -1119,7 +1208,7 @@ final class Psalm
         self::writeConfig($current_dir, $init_source_dir, $init_level, $vendor_dir);
 
         echo 'Created psalm.xml with errorLevel ' . $init_level
-            . ($issues_by_file ? ' (picked from the issues found' : ' (no issues found')
+            . ($issues_by_file !== [] ? ' (picked from the issues found' : ' (no issues found')
             . '; 1 is the strictest, 8 the most lenient)' . "\n"
             . self::getInitLevelNote($init_level)
             . 'Run Psalm again to analyze the project' . "\n";
@@ -1529,7 +1618,7 @@ final class Psalm
         if ($flow_graph !== null && $dump_taint_graph !== null) {
             file_put_contents($dump_taint_graph, "digraph Taints {\n\t".
                 implode("\n\t", array_map(
-                    static fn(array $edges) => '"'.implode('" -> "', $edges).'"',
+                    static fn(array $edges): string => '"'.implode('" -> "', $edges).'"',
                     $flow_graph->summarizeEdges(),
                 )) .
                 "\n}\n");
@@ -1616,6 +1705,9 @@ final class Psalm
                 `auto` (the default) uses the scanThreads setting of the config, or else one thread per CPU Psalm may
                 use. `-INT` and `INT%` are as for --threads.
 
+            --timeout=SECONDS
+                Stop after this many seconds: report the files analysed so far and exit with status 124.
+
             --diff, --no-diff
                 Accepted for compatibility and ignored: diff mode is disabled, every run checks all files.
 
@@ -1680,6 +1772,15 @@ final class Psalm
                 Update the baseline by removing fixed issues. This will not add new issues to the baseline
 
                 Add --include-php-versions to also include a list of PHP extension versions
+
+        Testing:
+            --test
+                Test a plugin or stubs: check the `// error: IssueType "text"` comments and the
+                Psalm\Testing\assertType() calls in fixtures/ next to the config.
+                Exits with 0 if they hold, 2 if not, 255 if not all was analyzed.
+
+            --test-receipt=PATH
+                With --test: write what Psalm found to the new file PATH, as JSON for test runners.
 
         Plugins:
             --plugin=PATH

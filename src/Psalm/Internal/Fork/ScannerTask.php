@@ -21,7 +21,7 @@ final class ScannerTask implements Task
     /**
      * @psalm-mutation-free
      */
-    public function __construct(private string $file)
+    public function __construct(private readonly string $file)
     {
     }
     #[Override]

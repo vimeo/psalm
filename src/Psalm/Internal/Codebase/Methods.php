@@ -687,7 +687,7 @@ final class Methods
                 $types[] = new TNull();
             }
 
-            return $types ? new Union($types) : Type::getNever();
+            return $types !== [] ? new Union($types) : Type::getNever();
         }
 
         if (!$appearing_fq_class_storage->user_defined

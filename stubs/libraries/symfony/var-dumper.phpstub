@@ -1,0 +1,23 @@
+<?php
+
+// The taints of symfony/var-dumper. Loaded when the analysed code uses the package (see Config::visitStubFiles()): the
+// functions keep the signatures of symfony/var-dumper 8.
+//
+// Both print their arguments, as var_dump() does. Unlike it they aren't html sinks: HtmlDumper escapes what it prints.
+
+/**
+ * @psalm-taint-specialize
+ * @psalm-flow ($vars) -> return
+ * @psalm-taint-sink user_secret $vars
+ * @psalm-taint-sink system_secret $vars
+ * @psalm-taint-sink pii $vars
+ */
+function dump(mixed ...$vars): mixed {}
+
+/**
+ * @psalm-taint-specialize
+ * @psalm-taint-sink user_secret $vars
+ * @psalm-taint-sink system_secret $vars
+ * @psalm-taint-sink pii $vars
+ */
+function dd(mixed ...$vars): never {}

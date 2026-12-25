@@ -203,6 +203,14 @@ final class SwitchAnalyzer
                 $context,
                 $switch_scope->possibly_redefined_vars,
             );
+
+            self::addVarsAssignedByConditions(
+                $statements_analyzer,
+                $case_writes,
+                $context,
+                $switch_scope,
+                $no_case_goes_on,
+            );
         }
 
         // each way out of the switch may leave a mixed variable with the value of another assignment
@@ -278,6 +286,7 @@ final class SwitchAnalyzer
      *
      * @return array{list<array{PhpParser\Node\Stmt\Case_, string, list<string>}>, bool} the cases with their exit type
      *     and their control actions, and whether one that is not the last falls through
+     * @psalm-capabilities read-props
      */
     private static function getCaseExits(
         StatementsAnalyzer $statements_analyzer,
@@ -305,6 +314,7 @@ final class SwitchAnalyzer
      * @param Context $context the one the switch is in
      * @param bool $is_analysed whether the statements of the case are analysed: which calls never return is then known
      * @return list<string> the control actions of the case
+     * @psalm-capabilities read-props
      */
     public static function getCaseActions(
         StatementsAnalyzer $statements_analyzer,
@@ -397,7 +407,7 @@ final class SwitchAnalyzer
             ...array_values(array_filter($switch_scope->switch_var_negations, $still_holds)),
         ]));
 
-        if (!$truths) {
+        if ($truths === []) {
             return [[], $clauses];
         }
 
@@ -499,6 +509,96 @@ final class SwitchAnalyzer
                 );
             }
         }
+    }
+
+    /**
+     * Gives the context what the case conditions assigned, which all ran where no case matches
+     */
+    private static function addVarsAssignedByConditions(
+        StatementsAnalyzer $statements_analyzer,
+        BranchWrites $case_writes,
+        Context $context,
+        SwitchScope $switch_scope,
+        bool $no_case_goes_on,
+    ): void {
+        $cond_vars_in_scope = self::narrowVarsAssignedByConditions($statements_analyzer, $context, $switch_scope);
+
+        if ($no_case_goes_on) {
+            // one by one, which writes the references to them too
+            foreach ($cond_vars_in_scope as $var_id => $type) {
+                $context->vars_in_scope[$var_id] = $type;
+            }
+
+            $context->assigned_var_ids += $switch_scope->cond_assigned_var_ids;
+        } else {
+            self::addPossiblyRedefinedVars(
+                $statements_analyzer,
+                $case_writes,
+                $context,
+                $cond_vars_in_scope,
+            );
+
+            foreach (array_intersect_key($cond_vars_in_scope, $switch_scope->partial_new_vars) as $var_id => $type) {
+                $switch_scope->partial_new_vars[$var_id] = Type::combineUnionTypes(
+                    $switch_scope->partial_new_vars[$var_id],
+                    $type,
+                );
+            }
+        }
+
+        $context->vars_possibly_in_scope = [
+            ...$context->vars_possibly_in_scope,
+            ...$switch_scope->cond_vars_possibly_in_scope,
+        ];
+    }
+
+    /**
+     * What the case conditions assigned, narrowed by the negations of the conditions: those about the value a variable
+     * had before one of them assigned it are already dropped
+     *
+     * @return array<string, Union>
+     */
+    private static function narrowVarsAssignedByConditions(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        SwitchScope $switch_scope,
+    ): array {
+        SwitchCaseAnalyzer::narrowVarsWhereNotMatched($statements_analyzer, $switch_scope);
+
+        $cond_vars_in_scope = $switch_scope->cond_vars_in_scope;
+
+        if (!$cond_vars_in_scope) {
+            return [];
+        }
+
+        $truths = Algebra::getTruthsFromFormula(Algebra::simplifyCNF([
+            ...$switch_scope->negated_clauses,
+            ...array_values($switch_scope->switch_var_negations),
+        ]));
+
+        if (!$truths) {
+            return $cond_vars_in_scope;
+        }
+
+        $narrowed_var_ids = [];
+
+        [$narrowed_vars] = Reconciler::reconcileKeyedTypes(
+            $truths,
+            [],
+            [...$context->vars_in_scope, ...$cond_vars_in_scope],
+            [],
+            $narrowed_var_ids,
+            [],
+            $statements_analyzer,
+            [],
+            $context->inside_loop,
+        );
+
+        foreach ($cond_vars_in_scope as $var_id => $type) {
+            $cond_vars_in_scope[$var_id] = $narrowed_vars[$var_id] ?? $type;
+        }
+
+        return $cond_vars_in_scope;
     }
 
     /**

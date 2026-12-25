@@ -242,7 +242,7 @@ final class Job
 
         $this->files = $files;
 
-        if (!$files) {
+        if ($files === []) {
             $this->overlay_issues = [];
             $this->base_issues = [];
 
@@ -321,7 +321,7 @@ final class Job
         }
 
         $lines = array_values(array_filter(explode("\n", $this->fresh_output)));
-        $answer = $lines ? json_decode($lines[0], true) : null;
+        $answer = $lines !== [] ? json_decode($lines[0], true) : null;
 
         if (is_array($answer) && isset($answer['error']) && is_array($answer['error'])) {
             $this->fail(self::getFailure($answer['error']['kind'] ?? null, $answer['error']['message'] ?? null));

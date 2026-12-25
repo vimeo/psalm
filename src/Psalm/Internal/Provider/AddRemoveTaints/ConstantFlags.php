@@ -82,7 +82,7 @@ use function strtolower;
  *
  * @internal
  */
-final class ConstantFlags
+final readonly class ConstantFlags
 {
     /** The bits of a value that isn't constant: it has none for sure, and may have any */
     private const UNKNOWN = [0, -1];
@@ -106,9 +106,9 @@ final class ConstantFlags
      * @psalm-mutation-free
      */
     private function __construct(
-        private readonly Codebase $codebase,
-        private readonly ?string $self,
-        private readonly ?StatementsAnalyzer $statements_analyzer = null,
+        private Codebase $codebase,
+        private ?string $self,
+        private ?StatementsAnalyzer $statements_analyzer = null,
     ) {
     }
 
@@ -563,6 +563,8 @@ final class ConstantFlags
     /**
      * The value the statement gives the constant if it is a `const` statement or a call of the builtin define()
      * declaring it
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getConstantValueOfDeclaration(Node $declaration, string $namespace, string $const_id): ?Expr
     {

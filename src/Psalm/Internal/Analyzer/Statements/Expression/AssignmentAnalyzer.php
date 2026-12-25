@@ -73,6 +73,7 @@ use Psalm\Issue\LoopInvalidation;
 use Psalm\Issue\MixedArrayAccess;
 use Psalm\Issue\MixedAssignment;
 use Psalm\Issue\NoValue;
+use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\NullReference;
 use Psalm\Issue\ParseError;
 use Psalm\Issue\PossiblyInvalidArrayAccess;
@@ -1021,6 +1022,12 @@ final class AssignmentAnalyzer
                     $comment_type,
                     $extended_var_id,
                     $comment_type_location,
+                    self::getVarAnnotationsToRemove(
+                        $statements_analyzer,
+                        $var_comments,
+                        $destructuring_var_comments === null ? $var_id : $extended_var_id,
+                        $destructuring_var_comments === null,
+                    ),
                 );
             }
 
@@ -1068,6 +1075,9 @@ final class AssignmentAnalyzer
         }
 
         if ($extended_var_id !== null) {
+            // `$a = gettype($a)`
+            $assign_value_type = Context::getTypeIndependentOf($assign_value_type, $extended_var_id, true);
+
             $context->forgetMethodResultsDependingOn($extended_var_id);
             $context->forgetFunctionCallsDependingOn($extended_var_id);
 
@@ -1267,7 +1277,6 @@ final class AssignmentAnalyzer
             $assign_value_type,
             $var_id,
             $context,
-            $extended_var_id,
             $var_comments,
         ) === false
         ) {
@@ -1292,18 +1301,27 @@ final class AssignmentAnalyzer
             // in a pass a loop analyses again, the value stays never
             $stays_never = $context->vars_in_scope[$var_id]->isNever()
                 && (IssueBuffer::acceptsOrRecords(
-                    new NoValue(
-                        'All possible types for this assignment were invalidated - This may be dead code',
-                        new CodeLocation($statements_analyzer, $assign_var),
-                    ),
+                    $context->vars_in_scope[$var_id]->kind_from_docblock
+                        ? new NoValueGivenDocblockType(
+                            'The docblock types leave no possible value for this assignment',
+                            new CodeLocation($statements_analyzer, $assign_var),
+                        )
+                        : new NoValue(
+                            'All possible types for this assignment were invalidated - This may be dead code',
+                            new CodeLocation($statements_analyzer, $assign_var),
+                        ),
                     $statements_analyzer->getSuppressedIssues(),
                 ) || IssueBuffer::isRecordingRepeatedAnalysis());
 
             if (!$stays_never && $context->vars_in_scope[$var_id]->isNever()) {
                 // if the error is suppressed, do not treat it as never anymore
-                $new_mutable = $context->vars_in_scope[$var_id]->getBuilder()->addType(new TMixed);
-                $new_mutable->removeType('never');
-                $context->vars_in_scope[$var_id] = $new_mutable->freeze();
+                // (where only a docblock rules the value out, the code is reachable while it is never)
+                if (!$context->vars_in_scope[$var_id]->kind_from_docblock) {
+                    $new_mutable = $context->vars_in_scope[$var_id]->getBuilder()->addType(new TMixed);
+                    $new_mutable->removeType('never');
+                    $context->vars_in_scope[$var_id] = $new_mutable->freeze();
+                }
+
                 $context->has_returned = false;
             }
 
@@ -1347,7 +1365,6 @@ final class AssignmentAnalyzer
         Union $assign_value_type,
         ?string $var_id,
         Context $context,
-        ?string $extended_var_id,
         array $var_comments,
     ): ?bool {
         if ($assign_var instanceof PhpParser\Node\Expr\Variable) {
@@ -1409,6 +1426,8 @@ final class AssignmentAnalyzer
 
     /**
      * Whether an assignment of the chain `$a = $b->p = 1` is to a property PHP converts what is assigned to
+     *
+     * @psalm-capabilities read-props
      */
     private static function chainStoresAConvertedValue(PhpParser\Node\Expr $assign_value): bool
     {
@@ -1557,18 +1576,64 @@ final class AssignmentAnalyzer
         return [$var_comment_type, $type_location];
     }
 
+    /**
+     * The `@var` and `@psalm-var` that type a variable: without an unnecessary one, the one it overrides would apply.
+     * None if they override a `@phpstan-var` of another type, which stays.
+     *
+     * @param list<VarDocblockComment> $var_comments
+     * @return list<DocblockTypeLocation>
+     * @psalm-capabilities read-props
+     */
+    private static function getVarAnnotationsToRemove(
+        StatementsAnalyzer $statements_analyzer,
+        array $var_comments,
+        ?string $var_id,
+        bool $include_unnamed,
+    ): array {
+        $locations = [];
+        $type_id = null;
+        $phpstan_type_id = null;
+
+        foreach ($var_comments as $var_comment) {
+            if ($var_comment->var_id === null ? !$include_unnamed : $var_comment->var_id !== $var_id) {
+                continue;
+            }
+
+            $type_id = $var_comment->type?->getId();
+
+            if ($var_comment->from_phpstan) {
+                $phpstan_type_id = $type_id;
+                continue;
+            }
+
+            $location = $var_comment->getTypeLocation($statements_analyzer);
+
+            if ($location !== null) {
+                $locations[] = $location;
+            }
+        }
+
+        return $phpstan_type_id === null || $phpstan_type_id === $type_id ? $locations : [];
+    }
+
+    /**
+     * @param list<DocblockTypeLocation> $annotations_to_remove
+     */
     private static function reportUnnecessaryVarAnnotation(
         StatementsAnalyzer $statements_analyzer,
         Union $var_comment_type,
         string $var_id,
         DocblockTypeLocation $type_location,
+        array $annotations_to_remove,
     ): void {
         if ($statements_analyzer->codebase->shouldFixIssueType(
             'UnnecessaryVarAnnotation',
             $statements_analyzer->getFilePath(),
             $statements_analyzer->getSuppressedIssues(),
         )) {
-            FileManipulationBuffer::addVarAnnotationToRemove($type_location);
+            foreach ($annotations_to_remove as $annotation_location) {
+                FileManipulationBuffer::addVarAnnotationToRemove($annotation_location);
+            }
         } else {
             IssueBuffer::maybeAdd(
                 new UnnecessaryVarAnnotation(
@@ -1657,7 +1722,13 @@ final class AssignmentAnalyzer
             && $existing_var_type->getId() === $var_comment_type->getId()
             && !$var_comment_type->isMixed(true)
         ) {
-            self::reportUnnecessaryVarAnnotation($statements_analyzer, $var_comment_type, $var_id, $type_location);
+            self::reportUnnecessaryVarAnnotation(
+                $statements_analyzer,
+                $var_comment_type,
+                $var_id,
+                $type_location,
+                [$type_location],
+            );
         }
 
         // what was known about the elements of the previous type doesn't hold for the declared one
@@ -2548,7 +2619,7 @@ final class AssignmentAnalyzer
                 }
             }
 
-            return $item_types ? Type::combineUnionTypeArray($item_types, $codebase) : null;
+            return $item_types !== [] ? Type::combineUnionTypeArray($item_types, $codebase) : null;
         }
 
         if ($expr instanceof PropertyFetch) {
@@ -3259,6 +3330,9 @@ final class AssignmentAnalyzer
         return self::getDestructuredOffsetValue($statements_analyzer, $item, $offset);
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function isChangedByLoop(PhpParser\Node\Expr $key): bool
     {
         return $key->getAttribute(self::CHANGED_BY_LOOP_ATTRIBUTE) === true;
@@ -3770,6 +3844,7 @@ final class AssignmentAnalyzer
      * and the first entry decides whether the entries are keyed.
      *
      * @param PhpParser\Node\Expr\List_|PhpParser\Node\Expr\Array_ $assign_var
+     * @psalm-capabilities read-props
      */
     private static function getDestructuringCompileError(
         PhpParser\Node\Expr $assign_var,
