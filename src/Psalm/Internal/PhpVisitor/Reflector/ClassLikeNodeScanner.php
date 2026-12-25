@@ -646,6 +646,11 @@ final class ClassLikeNodeScanner
             }
 
             foreach ($pseudo_methods as [$method, $is_psalm_tag]) {
+                // a real file scanned during stub registration doesn't replace what a stub declares
+                if (!$is_stub_file && self::hasStubbedPseudoMethod($storage, $method)) {
+                    continue;
+                }
+
                 $functionlike_node_scanner = new FunctionLikeNodeScanner(
                     $this->codebase,
                     $this->file_scanner,
@@ -2977,6 +2982,32 @@ final class ClassLikeNodeScanner
         }
 
         return $referenced_names;
+    }
+
+    /**
+     * Whether a stub of the class itself, not of an ancestor, has a `@method` of the name and kind of $method
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function hasStubbedPseudoMethod(
+        ClassLikeStorage $storage,
+        PhpParser\Node\Stmt\ClassMethod $method,
+    ): bool {
+        $method_name_lc = $method->name->toLowerString();
+
+        [$pseudo_method, $declaring_id] = $method->isStatic()
+            ? [
+                $storage->pseudo_static_methods[$method_name_lc] ?? null,
+                $storage->declaring_pseudo_static_method_ids[$method_name_lc] ?? null,
+            ]
+            : [
+                $storage->pseudo_methods[$method_name_lc] ?? null,
+                $storage->declaring_pseudo_method_ids[$method_name_lc] ?? null,
+            ];
+
+        return $pseudo_method !== null
+            && $pseudo_method->stubbed
+            && $declaring_id?->fq_class_name === $storage->name;
     }
 
     /**

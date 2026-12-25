@@ -43,10 +43,37 @@ class DB extends Facade
     {
         return 1;
     }
+
+    /** @return non-empty-string */
+    public static function inherited(): string
+    {
+    }
+
+    /** @return non-empty-string */
+    public function inheritedOnInstance(): string
+    {
+    }
 }
 
+/**
+ * @method static non-empty-string taggedInBoth()
+ * @method non-empty-string taggedInBothOnInstance()
+ */
 class Cache extends Store
 {
+    public static function taggedInBoth(): string
+    {
+    }
+
+    public function taggedInBothOnInstance(): string
+    {
+    }
+
+    /** @return non-empty-string */
+    public static function declaredInBoth(): string
+    {
+    }
+
     /**
      * @template T
      * @param Closure(): T $closure

@@ -1793,6 +1793,11 @@ final class FunctionLikeNodeScanner
                 return false;
             }
 
+            // a real file scanned during stub registration doesn't replace what a stub declares
+            if ($declared_storage->stubbed && !$this->codebase->scanner->isStubFile($this->file_path)) {
+                return false;
+            }
+
             // skip methods based on @since docblock tag: version-specific stubs declare the
             // same method more than once with per-version signatures, and only the one whose
             // @since matches the analysed version must be registered (registering the others
