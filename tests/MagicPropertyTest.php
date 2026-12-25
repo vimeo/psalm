@@ -3294,6 +3294,39 @@ final class MagicPropertyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'propertyTagOfAnArrayObjectNeedsNoMagicMethod' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     */
+                    class Annotation extends ArrayObject {
+                        public function getName(): string {
+                            return $this->name;
+                        }
+                    }
+
+                    class Child extends Annotation {}
+
+                    /**
+                     * @property int $position
+                     * @extends ArrayIterator<string, mixed>
+                     */
+                    class Items extends ArrayIterator {}
+
+                    $child = new Child(["name" => "a"], ArrayObject::ARRAY_AS_PROPS);
+                    if (isset($child->name)) {
+                        $child->name = $child->name . "b";
+                    }
+
+                    $items = new Items([], ArrayIterator::ARRAY_AS_PROPS);
+                    $items->position = 1;
+                    $position = $items->position;',
+                'assertions' => [
+                    '$position' => 'int',
+                ],
+                'ignored_issues' => ['ImmutableDependency'],
+            ],
             'pseudoPropertyWithoutMagicGetOnNullableReceiverInCoalesce' => [
                 'code' => '<?php
                     /**
@@ -3758,6 +3791,18 @@ final class MagicPropertyTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedThisPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - Instance property Page::$y is not defined, but a docblock of Page declares it: add __get() to Page, or set usePhpDocPropertiesWithoutMagicCall="true" in the config',
+            ],
+            'propertyOfAnArrayObjectWithoutATagIsUndefined' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     */
+                    final class Annotation extends ArrayObject {}
+
+                    $annotation = new Annotation([], ArrayObject::ARRAY_AS_PROPS);
+                    $annotation->other = "a";',
+                'error_message' => 'UndefinedPropertyAssignment',
             ],
             'annotationWithoutSetterSaysHowToWriteItThroughThis' => [
                 'code' => '<?php
