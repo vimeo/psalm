@@ -106,9 +106,13 @@ final class ElseIfAnalyzer
         // the following elseifs and the else run where this condition is false
         $else_context->phantom_classes = [
             ...$phantom_classes_before_cond,
-            ...GuardedClasses::unknownWhenResult($elseif->cond, false, $codebase),
+            ...GuardedClasses::unknownWhenResult($statements_analyzer, $elseif->cond, false),
         ];
-        $else_context->phantom_functions += GuardedClasses::functionsWhenResult($elseif->cond, false);
+        $else_context->phantom_functions += GuardedClasses::functionsWhenResult(
+            $statements_analyzer,
+            $elseif->cond,
+            false,
+        );
 
         // the condition is analysed on a copy of $else_context where the earlier conditions being false narrow
         // it: what the condition assigns is assigned for the elseifs and the else after it too
@@ -228,7 +232,7 @@ final class ElseIfAnalyzer
         $newly_reconciled_var_ids = [];
 
         // if the elseif has an || in the conditional, we cannot easily reason about it
-        if ($reconcilable_elseif_types) {
+        if ($reconcilable_elseif_types !== []) {
             $types_before = $elseif_context->vars_in_scope;
 
             [$elseif_context->vars_in_scope, $elseif_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
@@ -335,7 +339,7 @@ final class ElseIfAnalyzer
                     $statements_analyzer,
                 );
 
-                $if_scope->reasonable_clauses = $elseif_exit_clauses
+                $if_scope->reasonable_clauses = $elseif_exit_clauses !== []
                     ? Algebra::combineOredClauses(
                         $if_scope->reasonable_clauses,
                         $elseif_exit_clauses,
@@ -386,7 +390,7 @@ final class ElseIfAnalyzer
         array $parent_remove_vars,
     ): array {
         foreach (array_diff_assoc($elseif_context->parent_remove_vars, $parent_remove_vars) as $var_id => $_) {
-            $else_context->removeVarFromConflictingClauses($var_id);
+            $else_context->removeVarFromConflictingClauses($var_id, is_written: false);
         }
 
         foreach ($else_context->getItemsForgottenIn($post_condition_context, $parent_remove_vars) as $var_id) {
@@ -397,7 +401,7 @@ final class ElseIfAnalyzer
         $changed_var_ids = array_diff_assoc($else_context->parent_remove_vars, $parent_remove_vars);
 
         // what the earlier conditions being false narrowed and the condition left as it was stays narrowed
-        if ($changed_var_ids) {
+        if ($changed_var_ids !== []) {
             foreach ($post_condition_context->vars_in_scope as $var_id => $type) {
                 if (isset($changed_var_ids[$var_id]) || BranchWrites::isItemOfAny($var_id, $changed_var_ids)) {
                     $else_context->vars_in_scope[$var_id] = $type;

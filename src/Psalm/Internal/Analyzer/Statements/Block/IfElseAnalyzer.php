@@ -52,9 +52,11 @@ use Psalm\Type\Union;
 
 use function array_diff_key;
 use function array_fill_keys;
+use function array_filter;
 use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_unique;
 use function array_values;
@@ -225,7 +227,11 @@ final class IfElseAnalyzer
         // this has to go on a separate line because the phar compactor messes with precedence
         $scope_to_clone = $if_scope->post_leaving_if_context ?? $post_if_context;
         $else_context = clone $scope_to_clone;
-        $else_context->phantom_functions += GuardedClasses::functionsWhenResult($stmt->cond, false);
+        $else_context->phantom_functions += GuardedClasses::functionsWhenResult(
+            $statements_analyzer,
+            $stmt->cond,
+            false,
+        );
         IfConditionalAnalyzer::narrowVarsWhereFalse($statements_analyzer, $if_conditional_scope, $else_context);
 
         // the else runs when every operand of an `||` was evaluated and falsy, so what they assigned is known there
@@ -320,6 +326,12 @@ final class IfElseAnalyzer
             $context->negated_phantom_files += $else_context->negated_phantom_files;
             $context->phantom_functions += $else_context->phantom_functions;
             $context->addConstantsOf($else_context);
+        } elseif ($stmt->else) {
+            $context->phantom_functions += self::getFunctionsCheckedByRemainingBranches(
+                $statements_analyzer,
+                $stmt,
+                $stmt->else,
+            );
         }
 
         if ($context->loop_scope) {
@@ -1149,7 +1161,7 @@ final class IfElseAnalyzer
 
         $new_clauses = self::getGuardedClauses($negated_clauses, $assertions);
 
-        if ($new_clauses) {
+        if ($new_clauses !== []) {
             $context->clauses = Algebra::simplifyCNF([...$context->clauses, ...$new_clauses]);
         }
     }
@@ -1257,7 +1269,7 @@ final class IfElseAnalyzer
         }
 
 
-        if ($new_clauses) {
+        if ($new_clauses !== []) {
             $context->clauses = Algebra::simplifyCNF([...$context->clauses, ...$new_clauses]);
         }
     }
@@ -1507,7 +1519,7 @@ final class IfElseAnalyzer
 
         $context->phantom_classes = [
             ...$phantom_classes_before_cond,
-            ...GuardedClasses::unknownWhenResult($stmt->cond, false, $codebase),
+            ...GuardedClasses::unknownWhenResult($statements_analyzer, $stmt->cond, false),
         ];
 
         // the elseifs and the else run where the condition is false too
@@ -1645,5 +1657,55 @@ final class IfElseAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * The functions one of which is known to exist after the if: the else leaves, and so does each branch whose
+     * condition doesn't check any
+     *
+     * @return array<lowercase-string, true>
+     */
+    private static function getFunctionsCheckedByRemainingBranches(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\If_ $stmt,
+        PhpParser\Node\Stmt\Else_ $else,
+    ): array {
+        $branches = [$stmt, ...$stmt->elseifs];
+        $checked_functions = array_map(
+            static fn(PhpParser\Node\Stmt\If_|PhpParser\Node\Stmt\ElseIf_ $branch): array
+                => GuardedClasses::functionsWhenResult($statements_analyzer, $branch->cond, true),
+            $branches,
+        );
+
+        if (!array_filter($checked_functions) || !self::leaves($statements_analyzer, $else->stmts)) {
+            return [];
+        }
+
+        $functions = [];
+
+        foreach ($branches as $i => $branch) {
+            if (self::leaves($statements_analyzer, $branch->stmts)) {
+                continue;
+            }
+
+            if ($checked_functions[$i] === []) {
+                return [];
+            }
+
+            $functions += $checked_functions[$i];
+        }
+
+        return $functions;
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @psalm-capabilities read-props
+     */
+    private static function leaves(StatementsAnalyzer $statements_analyzer, array $stmts): bool
+    {
+        return ScopeAnalyzer::leavesScope(
+            ScopeAnalyzer::getControlActions($stmts, $statements_analyzer->node_data, []),
+        );
     }
 }

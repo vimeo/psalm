@@ -73,6 +73,7 @@ use Psalm\Issue\LoopInvalidation;
 use Psalm\Issue\MixedArrayAccess;
 use Psalm\Issue\MixedAssignment;
 use Psalm\Issue\NoValue;
+use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\NullReference;
 use Psalm\Issue\ParseError;
 use Psalm\Issue\PossiblyInvalidArrayAccess;
@@ -651,10 +652,8 @@ final class AssignmentAnalyzer
 
         $was_in_assignment = $context->inside_assignment;
 
-        // the keys of an array item are evaluated before the value, so a variable a key assigns is set in the value
-        $keys = $assign_value !== null && $assign_var instanceof PhpParser\Node\Expr\ArrayDimFetch
-            ? self::getKeysEvaluatedFirst($assign_var)
-            : [];
+        // PHP evaluates these before the value, which sees the variables they write
+        $keys = $assign_value !== null ? self::getKeysEvaluatedFirst($statements_analyzer, $assign_var) : [];
 
         if (!$keys) {
             $loop_var_id = $context->loop_scope !== null
@@ -745,17 +744,52 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * The keys (and what the root array is fetched from) of an array item that PHP evaluates before the value, in
-     * source order, when one of them assigns something. A variable key is only read when the item is written.
+     * What PHP evaluates of the target of an assignment before the value, in source order: the keys, the dynamic names
+     * and the call the target is reached from. The variables, items and properties holding the target are only read
+     * when it is written, and a variable key too. Constant keys are left out: they write nothing.
      *
      * @return list<PhpParser\Node\Expr>
+     * @psalm-capabilities read-props
      */
-    private static function getKeysEvaluatedFirst(PhpParser\Node\Expr\ArrayDimFetch $assign_var): array
-    {
-        $keys = IncDecExpressionAnalyzer::getOperands($assign_var);
-        $assignment = (new PhpParser\NodeFinder())->findFirst($keys, ExpressionIdentifier::isVarWrite(...));
+    private static function getKeysEvaluatedFirst(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node $target,
+    ): array {
+        // `$a[$i++]->b += 1` has evaluated `$a[$i++]`, keys included
+        if ($target instanceof PhpParser\Node\Expr && $statements_analyzer->node_data->isEvaluated($target)) {
+            return [];
+        }
 
-        return $assignment === null ? [] : $keys;
+        if ($target instanceof PhpParser\Node\Expr\Variable) {
+            $keys = [];
+            $key = $target->name;
+        } elseif ($target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $keys = self::getKeysEvaluatedFirst($statements_analyzer, $target->var);
+            $key = $target->dim;
+        } elseif ($target instanceof PhpParser\Node\Expr\PropertyFetch) {
+            $keys = self::getKeysEvaluatedFirst($statements_analyzer, $target->var);
+            $key = $target->name;
+        } elseif ($target instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
+            $keys = self::getKeysEvaluatedFirst($statements_analyzer, $target->class);
+            $key = $target->name;
+        } else {
+            // the items of a destructuring are evaluated after the value
+            return $target instanceof PhpParser\Node\Expr && !$target instanceof PhpParser\Node\Expr\List_
+                ? [$target]
+                : [];
+        }
+
+        if ($key instanceof PhpParser\Node\Expr
+            && !($key instanceof PhpParser\Node\Expr\Variable && is_string($key->name))
+            && !$key instanceof PhpParser\Node\Scalar\String_
+            && !$key instanceof PhpParser\Node\Scalar\Int_
+            && !$key instanceof PhpParser\Node\Expr\ConstFetch
+            && !$key instanceof PhpParser\Node\Expr\ClassConstFetch
+        ) {
+            $keys[] = $key;
+        }
+
+        return $keys;
     }
 
     /**
@@ -799,6 +833,7 @@ final class AssignmentAnalyzer
 
         $base_assign_value = $assign_value;
         $value_goes_to_general_use = false;
+        $base_value_keys = [];
 
         // A foreach has already evaluated its iterable and supplied the type of the item.
         while ($base_assign_value instanceof PhpParser\Node\Expr\Assign
@@ -806,6 +841,10 @@ final class AssignmentAnalyzer
         ) {
             $value_goes_to_general_use = $value_goes_to_general_use
                 || self::isGeneralUseTarget($base_assign_value->var);
+            $base_value_keys = [
+                ...$base_value_keys,
+                ...self::getKeysEvaluatedFirst($statements_analyzer, $base_assign_value->var),
+            ];
             $base_assign_value = $base_assign_value->expr;
         }
 
@@ -813,6 +852,17 @@ final class AssignmentAnalyzer
 
         if ($base_assign_value !== null && $base_assign_value !== $assign_value) {
             $was_inside_general_use = $context->inside_general_use;
+            $context->inside_general_use = true;
+
+            foreach ($base_value_keys as $key) {
+                if (ExpressionAnalyzer::analyze($statements_analyzer, $key, $context) === false) {
+                    $context->inside_general_use = $was_inside_general_use;
+
+                    return null;
+                }
+            }
+
+            $context->inside_general_use = $was_inside_general_use;
 
             // the value reaches every target of the chain, and one we don't know the data flow of is a dead-end usage
             if ($value_goes_to_general_use || self::isGeneralUseTarget($assign_var)) {
@@ -826,8 +876,8 @@ final class AssignmentAnalyzer
             $assign_value_type = $statements_analyzer->node_data->getType($base_assign_value)
                 ?->setProperties(self::NOT_FROM_A_PROPERTY) ?? $assign_value_type;
 
-            // PHP evaluates it once: the assignments it is nested in don't analyse it again
-            $evaluated_base_value = [$base_assign_value];
+            // PHP evaluates them once: the assignments they are nested in don't analyse them again
+            $evaluated_base_value = [...$base_value_keys, $base_assign_value];
             $statements_analyzer->node_data->markEvaluated($evaluated_base_value);
         }
 
@@ -972,6 +1022,12 @@ final class AssignmentAnalyzer
                     $comment_type,
                     $extended_var_id,
                     $comment_type_location,
+                    self::getVarAnnotationsToRemove(
+                        $statements_analyzer,
+                        $var_comments,
+                        $destructuring_var_comments === null ? $var_id : $extended_var_id,
+                        $destructuring_var_comments === null,
+                    ),
                 );
             }
 
@@ -1019,6 +1075,9 @@ final class AssignmentAnalyzer
         }
 
         if ($extended_var_id !== null) {
+            // `$a = gettype($a)`
+            $assign_value_type = Context::getTypeIndependentOf($assign_value_type, $extended_var_id, true);
+
             $context->forgetMethodResultsDependingOn($extended_var_id);
             $context->forgetFunctionCallsDependingOn($extended_var_id);
 
@@ -1218,7 +1277,6 @@ final class AssignmentAnalyzer
             $assign_value_type,
             $var_id,
             $context,
-            $extended_var_id,
             $var_comments,
         ) === false
         ) {
@@ -1243,18 +1301,27 @@ final class AssignmentAnalyzer
             // in a pass a loop analyses again, the value stays never
             $stays_never = $context->vars_in_scope[$var_id]->isNever()
                 && (IssueBuffer::acceptsOrRecords(
-                    new NoValue(
-                        'All possible types for this assignment were invalidated - This may be dead code',
-                        new CodeLocation($statements_analyzer, $assign_var),
-                    ),
+                    $context->vars_in_scope[$var_id]->kind_from_docblock
+                        ? new NoValueGivenDocblockType(
+                            'The docblock types leave no possible value for this assignment',
+                            new CodeLocation($statements_analyzer, $assign_var),
+                        )
+                        : new NoValue(
+                            'All possible types for this assignment were invalidated - This may be dead code',
+                            new CodeLocation($statements_analyzer, $assign_var),
+                        ),
                     $statements_analyzer->getSuppressedIssues(),
                 ) || IssueBuffer::isRecordingRepeatedAnalysis());
 
             if (!$stays_never && $context->vars_in_scope[$var_id]->isNever()) {
                 // if the error is suppressed, do not treat it as never anymore
-                $new_mutable = $context->vars_in_scope[$var_id]->getBuilder()->addType(new TMixed);
-                $new_mutable->removeType('never');
-                $context->vars_in_scope[$var_id] = $new_mutable->freeze();
+                // (where only a docblock rules the value out, the code is reachable while it is never)
+                if (!$context->vars_in_scope[$var_id]->kind_from_docblock) {
+                    $new_mutable = $context->vars_in_scope[$var_id]->getBuilder()->addType(new TMixed);
+                    $new_mutable->removeType('never');
+                    $context->vars_in_scope[$var_id] = $new_mutable->freeze();
+                }
+
                 $context->has_returned = false;
             }
 
@@ -1298,7 +1365,6 @@ final class AssignmentAnalyzer
         Union $assign_value_type,
         ?string $var_id,
         Context $context,
-        ?string $extended_var_id,
         array $var_comments,
     ): ?bool {
         if ($assign_var instanceof PhpParser\Node\Expr\Variable) {
@@ -1360,6 +1426,8 @@ final class AssignmentAnalyzer
 
     /**
      * Whether an assignment of the chain `$a = $b->p = 1` is to a property PHP converts what is assigned to
+     *
+     * @psalm-capabilities read-props
      */
     private static function chainStoresAConvertedValue(PhpParser\Node\Expr $assign_value): bool
     {
@@ -1508,18 +1576,64 @@ final class AssignmentAnalyzer
         return [$var_comment_type, $type_location];
     }
 
+    /**
+     * The `@var` and `@psalm-var` that type a variable: without an unnecessary one, the one it overrides would apply.
+     * None if they override a `@phpstan-var` of another type, which stays.
+     *
+     * @param list<VarDocblockComment> $var_comments
+     * @return list<DocblockTypeLocation>
+     * @psalm-capabilities read-props
+     */
+    private static function getVarAnnotationsToRemove(
+        StatementsAnalyzer $statements_analyzer,
+        array $var_comments,
+        ?string $var_id,
+        bool $include_unnamed,
+    ): array {
+        $locations = [];
+        $type_id = null;
+        $phpstan_type_id = null;
+
+        foreach ($var_comments as $var_comment) {
+            if ($var_comment->var_id === null ? !$include_unnamed : $var_comment->var_id !== $var_id) {
+                continue;
+            }
+
+            $type_id = $var_comment->type?->getId();
+
+            if ($var_comment->from_phpstan) {
+                $phpstan_type_id = $type_id;
+                continue;
+            }
+
+            $location = $var_comment->getTypeLocation($statements_analyzer);
+
+            if ($location !== null) {
+                $locations[] = $location;
+            }
+        }
+
+        return $phpstan_type_id === null || $phpstan_type_id === $type_id ? $locations : [];
+    }
+
+    /**
+     * @param list<DocblockTypeLocation> $annotations_to_remove
+     */
     private static function reportUnnecessaryVarAnnotation(
         StatementsAnalyzer $statements_analyzer,
         Union $var_comment_type,
         string $var_id,
         DocblockTypeLocation $type_location,
+        array $annotations_to_remove,
     ): void {
         if ($statements_analyzer->codebase->shouldFixIssueType(
             'UnnecessaryVarAnnotation',
             $statements_analyzer->getFilePath(),
             $statements_analyzer->getSuppressedIssues(),
         )) {
-            FileManipulationBuffer::addVarAnnotationToRemove($type_location);
+            foreach ($annotations_to_remove as $annotation_location) {
+                FileManipulationBuffer::addVarAnnotationToRemove($annotation_location);
+            }
         } else {
             IssueBuffer::maybeAdd(
                 new UnnecessaryVarAnnotation(
@@ -1608,7 +1722,13 @@ final class AssignmentAnalyzer
             && $existing_var_type->getId() === $var_comment_type->getId()
             && !$var_comment_type->isMixed(true)
         ) {
-            self::reportUnnecessaryVarAnnotation($statements_analyzer, $var_comment_type, $var_id, $type_location);
+            self::reportUnnecessaryVarAnnotation(
+                $statements_analyzer,
+                $var_comment_type,
+                $var_id,
+                $type_location,
+                [$type_location],
+            );
         }
 
         // what was known about the elements of the previous type doesn't hold for the declared one
@@ -2499,7 +2619,7 @@ final class AssignmentAnalyzer
                 }
             }
 
-            return $item_types ? Type::combineUnionTypeArray($item_types, $codebase) : null;
+            return $item_types !== [] ? Type::combineUnionTypeArray($item_types, $codebase) : null;
         }
 
         if ($expr instanceof PropertyFetch) {
@@ -2932,6 +3052,15 @@ final class AssignmentAnalyzer
         $statements_analyzer->node_data->markWrittenByReference($stmt);
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt);
 
+        $source = $statements_analyzer->getSource();
+
+        if ($stmt instanceof PhpParser\Node\Expr\Variable
+            && is_string($stmt->name)
+            && $source instanceof FunctionLikeAnalyzer
+        ) {
+            $source->markPassedByReference($stmt->name);
+        }
+
         if ($stmt instanceof PhpParser\Node\Expr\PropertyFetch
             && ($prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt)) !== null
         ) {
@@ -3201,6 +3330,9 @@ final class AssignmentAnalyzer
         return self::getDestructuredOffsetValue($statements_analyzer, $item, $offset);
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function isChangedByLoop(PhpParser\Node\Expr $key): bool
     {
         return $key->getAttribute(self::CHANGED_BY_LOOP_ATTRIBUTE) === true;
@@ -3712,6 +3844,7 @@ final class AssignmentAnalyzer
      * and the first entry decides whether the entries are keyed.
      *
      * @param PhpParser\Node\Expr\List_|PhpParser\Node\Expr\Array_ $assign_var
+     * @psalm-capabilities read-props
      */
     private static function getDestructuringCompileError(
         PhpParser\Node\Expr $assign_var,

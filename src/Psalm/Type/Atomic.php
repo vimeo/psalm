@@ -276,8 +276,6 @@ abstract class Atomic implements TypeNode, Stringable
                 return TIterable::withoutTypeParams();
 
             case 'never':
-                return new TNever();
-
             case 'never-return':
             case 'never-returns':
             case 'no-return':
@@ -525,7 +523,7 @@ abstract class Atomic implements TypeNode, Stringable
     }
 
     /**
-     * @psalm-pure
+     * @psalm-mutation-free
      */
     public function isCallableType(): bool
     {
@@ -828,7 +826,7 @@ abstract class Atomic implements TypeNode, Stringable
      * @return list<'array_type'|'as'|'as_type'|'as_unknown_type'|'callable'|'classlike_type'|'conditional_type'
      *     |'constant_keys'|'disjoint_shapes'|'disjoint_shapes_beside_empty'|'else_type'|'extra_types'
      *     |'fallback_params'|'if_type'|'offset'|'params'|'properties'|'purity'|'return_type'|'subject_type'
-     *     |'templates'|'type'|'type_params'|'types'|'value'|'value_param'|'values'>
+     *     |'templates'|'type'|'type_params'|'types'|'union_bound'|'value'|'value_param'|'values'>
      * @psalm-pure
      */
     protected function getChildNodeKeys(): array
@@ -906,15 +904,24 @@ abstract class Atomic implements TypeNode, Stringable
      * @psalm-mutation-free
      * @param  array<lowercase-string, string> $aliased_classes
      */
-    abstract public function toPhpString(
+    public function toPhpString(
         ?string $namespace,
         array $aliased_classes,
         ?string $this_class,
         int $analysis_php_version_id,
-    ): ?string;
+    ): ?string {
+        return null;
+    }
 
-    /** @psalm-mutation-free */
-    abstract public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool;
+    /**
+     * Whether the native type is enough, without a docblock. It is for a literal: `5` is declared `int`
+     *
+     * @psalm-mutation-free
+     */
+    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
+    {
+        return false;
+    }
 
     /**
      * @return static

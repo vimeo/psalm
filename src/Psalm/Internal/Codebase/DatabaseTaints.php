@@ -42,9 +42,9 @@ use function ltrim;
 use function preg_match_all;
 use function preg_split;
 use function sprintf;
+use function str_contains;
 use function str_starts_with;
 use function strlen;
-use function strpos;
 use function strtolower;
 use function substr;
 
@@ -1329,7 +1329,11 @@ final class DatabaseTaints
         }
 
         if ($expr instanceof FuncCall && $expr->name instanceof Name && !$expr->isFirstClassCallable()
-            && TaintStore::getCalledFunctionId($statements_analyzer, $expr->name) === 'sprintf'
+            && $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                $expr->name,
+                $statements_analyzer,
+                ['sprintf'],
+            ) !== null
         ) {
             $text = self::getSprintfText($statements_analyzer, $expr->getArgs(), $holes);
             if ($text !== null) {
@@ -1411,7 +1415,7 @@ final class DatabaseTaints
                 $text .= sprintf('%' . $flags . $width . $precision . $type, $literal);
             } elseif ($type === 's' && $flags === '' && $width === '' && $precision === '') {
                 $text .= self::getText($statements_analyzer, $argument->value, $holes);
-            } elseif ($type !== 'c' && $type !== 's' && strpos($flags, '\'') === false) {
+            } elseif ($type !== 'c' && $type !== 's' && !str_contains($flags, '\'')) {
                 $holes[] = $argument->value;
                 $text .= SqlStatement::HOLE_MARKER . (count($holes) - 1) . SqlStatement::HOLE_MARKER;
             } else {

@@ -176,21 +176,6 @@ final class TTemplateParam extends Atomic
     }
 
     /**
-     * @param array<lowercase-string, string> $aliased_classes
-     * @return null
-     * @psalm-pure
-     */
-    #[Override]
-    public function toPhpString(
-        ?string $namespace,
-        array $aliased_classes,
-        ?string $this_class,
-        int $analysis_php_version_id,
-    ): ?string {
-        return null;
-    }
-
-    /**
      * @param  array<lowercase-string, string> $aliased_classes
      */
     #[Override]
@@ -226,15 +211,6 @@ final class TTemplateParam extends Atomic
     protected function getChildNodeKeys(): array
     {
         return ['as', 'extra_types'];
-    }
-
-    /**
-     * @psalm-pure
-     */
-    #[Override]
-    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
-    {
-        return false;
     }
 
     /**

@@ -524,7 +524,7 @@ final class FormulaGenerator
             );
         }
 
-        if (!$clauses) {
+        if ($clauses === []) {
             $possibilities = [$conditional_ref => [(string) $truthy => $truthy]];
             $non_empty_string_comparison = AssertionFinder::getOneWayNonEmptyStringLengthComparison(
                 $conditional,
@@ -625,7 +625,7 @@ final class FormulaGenerator
         // value that follows the assignment
         $right_assigned_ids = self::getAssignedTargetIds($right, $this_class_name, self::getNodeData($source));
 
-        if ($right_assigned_ids) {
+        if ($right_assigned_ids !== []) {
             $left_clauses = self::renameAssignedHaystacks(
                 self::withoutClausesMentioning($left_clauses, $right_assigned_ids),
                 $right_assigned_ids,
@@ -658,7 +658,7 @@ final class FormulaGenerator
             ? self::getAssignedVarIds($right, $this_class_name, self::getNodeData($source))
             : [];
 
-        if ($right_assigned_var_ids) {
+        if ($right_assigned_var_ids !== []) {
             $right_clauses = array_map(
                 static fn(Clause $clause): Clause => $clause->wedge || !$clause->reconcilable
                     ? new Clause(
@@ -1472,7 +1472,6 @@ final class FormulaGenerator
 
     /**
      * @psalm-assert-if-true PhpParser\Node\Expr\CallLike $conditional
-     * @psalm-capabilities read-props
      */
     private static function isConditionalCall(PhpParser\Node\Expr $conditional, FileSource $source): bool
     {
@@ -1530,8 +1529,8 @@ final class FormulaGenerator
             ? self::getClausesOfAssertions($failing, $conditional_object_id, $creating_object_id)
             : [];
 
-        if (!$failing_clauses) {
-            if ($clauses) {
+        if ($failing_clauses === []) {
+            if ($clauses !== []) {
                 return $clauses;
             }
 
@@ -2170,6 +2169,7 @@ final class FormulaGenerator
      * @param list<Clause> $clauses
      * @param array<string, true> $assigned_ids
      * @return list<Clause>
+     * @psalm-capabilities read-props
      */
     private static function renameAssignedHaystacks(
         array $clauses,
@@ -2631,8 +2631,12 @@ final class FormulaGenerator
         }
     }
 
-    /** @psalm-mutation-free */
-    private static function bindsItemByReference(PhpParser\Node\Expr $target): bool
+    /**
+     * Whether a destructuring binds an item to a reference: `[&$a]`, `[[$a, &$b]]`
+     *
+     * @psalm-mutation-free
+     */
+    public static function bindsItemByReference(PhpParser\Node\Expr $target): bool
     {
         if ($target instanceof PhpParser\Node\Expr\List_ || $target instanceof PhpParser\Node\Expr\Array_) {
             foreach ($target->items as $item) {

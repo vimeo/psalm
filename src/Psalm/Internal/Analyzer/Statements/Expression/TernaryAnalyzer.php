@@ -11,10 +11,12 @@ use Psalm\Exception\ScopeAnalysisException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
+use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -135,7 +137,7 @@ final class TernaryAnalyzer
 
         $changed_var_ids = [];
 
-        if ($reconcilable_if_types) {
+        if ($reconcilable_if_types !== []) {
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_if_types,
                 AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
@@ -255,8 +257,8 @@ final class TernaryAnalyzer
         // a branch that never finishes (throw, exit) leaves the other one as the only way past the ternary
         $if_type = $stmt->if ? $statements_analyzer->node_data->getType($stmt->if) : null;
         $else_type = $statements_analyzer->node_data->getType($stmt->else);
-        $if_exits = $if_type !== null && $if_type->isNever();
-        $else_exits = $else_type !== null && $else_type->isNever();
+        $if_exits = ScopeAnalyzer::neverReturns($if_type);
+        $else_exits = ScopeAnalyzer::neverReturns($else_type);
 
         $if_branch = new TernaryBranch(
             $if_context,
@@ -291,6 +293,14 @@ final class TernaryAnalyzer
             $pre_cond_remove_vars,
             $pre_cond_assigned_var_ids,
         );
+
+        if ($if_exits !== $else_exits) {
+            $context->phantom_functions += GuardedClasses::functionsWhenResult(
+                $statements_analyzer,
+                $stmt->cond,
+                $else_exits,
+            );
+        }
 
         self::setResultType($statements_analyzer, $stmt, $context);
 

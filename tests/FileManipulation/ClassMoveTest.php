@@ -12,7 +12,7 @@ use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
 
-use function strpos;
+use function str_contains;
 
 final class ClassMoveTest extends DeferredAnalyzerTestCase
 {
@@ -28,7 +28,7 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
         array $migrations,
     ): void {
         $test_name = $this->getTestName();
-        if (strpos($test_name, 'SKIPPED-') !== false) {
+        if (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
@@ -1495,6 +1495,47 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                         public function c(): void {
                             throw $this;
                         }
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassKeepsTheTypeAliasInThrows' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A extends \Exception {}
+
+                    /** @psalm-type Failure = \LogicException|A */
+                    class C {
+                        /** @throws Failure */
+                        public function a(): void {}
+
+                        /** @throws A */
+                        public function b(): void {}
+                    }
+
+                    class D extends \Exception {
+                        /** @throws self|A */
+                        public function c(): void {}
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B extends \Exception {}
+
+                    /** @psalm-type Failure = \LogicException|B */
+                    class C {
+                        /** @throws Failure */
+                        public function a(): void {}
+
+                        /** @throws B */
+                        public function b(): void {}
+                    }
+
+                    class D extends \Exception {
+                        /** @throws self|A */
+                        public function c(): void {}
                     }',
                 'migrations' => [
                     'Ns\A' => 'Ns\B',

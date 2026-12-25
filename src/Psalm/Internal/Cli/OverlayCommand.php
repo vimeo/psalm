@@ -491,7 +491,7 @@ final class OverlayCommand
             $write = null;
             $except = null;
 
-            if ($read) {
+            if ($read !== []) {
                 $timeout = $deadline !== null ? max(0.0, $deadline - microtime(true)) : 1.0;
                 @stream_select($read, $write, $except, (int) $timeout, (int) (fmod($timeout, 1.0) * 1_000_000.0));
             } else {

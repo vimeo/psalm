@@ -1003,7 +1003,26 @@ final class TypeExpander
             }
         }
 
-        if ($return_type instanceof TClassString
+        if ($return_type instanceof TTemplateParamClass
+            && $return_type->union_bound !== null
+        ) {
+            $new_union_bound = $this->expand($return_type->union_bound);
+
+            if ($new_union_bound !== $return_type->union_bound) {
+                $return_type = new TTemplateParamClass(
+                    $return_type->param_name,
+                    $return_type->as,
+                    $return_type->as_type,
+                    $return_type->defining_class,
+                    $return_type->from_docblock,
+                    $return_type->is_interface,
+                    $return_type->is_enum,
+                    $return_type->template_bound,
+                    $return_type->narrowed_bounds,
+                    $new_union_bound,
+                );
+            }
+        } elseif ($return_type instanceof TClassString
             && $return_type->as_type
         ) {
             $new_as_type = $return_type->as_type;
@@ -1911,7 +1930,7 @@ final class TypeExpander
             $properties[$key] = $value;
         }
 
-        if (!$properties) {
+        if ($properties === []) {
             return $shape->type === 'object'
                 ? [new TObject($shape->from_docblock)]
                 : [new TArray(

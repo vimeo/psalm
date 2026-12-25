@@ -319,6 +319,183 @@ final class TypeVariableTest extends TestCase
             ],
         ];
 
+        yield 'callbackAnalysedAgainForWhatItReturns' => [
+            'code' => '<?php
+                /**
+                 * @template U
+                 * @param U $u
+                 * @param callable(U): U $f
+                 * @return U
+                 */
+                function iterate(mixed $u, callable $f): mixed {
+                    return $f($u);
+                }
+
+                function f(): void {
+                    iterate(0, function (int $x): int {
+                        if ($x === 0) {
+                            return 1;
+                        }
+
+                        undefined_function();
+
+                        return $x + 1;
+                    });
+                }',
+            'expected_issues' => [
+                'UndefinedFunction 18:25: Function undefined_function does not exist, consider enabling the'
+                    . ' allFunctionsGlobal config option if scanning legacy codebases',
+            ],
+        ];
+
+        yield 'callbackAnalysedOnceForWhatItReturns' => [
+            'code' => '<?php
+                /**
+                 * @template U
+                 * @param U $u
+                 * @param callable(U): U $f
+                 * @return U
+                 */
+                function iterate(mixed $u, callable $f): mixed {
+                    return $f($u);
+                }
+
+                function f(): void {
+                    $empty = [];
+                    iterate("a", function (string $x) use ($empty): string {
+                        echo $empty["k"];
+
+                        return $x;
+                    });
+                }',
+            'expected_issues' => [
+                'EmptyArrayAccess 15:30: Cannot access value on empty array variable $empty',
+                'MixedArgument 15:30: Argument 1 of echo cannot be mixed, expecting string',
+            ],
+        ];
+
+        yield 'callbackReturningMixedItemsIsAnalysedOnce' => [
+            'code' => '<?php
+                /**
+                 * @template U
+                 * @param U $u
+                 * @param callable(U): U $f
+                 * @return U
+                 */
+                function iterate(mixed $u, callable $f): mixed {
+                    return $f($u);
+                }
+
+                /** @param array{n: int|null} $i */
+                function f(array $i): void {
+                    $last = 0;
+                    iterate($i, function (array $x) use (&$last): array {
+                        $last = $x["n"] === null ? 0 : $x["n"] + 1;
+
+                        return ["n" => $last];
+                    });
+                    echo $last;
+                }',
+            'expected_issues' => [
+                'MixedArgumentTypeCoercion 15:21: Type array<array-key, mixed> should be a subtype of'
+                    . ' array{n: int|null}',
+            ],
+        ];
+
+        yield 'variableWrittenByACallbackAnalysedAgain' => [
+            'code' => '<?php
+                /** @template T */
+                final class Box {
+                    /** @param T $value */
+                    public function __construct(public mixed $value) {}
+                }
+
+                /**
+                 * @template U
+                 * @param U $u
+                 * @param callable(U): U $f
+                 * @return U
+                 */
+                function iterate(mixed $u, callable $f): mixed {
+                    return $f($u);
+                }
+
+                /** @return Box<int> */
+                function boxOfAnyInt(int $value): Box {
+                    return new Box($value);
+                }
+
+                /**
+                 * @template V
+                 * @param V $value
+                 * @return Box<V>
+                 */
+                function box(mixed $value): Box {
+                    return new Box($value);
+                }
+
+                function f(): void {
+                    $box = boxOfAnyInt(1);
+                    iterate(0, function (int $x) use (&$box): int {
+                        $box = box($x);
+
+                        return $x + 1;
+                    });
+                    /** @psalm-trace $box */;
+                }',
+            'expected_issues' => [
+                'Trace 39:45: $box: Box<`_2:int>|Box<int>',
+            ],
+        ];
+
+        yield 'referenceToAVariableWrittenByACallbackAnalysedAgain' => [
+            'code' => '<?php
+                /** @template T */
+                final class Box {
+                    /** @param T $value */
+                    public function __construct(public mixed $value) {}
+                }
+
+                /**
+                 * @template U
+                 * @param U $u
+                 * @param callable(U): U $f
+                 * @return U
+                 */
+                function iterate(mixed $u, callable $f): mixed {
+                    return $f($u);
+                }
+
+                /** @return Box<int> */
+                function boxOfAnyInt(int $value): Box {
+                    return new Box($value);
+                }
+
+                /**
+                 * @template V
+                 * @param V $value
+                 * @return Box<V>
+                 */
+                function box(mixed $value): Box {
+                    return new Box($value);
+                }
+
+                function f(): void {
+                    $box = boxOfAnyInt(1);
+                    $alias = &$box;
+                    iterate(0, function (int $x) use (&$box): int {
+                        $box = box($x);
+
+                        return $x + 1;
+                    });
+                    /** @psalm-trace $box, $alias */;
+                }',
+            'expected_issues' => [
+                'Trace 40:53: $box: Box<`_2:int>|Box<int>',
+                'Trace 40:53: $alias: Box<`_2:int>|Box<int>',
+            ],
+        ];
+
         yield 'untypedCallbackOfAConstrainedTemplateBoundByAnArgument' => [
             'code' => '<?php
                 final class Response {}

@@ -83,7 +83,7 @@ trait HasIntersectionTrait
             return false;
         }
 
-        if (!$other_types) {
+        if ($other_types === []) {
             return true;
         }
 
@@ -167,6 +167,30 @@ trait HasIntersectionTrait
     public function getIntersectionTypes(): array
     {
         return $this->extra_types;
+    }
+
+    /**
+     * The callable this type is intersected with, as in `object{a: int}&callable-object`: one with a signature if any
+     *
+     * @internal
+     */
+    public function getCallableMember(): TCallableObject|TClosure|null
+    {
+        $callable_member = null;
+
+        foreach ($this->extra_types as $extra_type) {
+            if ($extra_type instanceof TClosure
+                || ($extra_type instanceof TCallableObject && $extra_type->callable !== null)
+            ) {
+                return $extra_type;
+            }
+
+            if ($extra_type instanceof TCallableObject) {
+                $callable_member = $extra_type;
+            }
+        }
+
+        return $callable_member;
     }
 
     /**

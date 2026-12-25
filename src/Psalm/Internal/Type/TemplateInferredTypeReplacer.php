@@ -308,6 +308,64 @@ final class TemplateInferredTypeReplacer
         TemplateResult $template_result,
         Codebase $codebase,
     ): ?Union {
+        $decision = self::decide($conditional, $template_result, $codebase);
+
+        if ($decision === null) {
+            return null;
+        }
+
+        [$conditional, $if_candidate_type, $else_candidate_type] = $decision;
+
+        return Type::combineUnionTypes(
+            $if_candidate_type
+                ? self::refineBranch($conditional, $conditional->if_type, $if_candidate_type)
+                : null,
+            $else_candidate_type
+                ? self::refineBranch($conditional, $conditional->else_type, $else_candidate_type)
+                : null,
+            $codebase,
+        );
+    }
+
+    /**
+     * The branch of $conditional that the bound of its template takes, as declared, or null when the bound does not
+     * decide it or takes both
+     */
+    public static function getDecidedBranch(
+        TConditional $conditional,
+        TemplateResult $template_result,
+        Codebase $codebase,
+    ): ?Union {
+        $decision = self::decide($conditional, $template_result, $codebase);
+
+        if ($decision === null) {
+            return null;
+        }
+
+        [$conditional, $if_candidate_type, $else_candidate_type] = $decision;
+
+        if ($if_candidate_type && !$else_candidate_type) {
+            return self::refineBranch($conditional, $conditional->if_type, $if_candidate_type);
+        }
+
+        if ($else_candidate_type && !$if_candidate_type) {
+            return self::refineBranch($conditional, $conditional->else_type, $else_candidate_type);
+        }
+
+        return null;
+    }
+
+    /**
+     * $conditional with what its condition names replaced by the bounds, and the values of the bound of its template
+     * that take the if branch and the else branch, or null when the bound does not decide it
+     *
+     * @return array{TConditional, ?Union, ?Union}|null
+     */
+    private static function decide(
+        TConditional $conditional,
+        TemplateResult $template_result,
+        Codebase $codebase,
+    ): ?array {
         if (!isset($template_result->lower_bounds[$conditional->param_name][$conditional->defining_class])) {
             return null;
         }
@@ -340,15 +398,7 @@ final class TemplateInferredTypeReplacer
             return null;
         }
 
-        return Type::combineUnionTypes(
-            $if_candidate_type
-                ? self::refineBranch($conditional, $conditional->if_type, $if_candidate_type)
-                : null,
-            $else_candidate_type
-                ? self::refineBranch($conditional, $conditional->else_type, $else_candidate_type)
-                : null,
-            $codebase,
-        );
+        return [$conditional, $if_candidate_type, $else_candidate_type];
     }
 
     /**
@@ -562,7 +612,7 @@ final class TemplateInferredTypeReplacer
                     $inferred_lower_bounds,
                 );
 
-                if ($class_template_types) {
+                if ($class_template_types !== []) {
                     $should_set = false;
                     $new_types = [...$new_types, ...$class_template_types];
                 }
@@ -590,7 +640,7 @@ final class TemplateInferredTypeReplacer
             ) {
                 $operator_types = self::replaceTemplateOperator($codebase, $atomic_type, $inferred_lower_bounds);
 
-                if ($operator_types) {
+                if ($operator_types !== []) {
                     $should_set = false;
                     $new_types = [...$new_types, ...$operator_types];
                 }
@@ -666,15 +716,15 @@ final class TemplateInferredTypeReplacer
             return $union;
         }
 
-        if (!$atomic_types) {
+        if ($atomic_types === []) {
             throw new UnexpectedValueException('This array should be full');
         }
 
-        return $union->setTypes(
+        return IntMask::forgetUnfitBits($union->setTypes(
             count($atomic_types) === 1
                 ? $atomic_types
                 : TypeCombiner::combine($atomic_types, $codebase)->getAtomicTypes(),
-        )->setProperties([
+        ))->setProperties([
             'from_array_key' => $from_array_key || $union->from_array_key,
         ]);
     }
@@ -1234,7 +1284,7 @@ final class TemplateInferredTypeReplacer
 
                     $first_atomic_type = array_shift($extra_types);
 
-                    if ($extra_types) {
+                    if ($extra_types !== []) {
                         $first_atomic_type = $first_atomic_type->setIntersectionTypes($extra_types);
                     }
 
@@ -1574,8 +1624,10 @@ final class TemplateInferredTypeReplacer
         }
 
         // combined: a candidate and a part of another one, as array and callable-array, can share a key
-        $if_candidate_type = $matching_if_types ? TypeCombiner::combine($matching_if_types, $codebase) : null;
-        $else_candidate_type = $matching_else_types ? TypeCombiner::combine($matching_else_types, $codebase) : null;
+        $if_candidate_type = $matching_if_types !== [] ? TypeCombiner::combine($matching_if_types, $codebase) : null;
+        $else_candidate_type = $matching_else_types !== []
+            ? TypeCombiner::combine($matching_else_types, $codebase)
+            : null;
 
         $else_comparison_result = new TypeComparisonResult();
 
@@ -1629,7 +1681,10 @@ final class TemplateInferredTypeReplacer
 
         if ($conditional->subject_type === null) {
             $refined_template_result->lower_bounds[$conditional->param_name][$conditional->defining_class] = [
-                new TemplateBound($candidate_type),
+                self::getBranchBound(
+                    $candidate_type,
+                    $template_result->lower_bounds[$conditional->param_name][$conditional->defining_class] ?? [],
+                ),
             ];
 
             // `T` in `($value is false ? never : T)`, with `@param T $value`
@@ -1639,7 +1694,10 @@ final class TemplateInferredTypeReplacer
 
             if ($param_template !== null) {
                 $refined_template_result->lower_bounds[$param_template][$conditional->defining_class] = [
-                    new TemplateBound($candidate_type),
+                    self::getBranchBound(
+                        $candidate_type,
+                        $template_result->lower_bounds[$param_template][$conditional->defining_class] ?? [],
+                    ),
                 ];
             }
         } else {
@@ -1648,6 +1706,31 @@ final class TemplateInferredTypeReplacer
         }
 
         return self::replace($branch_type, $refined_template_result, $codebase);
+    }
+
+    /**
+     * The bound of a branch: given by an argument when every bound it narrows was, so that it stays in the terms of
+     * the caller
+     *
+     * @param list<TemplateBound> $lower_bounds
+     * @psalm-mutation-free
+     */
+    private static function getBranchBound(Union $candidate_type, array $lower_bounds): TemplateBound
+    {
+        $first_bound = $lower_bounds[0] ?? null;
+
+        if ($first_bound === null
+            || !array_all($lower_bounds, static fn(TemplateBound $bound): bool => $bound->arg_offset !== null)
+        ) {
+            return new TemplateBound($candidate_type);
+        }
+
+        return new TemplateBound(
+            $candidate_type,
+            0,
+            $first_bound->arg_offset,
+            $first_bound->equality_bound_classlike,
+        );
     }
 
     /**
@@ -1753,7 +1836,7 @@ final class TemplateInferredTypeReplacer
             }
         }
 
-        if (!$overlapping_atomic_types) {
+        if ($overlapping_atomic_types === []) {
             return true;
         }
 

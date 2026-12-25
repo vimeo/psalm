@@ -46,7 +46,6 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -63,7 +62,6 @@ use function array_map;
 use function array_values;
 use function class_exists;
 use function constant;
-use function in_array;
 use function interface_exists;
 use function is_array;
 use function is_int;
@@ -84,7 +82,7 @@ use function strtolower;
  *
  * @internal
  */
-final class ConstantFlags
+final readonly class ConstantFlags
 {
     /** The bits of a value that isn't constant: it has none for sure, and may have any */
     private const UNKNOWN = [0, -1];
@@ -108,9 +106,9 @@ final class ConstantFlags
      * @psalm-mutation-free
      */
     private function __construct(
-        private readonly Codebase $codebase,
-        private readonly ?string $self,
-        private readonly ?StatementsAnalyzer $statements_analyzer = null,
+        private Codebase $codebase,
+        private ?string $self,
+        private ?StatementsAnalyzer $statements_analyzer = null,
     ) {
     }
 
@@ -435,14 +433,13 @@ final class ConstantFlags
      */
     private static function takesFlagsByValue(StatementsAnalyzer $statements_analyzer, CallLike $call): bool
     {
-        if (!$call instanceof FuncCall || !$call->name instanceof Name) {
-            return false;
-        }
-
-        $function_id = strtolower($call->name->getLast());
-
-        return in_array($function_id, self::FLAG_FUNCTIONS, true)
-            && FunctionCallAnalyzer::callsGlobalFunction($statements_analyzer, $call->name, $function_id);
+        return $call instanceof FuncCall
+            && $call->name instanceof Name
+            && $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                $call->name,
+                $statements_analyzer,
+                self::FLAG_FUNCTIONS,
+            ) !== null;
     }
 
     /**
@@ -566,6 +563,8 @@ final class ConstantFlags
     /**
      * The value the statement gives the constant if it is a `const` statement or a call of the builtin define()
      * declaring it
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getConstantValueOfDeclaration(Node $declaration, string $namespace, string $const_id): ?Expr
     {
