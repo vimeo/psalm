@@ -613,7 +613,7 @@ final class IfConditionalAnalyzer
 
         // this will see whether any of the clauses in set A conflict with the clauses in set B
         AlgebraAnalyzer::checkForParadox(
-            $already_reconciled_clauses
+            $already_reconciled_clauses !== []
                 ? array_values(array_filter(
                     $entry_clauses,
                     static fn(Clause $c): bool => !in_array($c->hash, $already_reconciled_clauses, true),
@@ -656,13 +656,13 @@ final class IfConditionalAnalyzer
      */
     public static function setBodyClauses(Context $body_context, array $entry_clauses, array $cond_clauses): void
     {
-        $clauses = $entry_clauses
+        $clauses = $entry_clauses !== []
             ? Algebra::simplifyCNF([...$entry_clauses, ...$cond_clauses])
             : $cond_clauses;
 
         $reconciled_expression_clauses = $body_context->reconciled_expression_clauses;
 
-        if ($reconciled_expression_clauses) {
+        if ($reconciled_expression_clauses !== []) {
             $clauses = array_values(array_filter(
                 $clauses,
                 static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),

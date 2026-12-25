@@ -1288,7 +1288,7 @@ final class Context
             $keys[] = $key;
         }
 
-        if (!$keys) {
+        if ($keys === []) {
             return;
         }
 
@@ -1649,7 +1649,7 @@ final class Context
         $references = array_keys($this->references_in_scope, $var_id, true);
         unset($this->referenced_counts[$var_id]);
 
-        if (!$references) {
+        if ($references === []) {
             return;
         }
 
@@ -3074,7 +3074,7 @@ final class Context
             }
         }
 
-        if (!$vars_to_remove) {
+        if ($vars_to_remove === []) {
             return;
         }
 

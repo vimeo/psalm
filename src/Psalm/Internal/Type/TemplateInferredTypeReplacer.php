@@ -612,7 +612,7 @@ final class TemplateInferredTypeReplacer
                     $inferred_lower_bounds,
                 );
 
-                if ($class_template_types) {
+                if ($class_template_types !== []) {
                     $should_set = false;
                     $new_types = [...$new_types, ...$class_template_types];
                 }
@@ -640,7 +640,7 @@ final class TemplateInferredTypeReplacer
             ) {
                 $operator_types = self::replaceTemplateOperator($codebase, $atomic_type, $inferred_lower_bounds);
 
-                if ($operator_types) {
+                if ($operator_types !== []) {
                     $should_set = false;
                     $new_types = [...$new_types, ...$operator_types];
                 }
@@ -716,7 +716,7 @@ final class TemplateInferredTypeReplacer
             return $union;
         }
 
-        if (!$atomic_types) {
+        if ($atomic_types === []) {
             throw new UnexpectedValueException('This array should be full');
         }
 
@@ -1284,7 +1284,7 @@ final class TemplateInferredTypeReplacer
 
                     $first_atomic_type = array_shift($extra_types);
 
-                    if ($extra_types) {
+                    if ($extra_types !== []) {
                         $first_atomic_type = $first_atomic_type->setIntersectionTypes($extra_types);
                     }
 
@@ -1624,8 +1624,10 @@ final class TemplateInferredTypeReplacer
         }
 
         // combined: a candidate and a part of another one, as array and callable-array, can share a key
-        $if_candidate_type = $matching_if_types ? TypeCombiner::combine($matching_if_types, $codebase) : null;
-        $else_candidate_type = $matching_else_types ? TypeCombiner::combine($matching_else_types, $codebase) : null;
+        $if_candidate_type = $matching_if_types !== [] ? TypeCombiner::combine($matching_if_types, $codebase) : null;
+        $else_candidate_type = $matching_else_types !== []
+            ? TypeCombiner::combine($matching_else_types, $codebase)
+            : null;
 
         $else_comparison_result = new TypeComparisonResult();
 
@@ -1834,7 +1836,7 @@ final class TemplateInferredTypeReplacer
             }
         }
 
-        if (!$overlapping_atomic_types) {
+        if ($overlapping_atomic_types === []) {
             return true;
         }
 

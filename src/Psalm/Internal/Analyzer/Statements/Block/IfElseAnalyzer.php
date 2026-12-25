@@ -1123,7 +1123,7 @@ final class IfElseAnalyzer
         array $negated_clauses,
         array $pre_if_vars,
     ): void {
-        if (!$negated_clauses) {
+        if ($negated_clauses === []) {
             return;
         }
 
@@ -1164,7 +1164,7 @@ final class IfElseAnalyzer
             }
         }
 
-        if ($new_clauses) {
+        if ($new_clauses !== []) {
             $context->clauses = Algebra::simplifyCNF([...$context->clauses, ...$new_clauses]);
         }
     }

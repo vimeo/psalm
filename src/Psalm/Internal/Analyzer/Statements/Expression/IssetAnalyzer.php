@@ -140,7 +140,7 @@ final class IssetAnalyzer
         $active_assertions = [];
         $assertions = Algebra::getTruthsFromFormula($clauses, $cond_id, active_truths: $active_assertions);
 
-        if (!$assertions) {
+        if ($assertions === []) {
             return;
         }
 
