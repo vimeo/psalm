@@ -3109,11 +3109,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 } elseif ($var_type_part instanceof TString
                     || $var_type_part instanceof TArray
                     || ($var_type_part instanceof TKeyedArray
-                        && count($var_type_part->properties) === 2)
+                        && (count($var_type_part->properties) === 2
+                            || CallableTypeComparator::mayBeCallableArray($var_type_part)))
                 ) {
                     $potential_method_id = null;
 
-                    if ($var_type_part instanceof TKeyedArray) {
+                    if ($var_type_part instanceof TKeyedArray && count($var_type_part->properties) === 2) {
                         self::analyzeKeyedArrayCallable(
                             $statements_analyzer,
                             $context,
