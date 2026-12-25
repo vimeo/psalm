@@ -45,8 +45,11 @@ use function interface_exists;
 use function is_array;
 use function is_int;
 use function json_encode;
+use function method_exists;
 use function preg_match;
 use function print_r;
+use function str_contains;
+use function str_ends_with;
 use function strcmp;
 use function strncmp;
 use function strpos;
@@ -175,10 +178,7 @@ final class InternalCallMapHandlerTest extends TestCase
      *
      * @var array<int|string, string|list<string>>
      */
-    private static array $ignoredReturnTypeOnlyFunctions = [
-        // false|static: the false is not in the tentative return type DateTime of PHP 8.4
-        'datetime::modify' => ['8.4', '8.5', '8.6'],
-    ];
+    private static array $ignoredReturnTypeOnlyFunctions = [];
 
     /**
      * List of function names to ignore because they cannot be reflected.
@@ -307,6 +307,53 @@ final class InternalCallMapHandlerTest extends TestCase
         $this->assertIsArray($collator_sort_entry->params);
         $this->assertArrayHasKey(1, $collator_sort_entry->params);
         $this->assertSame('arr', $collator_sort_entry->params[1]->name);
+    }
+
+    /**
+     * A named argument may be given to any signature of a builtin
+     */
+    public function testEverySignatureNamesItsParametersAsPhpDoes(): void
+    {
+        $this->project_analyzer->setPhpVersion(PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, 'tests');
+        $checked = 0;
+
+        foreach (InternalCallMapHandler::getCallMap() as $key => $_) {
+            if (!str_ends_with($key, "'1") || preg_match('/^redis/', $key)) {
+                continue;
+            }
+
+            $function_id = substr($key, 0, -2);
+
+            [$name, $method] = [...explode('::', $function_id), null];
+
+            if ($method !== null && class_exists($name) && method_exists($name, $method)) {
+                $function = new ReflectionMethod($name, $method);
+            } elseif ($method === null && function_exists($name)) {
+                $function = new ReflectionFunction($name);
+            } else {
+                // of an extension that isn't loaded
+                continue;
+            }
+
+            $php_params = $function->getParameters();
+
+            foreach (InternalCallMapHandler::getCallablesFromCallMap($function_id) ?? [] as $signature => $callable) {
+                foreach ($callable->params ?? [] as $offset => $param) {
+                    if (!isset($php_params[$offset]) || $php_params[$offset]->isVariadic()) {
+                        break;
+                    }
+
+                    $this->assertSame(
+                        $php_params[$offset]->getName(),
+                        $param->name,
+                        "Parameter $offset of signature $signature of $function_id",
+                    );
+                    $checked++;
+                }
+            }
+        }
+
+        $this->assertGreaterThan(0, $checked);
     }
 
     public function testSignatureReturnTypesAreSeparateFromAnalysisTypes(): void
@@ -529,13 +576,13 @@ final class InternalCallMapHandlerTest extends TestCase
      */
     private function isIgnored(string $functionName): bool
     {
-        if (in_array($functionName, self::$ignoredFunctions)) {
+        if (in_array($functionName, self::$ignoredFunctions, true)) {
             return true;
         }
 
         if (isset(self::$ignoredFunctions[$functionName])
             && is_array(self::$ignoredFunctions[$functionName])
-            && in_array(PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, self::$ignoredFunctions[$functionName])) {
+            && in_array(PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, self::$ignoredFunctions[$functionName], true)) {
             return true;
         }
 
@@ -553,7 +600,7 @@ final class InternalCallMapHandlerTest extends TestCase
 
         if (isset(self::$ignoredReturnTypeOnlyFunctions[$functionName])
             && is_array(self::$ignoredReturnTypeOnlyFunctions[$functionName])
-            && in_array(PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, self::$ignoredReturnTypeOnlyFunctions[$functionName])) {
+            && in_array(PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, self::$ignoredReturnTypeOnlyFunctions[$functionName], true)) {
             return true;
         }
 
@@ -571,7 +618,7 @@ final class InternalCallMapHandlerTest extends TestCase
 
         if (isset(self::$ignoredUnreflectableFunctions[$functionName])
             && is_array(self::$ignoredUnreflectableFunctions[$functionName])
-            && in_array(PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, self::$ignoredUnreflectableFunctions[$functionName])) {
+            && in_array(PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, self::$ignoredUnreflectableFunctions[$functionName], true)) {
             return true;
         }
 
@@ -675,7 +722,7 @@ final class InternalCallMapHandlerTest extends TestCase
     private function getReflectionFunction(string $functionName): ?ReflectionFunctionAbstract
     {
         try {
-            if (strpos($functionName, '::') !== false) {
+            if (str_contains($functionName, '::')) {
                 if (PHP_VERSION_ID < 8_03_00) {
                     return new ReflectionMethod($functionName);
                 }

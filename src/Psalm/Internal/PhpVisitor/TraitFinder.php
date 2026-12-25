@@ -16,8 +16,7 @@ use function strcasecmp;
 use function trait_exists;
 
 /**
- * Given a list of file diffs, this scans an AST to find the sections it can replace, and parses
- * just those methods.
+ * Finds the declaration of a trait in the statements of a file
  *
  * @internal
  */
@@ -37,11 +36,13 @@ final class TraitFinder extends PhpParser\NodeVisitorAbstract
     ) {
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     #[Override]
-    public function enterNode(PhpParser\Node $node, bool &$traverseChildren = true): ?int
+    public function enterNode(PhpParser\Node $node): ?int
     {
         if ($node instanceof PhpParser\Node\Stmt\Trait_) {
-            /** @var ?string */
             $resolved_name = $node->getAttribute('resolvedName');
 
             if ($resolved_name === null) {

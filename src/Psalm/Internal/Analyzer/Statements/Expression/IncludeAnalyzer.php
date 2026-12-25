@@ -7,7 +7,6 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 use AssertionError;
 use PhpParser;
 use Psalm\CodeLocation;
-use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\FileIncludeException;
@@ -25,14 +24,15 @@ use Psalm\Issue\UnresolvableInclude;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualInclude;
 use Psalm\Node\Expr\VirtualTernary;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use Symfony\Component\Filesystem\Path;
 
+use function array_filter;
 use function array_map;
+use function array_values;
 use function constant;
 use function defined;
 use function dirname;
@@ -40,7 +40,6 @@ use function explode;
 use function file_exists;
 use function get_include_path;
 use function get_included_files;
-use function implode;
 use function in_array;
 use function is_string;
 use function preg_last_error_msg;
@@ -65,10 +64,8 @@ final class IncludeAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Include_ $stmt,
         Context $context,
-        ?Context $global_context = null,
     ): bool {
-        $codebase = $statements_analyzer->getCodebase();
-        $config = $codebase->config;
+        $config = $statements_analyzer->codebase->config;
 
         if (!$config->allow_includes) {
             throw new FileIncludeException(
@@ -84,271 +81,228 @@ final class IncludeAnalyzer
 
         $context->inside_call = true;
 
-        if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context) === false) {
-            $context->inside_call = $was_inside_call;
-
-            return false;
-        }
+        $path_is_analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context);
 
         $context->inside_call = $was_inside_call;
 
-        $stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr);
+        if (!$path_is_analyzed) {
+            return false;
+        }
 
-        if ($stmt->expr instanceof PhpParser\Node\Scalar\String_
-            || ($stmt_expr_type && $stmt_expr_type->isSingleStringLiteral())
+        $path_type = $statements_analyzer->node_data->getType($stmt->expr);
+
+        if ($path_type && $path_type->parent_nodes && $statements_analyzer->taint_flow_graph) {
+            $statements_analyzer->addValueSink(
+                $stmt,
+                $context,
+                $path_type,
+                DataFlowNode::getForCallableArg(
+                    'builtin',
+                    'include',
+                    0,
+                    new CodeLocation($statements_analyzer, $stmt->expr),
+                    TaintKind::INPUT_INCLUDE,
+                ),
+                'arg',
+            );
+        }
+
+        $path_to_file = self::getIncludedFilePath(
+            $stmt->expr,
+            $statements_analyzer->node_data,
+            $statements_analyzer->getFilePath(),
+            $config,
+        );
+
+        $project_analyzer = $statements_analyzer->getFileAnalyzer()->project_analyzer;
+
+        if ($path_to_file !== null
+            && $project_analyzer->fileExists($path_to_file)
+            && !$project_analyzer->isDirectory($path_to_file)
         ) {
-            if ($stmt->expr instanceof PhpParser\Node\Scalar\String_) {
-                $path_to_file = $stmt->expr->value;
-            } else {
-                $path_to_file = $stmt_expr_type->getSingleStringLiteral()->value;
-            }
-
-            $path_to_file = str_replace('/', DIRECTORY_SEPARATOR, $path_to_file);
-
-            // attempts to resolve using get_include_path dirs
-            $include_path = self::resolveIncludePath($path_to_file, dirname($statements_analyzer->getFilePath()));
-            $path_to_file = $include_path ?: $path_to_file;
-
-            if (Path::isRelative($path_to_file)) {
-                $path_to_file = $config->base_dir . DIRECTORY_SEPARATOR . $path_to_file;
-            }
+            self::analyzeExistingFile($statements_analyzer, $stmt, $path_to_file, $context);
         } else {
-            $path_to_file = self::getPathTo(
-                $stmt->expr,
-                $statements_analyzer->node_data,
-                $statements_analyzer,
-                $statements_analyzer->getFileName(),
-                $config,
-            );
+            self::handleMissingFile($statements_analyzer, $stmt, $path_to_file, $context);
         }
 
-        if ($stmt_expr_type
-            && $statements_analyzer->taint_flow_graph
-            && $stmt_expr_type->parent_nodes
-            && !$config->suppressesIssueType($statements_analyzer->getSuppressedIssues(), 'TaintedInput')
+        return true;
+    }
+
+    private static function analyzeExistingFile(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Include_ $stmt,
+        string $path_to_file,
+        Context $context,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+        $config = $codebase->config;
+
+        if ($config->ignore_include_side_effects
+            // a file outside of the analyzed ones
+            || !$codebase->file_storage_provider->has($path_to_file)
+            || $config->mustBeIgnored($path_to_file)
+            // a file Psalm itself runs
+            || in_array(realpath($path_to_file), get_included_files(), true)
         ) {
-            $arg_location = new CodeLocation($statements_analyzer->getSource(), $stmt->expr);
+            self::markScopeSeenByUnanalyzedFile($statements_analyzer, $stmt, $context);
 
-            $include_param_sink = DataFlowNode::getForCallableArg(
-                'builtin',
-                'include',
-                0,
-                $arg_location,
-                TaintKind::INPUT_INCLUDE,
-            );
+            return;
+        }
 
-            $statements_analyzer->taint_flow_graph->addSink($include_param_sink);
+        $is_include_once = $stmt->type === PhpParser\Node\Expr\Include_::TYPE_INCLUDE_ONCE
+            || $stmt->type === PhpParser\Node\Expr\Include_::TYPE_REQUIRE_ONCE;
 
-            $codebase = $statements_analyzer->getCodebase();
-            $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-            $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-            $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
-
-            $taints = $added_taints & ~$removed_taints;
-            if ($taints !== 0) {
-                $taint_source = $include_param_sink->setTaints($taints);
-                $statements_analyzer->taint_flow_graph->addSource($taint_source);
+        if ($statements_analyzer->hasParentFilePath($path_to_file)) {
+            // a file including itself, as a recursive template does, runs again with the variables it has here
+            if (!$is_include_once) {
+                self::markScopeSeenByUnanalyzedFile($statements_analyzer, $stmt, $context);
             }
 
-            foreach ($stmt_expr_type->parent_nodes as $parent_node) {
-                $statements_analyzer->taint_flow_graph->addPath(
-                    $parent_node,
-                    $include_param_sink,
-                    'arg',
-                    $added_taints,
-                    $removed_taints,
-                );
+            return;
+        }
+
+        $file_analyzer = $statements_analyzer->getFileAnalyzer();
+
+        // the included code runs in the process of the code including it
+        $cli_only = CliOutput::isInCliOnlyCode($statements_analyzer, $context);
+
+        if ($statements_analyzer->hasAlreadyRequiredFilePath($path_to_file)
+            && (!$codebase->file_storage_provider->get($path_to_file)->has_extra_statements
+                || ($config->respect_include_once
+                    && $is_include_once
+                    // its top-level code analyzed as command-line code may run outside of it from here
+                    && ($cli_only || !$file_analyzer->isRequiredOnlyFromCliOnlyCode($path_to_file))))
+        ) {
+            return;
+        }
+
+        $file_analyzer->addRequiredFilePath($path_to_file, $cli_only);
+
+        self::analyzeIncludedCode($statements_analyzer, $stmt, $path_to_file, $context, $cli_only);
+    }
+
+    private static function analyzeIncludedCode(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Include_ $stmt,
+        string $path_to_file,
+        Context $context,
+        bool $cli_only,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+        $config = $codebase->config;
+        $file_analyzer = $statements_analyzer->getFileAnalyzer();
+        $file_name = $config->shortenFileName($path_to_file);
+
+        $file_analyzer->project_analyzer->progress->debug(
+            str_repeat('  ', $statements_analyzer->getRequireNesting() + 1) . 'checking ' . $file_name . PHP_EOL,
+        );
+
+        $include_file_analyzer = new FileAnalyzer($file_analyzer->project_analyzer, $path_to_file, $file_name);
+        $include_file_analyzer->setRootFilePath($file_analyzer->getRootFilePath(), $file_analyzer->getRootFileName());
+        $include_file_analyzer->cli_only = $cli_only;
+        $include_file_analyzer->includer_variable_use_graph = $statements_analyzer->variable_use_graph;
+        $file_analyzer->passIncludeChainTo($include_file_analyzer);
+
+        $this_type = $context->vars_in_scope['$this'] ?? null;
+
+        // strict_types applies per file: the included file has the one it declares, not the includer's
+        $includer_strict_types = $context->strict_types;
+        $context->strict_types = false;
+
+        try {
+            $include_file_analyzer->analyze($context, $statements_analyzer->global_context);
+
+            if ($include_file_analyzer->analysis_stopped) {
+                // the code that isn't analysed may define any variable
+                $context->check_variables = false;
+                self::markScopeSeenByUnanalyzedFile($statements_analyzer, $stmt, $context);
+            }
+
+            // the included code can't make `$this` another object: what it checks about it narrows the type
+            // (`$this instanceof Child`), anything else is not what `$this` is
+            if ($this_type !== null
+                && isset($context->vars_in_scope['$this'])
+                && !UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    $context->vars_in_scope['$this'],
+                    new Union(array_map(
+                        static fn(Atomic $atomic): Atomic => $atomic instanceof TNamedObject
+                            ? $atomic->setIsStatic(false)
+                            : $atomic,
+                        $this_type->getAtomicTypes(),
+                    )),
+                )
+            ) {
+                $context->vars_in_scope['$this'] = $this_type;
+            }
+        } catch (UnpreparedAnalysisException) {
+            self::skipChecksOfUnresolvableInclude($config, $context);
+            self::markScopeSeenByUnanalyzedFile($statements_analyzer, $stmt, $context);
+        }
+
+        $context->strict_types = $includer_strict_types;
+
+        $included_return_type = $include_file_analyzer->getReturnType();
+
+        if ($included_return_type) {
+            $statements_analyzer->node_data->setType($stmt, $included_return_type);
+        }
+
+        $context->has_returned = false;
+
+        foreach ($include_file_analyzer->getRequiredFilePaths() as $required_file_path => $from_cli_only_code) {
+            $file_analyzer->addRequiredFilePath($required_file_path, $from_cli_only_code);
+        }
+
+        $include_file_analyzer->clearSourceBeforeDestruction();
+    }
+
+    /**
+     * @param ?string $path_to_file null when the path is not known
+     */
+    private static function handleMissingFile(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Include_ $stmt,
+        ?string $path_to_file,
+        Context $context,
+    ): void {
+        $is_checked = false;
+
+        foreach (self::getPhantomFileIds($stmt->expr, $path_to_file) as $phantom_file_id) {
+            if (isset($context->phantom_files[$phantom_file_id])) {
+                $is_checked = true;
             }
         }
 
-        if ($path_to_file) {
-            $path_to_file = self::normalizeFilePath($path_to_file);
-
-            // if the file is already included, we can't check much more
-            if (in_array(realpath($path_to_file), get_included_files(), true)) {
-                return true;
-            }
-
-            $current_file_analyzer = $statements_analyzer->getFileAnalyzer();
-
-            if ($current_file_analyzer->project_analyzer->fileExists($path_to_file)
-                && !$current_file_analyzer->project_analyzer->isDirectory($path_to_file)) {
-                if ($config->ignore_include_side_effects) {
-                    return true;
-                }
-
-                // the included code runs in the process of the code including it
-                $cli_only = CliOutput::isInCliOnlyCode($statements_analyzer, $context);
-
-                // a file outside of the analyzed ones
-                if (!$codebase->file_storage_provider->has($path_to_file) || $config->mustBeIgnored($path_to_file)) {
-                    self::markScopeSeenByUnanalyzedFile($statements_analyzer, $stmt, $context, $codebase);
-
-                    return true;
-                }
-
-                if ($statements_analyzer->hasParentFilePath($path_to_file)
-                    || (
-                        $statements_analyzer->hasAlreadyRequiredFilePath($path_to_file)
-                        && (
-                            !$codebase->file_storage_provider->get($path_to_file)->has_extra_statements
-                            ||
-                            (
-                                $config->respect_include_once
-                                &&
-                                in_array($stmt->type, [
-                                    PhpParser\Node\Expr\Include_::TYPE_INCLUDE_ONCE,
-                                    PhpParser\Node\Expr\Include_::TYPE_REQUIRE_ONCE,
-                                ])
-                                // its top-level code analyzed as command-line code may run outside of it from here
-                                && ($cli_only || !$current_file_analyzer->isRequiredOnlyFromCliOnlyCode($path_to_file))
-                            )
-                        )
-                    )
-                ) {
-                    return true;
-                }
-
-                $current_file_analyzer->addRequiredFilePath($path_to_file, $cli_only);
-
-                $file_name = $config->shortenFileName($path_to_file);
-
-                $nesting = $statements_analyzer->getRequireNesting() + 1;
-                $current_file_analyzer->project_analyzer->progress->debug(
-                    str_repeat('  ', $nesting) . 'checking ' . $file_name . PHP_EOL,
-                );
-
-                $include_file_analyzer = new FileAnalyzer(
-                    $current_file_analyzer->project_analyzer,
-                    $path_to_file,
-                    $file_name,
-                );
-
-                $include_file_analyzer->setRootFilePath(
-                    $current_file_analyzer->getRootFilePath(),
-                    $current_file_analyzer->getRootFileName(),
-                );
-
-                $include_file_analyzer->cli_only = $cli_only;
-                $include_file_analyzer->includer_variable_use_graph = $statements_analyzer->variable_use_graph;
-
-                $include_file_analyzer->addParentFilePath($current_file_analyzer->getFilePath());
-                $include_file_analyzer->addRequiredFilePath($current_file_analyzer->getFilePath());
-
-                foreach ($current_file_analyzer->getRequiredFilePaths() as $required_file_path => $from_cli_only_code) {
-                    $include_file_analyzer->addRequiredFilePath($required_file_path, $from_cli_only_code);
-                }
-
-                foreach ($current_file_analyzer->getParentFilePaths() as $parent_file_path) {
-                    $include_file_analyzer->addParentFilePath($parent_file_path);
-                }
-
-                $this_type = $context->vars_in_scope['$this'] ?? null;
-
-                // strict_types applies per file: the included file has the one it declares, not the includer's
-                $includer_strict_types = $context->strict_types;
-                $context->strict_types = false;
-
-                try {
-                    $include_file_analyzer->analyze(
-                        $context,
-                        $global_context,
-                    );
-
-                    // the included code can't make `$this` another object: what it checks about it narrows the type
-                    // (`$this instanceof Child`), anything else is not what `$this` is
-                    if ($this_type !== null
-                        && isset($context->vars_in_scope['$this'])
-                        && !UnionTypeComparator::isContainedBy(
-                            $codebase,
-                            $context->vars_in_scope['$this'],
-                            new Union(array_map(
-                                static fn(Atomic $atomic): Atomic => $atomic instanceof TNamedObject
-                                    ? $atomic->setIsStatic(false)
-                                    : $atomic,
-                                $this_type->getAtomicTypes(),
-                            )),
-                        )
-                    ) {
-                        $context->vars_in_scope['$this'] = $this_type;
-                    }
-                } catch (UnpreparedAnalysisException) {
-                    if ($config->skip_checks_on_unresolvable_includes) {
-                        $context->check_classes = false;
-                        $context->check_variables = false;
-                        $context->check_functions = false;
-                    }
-                }
-
-                $context->strict_types = $includer_strict_types;
-
-                $included_return_type = $include_file_analyzer->getReturnType();
-
-                if ($included_return_type) {
-                    $statements_analyzer->node_data->setType($stmt, $included_return_type);
-                }
-
-                $context->has_returned = false;
-
-                foreach ($include_file_analyzer->getRequiredFilePaths() as $required_file_path => $from_cli_only_code) {
-                    $current_file_analyzer->addRequiredFilePath($required_file_path, $from_cli_only_code);
-                }
-
-                $include_file_analyzer->clearSourceBeforeDestruction();
-
-                return true;
-            }
-
-            if (isset($context->phantom_files[$path_to_file])) {
-                self::markScopeSeenByUnanalyzedFile($statements_analyzer, $stmt, $context, $codebase);
-
-                return true;
-            }
-
-            $var_id = ExpressionIdentifier::getExtendedVarId($stmt->expr, null)
-                ?? self::getConstantPhantomFileId($stmt->expr);
-            if ($var_id && isset($context->phantom_files[$var_id])) {
-                self::markScopeSeenByUnanalyzedFile($statements_analyzer, $stmt, $context, $codebase);
-
-                return true;
-            }
-
+        if (!$is_checked) {
             $source = $statements_analyzer->getSource();
+            $location = new CodeLocation($source, $stmt);
 
             IssueBuffer::maybeAdd(
-                new MissingFile(
-                    'Cannot find file ' . $path_to_file . ' to include',
-                    new CodeLocation($source, $stmt),
-                ),
+                $path_to_file !== null
+                    ? new MissingFile('Cannot find file ' . $path_to_file . ' to include', $location)
+                    : new UnresolvableInclude('Cannot resolve the given expression to a file path', $location),
                 $source->getSuppressedIssues(),
             );
-        } else {
-            $var_id = ExpressionIdentifier::getExtendedVarId($stmt->expr, null)
-                ?? self::getConstantPhantomFileId($stmt->expr);
-
-            if (!$var_id || !isset($context->phantom_files[$var_id])) {
-                $source = $statements_analyzer->getSource();
-
-                IssueBuffer::maybeAdd(
-                    new UnresolvableInclude(
-                        'Cannot resolve the given expression to a file path',
-                        new CodeLocation($source, $stmt),
-                    ),
-                    $source->getSuppressedIssues(),
-                );
-            }
         }
 
+        if (!$is_checked || $path_to_file === null) {
+            self::skipChecksOfUnresolvableInclude($statements_analyzer->codebase->config, $context);
+        }
+
+        self::markScopeSeenByUnanalyzedFile($statements_analyzer, $stmt, $context);
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function skipChecksOfUnresolvableInclude(Config $config, Context $context): void
+    {
         if ($config->skip_checks_on_unresolvable_includes) {
             $context->check_classes = false;
             $context->check_variables = false;
             $context->check_functions = false;
         }
-
-        self::markScopeSeenByUnanalyzedFile($statements_analyzer, $stmt, $context, $codebase);
-
-        return true;
     }
 
     /**
@@ -360,7 +314,6 @@ final class IncludeAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Include_ $stmt,
         Context $context,
-        Codebase $codebase,
     ): void {
         $statements_analyzer->markVariablesInScopeUsed($context);
 
@@ -370,7 +323,7 @@ final class IncludeAnalyzer
             }
 
             $filled_type = VariableFetchAnalyzer::isSuperGlobal($var_id)
-                ? VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id)
+                ? VariableFetchAnalyzer::getGlobalType($var_id, $statements_analyzer->codebase->analysis_php_version_id)
                     ->setParentNodes($type->parent_nodes)
                 : $type->setProperties(['possibly_filled_by_include' => true]);
 
@@ -400,13 +353,7 @@ final class IncludeAnalyzer
             $path_expr->getAttributes(),
         );
 
-        $was_inside_call = $context->inside_call;
-
-        $context->inside_call = true;
-
         $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $ternary, $context);
-
-        $context->inside_call = $was_inside_call;
 
         $ternary_type = $statements_analyzer->node_data->getType($ternary);
 
@@ -418,7 +365,37 @@ final class IncludeAnalyzer
     }
 
     /**
-     * The path an include expression resolves to, as far as it can be known statically.
+     * The absolute path of the file an include expression names, whether it exists or not, null if it is not known.
+     * The scan, the analysis of the include and the checks before it (`is_file()`) have to agree on it.
+     *
+     * @param ?NodeDataProvider $type_provider null during the scan, which knows no type
+     */
+    public static function getIncludedFilePath(
+        PhpParser\Node\Expr $path_expr,
+        ?NodeDataProvider $type_provider,
+        string $includer_path,
+        Config $config,
+    ): ?string {
+        $path_to_file = self::getPathTo($path_expr, $type_provider, $includer_path);
+
+        if ($path_to_file === null) {
+            return null;
+        }
+
+        if (Path::isRelative($path_to_file)) {
+            $path_to_file = self::resolveIncludePath($path_to_file, dirname($includer_path)) ?? $path_to_file;
+        }
+
+        // the include_path may have relative directories
+        if (Path::isRelative($path_to_file)) {
+            $path_to_file = $config->base_dir . DIRECTORY_SEPARATOR . $path_to_file;
+        }
+
+        return self::normalizeFilePath($path_to_file);
+    }
+
+    /**
+     * The value of an expression naming a file, as far as it can be known statically.
      *
      * `$GLOBALS['name']` is resolved with the value the global has in Psalm itself: like the arguments
      * Psalm was run with (see CliUtils::chosenByOperator()), it comes from the person running Psalm, who
@@ -437,33 +414,16 @@ final class IncludeAnalyzer
     public static function getPathTo(
         PhpParser\Node\Expr $stmt,
         ?NodeDataProvider $type_provider,
-        ?StatementsAnalyzer $statements_analyzer,
-        string $file_name,
-        Config $config,
+        string $file_path,
     ): ?string {
-        if (Path::isRelative($file_name)) {
-            $file_name = $config->base_dir . DIRECTORY_SEPARATOR . $file_name;
-        }
-
         if ($stmt instanceof PhpParser\Node\Scalar\String_) {
-            if (DIRECTORY_SEPARATOR !== '/') {
-                return str_replace('/', DIRECTORY_SEPARATOR, $stmt->value);
-            }
-            return $stmt->value;
+            return str_replace('/', DIRECTORY_SEPARATOR, $stmt->value);
         }
 
-        $stmt_type = $type_provider ? $type_provider->getType($stmt) : null;
+        $stmt_type = $type_provider?->getType($stmt);
 
         if ($stmt_type && $stmt_type->isSingleStringLiteral()) {
-            if (DIRECTORY_SEPARATOR !== '/') {
-                return str_replace(
-                    '/',
-                    DIRECTORY_SEPARATOR,
-                    $stmt_type->getSingleStringLiteral()->value,
-                );
-            }
-
-            return $stmt_type->getSingleStringLiteral()->value;
+            return str_replace('/', DIRECTORY_SEPARATOR, $stmt_type->getSingleStringLiteral()->value);
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
@@ -477,57 +437,41 @@ final class IncludeAnalyzer
                 }
             }
         } elseif ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
-            $left_string = self::getPathTo($stmt->left, $type_provider, $statements_analyzer, $file_name, $config);
-            $right_string = self::getPathTo($stmt->right, $type_provider, $statements_analyzer, $file_name, $config);
+            $left_string = self::getPathTo($stmt->left, $type_provider, $file_path);
+            $right_string = self::getPathTo($stmt->right, $type_provider, $file_path);
 
-            if ($left_string && $right_string) {
+            if ($left_string !== null && $right_string !== null) {
                 return $left_string . $right_string;
             }
-        } elseif ($stmt instanceof PhpParser\Node\Expr\FuncCall &&
-            $stmt->name instanceof PhpParser\Node\Name &&
-            $stmt->name->getParts() === ['dirname']
+        } elseif ($stmt instanceof PhpParser\Node\Expr\FuncCall
+            && $stmt->name instanceof PhpParser\Node\Name
+            && $stmt->name->toLowerString() === 'dirname'
         ) {
             $args = $stmt->getArgs();
-            if ($args) {
-                $dir_level = 1;
 
-                if (isset($args[1])) {
-                    if ($args[1]->value instanceof PhpParser\Node\Scalar\Int_) {
-                        $dir_level = $args[1]->value->value;
-                    } else {
-                        if ($statements_analyzer) {
-                            $t = $statements_analyzer->node_data->getType($args[1]->value);
-                            if ($t && $t->isSingleIntLiteral()) {
-                                $dir_level = $t->getSingleIntLiteral()->value;
-                            } else {
-                                return null;
-                            }
-                        } else {
-                            return null;
-                        }
-                    }
-                }
-
-                $evaled_path = self::getPathTo(
-                    $args[0]->value,
-                    $type_provider,
-                    $statements_analyzer,
-                    $file_name,
-                    $config,
-                );
-
-                if (!$evaled_path) {
-                    return null;
-                }
-
-                if ($dir_level < 1) {
-                    return null;
-                }
-
-                return dirname($evaled_path, $dir_level);
+            if (!$args) {
+                return null;
             }
+
+            $dir_level = 1;
+
+            if (isset($args[1])) {
+                $level_type = $type_provider?->getType($args[1]->value);
+
+                if ($args[1]->value instanceof PhpParser\Node\Scalar\Int_) {
+                    $dir_level = $args[1]->value->value;
+                } elseif ($level_type && $level_type->isSingleIntLiteral()) {
+                    $dir_level = $level_type->getSingleIntLiteral()->value;
+                } else {
+                    return null;
+                }
+            }
+
+            $path = self::getPathTo($args[0]->value, $type_provider, $file_path);
+
+            return $path !== null && $dir_level >= 1 ? dirname($path, $dir_level) : null;
         } elseif ($stmt instanceof PhpParser\Node\Expr\ConstFetch) {
-            $const_name = implode('', $stmt->name->getParts());
+            $const_name = $stmt->name->toString();
 
             if (defined($const_name)) {
                 // silenced, as reading a deprecated constant (ASSERT_ACTIVE) emits E_DEPRECATED
@@ -538,20 +482,19 @@ final class IncludeAnalyzer
                 }
             }
         } elseif ($stmt instanceof PhpParser\Node\Scalar\MagicConst\Dir) {
-            return dirname($file_name);
+            return dirname($file_path);
         } elseif ($stmt instanceof PhpParser\Node\Scalar\MagicConst\File) {
-            return $file_name;
+            return $file_path;
         }
 
         return null;
     }
 
-    public static function resolveIncludePath(string $file_name, string $current_directory): ?string
+    /**
+     * The file a relative path names in the directories of the include_path, null if there is none
+     */
+    private static function resolveIncludePath(string $file_name, string $current_directory): ?string
     {
-        if (!$current_directory) {
-            return $file_name;
-        }
-
         if ((substr($file_name, 0, 2) === '.' . DIRECTORY_SEPARATOR)
             || (substr($file_name, 0, 3) === '..' . DIRECTORY_SEPARATOR)
         ) {
@@ -591,7 +534,7 @@ final class IncludeAnalyzer
     /**
      * @psalm-pure
      */
-    public static function normalizeFilePath(string $path_to_file): string
+    private static function normalizeFilePath(string $path_to_file): string
     {
         // replace all \ with / for normalization
         $path_to_file = str_replace('\\', '/', $path_to_file);
@@ -614,14 +557,17 @@ final class IncludeAnalyzer
     }
 
     /**
-     * The id under which a file named by a constant that file_exists() or is_file() checked is remembered
+     * The ids under which a file that file_exists() or is_file() checked is remembered: its path, if it is known, and
+     * the variable or the constant that names it
      *
-     * @psalm-capabilities read-props
+     * @return list<string>
      */
-    public static function getConstantPhantomFileId(PhpParser\Node\Expr $expr): ?string
+    public static function getPhantomFileIds(PhpParser\Node\Expr $path_expr, ?string $path_to_file): array
     {
-        return $expr instanceof PhpParser\Node\Expr\ConstFetch
-            ? 'const ' . $expr->name->toString()
-            : null;
+        $var_id = $path_expr instanceof PhpParser\Node\Expr\ConstFetch
+            ? 'const ' . $path_expr->name->toString()
+            : ExpressionIdentifier::getExtendedVarId($path_expr, null);
+
+        return array_values(array_filter([$path_to_file, $var_id], is_string(...)));
     }
 }

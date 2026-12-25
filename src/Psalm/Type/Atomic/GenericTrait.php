@@ -9,22 +9,18 @@ use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\LeafTypes;
 use Psalm\Internal\Type\StarProjection;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
-use Psalm\Internal\Type\TypeTokenizer;
+use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
-use function array_map;
-use function array_values;
-use function count;
 use function implode;
-use function strpos;
-use function substr;
 
 /**
  * @template TTypeParams as array<Union>
@@ -72,7 +68,7 @@ trait GenericTrait
     ): string {
         $s = '';
 
-        if ($purity_args) {
+        if ($purity_args !== []) {
             $args = [];
 
             foreach ($purity_args as $purity_arg) {
@@ -82,7 +78,7 @@ trait GenericTrait
             $s .= '[' . implode(', ', $args) . ']';
         }
 
-        if ($type_params) {
+        if ($type_params !== []) {
             $params = [];
 
             foreach ($type_params as $i => $type_param) {
@@ -128,81 +124,25 @@ trait GenericTrait
         ?string $this_class,
         bool $use_phpdoc_format,
     ): string {
-        $base_value = $this instanceof TNamedObject
-            ? parent::toNamespacedString($namespace, $aliased_classes, $this_class, $use_phpdoc_format)
-            : $this->value;
+        return $this->value
+            . ($use_phpdoc_format ? '' : $this->getNamespacedTypeParams($namespace, $aliased_classes, $this_class))
+            . $this->getNamespacedIntersectionTypes($namespace, $aliased_classes, $this_class, $use_phpdoc_format);
+    }
 
-        if ($base_value === 'non-empty-array') {
-            $base_value = 'array';
-        }
-
-        if ($use_phpdoc_format) {
-            if ($this instanceof TNamedObject || $this instanceof TIterable) {
-                return $base_value;
-            }
-
-            $value_type = $this->type_params[1];
-
-            if ($value_type->isMixed() || $value_type->isNever()) {
-                return $base_value;
-            }
-
-            $value_type_string = $value_type->toNamespacedString($namespace, $aliased_classes, $this_class, true);
-
-            // `[]` binds tighter than `|` and `&`: `(A&B)[]`, not `A&B[]`
-            if (TypeTokenizer::hasTopLevelOperator($value_type_string, '|&')) {
-                return '(' . $value_type_string . ')[]';
-            }
-
-            return $value_type_string . '[]';
-        }
-
-        $intersection_pos = strpos($base_value, '&');
-        if ($intersection_pos !== false) {
-            $base_value = substr($base_value, 0, $intersection_pos);
-        }
+    /**
+     * @param  array<lowercase-string, string> $aliased_classes
+     */
+    private function getNamespacedTypeParams(?string $namespace, array $aliased_classes, ?string $this_class): string
+    {
         [$type_params, $purity_args] = $this->getTypeParamsAndPurityArgs();
 
-        //no need for special format if the key is not determined
-        if ($this instanceof TArray &&
-            count($type_params) === 2 &&
-            $type_params[0]->isArrayKey()
-        ) {
-            //we remove the key for display
-            unset($type_params[0]);
-            $type_params = array_values($type_params);
-        }
-
-        if ($this instanceof TArray &&
-            count($type_params) === 1 &&
-            $type_params[0]->isMixed()
-        ) {
-            //when the value of an array is mixed, no need for namespaced phpdoc
-            return 'array';
-        }
-
-        $extra_types = '';
-
-        if ($this instanceof TNamedObject && $this->extra_types) {
-            $extra_types = '&' . implode(
-                '&',
-                array_map(
-                    static fn(Atomic $extra_type): string =>
-                        $extra_type->toNamespacedString($namespace, $aliased_classes, $this_class, false),
-                    $this->extra_types,
-                ),
-            );
-        }
-
-        return $base_value
-            . self::formatTypeParams(
-                $type_params,
-                $purity_args,
-                static fn(Union $type_param): string =>
-                    $type_param->toNamespacedString($namespace, $aliased_classes, $this_class, false),
-                $this instanceof TGenericObject ? $this : null,
-            )
-            . $extra_types;
+        return self::formatTypeParams(
+            $type_params,
+            $purity_args,
+            static fn(Union $type_param): string =>
+                $type_param->toNamespacedString($namespace, $aliased_classes, $this_class, false),
+            $this instanceof TGenericObject ? $this : null,
+        );
     }
 
     /**
@@ -221,82 +161,96 @@ trait GenericTrait
         int $depth = 0,
     ): ?array {
 
-
-        $input_object_type_params = [];
-        $input_star_offsets = [];
-
-        $container_type_params_covariant = [];
-        $container_type_params_contravariant = null;
-
-        if ($input_type instanceof TGenericObject
-            && ($this instanceof TGenericObject || $this instanceof TIterable)
-        ) {
-            $input_object_type_params = TemplateStandinTypeReplacer::getMappedGenericTypeParams(
-                $codebase,
-                $input_type,
-                $this,
-                $container_type_params_covariant,
-                $input_star_offsets,
-                $container_type_params_contravariant,
-            );
-        }
+        $mapped_type_params = null;
+        $input_projections = [];
+        $input_offsets = [];
+        $covariant_offsets = [];
+        $contravariant_offsets = null;
 
         $type_params = $this->type_params;
 
         foreach ($type_params as $offset => $type_param) {
-            $input_type_param = null;
-
-            if (($input_type instanceof TIterable
-                    || $input_type instanceof TArray)
-                &&
-                    isset($input_type->type_params[$offset])
-            ) {
-                $input_type_param = $input_type->type_params[$offset];
-            } elseif ($input_type instanceof TKeyedArray) {
-                if ($offset === 0) {
-                    $input_type_param = $input_type->getGenericKeyType();
-                } else {
-                    $input_type_param = $input_type->getGenericValueType();
-                }
-            } elseif ($input_type instanceof TNamedObject
-                && isset($input_object_type_params[$offset])
-            ) {
-                $input_type_param = $input_object_type_params[$offset];
+            // no template to look the input up for
+            if ($type_param->getRecursiveParts() !== null || LeafTypes::isLeafUnion($type_param)) {
+                continue;
             }
 
-            // a contravariant argument holds the types it fits: the input bounds the template from above, as a
-            // callable's parameter does
-            $contravariant = isset($container_type_params_contravariant[$offset]);
-
-            // a `*` is no type of its own for an invariant (or contravariant) argument to bind a template to, only one
-            // bounded by the bound it holds, which a covariant argument reads; a `*` of the container takes no binding.
-            // A `covariant X` input is read as `X`, and a `contravariant X` one bounds a contravariant argument
-            $input_projection = $input_star_offsets[$offset] ?? null;
-            $invariant_star_input = $input_projection !== null
-                && ($contravariant
-                    ? $input_projection !== TypeArgumentProjection::Contravariant
-                    : !($container_type_params_covariant[$offset] ?? true)
-                        || $input_projection === TypeArgumentProjection::Contravariant);
-            $star_container_param = $this instanceof TGenericObject
-                && $this->getProjection($offset) === TypeArgumentProjection::Star;
-
-            if ($invariant_star_input || $star_container_param) {
+            if ($input_type instanceof TIterable || $input_type instanceof TArray) {
+                $input_type_param = $input_type->type_params[$offset] ?? null;
+            } elseif ($input_type instanceof TKeyedArray) {
+                $input_type_param = $offset === 0
+                    ? $input_type->getGenericKeyType()
+                    : $input_type->getGenericValueType();
+            } elseif ($input_type instanceof TGenericObject
+                && ($this instanceof TGenericObject || $this instanceof TIterable)
+            ) {
+                $mapped_type_params ??= TemplateStandinTypeReplacer::getMappedGenericTypeParams(
+                    $codebase,
+                    $input_type,
+                    $this,
+                    $covariant_offsets,
+                    $input_projections,
+                    $contravariant_offsets,
+                    input_offsets: $input_offsets,
+                );
+                $input_type_param = $mapped_type_params[$offset] ?? null;
+            } else {
                 $input_type_param = null;
             }
+
+            // an iterable may be an array
+            if ($input_type_param && $offset === 0 && !$input_type instanceof TGenericObject) {
+                $input_type_param = ArrayAnalyzer::getReadKeyType($input_type_param);
+            }
+
+            $variance = match (true) {
+                isset($contravariant_offsets[$offset]) => TemplateVariance::Contravariant,
+                // an argument of no known variance, as those of an iterable, is read as a covariant one
+                $covariant_offsets[$offset] ?? true => TemplateVariance::Covariant,
+                default => TemplateVariance::Invariant,
+            };
+            $input_projection = $input_projections[$offset] ?? null;
+
+            // a `*` of the container takes no binding. A `*` of the input is no type of its own to bind a template to,
+            // only one within the bound it holds, which a covariant argument reads. A `covariant X` input is read as
+            // `X`, and a `contravariant X` one bounds a contravariant argument
+            $is_star = $this instanceof TGenericObject
+                && $this->getProjection($offset) === TypeArgumentProjection::Star;
+            $takes_input = !$is_star
+                && match ($input_projection) {
+                    null => true,
+                    TypeArgumentProjection::Covariant => $variance !== TemplateVariance::Contravariant,
+                    TypeArgumentProjection::Contravariant => $variance === TemplateVariance::Contravariant,
+                    default => $variance === TemplateVariance::Covariant,
+                };
+
+            // a `covariant X` input for an invariant argument holds a type within `X`, which bounds the template from
+            // above
+            $bounded_by_covariant_input = $takes_input
+                && $variance === TemplateVariance::Invariant
+                && $input_projection === TypeArgumentProjection::Covariant;
+
+            // the object also is one of any wider argument, so what it holds binds the template as a value does
+            $inferred_input = $input_type instanceof TGenericObject
+                && isset($input_offsets[$offset])
+                && $input_type->getProjection($input_offsets[$offset]) === TypeArgumentProjection::Inferred;
 
             $type_params[$offset] = TemplateStandinTypeReplacer::replace(
                 $type_param,
                 $template_result,
                 $codebase,
                 $statements_analyzer,
-                $input_type_param,
+                $takes_input ? $input_type_param : null,
                 $input_arg_offset,
                 $calling_class,
                 $calling_function,
                 $replace,
-                $contravariant ? !$add_lower_bound : $add_lower_bound,
-                !$contravariant
-                    && !($container_type_params_covariant[$offset] ?? true)
+                // a contravariant argument holds the types it fits: the input bounds the template from above, as a
+                // callable's parameter does
+                $bounded_by_covariant_input || $add_lower_bound !== ($variance === TemplateVariance::Contravariant),
+                $variance === TemplateVariance::Invariant
+                    && !$bounded_by_covariant_input
+                    && !$inferred_input
                     && $this instanceof TGenericObject
                     ? $this->value
                     : null,
@@ -318,7 +272,9 @@ trait GenericTrait
         foreach ($type_params as $offset => $type_param) {
             $type_param = TemplateInferredTypeReplacer::replace(
                 $type_param,
-                $template_result,
+                $this instanceof TGenericObject
+                    ? $this->getTypeParamTemplateResult($offset, $template_result, $codebase)
+                    : $template_result,
                 $codebase,
             );
 

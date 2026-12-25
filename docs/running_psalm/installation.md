@@ -12,7 +12,13 @@ Generate a config file:
 ./vendor/bin/psalm --init
 ```
 
-Psalm will scan your project and figure out an appropriate [error level](error_levels.md) for your codebase.
+Psalm will scan your project and figure out an appropriate [error level](error_levels.md) for your codebase. Other ways to create the config file:
+
+```bash
+./vendor/bin/psalm --init --error-level=3      # sets the level instead of scanning the project
+./vendor/bin/psalm --init lib --error-level=3  # the same, for a project with its code in lib/
+./vendor/bin/psalm --init --force              # replaces the existing config file
+```
 
 Then run Psalm:
 

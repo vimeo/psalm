@@ -102,15 +102,6 @@ final class TClassStringMap extends Atomic
      * @psalm-pure
      */
     #[Override]
-    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
-    {
-        return false;
-    }
-
-    /**
-     * @psalm-pure
-     */
-    #[Override]
     public function getKey(bool $include_extra = true): string
     {
         return 'array';
@@ -218,11 +209,7 @@ final class TClassStringMap extends Atomic
             return false;
         }
 
-        if (!$this->value_param->equals($other_type->value_param, $ensure_source_equality, false)) {
-            return false;
-        }
-
-        return true;
+        return $this->value_param->equals($other_type->value_param, $ensure_source_equality, false);
     }
 
     /**

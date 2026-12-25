@@ -17,6 +17,7 @@ use function min;
 use function ord;
 use function str_contains;
 use function str_ends_with;
+use function str_starts_with;
 use function strlen;
 use function strrev;
 use function strspn;
@@ -29,14 +30,14 @@ use function substr_count;
  *
  * @internal
  */
-final class UnifiedDiffRenderer
+final readonly class UnifiedDiffRenderer
 {
     private const RESET = "\e[0m";
 
     public function __construct(
-        private readonly bool $use_color = false,
-        private readonly bool $in_ci = false,
-        public readonly bool $show_diff = true,
+        private bool $use_color = false,
+        private bool $in_ci = false,
+        public bool $show_diff = true,
     ) {
     }
 
@@ -126,16 +127,16 @@ final class UnifiedDiffRenderer
         $i = 0;
 
         while ($i < $count) {
-            $first_char = $lines[$i][0];
+            $first_char = $lines[$i][0] ?? '';
 
             if ($first_char === '-') {
                 $removed_end = $i + 1;
-                while ($removed_end < $count && $lines[$removed_end][0] === '-') {
+                while ($removed_end < $count && str_starts_with($lines[$removed_end], '-')) {
                     ++$removed_end;
                 }
 
                 $added_end = $removed_end;
-                while ($added_end < $count && $lines[$added_end][0] === '+') {
+                while ($added_end < $count && str_starts_with($lines[$added_end], '+')) {
                     ++$added_end;
                 }
 

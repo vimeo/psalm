@@ -44,7 +44,7 @@ final class TemporaryUpdateTest extends TestCase
 
         $providers = new Providers(
             $this->file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             null,
             null,
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -93,7 +93,7 @@ final class TemporaryUpdateTest extends TestCase
             $config->setCustomErrorLevel($error_type, $error_level);
         }
 
-        if (!$file_stages) {
+        if ($file_stages === []) {
             throw new UnexpectedValueException('$file_stages should not be empty');
         }
 
@@ -1685,7 +1685,7 @@ final class TemporaryUpdateTest extends TestCase
                             }',
                     ],
                 ],
-                'error_positions' => [[], [381], []],
+                'error_positions' => [[], [378], []],
             ],
             'reformat' => [
                 [

@@ -7,8 +7,12 @@ namespace Psalm\Tests;
 use Override;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -58,6 +62,63 @@ final class ClassScopeTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testArgumentsOfACallAProviderMakesVisibleAreChecked(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->getCodebase()->methods->visibility_provider->registerClosure(
+            'A',
+            static fn(): bool => true,
+        );
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    private function __construct(int $i) { echo $i; }
+                    private static function s(int $i): void { echo $i; }
+                    private function m(int $i): void { echo $i; }
+                }
+                $a = new A("a");
+                A::s("a");
+                $a->m("a");',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['InvalidScalarArgument 7', 'InvalidScalarArgument 8', 'InvalidScalarArgument 9'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testNewOfAConstructorAProviderMakesVisibleInfersTheTemplates(): void
+    {
+        $this->project_analyzer->getCodebase()->methods->visibility_provider->registerClosure(
+            'A',
+            static fn(): bool => true,
+        );
+
+        $context = new Context();
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @template T */
+                final class A {
+                    /** @param T $t */
+                    private function __construct(public $t) {}
+                }
+                $a = new A("a");
+                $t = $a->t;',
+        );
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->analyzeFile('somefile.php', $context);
+
+        self::assertSame("'a'", $context->vars_in_scope['$t']->getId());
+    }
+
     /**
      * @psalm-pure
      */
@@ -103,6 +164,115 @@ final class ClassScopeTest extends TestCase
                         public function doFoo(): void {
                             (new B)->fooFoo();
                         }
+                    }',
+            ],
+            'protectedMethodOverriddenInOtherSubclassIsNotHiddenByMagicCall' => [
+                'code' => '<?php
+                    class A {
+                        protected function fooFoo(): int {
+                            return 1;
+                        }
+
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): string {
+                            return $name;
+                        }
+                    }
+
+                    class B extends A {
+                        protected function fooFoo(): int {
+                            return 2;
+                        }
+                    }
+
+                    class C extends A {
+                        public function doFoo(B $b): int {
+                            return $b->fooFoo();
+                        }
+                    }
+
+                    $result = (new C)->doFoo(new B);',
+                'assertions' => [
+                    '$result===' => 'int',
+                ],
+            ],
+            'protectedStaticMethodOverriddenInOtherSubclassIsNotHiddenByMagicCallStatic' => [
+                'code' => '<?php
+                    class A {
+                        protected static function fooFoo(): int {
+                            return 1;
+                        }
+
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): string {
+                            return $name;
+                        }
+                    }
+
+                    class B extends A {
+                        protected static function fooFoo(): int {
+                            return 2;
+                        }
+                    }
+
+                    class C extends A {
+                        public static function doFoo(): int {
+                            return B::fooFoo();
+                        }
+                    }
+
+                    $result = C::doFoo();',
+                'assertions' => [
+                    '$result===' => 'int',
+                ],
+            ],
+            'protectedMethodOfAGrandparentOverriddenInOtherSubclassIsNotHiddenByMagicCall' => [
+                'code' => '<?php
+                    class G {
+                        protected function fooFoo(): int {
+                            return 1;
+                        }
+
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): string {
+                            return $name;
+                        }
+                    }
+
+                    class A extends G {}
+
+                    class B extends A {
+                        protected function fooFoo(): int {
+                            return 2;
+                        }
+                    }
+
+                    class C extends G {
+                        public function doFoo(B $b): int {
+                            return $b->fooFoo();
+                        }
+                    }',
+            ],
+            'protectedMethodOfTheClassOverriddenByTheTraitOfASubclassIsAccessible' => [
+                'code' => '<?php
+                    trait T {
+                        protected function fooFoo(): int {
+                            return 2;
+                        }
+                    }
+
+                    class A {
+                        protected function fooFoo(): int {
+                            return 1;
+                        }
+
+                        public function doFoo(B $b): int {
+                            return $b->fooFoo();
+                        }
+                    }
+
+                    class B extends A {
+                        use T;
                     }',
             ],
             'accessibleProtectedPropertyFromSubclass' => [

@@ -98,6 +98,7 @@ final class MagicPropertyTest extends TestCase
         string $code,
         array $expected_issues,
         bool $use_phpdoc_property_without_magic_or_parent = false,
+        string $php_version = '8.0',
     ): void {
         $this->testConfig->throw_exception = false;
         Config::getInstance()->use_phpdoc_property_without_magic_or_parent
@@ -105,7 +106,7 @@ final class MagicPropertyTest extends TestCase
 
         $file_path = self::$src_dir_path . 'somefile.php';
         $this->addFile($file_path, $code);
-        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
         $this->analyzeFile($file_path, new Context());
 
         $issues = [];
@@ -117,7 +118,7 @@ final class MagicPropertyTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{0: string, 1: list<string>, 2?: bool}>
+     * @return iterable<string, array{0: string, 1: list<string>, 2?: bool, 3?: string}>
      * @psalm-pure
      */
     public static function providerPseudoPropertyOnUnionWithNonObject(): iterable
@@ -325,6 +326,309 @@ final class MagicPropertyTest extends TestCase
                     return $m->title;
                 }',
             ['9:UndefinedPropertyFetch', '13:UndefinedPropertyFetch'],
+        ];
+        yield 'propertyOfAMixinIsWrittenThroughTheSetterOfTheClass' => [
+            '<?php
+                class Data {
+                    public int $n = 0;
+                }
+                /** @property int $m */
+                class Documented {}
+                /**
+                 * @mixin Data
+                 * @mixin Documented
+                 */
+                class Proxy {
+                    public function __get(string $k): mixed { return null; }
+                    public function __set(string $k, mixed $v): void {}
+                }
+                function f(Proxy $p): int {
+                    $p->n = 1;
+                    $p->m = 2;
+                    return $p->n + $p->m;
+                }
+                function g(Proxy $p): void {
+                    $p->n = "n";
+                    $p->m = "m";
+                    $p->other = 1;
+                }',
+            [
+                '21:InvalidPropertyAssignmentValue',
+                '22:InvalidPropertyAssignmentValue',
+                '23:UndefinedMagicPropertyAssignment',
+            ],
+        ];
+        yield 'propertyOfAGenericMixinIsWrittenWithTheTypeArgumentsOfTheObject' => [
+            '<?php
+                /** @template T */
+                class Box {
+                    /** @var T */
+                    public $value;
+                    /** @param T $value */
+                    public function __construct($value) { $this->value = $value; }
+                }
+                /**
+                 * @template T
+                 * @mixin Box<T>
+                 */
+                class Proxy {
+                    public function __set(string $k, mixed $v): void {}
+                }
+                /** @param Proxy<int> $p */
+                function f(Proxy $p): void {
+                    $p->value = 1;
+                    $p->value = "a";
+                }',
+            ['19:InvalidPropertyAssignmentValue'],
+        ];
+        yield 'propertyOfAMixinIsNotWrittenWithoutSetter' => [
+            '<?php
+                class Data {
+                    public int $n = 0;
+                }
+                /** @mixin Data */
+                class Proxy {
+                    public function __get(string $k): mixed { return null; }
+                }
+                function f(Proxy $p): void {
+                    $p->n = 1;
+                }',
+            ['10:UndefinedPropertyAssignment'],
+        ];
+        yield 'propertyTheClassDocumentsAsReadOnlyIsNotWrittenThroughItsMixin' => [
+            '<?php
+                class Data {
+                    public int $n = 0;
+                }
+                /**
+                 * @property-read int $n
+                 * @mixin Data
+                 */
+                class Proxy {
+                    public function __get(string $k): mixed { return null; }
+                    public function __set(string $k, mixed $v): void {}
+                }
+                function f(Proxy $p): void {
+                    $p->n = 1;
+                }',
+            ['14:UndefinedMagicPropertyAssignment'],
+        ];
+        yield 'privatePropertyOfTheClassIsWrittenDirectlyOnAChildWithASetter' => [
+            '<?php
+                class Data {
+                    public string $z = "";
+                }
+                class A {
+                    private int $z = 0;
+                    public static function f(B $b): int {
+                        $b->z = 1;
+                        $b->z = "a";
+                        return $b->z;
+                    }
+                }
+                /** @mixin Data */
+                class B extends A {
+                    public function __set(string $k, mixed $v): void {}
+                }',
+            ['9:InvalidPropertyAssignmentValue', '10:InvalidReturnStatement', '7:InvalidReturnType'],
+        ];
+        yield 'propertyOfAMixinThatIsNotWritableIsNotTheOneTheSetterWrites' => [
+            '<?php
+                class Builder {
+                    protected string $from = "";
+                    private int $limit = 0;
+                    public static int $count = 0;
+                    public int $half { get => 2; }
+                    public readonly int $id;
+                    public function __construct() { $this->id = 1; }
+                }
+                /**
+                 * @mixin Builder
+                 * @psalm-no-seal-properties
+                 */
+                class Open {
+                    public function __set(string $k, mixed $v): void {}
+                }
+                /** @mixin Builder */
+                class Sealed {
+                    public function __set(string $k, mixed $v): void {}
+                }
+                function open(Open $o): void {
+                    $o->from = 1;
+                    $o->limit = 1;
+                    $o->count = 1;
+                    $o->id = 1;
+                    $o->half = 1;
+                }
+                function sealed(Sealed $o): void {
+                    $o->from = "";
+                    $o->count = 1;
+                }',
+            ['29:UndefinedMagicPropertyAssignment', '30:UndefinedMagicPropertyAssignment'],
+            false,
+            '8.4',
+        ];
+        yield 'propertyTheFirstMixinDocumentsAsReadOnlyIsNotWrittenThroughTheNextMixin' => [
+            '<?php
+                /** @property-read int $x */
+                class Documented {}
+                class Real {
+                    public string $x = "";
+                }
+                /**
+                 * @mixin Documented
+                 * @mixin Real
+                 */
+                class Proxy {
+                    public function __get(string $k): mixed { return null; }
+                    public function __set(string $k, mixed $v): void {}
+                }
+                function f(Proxy $p): void {
+                    $p->x = "a";
+                }',
+            ['16:UndefinedMagicPropertyAssignment'],
+        ];
+        yield 'propertyAnotherIntersectionPartDeclaresWinsOverAPrivateOne' => [
+            '<?php
+                class Extras {
+                    public string $id = "";
+                }
+                interface HasId {
+                    public int $id { get; set; }
+                }
+                /** @mixin Extras */
+                class Host {
+                    private bool $id = true;
+                    public function __get(string $n): mixed { return $this->id; }
+                    public function __set(string $n, mixed $v): void {}
+                }
+                class Child extends Host implements HasId {
+                    public int $id = 0;
+                }
+                /** @param Host&HasId $o */
+                function hostFirst(object $o): void {
+                    $id = $o->id;
+                    /** @psalm-check-type-exact $id = int */
+                    $o->id = 1;
+                    $o->id = "a";
+                }
+                /** @param HasId&Host $o */
+                function interfaceFirst(object $o): void {
+                    $id = $o->id;
+                    /** @psalm-check-type-exact $id = int */
+                    $o->id = 1;
+                    $o->id = "a";
+                }
+                /** @param Host&Child $o */
+                function child(object $o): void {
+                    $id = $o->id;
+                    /** @psalm-check-type-exact $id = int */
+                    $o->id = 1;
+                    $o->id = "a";
+                }',
+            [
+                '22:InvalidPropertyAssignmentValue',
+                '29:InvalidPropertyAssignmentValue',
+                '36:InvalidPropertyAssignmentValue',
+            ],
+            false,
+            '8.4',
+        ];
+        yield 'propertyAnotherIntersectionPartDeclaresWinsOverAMixin' => [
+            '<?php
+                class Extras {
+                    public string $id = "";
+                }
+                interface HasId {
+                    public int $id { get; set; }
+                }
+                /** @mixin Extras */
+                class Host {
+                    public function __get(string $n): mixed { return null; }
+                    public function __set(string $n, mixed $v): void {}
+                }
+                class HostWithId extends Host {
+                    public int $id = 0;
+                }
+                /** @param Host&HasId $o */
+                function hostFirst(object $o): void {
+                    $id = $o->id;
+                    /** @psalm-check-type-exact $id = int */
+                    $o->id = "a";
+                }
+                /** @param HasId&Host $o */
+                function interfaceFirst(object $o): void {
+                    $id = $o->id;
+                    /** @psalm-check-type-exact $id = int */
+                    $o->id = "a";
+                }
+                /** @param Host&HostWithId $o */
+                function child(object $o): void {
+                    $id = $o->id;
+                    /** @psalm-check-type-exact $id = int */
+                    $o->id = "a";
+                }',
+            [
+                '20:InvalidPropertyAssignmentValue',
+                '26:InvalidPropertyAssignmentValue',
+                '32:InvalidPropertyAssignmentValue',
+            ],
+            false,
+            '8.4',
+        ];
+        yield 'deprecatedPropertyIsReportedAtEachRead' => [
+            '<?php
+                class Extras {
+                    /** @deprecated */
+                    public string $x = "";
+                }
+                /** @mixin Extras */
+                class Host {
+                    public function __get(string $n): mixed { return $n; }
+                }
+                interface HasP {
+                    /** @deprecated */
+                    public string $p { get; }
+                }
+                interface Other {}
+                class WithP {
+                    /** @deprecated */
+                    public string $p = "";
+                }
+                class A {
+                    /** @deprecated */
+                    private string $z = "";
+                    public static function parentPrivate(B $b): void {
+                        echo $b->z;
+                        echo $b->z;
+                    }
+                }
+                class B extends A {}
+                function mixin(Host $h): void {
+                    echo $h->x;
+                    echo $h->x;
+                }
+                function ofInterface(HasP $i): void {
+                    echo $i->p;
+                    echo $i->p;
+                }
+                /** @param Other&WithP $o */
+                function intersection(object $o): void {
+                    echo $o->p;
+                    echo $o->p;
+                }',
+            [
+                '29:DeprecatedProperty',
+                '30:DeprecatedProperty',
+                '33:DeprecatedProperty',
+                '34:DeprecatedProperty',
+                '38:DeprecatedProperty',
+                '39:DeprecatedProperty',
+                '23:DeprecatedProperty',
+                '24:DeprecatedProperty',
+            ],
+            false,
+            '8.4',
         ];
         yield 'magicSetterOnUnionWithRealProperty' => [
             '<?php
@@ -554,6 +858,29 @@ final class MagicPropertyTest extends TestCase
                     model()->name = "a";
                     open()->anything = 1;',
             ],
+            'unsetOfAPrivatePropertyReadThroughGet' => [
+                'code' => '<?php
+                    /** @property ?string $s */
+                    final class M {
+                        private ?string $s = null;
+
+                        public function __get(string $n): ?string {
+                            return $n === "s" ? $this->s : null;
+                        }
+
+                        public function __unset(string $n): void {
+                            if ($n === "s") {
+                                $this->s = null;
+                            }
+                        }
+                    }
+
+                    function f(M $m): void {
+                        if ($m->s !== null) {
+                            unset($m->s);
+                        }
+                    }',
+            ],
             'issetOfAMagicPropertyThatNeverReturnsNullCanFail' => [
                 'code' => '<?php
                     final class Bag {
@@ -774,6 +1101,53 @@ final class MagicPropertyTest extends TestCase
                 'assertions' => [
                     '$read===' => 'stdClass',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetterCalledDirectlyResolvesStaticAndTemplatesAsAFetchDoes' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @property static $me
+                     * @property T $value
+                     */
+                    class Node {
+                        public function __get(string $name): mixed {
+                            return $name;
+                        }
+                    }
+
+                    /** @extends Node<5> */
+                    final class Leaf extends Node {
+                        public int $size = 1;
+                    }
+
+                    function leafSize(Leaf $leaf): int {
+                        return $leaf->__get("me")->size;
+                    }
+
+                    $leaf = new Leaf();
+                    $me = $leaf->__get("me");
+                    $value = $leaf->__get("value");',
+                'assertions' => [
+                    '$me===' => 'Leaf&static',
+                    '$value===' => '5',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicSetterCalledWithNamedArgumentsInAnotherOrder' => [
+                'code' => '<?php
+                    /**
+                     * @property string $foo
+                     * @psalm-seal-properties
+                     */
+                    final class A {
+                        public function __set(string $name, mixed $value): void {}
+                    }
+
+                    (new A())->__set(value: "bar", name: "foo");',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -1522,6 +1896,23 @@ final class MagicPropertyTest extends TestCase
                     $a = new A();
                     echo $a->foo;',
             ],
+            'noSealPropertiesOfAClassWinsOverItsSealedParent' => [
+                'code' => '<?php
+                    /** @psalm-seal-properties */
+                    class SealedParent {
+                        public function __get(string $name): mixed { return $name; }
+                    }
+                    /** @psalm-no-seal-properties */
+                    class OpenChild extends SealedParent {}
+
+                    /** @psalm-suppress MixedAssignment */
+                    $value = (new OpenChild())->anything;',
+                'assertions' => [
+                    '$value' => 'mixed',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             /**
              * With a magic setter and no annotations specifying properties or types, we can
              * set anything we want on any variable name. The magic setter is trusted to figure
@@ -1929,6 +2320,39 @@ final class MagicPropertyTest extends TestCase
                     function getFoo(GetterSetter $o) : void {
                         $o->foo = "hello";
                     }',
+            ],
+            'magicPropertyOfAParentInterface' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @property-read string $name
+                     * @property T $value
+                     * @property int $id
+                     */
+                    interface Fields {
+                        public function __get(string $key): mixed;
+                        public function __set(string $key, mixed $value): void;
+                    }
+
+                    /**
+                     * @extends Fields<float>
+                     * @property positive-int $id
+                     */
+                    interface FloatFields extends Fields {}
+
+                    /** @psalm-suppress NoInterfaceProperties */
+                    function read(FloatFields $fields): void {
+                        $name = $fields->name;
+                        /** @psalm-check-type-exact $name = string */;
+                        $value = $fields->value;
+                        /** @psalm-check-type-exact $value = float */;
+                        $id = $fields->id;
+                        /** @psalm-check-type-exact $id = int<1, max> */;
+                        $fields->value = 1.5;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'psalmPropertyDocblock' => [
                 'code' => '<?php
@@ -3105,6 +3529,21 @@ final class MagicPropertyTest extends TestCase
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
             ],
+            'magicSetterInvalidAssignmentTypeWithNamedArgumentsInAnotherOrder' => [
+                'code' => '<?php
+                    /**
+                     * @property string $foo
+                     * @psalm-seal-properties
+                     */
+                    final class A {
+                        public function __set(string $name, mixed $value): void {}
+                    }
+
+                    (new A())->__set(value: 5, name: "foo");',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'propertyDocblockAssignmentToMixed' => [
                 'code' => '<?php
                     /**
@@ -3203,6 +3642,24 @@ final class MagicPropertyTest extends TestCase
                         $o->bar = "hello";
                     }',
                 'error_message' => 'UndefinedMagicPropertyAssignment',
+            ],
+            'magicPropertyOfAParentInterfaceWrongTypeWrite' => [
+                'code' => '<?php
+                    /** @property int $id */
+                    interface Fields {
+                        public function __get(string $key): mixed;
+                        public function __set(string $key, mixed $value): void;
+                    }
+
+                    interface ChildFields extends Fields {}
+
+                    /** @psalm-suppress NoInterfaceProperties */
+                    function write(ChildFields $fields): void {
+                        $fields->id = "one";
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:12',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'psalmMagicInterfaceWrongPropertyWrite' => [
                 'code' => '<?php

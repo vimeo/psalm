@@ -14,21 +14,19 @@ use Psalm\Storage\FileStorage;
  * @psalm-immutable
  * @api
  */
-final class AfterFileAnalysisEvent
+final readonly class AfterFileAnalysisEvent
 {
     /**
-     * Called after a file has been checked
-     *
      * @param array<Stmt> $stmts
      * @internal
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly StatementsSource $statements_source,
-        private readonly Context $file_context,
-        private readonly FileStorage $file_storage,
-        private readonly Codebase $codebase,
-        private readonly array $stmts,
+        private StatementsSource $statements_source,
+        private Context $file_context,
+        private FileStorage $file_storage,
+        private Codebase $codebase,
+        private array $stmts,
     ) {
     }
 

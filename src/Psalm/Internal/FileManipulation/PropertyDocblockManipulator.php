@@ -9,7 +9,6 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 
 use function array_shift;
-use function ltrim;
 use function str_replace;
 use function strlen;
 use function strrpos;
@@ -19,22 +18,14 @@ use function substr_count;
 /**
  * @internal
  */
-final class PropertyDocblockManipulator
+final class PropertyDocblockManipulator extends DocblockManipulator
 {
     /**
      * @var array<string, array<int, self>>
      */
     private static array $manipulators = [];
 
-    private readonly int $docblock_start;
-
-    private readonly int $docblock_end;
-
-    private ?int $typehint_start = null;
-
     private readonly int $typehint_area_start;
-
-    private ?int $typehint_end = null;
 
     private ?string $new_php_type = null;
 
@@ -43,8 +34,6 @@ final class PropertyDocblockManipulator
     private ?string $new_phpdoc_type = null;
 
     private ?string $new_psalm_type = null;
-
-    private string $indentation;
 
     private bool $add_newline = false;
 
@@ -55,15 +44,8 @@ final class PropertyDocblockManipulator
         string $file_path,
         Property $stmt,
     ): self {
-        if (isset(self::$manipulators[$file_path][$stmt->getLine()])) {
-            return self::$manipulators[$file_path][$stmt->getLine()];
-        }
-
-        $manipulator
-            = self::$manipulators[$file_path][$stmt->getLine()]
-            = new self($project_analyzer, $stmt, $file_path);
-
-        return $manipulator;
+        return self::$manipulators[$file_path][(int) $stmt->getAttribute('startFilePos')]
+            ??= new self($project_analyzer, $stmt, $file_path);
     }
 
     private function __construct(
@@ -71,32 +53,22 @@ final class PropertyDocblockManipulator
         private readonly Property $stmt,
         private readonly string $file_path,
     ) {
-        $docblock = $stmt->getDocComment();
-        $this->docblock_start = $docblock ? $docblock->getStartFilePos() : (int)$stmt->getAttribute('startFilePos');
-        $this->docblock_end = (int)$stmt->getAttribute('startFilePos');
+        $file_contents = $project_analyzer->getCodebase()->getFileContents($file_path);
 
-        $codebase = $project_analyzer->getCodebase();
-
-        $file_contents = $codebase->getFileContents($file_path);
+        parent::__construct($stmt, $file_contents);
 
         $prop = $stmt->props[0];
 
-        if ($stmt->type) {
-            $this->typehint_start = (int)$stmt->type->getAttribute('startFilePos');
-            $this->typehint_end = (int)$stmt->type->getAttribute('endFilePos');
-        }
-
         $this->typehint_area_start = (int)$prop->getAttribute('startFilePos') - 1;
 
-        $preceding_newline_pos = strrpos($file_contents, "\n", $this->docblock_end - strlen($file_contents));
+        $stmt_start = (int)$stmt->getAttribute('startFilePos');
+        $preceding_newline_pos = strrpos($file_contents, "\n", $stmt_start - strlen($file_contents));
 
-        if ($preceding_newline_pos === false) {
-            $this->indentation = '';
-
-            return;
-        }
-
-        if (!$docblock) {
+        if ($preceding_newline_pos !== false
+            && !$stmt->getDocComment()
+            // the property is the first of its line
+            && $preceding_newline_pos + 1 + strlen($this->indentation) === $stmt_start
+        ) {
             $preceding_semicolon_pos = strrpos($file_contents, ";", $preceding_newline_pos - strlen($file_contents));
 
             if ($preceding_semicolon_pos) {
@@ -111,10 +83,6 @@ final class PropertyDocblockManipulator
                 }
             }
         }
-
-        $first_line = substr($file_contents, $preceding_newline_pos + 1, $this->docblock_end - $preceding_newline_pos);
-
-        $this->indentation = str_replace(ltrim($first_line), '', $first_line);
     }
 
     /**
@@ -142,8 +110,8 @@ final class PropertyDocblockManipulator
      */
     private function getDocblock(): string
     {
-        $docblock = $this->stmt->getDocComment();
-        $parsed_docblock = LegacySyntaxFixes::parse($docblock, $this->file_path);
+        $docblock = DocblockFixes::apply($this->stmt->getDocComment(), $this->file_path);
+        $parsed_docblock = DocblockFixes::parse($docblock);
 
         $modified_docblock = false;
 
@@ -183,7 +151,7 @@ final class PropertyDocblockManipulator
             return (string)$docblock . "\n" . $this->indentation;
         }
 
-        return $parsed_docblock->render($this->indentation);
+        return $this->renderDocblock($parsed_docblock);
     }
 
     /**
@@ -199,28 +167,10 @@ final class PropertyDocblockManipulator
 
         foreach (self::$manipulators[$file_path] as $manipulator) {
             if ($manipulator->new_php_type) {
-                if ($manipulator->typehint_start && $manipulator->typehint_end) {
-                    $file_manipulations[$manipulator->typehint_start] = new FileManipulation(
-                        $manipulator->typehint_start,
-                        $manipulator->typehint_end,
-                        $manipulator->new_php_type,
-                    );
-                } else {
-                    $file_manipulations[$manipulator->typehint_area_start] = new FileManipulation(
-                        $manipulator->typehint_area_start,
-                        $manipulator->typehint_area_start,
-                        ' ' . $manipulator->new_php_type,
-                    );
-                }
-            } elseif ($manipulator->new_php_type === ''
-                && $manipulator->new_phpdoc_type
-                && $manipulator->typehint_start
-                && $manipulator->typehint_end
-            ) {
-                $file_manipulations[$manipulator->typehint_start] = new FileManipulation(
-                    $manipulator->typehint_start,
-                    $manipulator->typehint_end,
-                    '',
+                $file_manipulations[$manipulator->typehint_area_start] = new FileManipulation(
+                    $manipulator->typehint_area_start,
+                    $manipulator->typehint_area_start,
+                    ' ' . $manipulator->new_php_type,
                 );
             }
 
@@ -239,6 +189,26 @@ final class PropertyDocblockManipulator
         }
 
         return $file_manipulations;
+    }
+
+    /**
+     * The manipulators of a worker: those of a property are only made by the analysis of its own file
+     *
+     * @param array<string, array<int, self>> $manipulators
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function addManipulators(array $manipulators): void
+    {
+        self::$manipulators = [...$manipulators, ...self::$manipulators];
+    }
+
+    /**
+     * @return array<string, array<int, self>>
+     * @psalm-capabilities read-globals
+     */
+    public static function getManipulators(): array
+    {
+        return self::$manipulators;
     }
 
     /**

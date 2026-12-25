@@ -14,13 +14,9 @@ use Psalm\Type\Union;
  * @psalm-immutable
  * @api
  */
-final class MethodReturnTypeProviderEvent
+final readonly class MethodReturnTypeProviderEvent
 {
     /**
-     * Use this hook for providing custom return type logic. If this plugin does not know what a method should return
-     * but another plugin may be able to determine the type, return null. Otherwise return a mixed union type if
-     * something should be returned, but can't be more specific.
-     *
      * @param non-empty-list<Union>|null $template_type_parameters
      * @param lowercase-string $method_name_lowercase
      * @param lowercase-string $called_method_name_lowercase
@@ -28,15 +24,15 @@ final class MethodReturnTypeProviderEvent
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly StatementsSource $source,
-        private readonly string $fq_classlike_name,
-        private readonly string $method_name_lowercase,
-        private readonly PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $stmt,
-        private readonly Context $context,
-        private readonly CodeLocation $code_location,
-        private readonly ?array $template_type_parameters = null,
-        private readonly ?string $called_fq_classlike_name = null,
-        private readonly ?string $called_method_name_lowercase = null,
+        private StatementsSource $source,
+        private string $fq_classlike_name,
+        private string $method_name_lowercase,
+        private PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $stmt,
+        private Context $context,
+        private CodeLocation $code_location,
+        private ?array $template_type_parameters = null,
+        private ?string $called_fq_classlike_name = null,
+        private ?string $called_method_name_lowercase = null,
     ) {
     }
 

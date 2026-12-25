@@ -209,6 +209,10 @@ final class ClassLikeStorage implements HasAttributesInterface
 
     public bool $final_from_docblock = false;
 
+    /**
+     * Whether this process analysed a class using the trait. Only kept for plugins: Psalm reads what all the processes
+     * found, in Analyzer::$used_traits.
+     */
     public bool $trait_used = false;
 
     /**
@@ -431,6 +435,15 @@ final class ClassLikeStorage implements HasAttributesInterface
      * @var array<string, true>
      */
     public array $declared_pseudo_property_get_names = [];
+
+    /**
+     * The taints a read of each property of the objects of the class is a source of, by name: those of its
+     * `@psalm-taint-source`, or else those of the property it overrides or implements (set by the populator)
+     *
+     * @internal
+     * @var array<string, int>
+     */
+    public array $property_taint_sources = [];
 
     /**
      * @var array<string, string>
@@ -816,6 +829,10 @@ final class ClassLikeStorage implements HasAttributesInterface
      */
     public function getMixins(): array
     {
+        if ($this->namedMixins === [] && $this->templatedMixins === []) {
+            return [];
+        }
+
         $current_mixins = [...$this->namedMixins, ...$this->templatedMixins];
         $mixins = [];
 
@@ -832,6 +849,21 @@ final class ClassLikeStorage implements HasAttributesInterface
         }
 
         return $mixins;
+    }
+
+    /**
+     * @internal
+     * @return 'interface'|'trait'|'enum'|'class'
+     * @psalm-mutation-free
+     */
+    public function getKind(): string
+    {
+        return match (true) {
+            $this->is_interface => 'interface',
+            $this->is_trait => 'trait',
+            $this->is_enum => 'enum',
+            default => 'class',
+        };
     }
 
     /**

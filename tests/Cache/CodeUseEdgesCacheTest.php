@@ -242,7 +242,7 @@ final class CodeUseEdgesCacheTest extends TestCase
      */
     private function createCaches(): void
     {
-        $this->parser_cache = new ParserCacheProvider($this->config, '', CacheMode::Memory);
+        $this->parser_cache = new ParserCacheProvider($this->config, CacheMode::Memory);
         $this->file_storage_cache = new FileStorageCacheProvider($this->config, '', CacheMode::Memory);
         $this->classlike_storage_cache = new ClassLikeStorageCacheProvider($this->config, '', CacheMode::Memory);
         $this->reference_cache = new FileReferenceCacheProvider($this->config, '', CacheMode::Memory);
@@ -259,7 +259,7 @@ final class CodeUseEdgesCacheTest extends TestCase
         return $this->analyzeWith(
             new Providers(
                 $this->files,
-                new ParserCacheProvider($this->config, '', CacheMode::Memory),
+                new ParserCacheProvider($this->config, CacheMode::Memory),
                 new FileStorageCacheProvider($this->config, '', CacheMode::Memory),
                 new ClassLikeStorageCacheProvider($this->config, '', CacheMode::Memory),
                 new FileReferenceCacheProvider($this->config, '', CacheMode::Memory),

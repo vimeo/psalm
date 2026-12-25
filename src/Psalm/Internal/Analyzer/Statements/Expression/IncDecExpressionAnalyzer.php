@@ -39,6 +39,9 @@ use function usort;
  */
 final class IncDecExpressionAnalyzer
 {
+    /** Set on the addition or the subtraction `++` or `--` is analyzed as */
+    public const INC_DEC_ATTRIBUTE = 'incDec';
+
     /**
      * @param PostInc|PostDec|PreInc|PreDec $stmt
      */
@@ -122,7 +125,13 @@ final class IncDecExpressionAnalyzer
                 $context,
             );
 
-            $result_type = $return_type ?? Type::getMixed();
+            $result_type = ArithmeticOpAnalyzer::withKindFromDocblock(
+                $return_type ?? Type::getMixed(),
+                $statements_analyzer->node_data,
+                $stmt->var,
+                $fake_right_expr,
+                $stmt,
+            );
             $statements_analyzer->node_data->setType($stmt, $result_type);
 
             BinaryOpAnalyzer::addDataFlow(
@@ -172,6 +181,7 @@ final class IncDecExpressionAnalyzer
                     $fake_right_expr,
                     $stmt->var->getAttributes(),
                 );
+            $operation->setAttribute(self::INC_DEC_ATTRIBUTE, true);
 
             $fake_assignment = new VirtualAssign(
                 $stmt->var,
@@ -201,6 +211,7 @@ final class IncDecExpressionAnalyzer
      * A variable among them is only read when the item is written.
      *
      * @return list<PhpParser\Node\Expr>
+     * @psalm-capabilities read-props
      */
     public static function getOperands(PhpParser\Node\Expr $var): array
     {

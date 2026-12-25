@@ -13,18 +13,18 @@ use Psalm\StatementsSource;
  * @psalm-immutable
  * @api
  */
-final class AfterEveryFunctionCallAnalysisEvent
+final readonly class AfterEveryFunctionCallAnalysisEvent
 {
     /**
      * @internal
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly FuncCall $expr,
-        private readonly string $function_id,
-        private readonly Context $context,
-        private readonly StatementsSource $statements_source,
-        private readonly Codebase $codebase,
+        private FuncCall $expr,
+        private string $function_id,
+        private Context $context,
+        private StatementsSource $statements_source,
+        private Codebase $codebase,
     ) {
     }
 

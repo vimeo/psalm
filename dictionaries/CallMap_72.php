@@ -1617,8 +1617,8 @@ return array (
   'apcu_add\'1' => 
   array (
     0 => 'array<string, int>',
-    'values' => 'array<string, mixed>',
-    'unused=' => 'mixed',
+    'key' => 'array<string, mixed>',
+    'value=' => 'mixed',
     'ttl=' => 'int',
     -2 => 'none',
   ),
@@ -1684,7 +1684,7 @@ return array (
   'apcu_exists\'1' => 
   array (
     0 => 'array<array-key, mixed>',
-    'keys' => 'array<array-key, string>',
+    'key' => 'array<array-key, string>',
     -2 => 'none',
   ),
   'apcu_fetch' => 
@@ -1733,8 +1733,8 @@ return array (
   'apcu_store\'1' => 
   array (
     0 => 'array<array-key, mixed>',
-    'values' => 'array<array-key, mixed>',
-    'unused=' => 'mixed',
+    'key' => 'array<array-key, mixed>',
+    'value=' => 'mixed',
     'ttl=' => 'int',
     -2 => 'none',
   ),
@@ -16435,8 +16435,8 @@ return array (
   'dateperiod::__construct\'2' => 
   array (
     0 => 'void',
-    'iso' => 'string',
-    'options=' => 'int',
+    'start' => 'string',
+    'interval=' => 'int',
     -2 => 'none',
   ),
   'dateperiod::__set_state' => 
@@ -16479,7 +16479,7 @@ return array (
   'datetime::__construct\'1' => 
   array (
     0 => 'void',
-    'time' => 'null|string',
+    'datetime' => 'null|string',
     'timezone' => 'DateTimeZone|null',
     -2 => 'none',
   ),
@@ -49272,7 +49272,7 @@ return array (
     'string1' => 'string',
     'string2' => 'string',
     'insertion_cost' => 'int',
-    'repetition_cost' => 'int',
+    'replacement_cost' => 'int',
     'deletion_cost' => 'int',
     -2 => 'none',
   ),
@@ -66657,7 +66657,7 @@ return array (
   array (
     0 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_column' => 'int',
+    'fetchMode' => 'int',
     'colno=' => 'int',
     -2 => 'none',
   ),
@@ -66665,7 +66665,7 @@ return array (
   array (
     0 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_class' => 'int',
+    'fetchMode' => 'int',
     'classname' => 'string',
     'constructorArgs' => 'array<array-key, mixed>',
     -2 => 'none',
@@ -66674,7 +66674,7 @@ return array (
   array (
     0 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_into' => 'int',
+    'fetchMode' => 'int',
     'object' => 'object',
     -2 => 'none',
   ),
@@ -67136,8 +67136,8 @@ return array (
   'pg_exec' => 
   array (
     0 => 'false|resource',
-    'connection=' => 'resource',
-    'query=' => 'string',
+    'connection' => 'resource',
+    'query' => 'string',
     -2 => 'none',
   ),
   'pg_exec\'1' => 
@@ -67149,9 +67149,9 @@ return array (
   'pg_execute' => 
   array (
     0 => 'false|resource',
-    'connection=' => 'resource',
-    'stmtname=' => 'string',
-    'params=' => 'array<array-key, mixed>',
+    'connection' => 'resource',
+    'stmtname' => 'string',
+    'params' => 'array<array-key, mixed>',
     -2 => 'none',
   ),
   'pg_execute\'1' => 
@@ -67674,9 +67674,9 @@ return array (
   'pg_prepare' => 
   array (
     0 => 'false|resource',
-    'connection=' => 'resource',
-    'stmtname=' => 'string',
-    'query=' => 'string',
+    'connection' => 'resource',
+    'stmtname' => 'string',
+    'query' => 'string',
     -2 => 'none',
   ),
   'pg_prepare\'1' => 
@@ -67689,8 +67689,8 @@ return array (
   'pg_put_line' => 
   array (
     0 => 'bool',
-    'connection=' => 'resource',
-    'query=' => 'string',
+    'connection' => 'resource',
+    'query' => 'string',
     -2 => 'none',
   ),
   'pg_put_line\'1' => 
@@ -67702,8 +67702,8 @@ return array (
   'pg_query' => 
   array (
     0 => 'false|resource',
-    'connection=' => 'resource',
-    'query=' => 'string',
+    'connection' => 'resource',
+    'query' => 'string',
     -2 => 'none',
   ),
   'pg_query\'1' => 
@@ -67715,9 +67715,9 @@ return array (
   'pg_query_params' => 
   array (
     0 => 'false|resource',
-    'connection=' => 'resource',
-    'query=' => 'string',
-    'params=' => 'array<array-key, mixed>',
+    'connection' => 'resource',
+    'query' => 'string',
+    'params' => 'array<array-key, mixed>',
     -2 => 'none',
   ),
   'pg_query_params\'1' => 
@@ -77846,7 +77846,7 @@ return array (
   'reflectionmethod::__construct\'1' => 
   array (
     0 => 'void',
-    'class_method' => 'string',
+    'objectOrMethod' => 'string',
     -2 => 'none',
   ),
   'reflectionmethod::__tostring' => 
@@ -78591,7 +78591,7 @@ return array (
   'reflectionproperty::setvalue\'1' => 
   array (
     0 => 'void',
-    'value' => 'mixed',
+    'objectOrValue' => 'mixed',
     -2 => 'none',
   ),
   'reflectiontype::__clone' => 
@@ -78919,7 +78919,7 @@ return array (
     0 => 'float',
     'number' => 'float|int',
     'precision=' => 'int',
-    'mode=' => 'int<0, max>',
+    'mode=' => 'int<1, 4>',
     -2 => 'none',
   ),
   'rpm_close' => 
@@ -83275,7 +83275,7 @@ return array (
     '&w state' => 'string',
     'string' => 'string',
     'string_3=' => 'string',
-    'long=' => 'string',
+    'long=' => 'int',
     -2 => 'none',
   ),
   'sodium_crypto_secretstream_xchacha20poly1305_rekey' => 
@@ -114156,7 +114156,7 @@ return array (
   array (
     0 => 'bool',
     'namespace' => 'string',
-    'options' => 'array<array-key, mixed>',
+    'name' => 'array<array-key, mixed>',
     -2 => 'none',
   ),
   'xsltprocessor::setprofiling' => 

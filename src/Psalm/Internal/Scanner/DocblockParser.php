@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Scanner;
 
+use Closure;
+use PhpParser\Comment\Doc;
+use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Storage\NamedArguments;
 
@@ -14,7 +17,6 @@ use function count;
 use function explode;
 use function implode;
 use function ltrim;
-use function min;
 use function preg_match;
 use function preg_replace;
 use function rtrim;
@@ -22,10 +24,11 @@ use function str_contains;
 use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
+use function strcspn;
 use function strlen;
-use function strpos;
 use function strspn;
 use function substr;
+use function substr_count;
 use function trim;
 
 use const PREG_OFFSET_CAPTURE;
@@ -48,7 +51,7 @@ final class DocblockParser
             'phpstan-template-contravariant',
             'psalm-template-contravariant',
         ],
-        'extends' => ['template-extends', 'inherits', 'extends', 'psalm-extends', 'phpstan-extends'],
+        'extends' => ['template-extends', 'inherits', 'extends', 'phpstan-extends', 'psalm-extends'],
         'implements' => ['template-implements', 'implements', 'phpstan-implements', 'psalm-implements'],
         'use' => ['template-use', 'use', 'phpstan-use', 'psalm-use'],
         'method' => ['method', 'psalm-method'],
@@ -89,11 +92,9 @@ final class DocblockParser
 
         // Normalize multi-line @specials.
         $lines = explode("\n", str_replace("\t", ' ', $docblock));
-        $has_r = !str_contains($docblock, "\r") ? false : true;
+        $has_r = str_contains($docblock, "\r");
 
         $special = [];
-
-        $first_line_padding = null;
 
         $last = false;
         foreach ($lines as $k => $line) {
@@ -102,8 +103,7 @@ final class DocblockParser
             } elseif (trim($line) === '') {
                 $last = false;
             } elseif ($last !== false) {
-                $old_last_line = $lines[$last];
-                $lines[$last] = $old_last_line . "\n" . $line;
+                $lines[$last] .= "\n" . $line;
 
                 unset($lines[$k]);
             }
@@ -113,21 +113,13 @@ final class DocblockParser
 
         foreach ($lines as $k => $line) {
             $original_line_length = strlen($line);
-            if ($has_r === true) {
+            if ($has_r) {
                 $line = str_replace("\r", '', $line);
             }
 
-            if ($first_line_padding === null) {
-                $asterisk_pos = strpos($line, '*');
-
-                if ($asterisk_pos === 0 || $asterisk_pos === 1) {
-                    $first_line_padding = '';
-                } elseif ($asterisk_pos > 1) {
-                    $first_line_padding = substr($line, 0, $asterisk_pos - 1);
-                }
-            }
-
-            if (preg_match('/^ *\*?\s*@([\w\-\\\:]+) *(.*)$/sm', $line, $matches, PREG_OFFSET_CAPTURE)) {
+            if (str_contains($line, '@')
+                && preg_match('/^ *\*?\s*@([\w\-\\\:]+) *(.*)$/sm', $line, $matches, PREG_OFFSET_CAPTURE)
+            ) {
                 /** @var array<int, array{string, int}> $matches */
                 [, $type_info, $data_info] = $matches;
 
@@ -141,59 +133,51 @@ final class DocblockParser
                 // the space before the closing `*/` of a single-line docblock is not part of the tag
                 $data = rtrim($data, " \t");
 
-                if (empty($special[$type])) {
-                    $special[$type] = [];
-                }
-
                 $data_offset += $line_offset;
 
                 $special[$type][$data_offset + 3 + $offsetStart] = $data;
 
                 unset($lines[$k]);
             } else {
-                // Strip the leading *, if present.
-                // technically only need to preg_replace('/^ *\*/', '', $lines[$k], 1)
-                // however it's slower and removing all spaces and * is fine
-                $lines[$k] = ltrim($lines[$k], ' *');
+                $lines[$k] = self::getDescriptionLine(
+                    substr($docblock, $line_offset, $original_line_length),
+                    $k === 0,
+                );
             }
 
             $line_offset += $original_line_length + 1;
         }
 
-        // Smush the whole docblock to the left edge.
-        $min_indent = 80;
-        $reached_first_non_empty_line = false;
-        foreach ($lines as $k => $line) {
-            $indent = strspn($line, ' ');
-            if ($indent === strlen($line)) {
-                // This line consists of only spaces. Trim it completely.
-                if ($reached_first_non_empty_line === false) {
-                    // remove any leading empty lines here, to avoid a preg_replace later
-                    unset($lines[$k]);
-                    continue;
-                }
-                $lines[$k] = '';
-                continue;
-            }
-            $reached_first_non_empty_line = true;
-            $min_indent = min($indent, $min_indent);
-        }
-        if ($min_indent > 0) {
-            foreach ($lines as $k => $line) {
-                if (strlen($line) < $min_indent) {
-                    continue;
-                }
-                $lines[$k] = substr($line, $min_indent);
-            }
-        }
-        $docblock = implode("\n", $lines);
-        $docblock = rtrim($docblock);
+        $description = rtrim(ltrim(implode("\n", $lines), "\n"));
 
-        $parsed = new ParsedDocblock($docblock, $special, $first_line_padding ?: '');
+        $parsed = new ParsedDocblock($description, $special);
 
-        self::resolveTags($parsed);
+        if ($special !== []) {
+            self::resolveTags($parsed);
+        }
 
         return $parsed;
+    }
+
+    /**
+     * The text after the `* ` of the line, with the indentation and the bullets it starts with
+     *
+     * @psalm-pure
+     */
+    private static function getDescriptionLine(string $line, bool $is_first): string
+    {
+        $start = strspn($line, " \t");
+        // `/**` is the border of the first line
+        $asterisks = $is_first ? 0 : strspn($line, '*', $start);
+        $start += $asterisks;
+
+        if ($asterisks !== 0 && substr($line, $start, 1) === ' ') {
+            ++$start;
+        }
+
+        $text = str_replace("\r", '', substr($line, $start));
+
+        return trim($text) === '' ? '' : $text;
     }
 
     private static function resolveTags(ParsedDocblock $docblock): void
@@ -221,15 +205,89 @@ final class DocblockParser
             }
         }
 
-        if (isset($docblock->tags['psalm-inheritors'])
-            || isset($docblock->tags['phpstan-sealed'])
-        ) {
-            if (isset($docblock->tags['psalm-inheritors'])) {
-                $docblock->combined_tags['psalm-inheritors'] = $docblock->tags['psalm-inheritors'];
-            } else {
-                $docblock->combined_tags['psalm-inheritors'] = $docblock->tags['phpstan-sealed'];
+        $inheritors = $docblock->tags['psalm-inheritors'] ?? $docblock->tags['phpstan-sealed'] ?? null;
+
+        if ($inheritors !== null) {
+            $docblock->combined_tags['psalm-inheritors'] = $inheritors;
+        }
+    }
+
+    /**
+     * What $read makes of each of the $tags. One it can't read goes to $report, and the others still count.
+     *
+     * @template T
+     * @param array<int, string> $tags
+     * @param Closure[_](string, int): ?T $read
+     * @param Closure[_](DocblockParseException): void $report
+     * @return list<T>
+     * @psalm-pure
+     */
+    public static function readTags(array $tags, Closure $read, Closure $report): array
+    {
+        $read_tags = [];
+
+        foreach ($tags as $offset => $tag) {
+            try {
+                $read_tag = $read($tag, $offset);
+            } catch (DocblockParseException $e) {
+                $report($e);
+
+                continue;
+            }
+
+            if ($read_tag !== null) {
+                $read_tags[] = $read_tag;
             }
         }
+
+        return $read_tags;
+    }
+
+    /**
+     * The line of the file the text at $offset (a position in the file, like the keys of ParsedDocblock::$tags) is on
+     *
+     * @psalm-pure
+     */
+    public static function getTagLineNumber(Doc $comment, int $offset): int
+    {
+        return $comment->getStartLine() + substr_count(
+            $comment->getText(),
+            "\n",
+            0,
+            $offset - $comment->getStartFilePos(),
+        );
+    }
+
+    /**
+     * The first word of the text of a tag, which the lines of the docblock after the tag may follow
+     *
+     * @psalm-pure
+     */
+    public static function getFirstWord(string $text): string
+    {
+        $text = trim($text);
+
+        return substr($text, 0, strcspn($text, " \t\r\n"));
+    }
+
+    /**
+     * The issues the `@psalm-suppress` tags of a docblock name, by their position in the file
+     *
+     * @param array<int, string> $suppress_entries the `psalm-suppress` tags of ParsedDocblock::$tags
+     * @return array<int, string>
+     * @psalm-pure
+     */
+    public static function getSuppressedIssues(array $suppress_entries): array
+    {
+        $suppressed_issues = [];
+
+        foreach ($suppress_entries as $offset => $suppress_entry) {
+            foreach (DocComment::parseSuppressList($suppress_entry) as $issue_offset => $suppressed_issue) {
+                $suppressed_issues[$issue_offset + $offset] = $suppressed_issue;
+            }
+        }
+
+        return $suppressed_issues;
     }
 
     /**
@@ -240,7 +298,7 @@ final class DocblockParser
     public static function handlePsalmInternal(ParsedDocblock $parsed_docblock): array
     {
         if (isset($parsed_docblock->tags['psalm-internal'])) {
-            $psalm_internal = array_map("trim", $parsed_docblock->tags['psalm-internal']);
+            $psalm_internal = array_map(self::getFirstWord(...), $parsed_docblock->tags['psalm-internal']);
 
             if ($psalm_internal !== array_filter($psalm_internal)) {
                 throw new DocblockParseException('psalm-internal annotation used without specifying namespace');
