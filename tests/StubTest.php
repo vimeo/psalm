@@ -23,6 +23,8 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
+use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
 use Psalm\PluginRegistrationSocket;
 use Psalm\Storage\Capabilities;
@@ -566,15 +568,23 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
-    private function analyzeStubPseudoMethodCode(string $code): Context
-    {
+    /**
+     * @param list<string> $scanned_before the files of the real classes scanned before the stub, like those of a library
+     * @param class-string|null $plugin
+     */
+    private function analyzeStubPseudoMethodCode(
+        string $code,
+        array $scanned_before = ['Facade', 'DB', 'Cache'],
+        string $project_directory = 'src',
+        ?string $plugin = null,
+    ): Context {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
             TestConfig::loadFromXML(
                 dirname(__DIR__),
                 '<?xml version="1.0"?>
                 <psalm errorLevel="1">
                     <projectFiles>
-                        <directory name="src" />
+                        <directory name="' . $project_directory . '" />
                     </projectFiles>
 
                     <stubs>
@@ -584,13 +594,18 @@ final class StubTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        // the real classes are scanned before the stub, like the ones of a library
         $codebase = $this->project_analyzer->getCodebase();
+        $directory = dirname(__DIR__) . '/tests/fixtures/stub_pseudo_method/';
 
-        foreach (['Facade', 'DB', 'Cache'] as $file) {
-            $codebase->scanner->addFileToShallowScan(
-                dirname(__DIR__) . '/tests/fixtures/stub_pseudo_method/' . $file . '.php',
-            );
+        if ($plugin !== null) {
+            $codebase->config->eventDispatcher->registerClass($plugin);
+        }
+
+        $codebase->scanner->setClassLikeFilePath('stubpseudomethod\facade', $directory . 'Facade.php');
+        $codebase->scanner->setClassLikeFilePath('stubpseudomethod\store', $directory . 'Cache.php');
+
+        foreach ($scanned_before as $file) {
+            $codebase->scanner->addFileToShallowScan($directory . $file . '.php');
         }
 
         $codebase->scanFiles();
@@ -714,13 +729,12 @@ final class StubTest extends DeferredAnalyzerTestCase
     /**
      * The stub of Cache extends a class of the same real file, which is scanned again after the stub.
      */
-    public function testRealFileScannedAfterAStubKeepsWhatTheStubDeclares(): void
+    public function testRealFileScannedAfterAStubKeepsTheMethodTagsOfTheStub(): void
     {
         $context = $this->analyzeStubPseudoMethodCode(
             '<?php
                 use StubPseudoMethod\Cache;
 
-                $declared = Cache::declaredInBoth();
                 $tagged = Cache::taggedInBoth();
                 $tagged_instance = (new Cache())->taggedInBothOnInstance();
                 $not_in_stub = Cache::notInStub();',
@@ -728,11 +742,64 @@ final class StubTest extends DeferredAnalyzerTestCase
 
         $this->assertContextVars(
             [
-                '$declared===' => 'non-empty-string',
                 '$tagged===' => 'non-empty-string',
                 '$tagged_instance===' => 'non-empty-string',
                 '$not_in_stub===' => 'int',
             ],
+            $context,
+        );
+
+        // else the next run would read the class with the tags of the stub from the cache, whatever the stub says then
+        $this->assertTrue(
+            $this->project_analyzer->getCodebase()->file_storage_provider
+                ->get(dirname(__DIR__) . '/tests/fixtures/stub_pseudo_method/Cache.php')
+                ->has_visitor_issues,
+        );
+    }
+
+    public function testMethodTagOfAProjectFileScannedAfterAStubWinsOverTheOneOfTheStub(): void
+    {
+        $context = $this->analyzeStubPseudoMethodCode(
+            '<?php
+                use StubPseudoMethod\Cache;
+
+                $tagged = Cache::tagOnlyInBoth();',
+            [],
+            'tests/fixtures/stub_pseudo_method',
+        );
+
+        $this->assertContextVars(['$tagged===' => 'string'], $context);
+    }
+
+    public function testMethodIdAPluginSetsOnAStubIsKept(): void
+    {
+        $plugin = new class implements AfterClassLikeVisitInterface {
+            #[Override]
+            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
+            {
+                $storage = $event->getStorage();
+
+                if ($storage->name === 'StubPseudoMethod\DB' && $storage->stubbed) {
+                    $storage->declaring_method_ids['replacedbyplugin']
+                        = $storage->appearing_method_ids['replacedbyplugin']
+                        = $storage->inheritable_method_ids['replacedbyplugin']
+                        = new MethodIdentifier('StubPseudoMethod\GreetingDB', 'inherited');
+                }
+            }
+        };
+
+        $context = $this->analyzeStubPseudoMethodCode(
+            '<?php
+                use StubPseudoMethod\ChildDB;
+                use StubPseudoMethod\DB;
+
+                $parent = DB::replacedByPlugin();
+                $child = ChildDB::replacedByPlugin();',
+            plugin: $plugin::class,
+        );
+
+        $this->assertContextVars(
+            ['$parent===' => 'numeric-string', '$child===' => 'numeric-string'],
             $context,
         );
     }

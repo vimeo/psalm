@@ -31,6 +31,7 @@ use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
+use Psalm\Internal\Codebase\Populator;
 use Psalm\Internal\Codebase\PropertyMap;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -278,6 +279,8 @@ final class ClassLikeNodeScanner
                     $storage->populated = false;
                     $storage->class_implements = []; // we do this because reflection reports
                     $storage->parent_interfaces = [];
+                    // before the plugins visit the class: the ids they set are kept
+                    Populator::removeInheritedMethodIds($storage);
 
                     $this->repopulateDescendants($storage);
                 }
@@ -646,8 +649,14 @@ final class ClassLikeNodeScanner
             }
 
             foreach ($pseudo_methods as [$method, $is_psalm_tag]) {
-                // a real file scanned during stub registration doesn't replace what a stub declares
-                if (!$is_stub_file && self::hasStubbedPseudoMethod($storage, $method)) {
+                // a dependency scanned during stub registration doesn't replace the `@method`s of a stub
+                if (!$is_stub_file
+                    && self::hasStubbedPseudoMethod($storage, $method)
+                    && !$this->config->isInProjectDirs($this->file_path)
+                ) {
+                    // the cache key of the file doesn't cover the stub
+                    $this->file_storage->has_visitor_issues = true;
+
                     continue;
                 }
 
@@ -3007,7 +3016,8 @@ final class ClassLikeNodeScanner
 
         return $pseudo_method !== null
             && $pseudo_method->stubbed
-            && $declaring_id?->fq_class_name === $storage->name;
+            && $declaring_id !== null
+            && strtolower($declaring_id->fq_class_name) === strtolower($storage->name);
     }
 
     /**

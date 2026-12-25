@@ -21,6 +21,11 @@ abstract class Facade
         return '';
     }
 
+    public static function replacedByPlugin(): string
+    {
+        return '';
+    }
+
     public function inheritedOnInstance(): string
     {
         return '';

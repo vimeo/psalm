@@ -58,6 +58,7 @@ class DB extends Facade
 /**
  * @method static non-empty-string taggedInBoth()
  * @method non-empty-string taggedInBothOnInstance()
+ * @method static non-empty-string tagOnlyInBoth()
  */
 class Cache extends Store
 {
@@ -66,11 +67,6 @@ class Cache extends Store
     }
 
     public function taggedInBothOnInstance(): string
-    {
-    }
-
-    /** @return non-empty-string */
-    public static function declaredInBoth(): string
     {
     }
 

@@ -1221,8 +1221,8 @@ final class Populator
             }
         }
 
-        // once every parent is in, so that a method the interface gets from one of them wins over the `@method` of
-        // another, which doesn't have that method. A method the interface declares wins over the `@method` of any.
+        // once every parent is in: a method the interface declares wins over the `@method` of any of them, one it
+        // inherits only over the `@method` of a parent that doesn't have that method
         foreach ($parent_interface_storages as $parent_interface_storage) {
             self::inheritPseudoMethods(
                 $storage,
@@ -2045,7 +2045,7 @@ final class Populator
     /**
      * A stub may since have declared a method in a nearer ancestor than the one it was inherited from
      */
-    private static function removeInheritedMethodIds(ClassLikeStorage $storage): void
+    public static function removeInheritedMethodIds(ClassLikeStorage $storage): void
     {
         foreach ($storage->inherited_method_sources as $method_name => $_) {
             if (!isset($storage->methods[$method_name])) {
