@@ -116,6 +116,8 @@ final class GlobalAnalyzer
             }
 
             if (!is_string($var->name)) {
+                AssignmentAnalyzer::analyzeWriteToVariableVariable($statements_analyzer, $context, $var);
+
                 continue;
             }
 

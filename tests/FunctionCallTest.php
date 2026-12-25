@@ -3353,6 +3353,54 @@ final class FunctionCallTest extends TestCase
                         takesInt($a ?? 0);
                     }',
             ],
+            'variableReadAfterAWriteToAVariableVariableMayBeDefined' => [
+                'code' => '<?php
+                    /** @param array<string> $row */
+                    function assigned(array $row): bool {
+                        foreach ($row as $column => $value) {
+                            $$column = $value;
+                        }
+
+                        return isset($id);
+                    }
+
+                    function item(string $name): bool {
+                        $$name["x"] = 1;
+
+                        return isset($id);
+                    }
+
+                    function destructured(string $name): bool {
+                        [$$name] = [1];
+
+                        return isset($id);
+                    }
+
+                    /** @param list<string> $values */
+                    function foreachValue(array $values, string $name): bool {
+                        foreach ($values as $$name) {}
+
+                        return isset($id);
+                    }
+
+                    function byReference(string $name): bool {
+                        preg_match("/a/", "a", $$name);
+
+                        return isset($id);
+                    }
+
+                    function itemByReference(string $name): bool {
+                        preg_match("/a/", "a", $$name["x"]);
+
+                        return isset($id);
+                    }
+
+                    function globalVariable(string $name): bool {
+                        global $$name;
+
+                        return isset($id);
+                    }',
+            ],
             'extractKeepsConstants' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $vars */
@@ -10554,6 +10602,35 @@ final class FunctionCallTest extends TestCase
                         takesInt($a);
                     }',
                 'error_message' => 'MixedArgument',
+            ],
+            'variableReadAfterOnlyAReadOfAVariableVariableIsUndefined' => [
+                'code' => '<?php
+                    function f(string $name): bool {
+                        echo (string) $$name;
+
+                        return isset($id);
+                    }',
+                'error_message' => 'UndefinedVariable',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'variableReadAfterUnsettingAnItemOfAVariableVariableIsUndefined' => [
+                'code' => '<?php
+                    function f(string $name): bool {
+                        unset($$name["x"]);
+
+                        return isset($id);
+                    }',
+                'error_message' => 'UndefinedVariable',
+            ],
+            'variableReadBeforeAWriteToAVariableVariableIsUndefined' => [
+                'code' => '<?php
+                    function f(string $name): bool {
+                        $known = isset($id);
+                        $$name = 1;
+
+                        return $known;
+                    }',
+                'error_message' => 'UndefinedVariable',
             ],
             'negatedArrayIsListOfAList' => [
                 'code' => '<?php
