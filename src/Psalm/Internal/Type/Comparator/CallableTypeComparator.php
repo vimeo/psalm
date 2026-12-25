@@ -1239,6 +1239,16 @@ final class CallableTypeComparator
     }
 
     /**
+     * Whether only some objects of the class are callable: an `FFI\CData` is when it holds a function pointer
+     *
+     * @psalm-pure
+     */
+    public static function isCallableForSomeValues(TNamedObject $object): bool
+    {
+        return strtolower($object->value) === 'ffi\cdata';
+    }
+
+    /**
      * The member of an object type whose `__invoke` it has: the type itself, or else the first class of those it is
      * intersected with
      */
