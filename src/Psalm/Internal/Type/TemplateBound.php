@@ -77,6 +77,12 @@ final class TemplateBound
     public bool $has_deeper_alternative = false;
 
     /**
+     * True for a lower bound a bare template takes from an input another atom of the union accepts (the `null` given
+     * for `T|null`): it only counts if no other argument gives the template a value
+     */
+    public bool $taken_by_another_atom = false;
+
+    /**
      * True for a lower bound that only mirrors an invariant argument's upper
      * bound (e.g. `Box<`_0>` passed to `Box<string>`): a requirement, not a
      * value the variable holds, so reconciliation ignores it as content.
