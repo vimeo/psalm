@@ -1905,12 +1905,14 @@ abstract class CallAnalyzer
      * @param list<array<int, Possibilities>> $targets_if_false_assertions
      */
     public static function setCommonAssertions(
-        NodeDataProvider $node_data,
+        StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $stmt,
         array $targets_if_true_assertions,
         array $targets_if_false_assertions,
-        Codebase $codebase,
     ): void {
+        $node_data = $statements_analyzer->node_data;
+        $codebase = $statements_analyzer->codebase;
+
         if (!$targets_if_true_assertions || !$targets_if_false_assertions) {
             // an earlier analysis of the call may have had several targets
             $node_data->setAssertionsOfSomeTargets($stmt, [], []);
