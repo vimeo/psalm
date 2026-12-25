@@ -407,9 +407,11 @@ namespace MongoDB\Driver
     use Iterator;
 
     /**
+     * @template-covariant TKey
+     *
      * @template-covariant TValue of array|object
      *
-     * @template-extends Iterator<int, TValue>
+     * @template-extends Iterator<TKey, TValue>
      */
     interface CursorInterface extends Iterator
     {
@@ -420,6 +422,9 @@ namespace MongoDB\Driver
          */
         public function current(): array|object|null;
 
+        /**
+         * @return TKey
+         */
         public function key(): int|null;
 
         public function getId(): \MongoDB\BSON\Int64;
@@ -445,7 +450,7 @@ namespace MongoDB\Driver
      *
      * @template-covariant TValue of array|object
      *
-     * @template-implements CursorInterface<TValue>
+     * @template-implements CursorInterface<int, TValue>
      *
      * @psalm-capabilities read-props|write-this-props|io
      */
@@ -554,14 +559,14 @@ namespace MongoDB\Driver
         }
 
         /**
-         * @return CursorInterface<array|object>
+         * @return CursorInterface<int, array|object>
          */
         final public function executeQuery(string $namespace, Query $query, ?array $options = null): CursorInterface
         {
         }
 
         /**
-         * @return CursorInterface<array|object>
+         * @return CursorInterface<int, array|object>
          */
         final public function executeCommand(string $db, Command $command, ?array $options = null): CursorInterface
         {
