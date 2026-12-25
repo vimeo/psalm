@@ -2548,10 +2548,10 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
             ],
-            'mixedArrayItemEmptyOrOfCheckedTypeInOtherStatements' => [
+            'mixedArrayItemEmptyOrOfCheckedTypeInElseif' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $c */
-                    function inElseif(array $c): void {
+                    function f(array $c): void {
                         if (is_string($c["i"])) {
                             echo 1;
                         } elseif ($c["i"]) {
@@ -2561,10 +2561,14 @@ final class ConditionalTest extends TestCase
                         if (!empty($c["i"])) {
                             echo trim($c["i"]);
                         }
-                    }
-
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'mixedArrayItemEmptyOrOfCheckedTypeInSwitch' => [
+                'code' => '<?php
                     /** @param array{i: mixed} $c */
-                    function inSwitch(array $c): void {
+                    function f(array $c): void {
                         switch (true) {
                             case is_string($c["i"]):
                                 echo 1;
@@ -2578,6 +2582,26 @@ final class ConditionalTest extends TestCase
 
                         if (!empty($c["i"])) {
                             echo trim($c["i"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'mixedArrayItemEmptyOrOfCheckedTypeBeforeTheIf' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): void {
+                        if ($c["i"] && !is_string($c["i"])) {
+                            return;
+                        }
+
+                        $d = ["i" => $c["i"]];
+                        if ($d["i"] && $d["i"] !== "a") {
+                            return;
+                        }
+
+                        if ($d["i"]) {
+                            echo trim($d["i"]);
                         }
                     }',
                 'assertions' => [],
