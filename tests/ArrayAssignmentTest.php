@@ -8330,6 +8330,45 @@ final class ArrayAssignmentTest extends TestCase
                         }
                     }',
             ],
+            'writeUnderTheCountOfAListTakenIntoAVariableMinusOneKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $n = count($rows);
+                        $rows[$n - 1] = 1;
+
+                        return $rows;
+                    }',
+            ],
+            'writeAtTheCountOfAListTakenIntoAVariableAppendsToIt' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function getList(): array {
+                        return [];
+                    }
+
+                    $a = getList();
+                    $n = count($a);
+                    $a[$n] = 1;',
+                'assertions' => [
+                    '$a===' => 'non-empty-list<int>',
+                ],
+            ],
+            'writeAtTheCountOfAListPropertyTakenIntoAVariableKeepsItAList' => [
+                'code' => '<?php
+                    final class Test {
+                        /** @var list<int> */
+                        public array $list = [];
+
+                        public function add(int $v): void {
+                            $n = count($this->list);
+                            $this->list[$n] = $v;
+                        }
+                    }',
+            ],
             'writeUnderTheCountOfAListMinusOneInALoopKeepsItAList' => [
                 'code' => '<?php
                     /**
@@ -11258,6 +11297,83 @@ final class ArrayAssignmentTest extends TestCase
                         $last = count($rows) - 1;
                         array_pop($rows);
                         $rows[$last] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
+            ],
+            'writeAtTheCountOfAListTakenIntoAVariableAfterTheListWasReplaced' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $n = count($rows);
+                        $rows = array_slice($rows, 1);
+                        $rows[$n] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
+            ],
+            'writeAtTheCountOfAListPropertyTakenIntoAVariableAfterACallResetIt' => [
+                'code' => '<?php
+                    final class Test {
+                        /** @var list<int> */
+                        public array $list = [];
+
+                        public function add(int $v): void {
+                            $n = count($this->list);
+                            $this->reset();
+                            $this->list[$n] = $v;
+                        }
+
+                        public function reset(): void {
+                            $this->list = [];
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29',
+            ],
+            'writeAtTheCountOfAnotherListTakenIntoAVariable' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @param list<int> $other
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows, array $other): array {
+                        $n = count($other);
+                        $rows[$n] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
+            ],
+            'writeAtTheRecursiveCountOfAListTakenIntoAVariable' => [
+                'code' => '<?php
+                    /**
+                     * @param list<list<int>> $rows
+                     * @return non-empty-list<list<int>>
+                     */
+                    function f(array $rows): array {
+                        $n = count($rows, COUNT_RECURSIVE);
+                        $rows[$n] = [];
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+            ],
+            'writeAtTheCountOfAListTakenIntoAVariableAndIncremented' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $n = count($rows);
+                        $n++;
+                        $rows[$n] = 1;
 
                         return $rows;
                     }',

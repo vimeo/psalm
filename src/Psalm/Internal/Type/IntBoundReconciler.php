@@ -87,6 +87,7 @@ final class IntBoundReconciler extends Reconciler
                         $is_min ? $narrowed_bound : $atomic_type->min_bound,
                         $is_min ? $atomic_type->max_bound : $narrowed_bound,
                         $atomic_type->dependent_list_key,
+                        $atomic_type->dependent_list_count,
                     ));
                 } elseif ($is_min ? $atomic_type->isLesserThan($bound) : $atomic_type->isGreaterThan($bound)) {
                     // if the range is beyond the bound, the type must be removed
@@ -148,10 +149,11 @@ final class IntBoundReconciler extends Reconciler
         ?int $min_bound,
         ?int $max_bound,
         ?string $dependent_list_key,
+        ?string $dependent_list_count,
     ): TIntRange|TLiteralInt {
         return $min_bound !== null && $min_bound === $max_bound
             ? new TLiteralInt($min_bound)
-            : new TIntRange($min_bound, $max_bound, dependent_list_key: $dependent_list_key);
+            : new TIntRange($min_bound, $max_bound, false, $dependent_list_key, $dependent_list_count);
     }
 
     /**

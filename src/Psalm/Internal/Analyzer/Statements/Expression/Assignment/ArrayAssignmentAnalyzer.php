@@ -228,7 +228,7 @@ final class ArrayAssignmentAnalyzer
 
         // a write at count($list) is an append
         $count_dim = $append === null
-            ? self::getCountOfTheList($statements_analyzer, $root_array_expr, $root_type, $child_stmts)
+            ? self::getCountOfTheList($statements_analyzer, $context, $root_array_expr, $root_type, $child_stmts)
             : null;
 
         if ($count_dim !== null) {
@@ -592,12 +592,13 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
-     * The key count($list) of a write to the list $list
+     * The key count($list) of a write to the list $list, also when the count was taken into a variable before
      *
      * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
      */
     private static function getCountOfTheList(
         StatementsAnalyzer $statements_analyzer,
+        Context $context,
         PhpParser\Node\Expr $root_array_expr,
         Union $root_type,
         array $child_stmts,
@@ -614,19 +615,32 @@ final class ArrayAssignmentAnalyzer
             }
         }
 
-        $counted = AssertionFinder::getCountedArray($dim, $statements_analyzer);
-
-        if ($counted === null) {
-            return null;
-        }
-
         $root_var_id = ExpressionIdentifier::getExtendedVarId(
             $root_array_expr,
             $statements_analyzer->getFQCLN(),
             $statements_analyzer,
         );
 
-        return $root_var_id !== null && $root_var_id === ExpressionIdentifier::getExtendedVarId(
+        if ($root_var_id === null) {
+            return null;
+        }
+
+        $dim_var_id = ExpressionIdentifier::getExtendedVarId(
+            $dim,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+        $dim_type = $dim_var_id !== null ? $context->vars_in_scope[$dim_var_id] ?? null : null;
+
+        if ($dim_type !== null) {
+            $count = $dim_type->isSingleAtomic() ? $dim_type->getSingleAtomic() : null;
+
+            return $count instanceof TIntRange && $count->dependent_list_count === $root_var_id ? $dim : null;
+        }
+
+        $counted = AssertionFinder::getCountedArray($dim, $statements_analyzer);
+
+        return $counted !== null && $root_var_id === ExpressionIdentifier::getExtendedVarId(
             $counted,
             $statements_analyzer->getFQCLN(),
             $statements_analyzer,
