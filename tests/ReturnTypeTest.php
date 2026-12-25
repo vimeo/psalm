@@ -1306,6 +1306,35 @@ final class ReturnTypeTest extends TestCase
                         return 1;
                     }',
             ],
+            'mixedValueThatMayBeTheDeclaredTypeIsOnlyAMixedReturn' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @return mixed|A|B */
+                    function load() {
+                        return new A();
+                    }
+
+                    function b(): B {
+                        return load();
+                    }
+
+                    /** @return mixed|A|B|null */
+                    function loadNullable() {
+                        return null;
+                    }
+
+                    function nullable(): ?B {
+                        return loadNullable();
+                    }
+
+                    $closure = function (): B {
+                        return load();
+                    };',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
             'generatorMethodThatThrowsInInfiniteLoop' => [
                 'code' => '<?php
                     class A {
@@ -5598,6 +5627,37 @@ final class ReturnTypeTest extends TestCase
                         return array_pop($arr);
                     }',
                 'error_message' => 'MixedReturnStatement',
+            ],
+            'mixedValueWhoseOtherPartsCannotBeTheDeclaredTypeIsInvalid' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @return mixed|A */
+                    function load() {
+                        return new A();
+                    }
+
+                    function b(): B {
+                        return load();
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
+                'error_levels' => ['MixedReturnStatement'],
+            ],
+            'mixedValueThatMayBeTheDeclaredTypeOrNullIsANullableReturn' => [
+                'code' => '<?php
+                    final class B {}
+
+                    /** @return mixed|B|null */
+                    function load() {
+                        return null;
+                    }
+
+                    function b(): B {
+                        return load();
+                    }',
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+                'error_levels' => ['MixedReturnStatement'],
             ],
             'invalidClassOnCall' => [
                 'code' => '<?php
