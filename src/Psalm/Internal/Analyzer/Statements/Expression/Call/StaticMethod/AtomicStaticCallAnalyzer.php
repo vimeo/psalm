@@ -858,6 +858,8 @@ final class AtomicStaticCallAnalyzer
             && $codebase->methods->getDeclaringMethodId($method_id, $with_pseudo)
             && self::checkStatic($statements_analyzer, $stmt, $context, $method_id, $fq_class_name)
         ) {
+            self::checkPrivateMethodThroughStatic($statements_analyzer, $stmt, $context, $method_id);
+
             ExistingAtomicStaticCallAnalyzer::checkAbstractCall(
                 $statements_analyzer,
                 $stmt,

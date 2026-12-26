@@ -4996,6 +4996,19 @@ final class ClassTest extends TestCase
                     }',
                 'error_message' => 'Private method A::make() is used through static',
             ],
+            'privateInstanceMethodCalledThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        public function f(): int {
+                            return static::make();
+                        }
+
+                        private function make(): int {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'Private method A::make() is used through static',
+            ],
             'closureOfAPrivateMethodThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
                 'code' => '<?php
                     class A {
