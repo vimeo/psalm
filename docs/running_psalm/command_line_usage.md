@@ -183,7 +183,28 @@ echo Input::name();
 // UndefinedClass: fixtures/Input.php declares Input and isn't selected
 ```
 
-It is an [UncheckedTest](issues/UncheckedTest.md) if the autoloader leads Psalm to a fixture that isn't selected, or if such a fixture uses a trait of a selected one. Psalm doesn't notice if it passes a tainted value to a function of a selected one.
+It is an [UncheckedTest](issues/UncheckedTest.md) if the autoloader leads Psalm to a fixture that isn't selected.
+
+Psalm analyzes a trait for each class that uses it, and some of them may be in the other fixtures. So `// error:` comments and `assertType()` calls in a trait are only checked in a run without paths, wherever the trait is:
+
+```php
+<?php // fixtures/Example.php
+
+trait HasId
+{
+    public function id(): int
+    {
+        return assertType('int', $this->id);
+        // UncheckedTest: Only a run of --test without paths checks what a trait expects
+    }
+}
+
+final class User { use HasId; public int $id = 1; }
+
+assertType('int', (new User())->id()); // checked
+```
+
+Psalm doesn't notice an error in a trait that only a class in another fixture causes, or a tainted value that another fixture passes to a function of a selected one.
 
 A run with paths doesn't replace one without, as it leaves out what needs the whole project:
 
@@ -198,7 +219,7 @@ final class B {} // error: UnusedClass
 ```
 
 - These are unused classes, methods, properties, return values and parameters of non-private methods, `ClassMustBeFinal`, `MissingImmutableAnnotation`, `MissingInterfaceImmutableAnnotation`, `UnusedPsalmSuppress`, `UnusedIssueHandlerSuppression` and the [type coverage](#minimum-type-coverage).
-- In a file of `support/` that you didn't select, Psalm skips such an expected error, and what a trait expects, if it isn't met.
+- In a file of `support/` that you didn't select, Psalm skips such an expected error if it isn't met.
 - A path outside `fixtures/` and `support/`, or a file that isn't in `<projectFiles>` or is in `<ignoreFiles>`, is refused with exit status `1`.
 
 ### Files and options

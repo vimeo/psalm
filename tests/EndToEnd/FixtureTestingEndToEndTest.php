@@ -399,35 +399,67 @@ final class FixtureTestingEndToEndTest extends TestCase
         $this->assertStringContainsString('fixtures/Page.php:2:1 TaintedHtml', $process->getOutput());
     }
 
-    public function testATraitThatAFixtureThatIsNotSelectedUses(): void
+    public function testExpectationsInATrait(): void
     {
+        $unchecked = 'UncheckedTest: Only a run of --test without paths checks what a trait expects';
         $this->write([
-            'fixtures/Trait.php' => <<<'PHP'
+            'Extra.php' => <<<'PHP'
                 <?php
-                namespace Tests;
-                use function Psalm\Testing\assertType;
-                trait T { public function f(): void { assertType('int', $this->p); } }
+                trait InExtra {
+                    public function f(): int { return 1; } // error: UndefinedFunction
+                }
+                final class UnusedInExtra {} // error: UnusedClass
+                PHP,
+            'fixtures/Trait.php' => self::USE . <<<'PHP'
+                trait T {
+                    public function f(): void {
+                        assertType('int', $this->p);
+                        missing(); // error: UndefinedFunction
+                    }
+                }
                 final class A { use T; public int $p = 1; }
                 (new A())->f();
+                assertType('1', 1);
+                missing(); // error: UndefinedFunction
                 PHP,
-            'fixtures/OtherTrait.php' => "<?php\ntrait T {}\nfinal class C { use T; }\necho C::class;",
+            'fixtures/Wrapped.php' => <<<'PHP'
+                <?php
+                final class B { use Wrapper; public float $p = 2.0; }
+                (new B())->f();
+                PHP,
+            'fixtures/Alias.php' => <<<'PHP'
+                <?php
+                class_alias(T::class, 'TAlias');
+                final class C { use TAlias; public string $p = ''; }
+                (new C())->f();
+                PHP,
+            'fixtures/UsesExtra.php' => "<?php\nfinal class D { use InExtra; }\necho (new D())->f();",
+            'fixtures/Mismatch.php' => self::USE . <<<'PHP'
+                trait M { public function f(): void { assertType('string', 1); } }
+                final class E { use M; }
+                (new E())->f();
+                PHP,
+            'support/functions.php' => "<?php\ntrait Wrapper { use T; }",
         ]);
-        $run = fn(): Process => $this->runTests(['--test', 'fixtures/Trait.php']);
-        $this->assertRun(0, '', $run());
+        $extra = "ERROR Extra.php:3:44 $unchecked\n"
+            . "ERROR Extra.php:5:30 UncheckedTest: Only a run of --test without paths can check this error: UnusedClass\n";
+        $run = fn(string ...$paths): Process => $this->runTests(['--test', ...array_values($paths)]);
 
-        $this->write([
-            'fixtures/B.php' => "<?php\nfinal class B { use Tests\\T; public float \$p = 2.0; }\n(new B())->f();",
-        ]);
+        $process = $run();
+        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertStringContainsString('Extra.php:3:44 ErrorCommentMismatch', $process->getOutput());
+        $this->assertStringContainsString('fixtures/Trait.php:5:9 AssertTypeMismatch', $process->getOutput());
+
+        $this->assertRun(255, $extra, $run('fixtures/UsesExtra.php'));
         $this->assertRun(
             255,
-            'ERROR fixtures/Trait.php:4:7 UncheckedTest: Psalm did not analyze this trait for its use in'
-                . " fixtures/B.php: select it too\n",
-            $run(),
+            $extra . "ERROR fixtures/Trait.php:6:20 $unchecked\nERROR fixtures/Trait.php:5:9 $unchecked\n",
+            $run('fixtures/Trait.php'),
         );
         $this->assertRun(
-            2,
-            "ERROR fixtures/Trait.php:4:39 AssertTypeMismatch: Analyzed with different types, float and int\n",
-            $this->runTests(['--test', 'fixtures/Trait.php', 'fixtures/B.php']),
+            255,
+            $extra . "ERROR fixtures/Mismatch.php:3:39 AssertTypeMismatch: Expected string, actual 1\n",
+            $run('fixtures/Mismatch.php'),
         );
     }
 
@@ -452,20 +484,12 @@ final class FixtureTestingEndToEndTest extends TestCase
                 PHP,
             'fixtures/User.php' => <<<'PHP'
                 <?php
-                final class User { use SupportTrait; public int $p = 1; }
-                (new User())->g();
                 (new WithParams())->f(1);
                 PHP,
             'support/functions.php' => self::USE . <<<'PHP'
                 /** @return list<int> */
                 function ids(): array { return [1]; }
                 final class UnusedInSupport {} // error: UnusedClass
-                trait SupportTrait {
-                    public function g(): void {
-                        assertType('int', $this->p);
-                        missing(); // error: UndefinedFunction
-                    }
-                }
                 final class WithParams {
                     final public function f(int $a): void { $this->g(1); } // error: UnusedParam
                     private function g(int $a): void {} // error: UnusedParam
@@ -499,11 +523,8 @@ final class FixtureTestingEndToEndTest extends TestCase
         $this->assertRun(
             255,
             <<<'TXT'
-                ERROR support/functions.php:6:7 UncheckedTest: Psalm did not analyze this trait for its use in fixtures/User.php: select it too
                 ERROR support/functions.php:5:32 UncheckedTest: Only a run of --test without paths can check this error: UnusedClass
-                ERROR support/functions.php:9:20 ErrorCommentMismatch: Line 9 has no (other) error: UndefinedFunction
-                ERROR support/functions.php:13:60 UncheckedTest: Only a run of --test without paths can check this error: UnusedParam
-                ERROR support/functions.php:8:9 UncheckedTest: Psalm did not analyze this assertType() call
+                ERROR support/functions.php:7:60 UncheckedTest: Only a run of --test without paths can check this error: UnusedParam
 
                 TXT,
             $run('support'),
