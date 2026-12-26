@@ -353,7 +353,12 @@ final class TypeReport
             $this->anonymous_classes[$file_path] = $visitor->anonymous_classes;
         }
 
-        return $this->anonymous_classes[$file_path][(int) $offset] ?? 'class@anonymous';
+        $name = $this->anonymous_classes[$file_path][(int) $offset] ?? 'class@anonymous';
+
+        // nothing but the file tells a class outside any named class or function from those of other files
+        return preg_match('~^[^/:]+@~', $name) === 1
+            ? $codebase->config->shortenFileName($file_path) . ':' . $name
+            : $name;
     }
 
     /**

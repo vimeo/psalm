@@ -23,6 +23,7 @@ use function is_array;
 use function iterator_to_array;
 use function json_decode;
 use function str_contains;
+use function str_pad;
 use function str_repeat;
 use function str_replace;
 use function strlen;
@@ -466,7 +467,14 @@ final class TypeReportTest extends TestCase
                     $b = __CLASS__ . "x";
                     $c = [self::class => 1, __METHOD__ => 2];
                     $d = self::class;
+                    $f = "cache_" . __CLASS__;
+                    $g = [__CLASS__ . "_1" => 1, __CLASS__ . "5" => 2];
                 }
+                /**
+                 * @param self::NOPE $x
+                 * @param key-of<self::NOPE> $y
+                 */
+                public function unknown($x, $y): void { $u = $x; $v = $y; }
                 /**
                  * @template T
                  * @param T $t
@@ -484,6 +492,12 @@ final class TypeReportTest extends TestCase
                 'I@anonymous::m assign $c = [self::class => 1, __METHOD__ => 2]'
                     => "array{'I@anonymous'::class: 1, 'I@anonymous::m': 2}",
                 'I@anonymous::m assign $d = self::class' => 'I@anonymous::class',
+                "I@anonymous::m assign \$f = 'cache_' . __CLASS__" => "'cache_I@anonymous'",
+                "I@anonymous::m assign \$g = [__CLASS__ . '_1' => 1, __CLASS__ . '5' => 2]"
+                    => "array{'I@anonymous5': 2, 'I@anonymous_1': 1}",
+                'I@anonymous::unknown return ' => 'void',
+                'I@anonymous::unknown assign $u = $x' => 'I@anonymous::NOPE',
+                'I@anonymous::unknown assign $v = $y' => 'key-of<I@anonymous::NOPE>',
                 'I@anonymous::t return ' => 'T:fn-I@anonymous::t as mixed',
                 ' assign $e = get_class($o)' => 'class-string<I@anonymous>',
                 ' call get_class($o)' => 'class-string<I@anonymous>',
@@ -627,6 +641,55 @@ final class TypeReportTest extends TestCase
         $this->assertSame(
             $expected,
             $this->getTypes(['a.php' => $code("// a line\nnew class {};")])['N\T::get return '] ?? null,
+        );
+    }
+
+    public function testTheNameOfAnAnonymousClassCanStartWithThatOfAnother(): void
+    {
+        $method = '{ public function m(): void { $a = __METHOD__; } }';
+        $start = '<?php interface I {} new ';
+        $code = $start . 'class ' . $method . ';';
+        $offset = strlen($start);
+        // on the same line, at ten times the offset
+        $code = str_pad($code, $offset * 10 - strlen('new ')) . 'new class implements I ' . $method . ';';
+
+        $types = $this->getTypes(['a.php' => $code]);
+
+        $this->assertSame("'class@anonymous::m'", $types['class@anonymous::m assign $a = __METHOD__'] ?? null);
+        $this->assertSame("'I@anonymous::m'", $types['I@anonymous::m assign $a = __METHOD__'] ?? null);
+    }
+
+    public function testAnonymousClassesOfDifferentFilesAreToldApart(): void
+    {
+        $code = static fn(string $type, string $value): string => '<?php
+            return new class extends Migration {
+                use Up;
+                public ' . $type . ' $p = ' . $value . ';
+                public function make(): void { new class { use Down; public ' . $type . ' $p = ' . $value . '; }; }
+            };';
+        $files = [
+            'base.php' => '<?php abstract class Migration {}
+                trait Up { public function up(): mixed { return $this->p; } }
+                trait Down { public function down(): mixed { return $this->p; } }',
+            'm1.php' => $code('int', '1'),
+            'm2.php' => $code('string', '""'),
+        ];
+        $report = implode('', iterator_to_array(
+            $this->analyze($files, array_keys($files))->getLines($this->project_analyzer->getCodebase()),
+            false,
+        ));
+
+        $this->assertStringContainsString(
+            '"in":"Up::up","kind":"return","expr":"","types":['
+                . '{"type":"int","classes":["src/m1.php:Migration@anonymous"]},'
+                . '{"type":"string","classes":["src/m2.php:Migration@anonymous"]}]}',
+            $report,
+        );
+        $this->assertStringContainsString(
+            '"in":"Down::down","kind":"return","expr":"","types":['
+                . '{"type":"int","classes":["src/m1.php:Migration@anonymous::make/class@anonymous"]},'
+                . '{"type":"string","classes":["src/m2.php:Migration@anonymous::make/class@anonymous"]}]}',
+            $report,
         );
     }
 

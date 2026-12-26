@@ -78,7 +78,7 @@ final class Order
 | `type` | The type, or `null` if Psalm has none |
 | `types` | Instead of `type`: the types of code in a trait, if it has different ones for the classes using the trait. The type `null` has the classes Psalm has no type for, for example because the code is unreachable in them |
 
-The `classes` of `types` are named as in `in`. The second class with the same name in a file has `#2` after it: `App\f/class@anonymous#2`. If an anonymous class using the trait is itself in a trait, the class using that one comes first: `App\Cart > App\Fluent::make/class@anonymous`.
+The `classes` of `types` are named as in `in`. The second class with the same name in a file has `#2` after it: `App\f/class@anonymous#2`. The file comes before an anonymous class that is outside any function or class: `src/a.php:class@anonymous`. If an anonymous class using the trait is itself in a trait, the class using that one comes first: `App\Cart > App\Fluent::make/class@anonymous`.
 
 `file`, `in`, `kind`, `expr` and `n` are the key of an entry: no two entries have the same one. An edit elsewhere in the file doesn't change it.
 
@@ -107,9 +107,9 @@ Bytes that aren't valid UTF-8 are written as in a URL, `%FF`. A string or an exp
 ## Limits
 
 * A type is `null` if the code isn't analysed (it is unreachable, no class uses the trait, or Psalm stopped before it because of an error), or if it reads or calls something that doesn't exist.
-* A file with a parse error, or with a class that another file declares too, has no entries for the code that isn't analysed.
+* A file with a parse error has no entries. If two files declare the same class, the first has the entries of the class with the type `null`, and the second has no entries.
 * An expression added before an equal one in the same function shifts the `n` of the later ones.
 * Constant expressions have no entries: the values of constants, enum cases and property defaults, and the arguments of attributes.
-* Some types still depend on the directory of the project: a type computed from its path, like that of `strlen(__DIR__)`, and a string with the path after other text. Directories of the top level, like `/home`, are left as they are. In a project in `/app`, any string that starts with `/app/` is taken for a path in it.
+* Some types still depend on the directory of the project: a type computed from its path, like that of `strlen(__DIR__)`, and a string with the path after other text. Directories of the top level, like `/home`, are left as they are. In a project in `/app`, any string that starts with `/app/` is taken for a path in it. The same goes for the directories above: in a project in `/var/www/html`, the type of `'/var/www/storage'` is `'{root}/../storage'`.
 * Only the analysed files have entries, not those they include.
 * `--type-report` can't be combined with [`--timeout`](command_line_usage.md#time-limit) or with [overlays](overlays.md), which don't analyse all the code.

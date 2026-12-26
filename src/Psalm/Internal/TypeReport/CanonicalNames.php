@@ -6,10 +6,12 @@ namespace Psalm\Internal\TypeReport;
 
 use Override;
 use Psalm\Codebase;
+use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TAnonymousClassInstance;
 use Psalm\Type\Atomic\TCallableObject;
+use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TIterable;
@@ -30,21 +32,23 @@ use Psalm\Type\TypeNode;
 use Psalm\Type\Union;
 
 use function array_key_first;
+use function array_keys;
 use function dirname;
 use function explode;
 use function in_array;
 use function is_string;
 use function ksort;
 use function preg_match;
-use function preg_replace_callback;
 use function rtrim;
 use function str_ends_with;
+use function str_ireplace;
 use function str_replace;
 use function str_starts_with;
 use function strlen;
 use function substr;
 use function substr_compare;
 use function substr_count;
+use function uksort;
 
 use const SORT_STRING;
 
@@ -61,6 +65,9 @@ final class CanonicalNames extends MutableTypeVisitor
 
     /** @var array<string, string> the root, and the directories above it but those of the top level, like `/tmp` */
     private readonly array $directories;
+
+    /** @var array<string, string>|null */
+    private ?array $anonymous_class_names = null;
 
     /**
      * @psalm-mutation-free
@@ -141,6 +148,8 @@ final class CanonicalNames extends MutableTypeVisitor
             ksort($properties, SORT_STRING);
             ksort($methods, SORT_STRING);
             $type = $type->setProperties($properties)->setMethods($methods);
+        } elseif ($type instanceof TClassConstant) {
+            $type = new TClassConstant($this->getClassName($type->fq_classlike_name), $type->const_name);
         } elseif ($type instanceof TDependentGetClass) {
             $as_type = $type->as_type;
             $this->traverse($as_type);
@@ -204,16 +213,17 @@ final class CanonicalNames extends MutableTypeVisitor
      * The value of a string without the internal names of anonymous classes, as in `__METHOD__`, and the path of the
      * project, as in `__DIR__`
      *
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function getLiteral(string $value): string
     {
         if (preg_match('/_\d+_\d+/', $value) === 1) {
-            $value = preg_replace_callback(
-                '/(?:\w+\\\\)*\w+_\d+_\d+/',
-                fn(array $match): string => $this->getClassName($match[0] ?? ''),
+            $this->anonymous_class_names ??= $this->getAnonymousClassNames();
+            $value = str_ireplace(
+                array_keys($this->anonymous_class_names),
+                $this->anonymous_class_names,
                 $value,
-            ) ?? $value;
+            );
         }
 
         $start = preg_match('~^[a-z][a-z\d+.-]*://~i', $value, $match) === 1 ? strlen($match[0]) : 0;
@@ -234,7 +244,26 @@ final class CanonicalNames extends MutableTypeVisitor
     }
 
     /**
-     * @psalm-capabilities read-props
+     * @return array<string, string> the names by the internal ones, the longest first: one can be the start of another
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function getAnonymousClassNames(): array
+    {
+        $names = [];
+
+        foreach (ClassLikeStorageProvider::getAll() as $storage) {
+            if ($storage->anonymous) {
+                $names[$storage->name] = $this->getClassName($storage->name);
+            }
+        }
+
+        uksort($names, static fn(string $a, string $b): int => strlen($b) <=> strlen($a));
+
+        return $names;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function renameKeys(TKeyedArray $type): Atomic
     {
