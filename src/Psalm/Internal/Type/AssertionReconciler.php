@@ -3956,9 +3956,7 @@ final class AssertionReconciler extends Reconciler
             $matching_atomic_type = new TNonEmptyLowercaseString();
         }
 
-        if ($matching_atomic_type === null) {
-            $matching_atomic_type = StringRefinement::intersectDecimalIntString($type_1_atomic, $type_2_atomic);
-        }
+        $matching_atomic_type ??= StringRefinement::intersectDecimalIntString($type_1_atomic, $type_2_atomic);
 
         return $matching_atomic_type;
     }

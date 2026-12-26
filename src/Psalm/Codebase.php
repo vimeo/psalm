@@ -455,9 +455,7 @@ final class Codebase
         Providers $providers,
         ?Progress $progress = null,
     ) {
-        if ($progress === null) {
-            $progress = new VoidProgress();
-        }
+        $progress ??= new VoidProgress();
         $this->file_storage_provider = $providers->file_storage_provider;
         $this->classlike_storage_provider = $providers->classlike_storage_provider;
         $this->project_cache_provider = $providers->project_cache_provider;
@@ -2925,13 +2923,11 @@ final class Codebase
         ?array $allow_visibilities = null,
         array $ignore_fq_class_names = [],
     ): array {
-        if ($allow_visibilities === null) {
-            $allow_visibilities = [
-                ClassLikeAnalyzer::VISIBILITY_PUBLIC,
-                ClassLikeAnalyzer::VISIBILITY_PROTECTED,
-                ClassLikeAnalyzer::VISIBILITY_PRIVATE,
-            ];
-        }
+        $allow_visibilities ??= [
+            ClassLikeAnalyzer::VISIBILITY_PUBLIC,
+            ClassLikeAnalyzer::VISIBILITY_PROTECTED,
+            ClassLikeAnalyzer::VISIBILITY_PRIVATE,
+        ];
         $allow_visibilities[] = null;
 
         $completion_items = [];

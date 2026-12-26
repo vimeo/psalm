@@ -2394,11 +2394,9 @@ final class AssignmentAnalyzer
             return false;
         }
 
-        if (!isset($context->vars_in_scope[$rhs_var_id])) {
-            // Sometimes the $rhs_var_id isn't set in $vars_in_scope, for example if it's an unknown array offset.
-            $context->vars_in_scope[$rhs_var_id] = $statements_analyzer->node_data->getType($stmt->expr)
-                ?? Type::getMixed();
-        }
+        // Sometimes the $rhs_var_id isn't set in $vars_in_scope, for example if it's an unknown array offset.
+        $context->vars_in_scope[$rhs_var_id] ??= $statements_analyzer->node_data->getType($stmt->expr)
+            ?? Type::getMixed();
 
         $rhs_offset_is_set = $stmt->expr instanceof ArrayDimFetch
             ? self::getOffsetSetState($statements_analyzer, $stmt->expr)

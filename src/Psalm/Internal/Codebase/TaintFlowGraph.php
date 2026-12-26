@@ -2515,9 +2515,7 @@ final class TaintFlowGraph extends DataFlowGraph
     private static function importRows(array &$into, array $rows, array $strings, array $files): void
     {
         foreach ($rows as $id => $row) {
-            if (!isset($into[$id])) {
-                $into[$id] = NodeTable::import($row, $strings, $files);
-            }
+            $into[$id] ??= NodeTable::import($row, $strings, $files);
         }
     }
 
