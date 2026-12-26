@@ -57,21 +57,22 @@ final class TemplateDefaults
         Codebase $codebase,
     ): TGenericObject {
         [$type_args, $purity_args] = PurityArguments::split($type->type_params);
-        $template_names = array_keys($storage->template_types ?? []);
+        $template_types = $storage->template_types ?? [];
+        $template_names = array_keys($template_types);
 
         if (!$type->from_docblock
             || $type->getProjections() !== []
             || count($type_args) !== 1
             || PurityArguments::countTypeTemplates($storage) !== 2
+            || !isset($template_names[0], $template_names[1])
             || isset($storage->template_defaults[$template_names[1]])
         ) {
             return $type;
         }
 
-        $key_bound = reset($storage->template_types[$template_names[0]]);
+        $key_bound = reset($template_types[$template_names[0]]);
 
-        if ($key_bound === false
-            || $key_bound->isMixed()
+        if ($key_bound->isMixed()
             || !UnionTypeComparator::isContainedBy($codebase, $key_bound, Type::getArrayKey())
             || UnionTypeComparator::canBeContainedBy($codebase, $type_args[0], Type::getArrayKey())
         ) {
