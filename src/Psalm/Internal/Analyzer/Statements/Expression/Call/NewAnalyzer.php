@@ -1890,14 +1890,25 @@ final class NewAnalyzer extends CallAnalyzer
 
             if ($fq_class_names !== []) {
                 foreach ($fq_class_names as $fq_class_name) {
+                    $location = $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null;
+
                     // marks the constructor as used
-                    $codebase->methodExists(
+                    if (!$codebase->methodExists(
                         new MethodIdentifier($fq_class_name, '__construct'),
                         $context->calling_method_id,
-                        $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null,
+                        $location,
                         $statements_analyzer,
                         $statements_analyzer->getFilePath(),
-                    );
+                    ) && $can_extend) {
+                        // and so may be those only its children have, see ClassLikes::rebuildStructuralEdges()
+                        $codebase->addReferenceToFunctionLike(
+                            strtolower($codebase->classlikes->getUnAliasedName($fq_class_name)) . '::__construct',
+                            $location,
+                            $context,
+                            false,
+                            $statements_analyzer->getFilePath(),
+                        );
+                    }
 
                     if ($can_extend) {
                         self::checkDynamicInstantiationIsSafe(
