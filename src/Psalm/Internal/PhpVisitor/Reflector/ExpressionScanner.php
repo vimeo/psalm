@@ -1045,8 +1045,9 @@ final class ExpressionScanner
         }
 
         // a value depending on what another file declares, e.g. a constant scanned after this file or in another
-        // process, is resolved when it is fetched, as for a `const` statement (see ReflectorVisitor::handleConst())
-        $unresolved = $const_type === null && !$is_default
+        // process, is resolved when it is fetched, as for a `const` statement (see ReflectorVisitor::handleConst()):
+        // a class constant whose own value depends on one is mixed until then
+        $unresolved = ($const_type === null || $const_type->isMixed()) && !$is_default
             ? ExpressionResolver::getUnresolvedClassConstExpr($value, $aliases, null)
             : null;
 
@@ -1123,8 +1124,11 @@ final class ExpressionScanner
                 $codebase->addDeprecatedGlobalConstant($const_name);
             }
 
+            // a type known now replaces what an earlier definition left to resolve
             if ($unresolved !== null) {
                 $codebase->addUnresolvedGlobalConstant($const_name, $unresolved);
+            } else {
+                $codebase->removeUnresolvedGlobalConstant($const_name);
             }
         }
     }

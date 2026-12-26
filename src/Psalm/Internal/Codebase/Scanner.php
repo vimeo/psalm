@@ -1093,6 +1093,8 @@ final class Scanner
 
             if (isset($file_storage->unresolved_constants[$name])) {
                 $this->codebase->addUnresolvedGlobalConstant($name, $file_storage->unresolved_constants[$name]);
+            } else {
+                $this->codebase->removeUnresolvedGlobalConstant($name);
             }
         }
 
