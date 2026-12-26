@@ -45,6 +45,14 @@ final class FunctionStorage extends FunctionLikeStorage
     public ?array $this_property_mutations = null;
 
     /**
+     * The static properties the body assigns (see MethodStorage::$static_property_mutations)
+     *
+     * @internal
+     * @var ?array<string, bool>
+     */
+    public ?array $static_property_mutations = null;
+
+    /**
      * Of a closure: the methods of `$this` its body calls, by lowercase name
      *
      * @internal
