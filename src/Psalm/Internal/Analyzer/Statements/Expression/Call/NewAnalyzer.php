@@ -1639,7 +1639,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
 
             // A class string is always fully qualified, so "\Foo" and "Foo" name the same class
-            return ltrim($class_string->value, '\\');
+            return $statements_analyzer->codebase->classlikes->getUnAliasedName(ltrim($class_string->value, '\\'));
         }
 
         if ($stmt_class_type !== null && $stmt_class_type->parent_nodes !== []) {
