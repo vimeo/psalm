@@ -255,7 +255,7 @@ final class FunctionLikeDocblockScanner
      * The names of the classes and templates of a thrown type, one list per intersection type of its union, without
      * their type arguments, which are not tracked for thrown exceptions
      *
-     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $tokens
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $tokens
      * @return list<non-empty-list<string>>
      * @psalm-external-mutation-free
      */
@@ -1058,7 +1058,7 @@ final class FunctionLikeDocblockScanner
     /**
      * @param array<string, array<string, Union>> $template_types
      * @param array<string, TypeAlias> $type_aliases
-     * @return list<array{0: string, 1: int, 2?: string, 3?: string}>
+     * @return list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}>
      * @throws TypeParseTreeException
      * @psalm-external-mutation-free
      */
@@ -1095,7 +1095,7 @@ final class FunctionLikeDocblockScanner
      * @return array{
      *     Union,
      *     array<string, non-empty-array<string, Union>>,
-     *     list<array{0: string, 1: int, 2?: string, 3?: string}>
+     *     list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}>
      * } the type, the templates in scope with the generated ones, and the tokens of the type
      * @throws TypeParseTreeException
      */
