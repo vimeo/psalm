@@ -1648,6 +1648,29 @@ final class IssetTest extends TestCase
                 ],
                 'ignored_issues' => ['UndefinedGlobalVariable', 'UndefinedVariable', 'MixedAssignment', 'MixedArgument'],
             ],
+            'issetOfAVariableAfterAnUnresolvableIncludeIsNotReported' => [
+                'code' => '<?php
+                    function config(string $file): array {
+                        /** @psalm-suppress UnresolvableInclude */
+                        include $file;
+
+                        if (!isset($config) || !is_array($config)) {
+                            return [];
+                        }
+
+                        return $config;
+                    }
+
+                    function settings(string $file): mixed {
+                        /** @psalm-suppress UnresolvableInclude */
+                        include $file;
+
+                        return empty($flag) ? null : ($settings ?? null);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedReturnTypeCoercion'],
+                'php_version' => '8.0',
+            ],
             'isTypeCheckOfACoalesceToNullAtAPropertyOffsetInALoopKeepsTheValueTypeOfTheArray' => [
                 'code' => '<?php
                     final class Item {
@@ -6988,6 +7011,37 @@ final class IssetTest extends TestCase
                     }',
                 'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
                 'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'issetOfAVariableBeforeAnUnresolvableIncludeIsReported' => [
+                'code' => '<?php
+                    function config(string $file): bool {
+                        $before = isset($config);
+                        /** @psalm-suppress UnresolvableInclude */
+                        include $file;
+                        return $before;
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:41 - Cannot find referenced variable $config',
+            ],
+            'readOfAVariableAfterAnUnresolvableIncludeIsReported' => [
+                'code' => '<?php
+                    function config(string $file): void {
+                        /** @psalm-suppress UnresolvableInclude */
+                        include $file;
+                        echo (string) $config;
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:39 - Cannot find referenced variable $config',
+            ],
+            'issetInAClosureAfterAnUnresolvableIncludeIsReported' => [
+                'code' => '<?php
+                    function config(string $file): bool {
+                        /** @psalm-suppress UnresolvableInclude */
+                        include $file;
+                        $f = function (): bool {
+                            return isset($config);
+                        };
+                        return $f();
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:42 - Cannot find referenced variable $config',
             ],
             'receiverOfACallUnderAFetchInIssetIsRead' => [ // #14999
                 'code' => '<?php
