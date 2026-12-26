@@ -230,7 +230,9 @@ final class CacheTest extends TestCase
         foreach ($issue_data as $issue_data_per_file) {
             foreach ($issue_data_per_file as $one_issue_data) {
                 $file_name = str_replace(DIRECTORY_SEPARATOR, '/', $one_issue_data->file_name);
-                $return[$file_name][] = $one_issue_data->type . ': ' . $one_issue_data->message;
+                // the file a note names, e.g. where a library declares a return type
+                $message = str_replace('vendor' . DIRECTORY_SEPARATOR, 'vendor/', $one_issue_data->message);
+                $return[$file_name][] = $one_issue_data->type . ': ' . $message;
             }
         }
 
@@ -1843,7 +1845,7 @@ final class CacheTest extends TestCase
                             'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist',
                         ],
                         'src/A.php' => [
-                            'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist',
+                            'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist (the return type of Library::make(), declared in vendor/Library.php:3:17)',
                         ],
                     ],
                 ],
@@ -1860,7 +1862,7 @@ final class CacheTest extends TestCase
                             'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist',
                         ],
                         'src/B.php' => [
-                            'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist',
+                            'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist (the return type of Library::make(), declared in vendor/Library.php:3:17)',
                         ],
                     ],
                 ],
