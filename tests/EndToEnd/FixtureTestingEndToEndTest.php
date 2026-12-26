@@ -6,6 +6,7 @@ namespace Psalm\Tests\EndToEnd;
 
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RequiresOperatingSystem;
 use PHPUnit\Framework\TestCase;
 use Psalm\Internal\VersionUtils;
 use Psalm\Tests\TemporaryDirectory;
@@ -13,12 +14,14 @@ use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Process\Process;
 
 use function array_slice;
+use function chmod;
 use function dirname;
 use function extension_loaded;
 use function file_get_contents;
 use function file_put_contents;
 use function function_exists;
 use function glob;
+use function is_readable;
 use function json_decode;
 use function mkdir;
 use function realpath;
@@ -395,7 +398,7 @@ final class FixtureTestingEndToEndTest extends TestCase
     #[DataProvider('provideLinks')]
     public function testLinks(string $directory, array $files, array $links, int $exit_code, string $issues): void
     {
-        $this->write(['fixtures/A.php' => "<?php\n", ...$files]);
+        $this->write($files);
 
         foreach ($links as $path => $target) {
             if (!@symlink($target, $this->dir . '/' . $path)) {
@@ -404,6 +407,29 @@ final class FixtureTestingEndToEndTest extends TestCase
         }
 
         $this->assertRun($exit_code, $issues, $this->runTests(['--test'], fixtures: $directory));
+    }
+
+    #[RequiresOperatingSystem('^(?!WIN)')]
+    public function testALinkToADirectoryThatCannotBeRead(): void
+    {
+        $this->write(['fixtures/A.php' => "<?php\n", 'shared/B.php' => "<?php\n"]);
+        symlink('../shared', $this->dir . '/fixtures/linked');
+        chmod($this->dir . '/shared', 0);
+
+        try {
+            if (is_readable($this->dir . '/shared')) {
+                $this->markTestSkipped('Directory permissions are not enforced');
+            }
+
+            $this->assertRun(
+                255,
+                'ERROR fixtures/linked:1:1 UncheckedTest: '
+                    . "Psalm could not read all of this directory: check its permissions\n",
+                $this->runTests(['--test']),
+            );
+        } finally {
+            chmod($this->dir . '/shared', 0777);
+        }
     }
 
     /**
@@ -423,7 +449,7 @@ final class FixtureTestingEndToEndTest extends TestCase
         ];
         yield 'to a directory the config includes' => [
             '<directory name="fixtures" resolveSymlinks="true"/>',
-            ['shared/B.php' => $failing],
+            ['fixtures/A.php' => "<?php\n", 'shared/B.php' => $failing],
             ['fixtures/linked' => '../shared', 'fixtures/again' => '../shared'],
             2,
             "ERROR shared/B.php:3:1 AssertTypeMismatch: Expected int, actual 1\n",
@@ -449,7 +475,7 @@ final class FixtureTestingEndToEndTest extends TestCase
         ];
         yield 'to a directory without PHP files' => [
             '<directory name="fixtures"/>',
-            ['data/b.json' => '{}'],
+            ['fixtures/A.php' => "<?php\n", 'data/b.json' => '{}'],
             ['fixtures/data' => '../data'],
             0,
             '',
@@ -793,7 +819,11 @@ final class FixtureTestingEndToEndTest extends TestCase
 
     private function assertRun(int $exit_code, string $issues, Process $process): void
     {
-        $output = str_replace(['fixtures\\', 'support\\'], ['fixtures/', 'support/'], $process->getOutput());
+        $output = str_replace(
+            ['fixtures\\', 'support\\', 'shared\\', 'more\\', 'linked\\'],
+            ['fixtures/', 'support/', 'shared/', 'more/', 'linked/'],
+            $process->getOutput(),
+        );
 
         $this->assertSame($issues, $output, $process->getErrorOutput());
         $this->assertSame($exit_code, $process->getExitCode(), $process->getErrorOutput());

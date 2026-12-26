@@ -17,6 +17,7 @@ use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Issue\AssertTypeMismatch;
 use Psalm\Issue\ErrorCommentMismatch;
 use Psalm\Issue\UncheckedTest;
+use UnexpectedValueException;
 
 use function array_column;
 use function array_keys;
@@ -46,6 +47,7 @@ use function substr;
 use function trim;
 use function uasort;
 
+use const DIRECTORY_SEPARATOR;
 use const PHP_EOL;
 use const PREG_SET_ORDER;
 use const PSALM_VERSION;
@@ -120,12 +122,15 @@ final class TestRun
         }
 
         $config_path = (string) $this->codebase->config->source_filename;
-        $fixtures = $this->getFiles(dirname($config_path) . '/fixtures');
-        $files = $fixtures + $this->getFiles(dirname($config_path) . '/support') + $this->analyzed + $this->calls;
+        $directory = dirname($config_path) . DIRECTORY_SEPARATOR;
+        $fixtures = $this->getFiles($directory . 'fixtures');
 
-        if ($fixtures === []) {
+        // unless a link that is reported may lead to one
+        if ($fixtures === [] && $this->is_complete) {
             $this->report(UncheckedTest::class, 'There is no PHP file in fixtures/ next to the config', $config_path);
         }
+
+        $files = $fixtures + $this->getFiles($directory . 'support') + $this->analyzed + $this->calls;
 
         foreach (array_keys($files) as $path) {
             // a worker may have seen other contents than this process
@@ -203,19 +208,27 @@ final class TestRun
 
             $seen[$real_path] = true;
             $links = [];
-            $found = $this->codebase->file_provider->getFilesInDir(
-                $path,
-                $extensions,
-                static function (string $entry) use (&$links): bool {
-                    $is_listed = !is_link($entry) || (file_exists($entry) && !is_dir($entry));
 
-                    if (!$is_listed) {
-                        $links[] = $entry;
-                    }
+            try {
+                $found = $this->codebase->file_provider->getFilesInDir(
+                    $path,
+                    $extensions,
+                    static function (string $entry) use (&$links): bool {
+                        $is_listed = !is_link($entry) || (file_exists($entry) && !is_dir($entry));
 
-                    return $is_listed;
-                },
-            );
+                        if (!$is_listed) {
+                            $links[] = $entry;
+                        }
+
+                        return $is_listed;
+                    },
+                );
+            } catch (UnexpectedValueException) {
+                $message = 'Psalm could not read all of this directory: check its permissions';
+                $this->report(UncheckedTest::class, $message, $path);
+                continue;
+            }
+
             sort($found);
 
             foreach ($found as $file) {
