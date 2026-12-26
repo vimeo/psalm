@@ -12464,6 +12464,31 @@ final class TaintTest extends TestCase
                     $run("ls");',
                 'php_version' => '8.1',
             ],
+            'noTaintReturnedByACopyOfACallableParameterReplacedBeforeTheCall' => [
+                'code' => '<?php
+                    /** @param callable(string): string $e */
+                    function show(callable $e): void {
+                        $h = $e;
+                        $h = strrev(...);
+                        echo $h("x");
+                    }
+
+                    show(fn(string $s): string => $s . (string) $_GET["a"]);',
+                'php_version' => '8.1',
+            ],
+            'noTaintPassedToTheFactoryParameterByCallingWhatItReturns' => [
+                'code' => '<?php
+                    /** @param Closure(string): Closure(string): void $make */
+                    function show(Closure $make): void {
+                        $run = $make("safe");
+                        $run((string) $_GET["x"]);
+                    }
+
+                    show(function (string $s): Closure {
+                        echo $s;
+                        return function (string $_): void {};
+                    });',
+            ],
             'noTaintPassedToTheListenerOfAnotherSpecializedCall' => [
                 'code' => '<?php
                     interface Events {
@@ -28836,6 +28861,42 @@ final class TaintTest extends TestCase
 
                     show(fn(): string => (string) $_GET["a"]);
                     show("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheReturnOfACopyOfACallableParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param callable(string): string $e */
+                    function show(callable $e): void {
+                        $h = $e;
+                        echo $h("x");
+                    }
+
+                    show(fn(string $s): string => $s . (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheReturnOfACallableParameterGivenADefaultWithCoalesceAssign' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param ?callable(string): string $e */
+                    function show(?callable $e = null): void {
+                        $e ??= strrev(...);
+                        echo $e("x");
+                    }
+
+                    show(fn(string $s): string => $s . (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheReturnOfACallableParameterOnTheRightOfACoalesce' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param callable(string): string $e
+                     * @param ?callable(string): string $override
+                     */
+                    function show(callable $e, ?callable $override = null): void {
+                        $h = $override ?? $e;
+                        echo $h("x");
+                    }
+
+                    show(fn(string $s): string => $s . (string) $_GET["a"]);',
                 'error_message' => 'TaintedHtml',
             ],
             'taintThroughTheThisOfAFirstClassCallableOfATaintSpecializedObject' => [
