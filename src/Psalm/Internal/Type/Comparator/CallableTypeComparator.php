@@ -1067,8 +1067,7 @@ final class CallableTypeComparator
             return new TClosure();
         } elseif ($input_type_part instanceof TNamedObject
             && ($invokable = self::getInvokeMember($codebase, $input_type_part)) !== null
-            && ($codebase->classExists($invokable->value, null, $context)
-                || $codebase->classlikes->enumExists($invokable->value))
+            && $codebase->classOrInterfaceOrEnumExists($invokable->value, null, $context)
         ) {
             return self::getCallableFromMethodId(
                 $codebase,
@@ -1230,7 +1229,7 @@ final class CallableTypeComparator
 
         foreach ($object->getIntersectionTypes() as $member) {
             if ($member instanceof TNamedObject
-                && ($codebase->classExists($member->value) || $codebase->classlikes->enumExists($member->value))
+                && $codebase->classOrInterfaceOrEnumExists($member->value)
                 && $codebase->methodExists(new MethodIdentifier($member->value, '__invoke'))
             ) {
                 return $member;

@@ -9623,6 +9623,45 @@ final class CallableTest extends TestCase
                             takesIntToString($o);
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
+            'interfaceInvokeOfTheSameSignatureGivenForACallable' => [
+                'code' => '<?php
+                    interface StrInvokable {
+                        public function __invoke(string $s): string;
+                    }
+
+                    /** @param callable(string): string $c */
+                    function takesStringToString(callable $c): void {}
+
+                    function f(StrInvokable $o): void {
+                        takesStringToString($o);
+                    }',
+            ],
+            'isCallableKeepsAnInterfaceDeclaringInvoke' => [
+                'code' => '<?php
+                    interface StrInvokable {
+                        public function __invoke(string $s): string;
+                    }
+
+                    function f(StrInvokable $o): StrInvokable {
+                        if (is_callable($o)) {
+                            return $o;
+                        }
+
+                        throw new LogicException();
+                    }
+
+                    $narrowed = f(new class implements StrInvokable {
+                        public function __invoke(string $s): string {
+                            return $s;
+                        }
+                    });',
+                'assertions' => [
+                    '$narrowed===' => 'StrInvokable',
+                ],
+                'ignored_issues' => ['RedundantCondition'],
             ],
             'callableObjectCalledWithTheArgumentsItsSignatureAccepts' => [
                 'code' => '<?php
@@ -10661,6 +10700,66 @@ final class CallableTest extends TestCase
                         takesStringToString($c);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'interfaceInvokeOfAnotherSignatureGivenForACallable' => [
+                'code' => '<?php
+                    interface StrInvokable {
+                        public function __invoke(string $s): string;
+                    }
+
+                    /** @param callable(int): string $c */
+                    function takesIntToString(callable $c): void {}
+
+                    function f(StrInvokable $o): void {
+                        takesIntToString($o);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'interfaceInvokeOfAnotherSignatureGivenForACallableAfterIsCallable' => [
+                'code' => '<?php
+                    interface StrInvokable {
+                        public function __invoke(string $s): string;
+                    }
+
+                    /** @param callable(int): string $c */
+                    function takesIntToString(callable $c): void {}
+
+                    function f(StrInvokable $o): void {
+                        /** @psalm-suppress RedundantCondition */
+                        if (is_callable($o)) {
+                            takesIntToString($o);
+                        }
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'isCallableOfAnInterfaceDeclaringInvokeIsRedundant' => [
+                'code' => '<?php
+                    interface StrInvokable {
+                        public function __invoke(string $s): string;
+                    }
+
+                    function f(StrInvokable $o): void {
+                        if (is_callable($o)) {
+                            echo $o("a");
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'intersectionWithAnInterfaceInvokeOfAnotherSignatureGivenForACallable' => [
+                'code' => '<?php
+                    interface StrInvokable {
+                        public function __invoke(string $s): string;
+                    }
+
+                    /** @param callable(int): string $c */
+                    function takesIntToString(callable $c): void {}
+
+                    function f(Countable&StrInvokable $o): void {
+                        takesIntToString($o);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'callableNarrowedByInstanceofOfAFinalClassWithoutInvoke' => [
                 'code' => '<?php
