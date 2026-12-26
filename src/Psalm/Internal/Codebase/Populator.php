@@ -2472,10 +2472,67 @@ final class Populator
             $dependent_classlikes,
         );
 
+        if ($storage->abstract) {
+            $this->inheritPropertiesFromInterface($storage, $implemented_interface_storage);
+        }
+
         $storage->class_implements = [
             ...$storage->class_implements,
             ...$implemented_interface_storage->parent_interfaces,
         ];
+    }
+
+    /**
+     * An abstract class has the properties of its interfaces that it doesn't declare or inherit. An interface wins
+     * over those it extends, and otherwise the first one with a get hook does. They don't count as overridden:
+     * ClassAnalyzer checks a property against the interfaces of the class.
+     */
+    private function inheritPropertiesFromInterface(
+        ClassLikeStorage $storage,
+        ClassLikeStorage $interface_storage,
+    ): void {
+        foreach ($interface_storage->declaring_property_ids as $property_name => $declaring_interface) {
+            $known_declaring_class = $storage->declaring_property_ids[$property_name] ?? null;
+
+            if ($known_declaring_class !== null
+                && !isset($interface_storage->parent_interfaces[strtolower($known_declaring_class)])
+                && !$this->addsGetHook($property_name, $declaring_interface, $known_declaring_class)
+            ) {
+                continue;
+            }
+
+            $storage->declaring_property_ids[$property_name] = $declaring_interface;
+            $storage->appearing_property_ids[$property_name] = $declaring_interface . '::$' . $property_name;
+        }
+    }
+
+    /**
+     * Whether the interface has a get hook for the property, which the other interface doesn't have
+     *
+     * @psalm-capabilities read-props
+     */
+    private function addsGetHook(string $property_name, string $interface, string $other_class): bool
+    {
+        return $this->classlike_storage_provider->has($other_class)
+            && $this->classlike_storage_provider->get($other_class)->is_interface
+            && !$this->hasGetHook($property_name, $other_class)
+            && $this->hasGetHook($property_name, $interface);
+    }
+
+    /**
+     * Whether the interface declares a get hook for the property or inherits one
+     *
+     * @psalm-capabilities read-props
+     */
+    private function hasGetHook(string $property_name, string $interface): bool
+    {
+        foreach ([$interface, ...$this->classlike_storage_provider->get($interface)->parent_interfaces] as $name) {
+            if (($this->classlikes->getStorageFor($name)->properties[$property_name] ?? null)?->hook_get !== null) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -2925,6 +2982,28 @@ final class Populator
             && $declaring_storage->properties[$property_name]->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
     }
 
+    /**
+     * Whether the class would only get the property of an interface from its abstract parent: a concrete class has to
+     * declare it
+     *
+     * @psalm-capabilities read-props
+     */
+    private function isUnimplementedInterfaceProperty(
+        ClassLikeStorage $storage,
+        ClassLikeStorage $parent_storage,
+        string $property_name,
+    ): bool {
+        if ($storage->abstract || !$parent_storage->abstract) {
+            return false;
+        }
+
+        $declaring_class = $parent_storage->declaring_property_ids[$property_name] ?? null;
+
+        return $declaring_class !== null
+            && $this->classlike_storage_provider->has($declaring_class)
+            && $this->classlike_storage_provider->get($declaring_class)->is_interface;
+    }
+
     private function inheritPropertiesFromParent(
         ClassLikeStorage $storage,
         ClassLikeStorage $parent_storage,
@@ -2935,7 +3014,9 @@ final class Populator
 
         // register where they appear (can never be in a trait)
         foreach ($parent_storage->appearing_property_ids as $property_name => $appearing_property_id) {
-            if (isset($storage->appearing_property_ids[$property_name])) {
+            if (isset($storage->appearing_property_ids[$property_name])
+                || $this->isUnimplementedInterfaceProperty($storage, $parent_storage, $property_name)
+            ) {
                 continue;
             }
 
@@ -2951,7 +3032,9 @@ final class Populator
 
         // register where they're declared
         foreach ($parent_storage->declaring_property_ids as $property_name => $declaring_property_class) {
-            if (isset($storage->declaring_property_ids[$property_name])) {
+            if (isset($storage->declaring_property_ids[$property_name])
+                || $this->isUnimplementedInterfaceProperty($storage, $parent_storage, $property_name)
+            ) {
                 continue;
             }
 

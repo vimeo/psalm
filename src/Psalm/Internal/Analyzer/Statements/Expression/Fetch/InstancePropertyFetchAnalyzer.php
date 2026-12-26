@@ -854,7 +854,11 @@ final class InstancePropertyFetchAnalyzer
             )
         ) {
             $property_id = $context->self . '::$' . $prop_name;
-        } elseif (!$is_class || !$property_exists || $is_read_by_getter) {
+        } elseif (!$is_class
+            || !$property_exists
+            || $is_read_by_getter
+            || PropertyAccessAnalyzer::isInheritedFromInterface($codebase, $object_type->value, $prop_name)
+        ) {
             $intersection_types = $object_type->getIntersectionTypes();
             $receiver = null;
 
@@ -966,7 +970,7 @@ final class InstancePropertyFetchAnalyzer
                 $stmt,
                 $property_id,
                 $property_storage,
-                $declaring_class_storage,
+                $class_storage,
             );
 
             PropertyAccessAnalyzer::checkDeprecation(
