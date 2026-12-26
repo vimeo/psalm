@@ -138,6 +138,7 @@ assertType('int', $one); // AssertTypeMismatch: Expected int, actual 1
 
 - Declarations the fixtures share go into `support/` next to `fixtures/`. Add it to `<projectFiles>` too.
 - Comments and `assertType()` calls count in every file of `<projectFiles>`. In `fixtures/` and `support/`, a file Psalm didn't analyze fails the run.
+- Psalm doesn't follow links to directories by itself. A link in `fixtures/` or `support/` to PHP files that `<projectFiles>` doesn't include fails the run. Name the directory it leads to in `<projectFiles>`. If the target of the link is an absolute path, `<directory name="fixtures" resolveSymlinks="true"/>` includes it too.
 - The baseline and the caches aren't used, so `--no-cache` isn't needed.
 - With [taint analysis](../security_analysis/index.md), Psalm 6 only reports `Tainted*` issues and a `ParseError` in the code: an `// error:` comment for any other issue isn't met. What `--test` itself finds, such as an `AssertTypeMismatch`, and issues about the config, such as `UnusedIssueHandlerSuppression`, still count. Give the taint fixtures a directory and a config of their own.
 - File paths, `--init` and the options that write a baseline, or clear or consolidate the cache, are refused with exit status `1`.

@@ -14,10 +14,12 @@ use function array_column;
 use function array_keys;
 use function array_slice;
 use function assert;
+use function chmod;
 use function dirname;
 use function file_get_contents;
 use function file_put_contents;
 use function glob;
+use function is_readable;
 use function json_decode;
 use function mkdir;
 use function realpath;
@@ -25,6 +27,7 @@ use function str_repeat;
 use function str_replace;
 use function strpos;
 use function strtr;
+use function symlink;
 use function sys_get_temp_dir;
 use function tempnam;
 use function trim;
@@ -547,6 +550,127 @@ final class FixtureTestingEndToEndTest extends TestCase
     }
 
     /**
+     * @param array<string, string> $files
+     * @param array<string, string> $links the target of each link: `resolveSymlinks` needs an absolute one
+     * @dataProvider provideLinks
+     */
+    public function testLinks(string $directory, array $files, array $links, int $exit_code, string $issues): void
+    {
+        $this->write($files);
+
+        foreach ($links as $path => $target) {
+            if (!@symlink(str_replace('DIR', $this->dir, $target), $this->dir . '/' . $path)) {
+                $this->markTestSkipped('Links cannot be created here');
+            }
+        }
+
+        $this->assertRun($exit_code, $issues, $this->runTests(['--test'], fixtures: $directory));
+    }
+
+    /**
+     * @requires OS ^(?!WIN)
+     */
+    public function testALinkToADirectoryThatCannotBeRead(): void
+    {
+        $this->write(['fixtures/A.php' => "<?php\n", 'shared/B.php' => "<?php\n"]);
+        symlink('../shared', $this->dir . '/fixtures/linked');
+        chmod($this->dir . '/shared', 0);
+
+        try {
+            if (is_readable($this->dir . '/shared')) {
+                $this->markTestSkipped('Directory permissions are not enforced');
+            }
+
+            $this->assertRun(
+                255,
+                'fixtures/linked:1:1:error - UncheckedTest: '
+                    . "Psalm could not read all of this directory: check its permissions\n",
+                $this->runTests(['--test']),
+            );
+        } finally {
+            chmod($this->dir . '/shared', 0777);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, array<string, string>, array<string, string>, int, string}>
+     * @psalm-pure
+     */
+    public static function provideLinks(): iterable
+    {
+        $failing = self::USE . "assertType('int', 1);";
+
+        yield 'to a file' => [
+            '<directory name="fixtures"/>',
+            ['shared/B.php' => $failing],
+            ['fixtures/B.php' => '../shared/B.php', 'fixtures/C.php' => '../shared/B.php'],
+            2,
+            "shared/B.php:3:1:error - AssertTypeMismatch: Expected int, actual 1\n",
+        ];
+        yield 'to a directory the config includes' => [
+            '<directory name="fixtures" resolveSymlinks="true"/>',
+            ['fixtures/A.php' => "<?php\n", 'shared/B.php' => $failing],
+            ['fixtures/linked' => 'DIR/shared', 'fixtures/again' => 'DIR/shared'],
+            2,
+            "shared/B.php:3:1:error - AssertTypeMismatch: Expected int, actual 1\n",
+        ];
+        yield 'to a directory the config does not include' => [
+            '<directory name="fixtures"/>',
+            ['shared/B.php' => $failing, 'shared/C.php' => $failing],
+            ['fixtures/linked' => '../shared', 'fixtures/linked2' => '../shared', 'support/linked' => '../shared'],
+            255,
+            <<<'TXT'
+                fixtures/linked:1:1:error - UncheckedTest: Psalm did not analyze shared/B.php behind this link. Include it in <projectFiles>
+                support/linked:1:1:error - UncheckedTest: Psalm did not analyze shared/B.php behind this link. Include it in <projectFiles>
+
+                TXT,
+        ];
+        yield 'to a directory behind another link' => [
+            '<directory name="fixtures" resolveSymlinks="true"/>',
+            ['shared/B.php' => "<?php\n", 'more/C.php' => $failing],
+            ['fixtures/linked' => 'DIR/shared', 'shared/more' => 'DIR/more'],
+            255,
+            'fixtures/linked/more:1:1:error - UncheckedTest: '
+                . "Psalm did not analyze more/C.php behind this link. Include it in <projectFiles>\n",
+        ];
+        yield 'to a directory without PHP files' => [
+            '<directory name="fixtures"/>',
+            ['fixtures/A.php' => "<?php\n", 'data/b.json' => '{}'],
+            ['fixtures/data' => '../data'],
+            0,
+            '',
+        ];
+        yield 'in a cycle' => [
+            '<directory name="fixtures" resolveSymlinks="true"/>',
+            ['fixtures/nested/B.php' => $failing, 'shared/C.php' => $failing],
+            [
+                'fixtures/loop' => 'DIR/fixtures',
+                'fixtures/nested/parent' => 'DIR/fixtures',
+                'fixtures/linked' => 'DIR/shared',
+                'shared/back' => 'DIR/fixtures',
+                'shared/loop' => 'DIR/shared',
+            ],
+            2,
+            <<<'TXT'
+                fixtures/nested/B.php:3:1:error - AssertTypeMismatch: Expected int, actual 1
+                shared/C.php:3:1:error - AssertTypeMismatch: Expected int, actual 1
+
+                TXT,
+        ];
+        yield 'to nothing' => [
+            '<directory name="fixtures"/>',
+            [],
+            ['fixtures/B.php' => '../missing/B.php', 'fixtures/linked' => '../missing'],
+            255,
+            <<<'TXT'
+                fixtures/B.php:1:1:error - UncheckedTest: The target of this link does not exist
+                fixtures/linked:1:1:error - UncheckedTest: The target of this link does not exist
+
+                TXT,
+        ];
+    }
+
+    /**
      * @dataProvider provideExitsOfAPlugin
      * @param list<string> $args
      * @param array<string, string> $files
@@ -811,13 +935,14 @@ final class FixtureTestingEndToEndTest extends TestCase
         string $attributes = self::ATTRIBUTES,
         array $env = [],
         string $issue_handlers = '',
+        string $fixtures = '<directory name="fixtures"/>',
         string $plugins = '',
     ): Process {
         $this->write(['psalm.xml' => <<<XML
             <psalm $attributes allFunctionsGlobal="true" cacheDirectory="cache" errorBaseline="baseline.xml">
                 <fileExtensions><extension name=".php"/><extension name=".inc"/></fileExtensions>
                 <projectFiles>
-                    <directory name="fixtures"/>
+                    $fixtures
                     <file name="support/functions.php"/>
                     <file name="Extra.php"/>
                     <ignoreFiles allowMissingFiles="true"><file name="fixtures/Ignored.inc"/></ignoreFiles>
@@ -858,8 +983,8 @@ final class FixtureTestingEndToEndTest extends TestCase
     private function assertRun(int $exit_code, string $issues, Process $process): void
     {
         $output = str_replace(
-            [$this->dir . DIRECTORY_SEPARATOR, 'fixtures\\', 'support\\'],
-            ['', 'fixtures/', 'support/'],
+            [$this->dir . DIRECTORY_SEPARATOR, 'fixtures\\', 'support\\', 'shared\\', 'more\\', 'linked\\'],
+            ['', 'fixtures/', 'support/', 'shared/', 'more/', 'linked/'],
             $process->getOutput(),
         );
 
