@@ -226,6 +226,8 @@ Data from the last run is stored in the *cache directory*, which may be set in [
 If you are running Psalm on a build server, you may want to configure the server to ensure that the cache directory
 is preserved between runs.
 
+Each change of `psalm.xml`, `composer.lock`, a plugin or Psalm itself starts new directories in the cache.
+
 ### Consolidating the cache
 
 `--consolidate-cache` merges the cache entries of the project into an index and a data file per cache, without analysing anything.
