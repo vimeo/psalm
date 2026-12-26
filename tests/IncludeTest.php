@@ -2321,13 +2321,13 @@ final class IncludeTest extends TestCase
                 }
 
                 /** @return Models<int, string> */
-                public static function names(): Models {
+                public static function allNames(): Models {
                     return new Models();
                 }
             }
 
             /** @return Unknown */
-            function unknown() { return 1; }
+            function findUnknown() { return 1; }
         ');
         $this->project_analyzer->getCodebase()->scanner->addFilesToDeepScan([$library_file => $library_file]);
         $caller_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'caller.php';
@@ -2335,8 +2335,8 @@ final class IncludeTest extends TestCase
             /** @param Models<int, Model> $models */
             function f(Models $models): void {
                 $models->ids();
-                Models::names();
-                unknown();
+                Models::allNames();
+                findUnknown();
             }
         ');
 
@@ -2347,9 +2347,9 @@ final class IncludeTest extends TestCase
                 'InvalidTemplateParam: Extended template param TModel of Models<int, int> expects type Model, type int'
                     . ' given (the return type of Models::ids(), declared in models.php:9:29)',
                 'InvalidTemplateParam: Extended template param TModel of Models<int, string> expects type Model,'
-                    . ' type string given (the return type of Models::names(), declared in models.php:14:29)',
+                    . ' type string given (the return type of Models::allNames(), declared in models.php:14:29)',
                 'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist'
-                    . ' (the return type of unknown(), declared in models.php:20:25)',
+                    . ' (the return type of findUnknown(), declared in models.php:20:25)',
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
