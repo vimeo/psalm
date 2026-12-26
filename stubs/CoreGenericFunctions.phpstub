@@ -789,8 +789,8 @@ function strtoupper(string $string) : string {}
 /**
  * @psalm-pure
  *
- * @param string|array<string> $string
- * @param string|array<string> $replace
+ * @param string|array<scalar|null> $string
+ * @param string|array<scalar|null> $replace
  * @param int|array<int> $offset
  * @param null|int|array<int> $length
  *
@@ -1210,9 +1210,9 @@ function strlen(string $string) : int {}
  *
  * @template TKey of array-key
  *
- * @param string|array<string|int|float> $search
- * @param string|array<string|int|float> $replace
- * @param string|array<TKey, string|int|float> $subject
+ * @param string|array<scalar|null> $search
+ * @param string|array<scalar|null> $replace
+ * @param string|array<TKey, scalar|null> $subject
  * @param mixed $count
  * @param-out int<0, max> $count
  * @return ($subject is array ? array<TKey, string> : string)
@@ -1226,9 +1226,9 @@ function str_replace(array|string $search, array|string $replace, array|string $
  *
  * @template TKey of array-key
  *
- * @param string|array<string|int|float> $search
- * @param string|array<string|int|float> $replace
- * @param string|array<TKey, string|int|float> $subject
+ * @param string|array<scalar|null> $search
+ * @param string|array<scalar|null> $replace
+ * @param string|array<TKey, scalar|null> $subject
  * @param mixed $count
  * @param-out int<0, max> $count
  * @return ($subject is array ? array<TKey, string> : string)
@@ -1397,8 +1397,8 @@ function str_word_count(string $string, int $format = 0, string|null $characters
  * @psalm-capabilities write-refs
  *
  * @param non-empty-string|non-empty-string[] $pattern
- * @param string|array<string|int|float> $replacement
- * @param string|array<string|int|float> $subject
+ * @param string|array<scalar|null> $replacement
+ * @param string|array<scalar|null> $subject
  * @param mixed $count
  * @param-out int<0, max> $count
  * @return ($subject is array ? array<string> : string|null)
@@ -1413,8 +1413,8 @@ function preg_filter(array|string $pattern, array|string $replacement, array|str
  * @template TKey of array-key
  *
  * @param non-empty-string|non-empty-string[] $pattern
- * @param string|array<string|int|float> $replacement
- * @param string|array<TKey, string|int|float> $subject
+ * @param string|array<scalar|null> $replacement
+ * @param string|array<TKey, scalar|null> $subject
  * @param mixed $count
  * @param-out int<0, max> $count
  * @return ($subject is array ? array<TKey, string>|null : string|null)
@@ -1430,8 +1430,8 @@ function preg_replace(array|string $pattern, array|string $replacement, array|st
  * @psalm-purity-template P
  *
  * @param non-empty-string|non-empty-string[] $pattern
- * @param callable[P](string[]):string $callback
- * @param string|array<TKey, string|int|float> $subject
+ * @param callable[P](string[]):(null|scalar|Stringable) $callback
+ * @param string|array<TKey, scalar|null> $subject
  * @param mixed $count
  * @param-out int<0, max> $count
  * @return ($subject is array ? array<TKey, string>|null : string|null)
@@ -1451,8 +1451,8 @@ function preg_replace_callback(array|string $pattern, $callback, array|string $s
  * @template TKey of array-key
  * @psalm-purity-template P
  *
- * @param array<string, callable[P](array<array-key, mixed>):string> $pattern
- * @param string|array<TKey, string|int|float> $subject
+ * @param array<string, callable[P](array<array-key, mixed>):(null|scalar|Stringable)> $pattern
+ * @param string|array<TKey, scalar|null> $subject
  * @param mixed $count
  * @param-out int<0, max> $count
  * @return ($subject is array ? array<TKey, string>|null : string|null)

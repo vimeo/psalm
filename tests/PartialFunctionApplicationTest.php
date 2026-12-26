@@ -505,7 +505,7 @@ final class PartialFunctionApplicationTest extends TestCase
                     PHP,
                 'assertions' => [
                     '$sort===' => 'Closure[pure](array<array-key, mixed> &$_):bool',
-                    '$replace===' => 'Closure[write-refs](array<array-key, float|int|string>|string)'
+                    '$replace===' => 'Closure[write-refs](array<array-key, null|scalar>|string)'
                         . ':(array<array-key, string>|string)',
                     '$exists===' => 'Closure[pure](array-key):bool',
                 ],
@@ -646,7 +646,7 @@ final class PartialFunctionApplicationTest extends TestCase
                         $replace = str_replace(subject: ?, search: 'a', replace: 'b');
                     PHP,
                 'assertions' => [
-                    '$replace===' => 'Closure[write-refs](array<array-key, float|int|string>|string):(array<array-key, string>|string)',
+                    '$replace===' => 'Closure[write-refs](array<array-key, null|scalar>|string):(array<array-key, string>|string)',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.6',
