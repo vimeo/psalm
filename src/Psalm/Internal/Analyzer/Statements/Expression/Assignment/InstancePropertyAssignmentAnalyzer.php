@@ -2532,7 +2532,13 @@ final class InstancePropertyAssignmentAnalyzer
                 $has_magic_setter,
             );
 
-            return null;
+            $read_type = $has_magic_setter
+                ? self::getMagicReadType($codebase, $class_storage, $assignment_value_type)
+                : null;
+
+            return $read_type !== null
+                ? new AssignedProperty(Type::getMixed(), $property_id, $assignment_value_type, true, $read_type)
+                : null;
         }
 
         if ($codebase->store_node_types
@@ -2940,6 +2946,48 @@ final class InstancePropertyAssignmentAnalyzer
             $read_type !== null,
             $read_type,
         );
+    }
+
+    /**
+     * What `__get()` returns for a property that `__set()` was given $value_type for, null if it can return that value,
+     * or a part of it: the docblock of `__get()` may only be incomplete then
+     */
+    private static function getMagicReadType(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        Union $value_type,
+    ): ?Union {
+        if (!isset($class_storage->declaring_method_ids['__get'])) {
+            return null;
+        }
+
+        $self_class = $class_storage->name;
+        $read_type = $codebase->methods->getMethodReturnType(
+            $codebase,
+            new MethodIdentifier($class_storage->name, '__get'),
+            $self_class,
+        );
+
+        if ($read_type === null || $read_type->isVoid() || $read_type->isNever() || $read_type->hasTemplate()) {
+            return null;
+        }
+
+        $read_type = TypeExpander::expandUnion(
+            $codebase,
+            $read_type,
+            $self_class,
+            $class_storage->name,
+            $class_storage->parent_class,
+        );
+
+        return UnionTypeComparator::isContainedBy($codebase, $value_type, $read_type)
+            || UnionTypeComparator::canBeContainedBy(
+                $codebase,
+                $value_type,
+                $read_type,
+                ignore_null: true,
+                coerced_parts_match: true,
+            ) ? null : $read_type;
     }
 
     /**
