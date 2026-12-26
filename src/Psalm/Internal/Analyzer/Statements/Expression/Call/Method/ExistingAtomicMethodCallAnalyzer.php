@@ -270,9 +270,8 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             );
         }
 
-        // a template (or intersection) receiver keeps `static` as declared, which the return type expansion resolves;
-        // so does one the method is not of (a `@mixin` user), as the arguments are checked with the method's class,
-        // and the class using a trait the call is in, whose closures every class using it shares
+        // a template (or intersection) receiver keeps `static` as declared, which the return type expansion resolves,
+        // and so does the class using a trait the call is in, whose closures every class using it shares
         if ($static_type instanceof TNamedObject
             && !$static_type->extra_types
             && (strtolower($static_type->value) === strtolower($method_id->fq_class_name)
@@ -297,6 +296,11 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             }
 
             $template_result->static_class_is_final = $static_class_is_final;
+        } elseif ($mixin_user_class !== null) {
+            // what a closure argument is given is an object of the mixin, whether __call() forwards the call to one or
+            // the object runs the method as the mixin
+            $template_result->static_class_type = $lhs_type_part;
+            $template_result->static_class_is_final = $class_storage->final;
         }
 
         // what is read from a `*` receiver is as unknown as the receiver, and what is written to it is never
