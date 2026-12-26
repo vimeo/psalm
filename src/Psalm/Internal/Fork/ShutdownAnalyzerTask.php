@@ -69,7 +69,8 @@ final class ShutdownAnalyzerTask implements Task
             'property_docblock_manipulators'             => PropertyDocblockManipulator::getManipulators(),
             'mutable_classes'                            => $codebase->analyzer->mutable_classes,
             'used_traits'                                => $analyzer->used_traits,
-            'issue_handlers'                             => $codebase->config->getIssueHandlerSuppressions()
+            'issue_handlers'                             => $codebase->config->getIssueHandlerSuppressions(),
+            'type_report'                                => $analyzer->type_report?->getData(),
         ] + ($perf !== null ? ['perf' => $perf] : []);
         // @codingStandardsIgnoreEnd
     }

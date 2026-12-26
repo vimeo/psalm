@@ -19,6 +19,7 @@ use Psalm\Internal\Provider\FileStorageCacheProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\ProjectCacheProvider;
 use Psalm\Internal\Provider\Providers;
+use Psalm\Internal\TypeReport\TypeReport;
 use Psalm\Progress\Progress;
 use Psalm\Report\ReportOptions;
 
@@ -270,6 +271,10 @@ final class ProjectBootstrap
     ): void {
         if (isset($options['generate-json-map']) && is_string($options['generate-json-map'])) {
             $project_analyzer->getCodebase()->store_node_types = true;
+        }
+
+        if (isset($options['type-report'])) {
+            $project_analyzer->getCodebase()->analyzer->type_report = new TypeReport();
         }
 
         if (array_key_exists('debug-by-line', $options)) {

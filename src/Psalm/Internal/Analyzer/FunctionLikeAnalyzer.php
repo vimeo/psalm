@@ -1247,6 +1247,24 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
         }
 
+        if ($codebase->analyzer->type_report !== null
+            && !$context->collect_initializations
+            && $this->function->getStmts() !== null
+        ) {
+            $type_provider->setReportedType(
+                $this->function,
+                ReturnTypeAnalyzer::inferReturnType(
+                    $this,
+                    $function_stmts,
+                    $this->source,
+                    $type_provider,
+                    $storage->has_yield,
+                    !$storage->return_type || $storage->return_type->from_docblock,
+                    $context->has_returned,
+                )->type,
+            );
+        }
+
         $event = new AfterFunctionLikeAnalysisEvent(
             $this->function,
             $storage,

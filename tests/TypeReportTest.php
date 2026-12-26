@@ -1,0 +1,743 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Tests;
+
+use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Internal\Analyzer\FileAnalyzer;
+use Psalm\Internal\TypeReport\CanonicalNames;
+use Psalm\Internal\TypeReport\TypeReport;
+use Psalm\Type;
+
+use function array_diff_assoc;
+use function array_fill;
+use function array_keys;
+use function array_map;
+use function array_reverse;
+use function count;
+use function dirname;
+use function getcwd;
+use function implode;
+use function is_array;
+use function iterator_to_array;
+use function json_decode;
+use function str_contains;
+use function str_repeat;
+use function str_replace;
+use function strlen;
+
+use const DIRECTORY_SEPARATOR;
+use const JSON_THROW_ON_ERROR;
+
+/**
+ * @psalm-type Types = string|null|array<string, list<string>>
+ */
+final class TypeReportTest extends TestCase
+{
+    protected const ANALYSIS_PHP_VERSION = '8.6';
+
+    #[Override]
+    public function setUp(): void
+    {
+        parent::setUp();
+
+        $this->testConfig->throw_exception = false;
+        $this->testConfig->skip_checks_on_unresolvable_includes = true;
+    }
+
+    /**
+     * @param array<string, Types> $expected the type by symbol, kind and code
+     */
+    #[DataProvider('provideTypes')]
+    public function testTypesOf(string $code, array $expected): void
+    {
+        $this->assertSame($expected, $this->getTypes(['a.php' => "<?php\n" . $code]));
+    }
+
+    /**
+     * @return iterable<string, array{string, array<string, Types>}>
+     * @psalm-pure
+     */
+    public static function provideTypes(): iterable
+    {
+        yield 'callsAndFetches' => [
+            'final class A {
+                public int $p = 1;
+                public static string $s = "";
+                public function m(): int { return $this->p; }
+                public static function sm(): self { return new self(); }
+            }
+            function f(A $a, ?A $n): void {
+                strlen("abc");
+                $a->m();
+                $n?->m();
+                A::sm();
+                echo $a->p, $n?->p, A::$s;
+                unset($a->p);
+            }',
+            [
+                'A::m return ' => 'int',
+                'A::m property $this->p' => 'int',
+                'A::sm return ' => 'A',
+                'A::sm new new self()' => 'A',
+                'f return ' => 'void',
+                "f call strlen('abc')" => '3',
+                'f method $a->m()' => 'int',
+                'f method $n?->m()' => 'int|null',
+                'f static-method A::sm()' => 'A',
+                'f property $a->p' => 'int',
+                'f property $n?->p' => 'int|null',
+                'f static-property A::$s' => 'string',
+            ],
+        ];
+
+        yield 'assignments' => [
+            'function f(int $i, ?string $s): void {
+                $x = $y = 5;
+                $i++;
+                --$x;
+                $x += 2;
+                $s ??= "d";
+                $r = &$y;
+                [$a, "k" => [, $b]] = [1, "k" => [2, "z"]];
+            }',
+            [
+                'f return ' => 'void',
+                'f assign $x = $y = 5' => '5',
+                'f assign $y = 5' => '5',
+                'f assign $i++' => 'int',
+                'f assign --$x' => '4',
+                'f assign $x += 2' => '6',
+                "f assign \$s ??= 'd'" => 'string',
+                'f assign $r =& $y' => '5',
+                "f assign [\$a, 'k' => [, \$b]] = [1, 'k' => [2, 'z']] → \$a" => '1',
+                "f assign [\$a, 'k' => [, \$b]] = [1, 'k' => [2, 'z']] → \$b" => "'z'",
+            ],
+        ];
+
+        yield 'foreachTargets' => [
+            '/** @param array<string, array{int, float}> $xs */
+            function f(array $xs): void {
+                foreach ($xs as $k => $v) {}
+                foreach ($xs as [$i, $j]) {}
+                foreach ($xs as &$ref) {}
+            }',
+            [
+                'f return ' => 'void',
+                'f assign foreach ($xs as $k => $v) → $k' => 'string',
+                'f assign foreach ($xs as $k => $v) → $v' => 'list{int, float}',
+                'f assign foreach ($xs as [$i, $j]) → $i' => 'int',
+                'f assign foreach ($xs as [$i, $j]) → $j' => 'float',
+                'f assign foreach ($xs as &$ref) → $ref' => 'list{int, float}',
+            ],
+        ];
+
+        yield 'anAssignmentToAnOffsetHasTheTypeOfTheArray' => [
+            'final class A { /** @var array<string, int> */ public array $p = []; }
+            function f(A $o): void {
+                $a["k"] = 1;
+                $a["l"]["m"] = 2;
+                $l[] = 3;
+                $o->p["k"] = 4;
+                $b[strlen("b")] = 5;
+            }',
+            [
+                'f return ' => 'void',
+                "f assign \$a['k'] = 1" => 'array{k: 1}',
+                "f assign \$a['l']['m'] = 2" => 'array{k: 1, l: array{m: 2}}',
+                'f assign $l[] = 3' => 'list{3}',
+                "f assign \$o->p['k'] = 4" => 'array{k: 4, ...<string, int>}',
+                'f property $o->p' => 'array{k: 4, ...<string, int>}',
+                "f assign \$b[strlen('b')] = 5" => 'array{1: 5}',
+                "f call strlen('b')" => '1',
+            ],
+        ];
+
+        yield 'aLoopHasTheTypesOfItsLastPass' => [
+            'function f(int $n): void {
+                $list = [];
+                for ($i = 0; $i < $n; $i++) {
+                    $before = $list;
+                    $list[] = $i;
+                }
+            }',
+            [
+                'f return ' => 'void',
+                'f assign $list = []' => 'array<never, never>',
+                'f assign $i = 0' => '0',
+                'f assign $i++' => 'int<1, max>',
+                'f assign $before = $list' => 'list<int<0, max>>',
+                'f assign $list[] = $i' => 'non-empty-list<int<0, max>>',
+            ],
+        ];
+
+        // the finally is analysed again for the code after the try, where $x is not null
+        yield 'aTrialAnalysisIsNotReported' => [
+            'function f(): void {
+                $x = null;
+                try { $x = strlen("a"); } finally { $y = $x; }
+            }',
+            [
+                'f return ' => 'void',
+                'f assign $x = null' => 'null',
+                "f assign \$x = strlen('a')" => '1',
+                "f call strlen('a')" => '1',
+                'f assign $y = $x' => '1|null',
+            ],
+        ];
+
+        // init() is analysed for the constructor too, where $this->v is 7
+        yield 'anInitializationCheckIsNotReported' => [
+            'final class A {
+                private int $v;
+                private int $w;
+                public function __construct() { $this->v = 7; $this->init(); }
+                private function init(): void { $x = $this->v; $this->w = $x; }
+            }',
+            [
+                'A::__construct return ' => 'void',
+                'A::__construct assign $this->v = 7' => '7',
+                'A::__construct method $this->init()' => 'void',
+                'A::init return ' => 'void',
+                'A::init assign $x = $this->v' => 'int',
+                'A::init property $this->v' => 'int',
+                'A::init assign $this->w = $x' => 'int',
+            ],
+        ];
+
+        yield 'returnTypes' => [
+            'class P {}
+            final class C extends P {
+                public function same(): static { return $this; }
+            }
+            function none(): void {}
+            function some(bool $b) { if ($b) { return 1; } }
+            function leaves(): never { throw new Exception(); }
+            function gen() { yield "k" => 1; return 2.5; }
+            /** @return P */
+            function either(P $p, C $c) { return rand(0, 1) ? $p : $c; }
+            function closures(): void {
+                $f = function (int $i) { return $i; };
+                $g = fn(int $i) => (string) $i;
+            }',
+            [
+                'C::same return ' => 'C',
+                'none return ' => 'void',
+                'some return ' => '1|null',
+                'leaves return ' => 'never',
+                'leaves new new Exception()' => 'Exception',
+                'gen return ' => "Generator<'k', 1, mixed, float(2.5)>",
+                'either return ' => 'P',
+                'either call rand(0, 1)' => 'int<0, 1>',
+                'closures return ' => 'void',
+                'closures assign $f = function (int $i) {…}' => 'Closure[pure](int):int',
+                'closures return function (int $i) {…}' => 'int',
+                'closures assign $g = fn(int $i) => …' => 'Closure[pure](int):decimal-int-string',
+                'closures return fn(int $i) => …' => 'decimal-int-string',
+            ],
+        ];
+
+        yield 'unreachableCodeHasNoType' => [
+            'function f(): int {
+                return 1;
+                $x = strlen("a");
+            }
+            trait Unused { public function m(): int { return 1; } }',
+            [
+                'f return ' => '1',
+                "f assign \$x = strlen('a')" => null,
+                "f call strlen('a')" => null,
+                'Unused::m return ' => null,
+            ],
+        ];
+
+        // the links after the first `?->` are analysed on a copy of the chain
+        yield 'nullsafeChains' => [
+            'final class A {
+                public ?A $n = null;
+                public function m(int $i): self { return $this; }
+            }
+            function f(?A $a, int $i): void {
+                echo $a?->n->m($i)->n->m(2);
+            }
+            function g(int $i): void {
+                $b = null;
+                while (rand(0, 1)) {
+                    $b?->m(1)->m($i + 1);
+                    $b = new A();
+                }
+            }
+            // the first case is analysed again where it holds, on the chain itself: $a is not null there
+            function h(?A $a, int $i): void {
+                switch (true) {
+                    case $a?->m(1)->m($i + 1) instanceof A: echo 1;
+                    case $a !== null: break;
+                }
+            }',
+            [
+                'A::m return ' => 'A',
+                'f return ' => 'void',
+                'f method $a?->n->m($i)->n->m(2)' => 'A|null',
+                'f property $a?->n->m($i)->n' => 'A|null',
+                'f method $a?->n->m($i)' => 'A|null',
+                'f property $a?->n' => 'A|null',
+                'g return ' => 'void',
+                'g assign $b = null' => 'null',
+                'g call rand(0, 1)' => 'int<0, 1>',
+                'g method $b?->m(1)->m($i + 1)' => 'A|null',
+                'g method $b?->m(1)' => 'A|null',
+                'g assign $b = new A()' => 'A',
+                'g new new A()' => 'A',
+                'h return ' => 'void',
+                'h method $a?->m(1)->m($i + 1)' => 'A',
+                'h method $a?->m(1)' => 'A',
+            ],
+        ];
+
+        yield 'pipesAndPartialApplications' => [
+            'function f(string $s): void {
+                $x = $s |> strtolower(...) |> str_repeat(?, 2);
+                $y = strlen(?);
+                $z = strlen(...);
+            }',
+            [
+                'f return ' => 'void',
+                'f assign $x = $s |> strtolower(...) |> str_repeat(?, 2)' => 'string',
+                'f call strtolower(...)' => 'lowercase-string',
+                'f call str_repeat(?, 2)' => 'string',
+                'f assign $y = strlen(?)' => 'Closure[pure](string):int<0, max>',
+                'f call strlen(?)' => 'Closure[pure](string):int<0, max>',
+                'f assign $z = strlen(...)' => 'Closure[pure](string):int<0, max>',
+                'f call strlen(...)' => 'Closure[pure](string):int<0, max>',
+            ],
+        ];
+
+        yield 'propertyHooks' => [
+            'final class A {
+                public int $a { get => strlen("a"); set => $value + 1; }
+                public string $b { set(string $v) { $this->b = $v; } }
+                public function __construct(public int $c { get { return 5; } }) {}
+            }',
+            [
+                'A::$a::get return ' => '1',
+                "A::\$a::get call strlen('a')" => '1',
+                'A::$a::set return ' => 'void',
+                'A::$b::set return ' => 'void',
+                'A::$b::set assign $this->b = $v' => 'string',
+                'A::__construct return ' => 'void',
+                'A::__construct/$c::get return ' => '5',
+            ],
+        ];
+
+        yield 'anonymousClasses' => [
+            'namespace N;
+            interface I {}
+            class P {}
+            function f(): void {
+                $a = new class { public function m(): int { return 1; } };
+                $b = new class extends P implements I {};
+                $c = new class (1) implements I { public function __construct(int $i) {} };
+                $d = $a::class;
+            }',
+            [
+                'N\f return ' => 'void',
+                'N\f assign $a = new class {…}' => 'class@anonymous',
+                'N\f new new class {…}' => 'class@anonymous',
+                'N\f/class@anonymous::m return ' => '1',
+                'N\f assign $b = new class extends P implements I {…}' => 'N\P@anonymous',
+                'N\f new new class extends P implements I {…}' => 'N\P@anonymous',
+                'N\f assign $c = new class(1) implements I {…}' => 'N\I@anonymous',
+                'N\f new new class(1) implements I {…}' => 'N\I@anonymous',
+                'N\f/N\I@anonymous::__construct return ' => 'void',
+                'N\f assign $d = $a::class' => 'class-string<class@anonymous>',
+            ],
+        ];
+
+        yield 'typeVariablesAndTemplates' => [
+            '/** @template T */
+            final class Box {
+                /** @param T $v */
+                public function __construct(private mixed $v) {}
+                /** @return T */
+                public function get(): mixed { return $this->v; }
+                /** @param T $v */
+                public function set(mixed $v): void { $this->v = $v; }
+            }
+            function f(): void {
+                $box = new Box(5);
+                $box->set("a");
+                $same =
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @return T
+                     */
+                    fn(mixed $t): mixed => $t;
+                $class =
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $c
+                     */
+                    fn(string $c): string => $c;
+            }',
+            [
+                'Box::__construct return ' => 'void',
+                'Box::get return ' => 'T:Box as mixed',
+                'Box::get property $this->v' => 'T:Box as mixed',
+                'Box::set return ' => 'void',
+                'Box::set assign $this->v = $v' => 'T:Box as mixed',
+                'f return ' => 'void',
+                'f assign $box = new Box(5)' => "Box<'a'|5>",
+                'f new new Box(5)' => "Box<'a'|5>",
+                "f method \$box->set('a')" => 'void',
+                'f assign $same = fn(mixed $t): mixed => …' => 'Closure[pure]<T>(T):T',
+                'f return fn(mixed $t): mixed => …' => 'T:fn-{closure} as mixed',
+                'f assign $class = fn(string $c): string => …' => 'Closure[pure]<T of object>(class-string<T>):class-string<T>',
+                'f return fn(string $c): string => …' => 'class-string<T:fn-{closure} as object>',
+            ],
+        ];
+
+        yield 'constantExpressionsAreLeftOut' => [
+            '#[Attribute]
+            final class A { public const X = 1 + 1; public A|null $p = null; }
+            enum E: int { case One = 1; }',
+            [],
+        ];
+    }
+
+    public function testAnalysesOfATraitAreJoinedWhateverTheirOrder(): void
+    {
+        $files = [
+            't.php' => '<?php
+                trait T {
+                    public function agree(): int { return strlen("a"); }
+                    public function differ(): static { return $this; }
+                    public function overridden(): int { return 1; }
+                }',
+            'b.php' => '<?php final class B { use T; public function overridden(): int { return 2; } }',
+            'a.php' => '<?php final class A { use T; }
+                final class C { use T { differ as private other; } }',
+        ];
+
+        $in_order = $this->getTypes($files);
+
+        $this->assertSame(
+            ['A&static' => ['A'], 'B&static' => ['B'], 'C&static' => ['C']],
+            $in_order['T::differ return '],
+        );
+        $this->assertSame('1', $in_order['T::agree return ']);
+        $this->assertSame('1', $in_order["T::agree call strlen('a')"]);
+        $this->assertSame('1', $in_order['T::overridden return ']);
+        $this->assertSame('2', $in_order['B::overridden return ']);
+
+        $this->setUp();
+        $this->assertSame($in_order, $this->getTypes(array_reverse($files)));
+    }
+
+    public function testTheReportsOfWorkersAreJoinedWhateverTheirOrder(): void
+    {
+        $files = [
+            't.php' => '<?php trait T { public function m(): static { return $this; } }',
+            'a.php' => '<?php final class A { use T; }',
+            'b.php' => '<?php final class B { use T; }',
+        ];
+        $codebase = $this->project_analyzer->getCodebase();
+        $workers = [];
+
+        foreach (array_keys($files) as $analyzed) {
+            $workers[] = $this->analyze($files, [$analyzed])->getData();
+        }
+
+        $joined = new TypeReport();
+        $joined_in_reverse = new TypeReport();
+        array_map($joined->addData(...), $workers);
+        array_map($joined_in_reverse->addData(...), array_reverse($workers));
+
+        $lines = iterator_to_array($joined->getLines($codebase), false);
+
+        $this->assertSame([
+            '{"format":"psalm-types","version":1}' . "\n",
+            '{"file":"src/t.php","line":1,"in":"T::m","kind":"return","expr":"","types":['
+                . '{"type":"A&static","classes":["A"]},{"type":"B&static","classes":["B"]}]}' . "\n",
+        ], $lines);
+        $this->assertSame($lines, iterator_to_array($joined_in_reverse->getLines($codebase), false));
+    }
+
+    public function testAnIncludedFileHasTheTypesOfItsOwnAnalysis(): void
+    {
+        $files = [
+            'main.php' => '<?php const GIVEN = "a"; $given = GIVEN; include __DIR__ . "/inc.php";',
+            'inc.php' => '<?php $x = $given ?? 1; final class Inc { public function m() { return GIVEN; } }',
+        ];
+        $expected = [
+            ' assign $x = $given ?? 1' => '1|mixed',
+            'Inc::m return ' => 'mixed',
+            ' assign $given = GIVEN' => "'a'",
+        ];
+
+        $this->assertSame($expected, $this->getTypes($files));
+
+        $this->setUp();
+        $this->assertSame($expected, $this->getTypes(array_reverse($files)));
+
+        // a file that is only included has no entries
+        $this->setUp();
+        $this->assertSame([' assign $given = GIVEN' => "'a'"], $this->getTypes($files, ['main.php']));
+    }
+
+    /**
+     * @param array<string, Types> $added
+     */
+    #[DataProvider('provideEditsAbove')]
+    public function testAKeySurvivesAnEditAboveIt(string $code_before, string $statement_before, array $added): void
+    {
+        $code = static fn(string $code_before, string $statement_before): string => '<?php
+            ' . $code_before . '
+            final class A { public function m(): int { ' . $statement_before . ' $x = strlen("a"); return $x; } }
+            function f(): int {
+                ' . $statement_before . '
+                $o = new class { public function m(): int { return 2; } };
+                $f = function (): int { $y = strlen("a"); return $y; };
+                return $o->m() + $f();
+            }';
+
+        $before = $this->getTypes(['a.php' => $code('', '')]);
+
+        $this->setUp();
+        $after = $this->getTypes(['a.php' => $code($code_before, $statement_before)]);
+
+        $this->assertSame([], array_diff_assoc($before, $after));
+        $this->assertSame($added, array_diff_assoc($after, $before));
+    }
+
+    /**
+     * @return iterable<string, array{string, string, array<string, Types>}>
+     * @psalm-pure
+     */
+    public static function provideEditsAbove(): iterable
+    {
+        yield 'lines' => ["// a\n\n// b\n", "\n// c\n", []];
+        yield 'a function' => [
+            'function g(): int { $x = strlen("a"); return $x; }',
+            '',
+            ['g return ' => '1', "g assign \$x = strlen('a')" => '1', "g call strlen('a')" => '1'],
+        ];
+        yield 'a statement' => [
+            '',
+            '$z = 1;',
+            ['A::m assign $z = 1' => '1', 'f assign $z = 1' => '1'],
+        ];
+        yield 'an equal expression' => [
+            '',
+            'strlen("a");',
+            ["A::m call strlen('a') #2" => '1', "f call strlen('a') #2" => '1'],
+        ];
+        yield 'another anonymous class' => [
+            '',
+            'new class { public int $p = 1; };',
+            [
+                'A::m new new class {…}' => 'class@anonymous',
+                'f new new class {…} #2' => 'class@anonymous',
+            ],
+        ];
+    }
+
+    public function testAnEditInAClosureLeavesTheKeyOfTheCallAroundIt(): void
+    {
+        $code = '<?php function f(): void { array_map(function (int $i): int { return $i /* a */ + 1; }, [1]); }';
+
+        $before = array_keys($this->getTypes(['a.php' => $code]));
+
+        $this->setUp();
+        $after = array_keys($this->getTypes(['a.php' => str_replace('/* a */ + 1', '* 2', $code)]));
+
+        $this->assertSame([
+            'f return ',
+            'f call array_map(function (int $i): int {…}, [1])',
+            'f return function (int $i): int {…}',
+        ], $before);
+        $this->assertSame($before, $after);
+    }
+
+    public function testTheCodeOfAKeyIsAsWritten(): void
+    {
+        $code = [
+            "\$o->p::make(\$o->m('x')->p)",
+            "\$o->m('x')::\$p",
+            'new $o->p(...$args)',
+            "f('x')('y')",
+            '($o->p)(2 + 3)',
+            '(new A())->m(-(1 + 2) * 3)',
+            "\"{\$o->p} and {\$o->m('x')}\"",
+            'fn(int &...$i): int => …',
+            'static function &(?A $a = null) use (&$o): ?A {…}',
+            "match (\$o->m('x')) {…}",
+            'new class(1) extends A implements B, C {…}',
+        ];
+
+        foreach ($code as $expr) {
+            $source = str_replace(
+                ['=> …', 'match ($o->m(\'x\')) {…}', '{…}'],
+                ['=> 1', 'match (/* a */ $o->m("x")) { 1 => 2 }', '{ /* b */ return 1; }'],
+                $expr,
+            );
+
+            if (str_contains($expr, 'class')) {
+                $source = str_replace('return 1;', 'public int $p = 1;', $source);
+            }
+
+            $this->setUp();
+            $this->assertArrayHasKey(
+                'g assign $x = ' . $expr,
+                $this->getTypes(['a.php' => '<?php function g($o, $args) { $x = ' . $source . '; }']),
+            );
+        }
+    }
+
+    public function testTheCodeOfAKeyIsBounded(): void
+    {
+        $calls = 2_000;
+        $keys = array_keys($this->getTypes([
+            'a.php' => '<?php final class A { public function m(string $s): self { return $this; } }
+                function f(A $a): void { $x = $a' . str_repeat('->m("é")', $calls) . '; $y = $a->m(<<<EOT
+                    b
+                    c
+                    EOT); }',
+        ]));
+
+        // A::m, f, the two assignments and the calls
+        $this->assertCount($calls + 5, $keys);
+        $this->assertContains("f method \$a->m('b\nc')", $keys);
+
+        foreach ($keys as $key) {
+            $this->assertLessThan(200, strlen($key));
+        }
+    }
+
+    public function testTheCodeOfALongExpressionIsToldApartByItsMiddle(): void
+    {
+        $call = static fn(string $middle): string => 'max(' . implode(', ', array_fill(0, 60, '1')) . ", $middle, "
+            . implode(', ', array_fill(0, 60, '1')) . ');';
+
+        $keys = array_keys($this->getTypes(['a.php' => '<?php ' . $call('2') . $call('3') . $call('2')]));
+
+        $this->assertCount(3, $keys);
+        $this->assertSame($keys[0] . ' #2', $keys[2]);
+        $this->assertStringStartsWith(' call max(1, 1, 1', $keys[0]);
+    }
+
+    /**
+     * @param array<int, string> $types ways to write the same type
+     */
+    #[DataProvider('provideCanonicalTypes')]
+    public function testATypeHasOneText(array $types, string $expected): void
+    {
+        $names = new CanonicalNames($this->project_analyzer->getCodebase());
+
+        foreach ($types as $type) {
+            $this->assertSame($expected, $names->print(Type::parseString($type)));
+        }
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string}>
+     */
+    public static function provideCanonicalTypes(): iterable
+    {
+        $root = (string) getcwd();
+
+        yield 'union' => [['string|int|A', 'A|string|int'], 'A|int|string'];
+        yield 'intersection' => [['A&B&C', 'C&A&B', 'B&C&A'], 'A&B&C'];
+        yield 'intersection of generics' => [['Z<X&Y>&A', 'A&Z<Y&X>'], 'A&Z<X&Y>'];
+        yield 'object shape' => [
+            ['object{b: int, a?: string}', 'object{a?: string, b: int}'],
+            'object{a?:string, b:int}',
+        ];
+        yield 'intersection with an object shape' => [
+            ['Foo&object{b: int, a: int}', 'object{a: int, b: int}&Foo'],
+            'Foo&object{a:int, b:int}',
+        ];
+        yield 'array shape' => [['array{b: X&Y, a: 1}', 'array{a: 1, b: Y&X}'], 'array{a: 1, b: X&Y}'];
+        yield 'paths in the project' => [
+            ["'" . $root . "/src/a.php'|'x" . $root . "'"],
+            "'x{root}'|'{root}/src/a.php'",
+        ];
+        yield 'the directory above the project' => [["'" . dirname($root) . "'"], "'{root}/..'"];
+        yield 'paths in keys' => [
+            ["array{'" . $root . "/a': 1, 'zz': 2, '-': 3}"],
+            "array{'-': 3, '{root}/a': 1, zz: 2}",
+        ];
+    }
+
+    /**
+     * @param array<string, string> $files
+     * @param list<string>|null $analyzed the files to analyse, all when null
+     * @return array<string, Types> the types by key
+     */
+    private function getTypes(array $files, ?array $analyzed = null): array
+    {
+        $types_by_key = [];
+        $lines = iterator_to_array(
+            $this->analyze($files, $analyzed ?? array_keys($files))->getLines($this->project_analyzer->getCodebase()),
+            false,
+        );
+        $this->assertSame('{"format":"psalm-types","version":1}' . "\n", $lines[0]);
+
+        for ($i = 1; $i < count($lines); $i++) {
+            /**
+             * @var array{in: string, kind: string, expr: string, n?: int, type?: ?string,
+             *     types?: list<array{type: string, classes: list<string>}>} $entry
+             */
+            $entry = json_decode($lines[$i], true, 512, JSON_THROW_ON_ERROR);
+            $key = $entry['in'] . ' ' . $entry['kind'] . ' ' . $entry['expr']
+                . (isset($entry['n']) ? ' #' . $entry['n'] : '');
+            $this->assertArrayNotHasKey($key, $types_by_key);
+
+            $types_by_key[$key] = $entry['type'] ?? null;
+
+            foreach ($entry['types'] ?? [] as ['type' => $type, 'classes' => $classes]) {
+                if (!is_array($types_by_key[$key])) {
+                    $types_by_key[$key] = [];
+                }
+
+                $types_by_key[$key][$type] = $classes;
+            }
+        }
+
+        return $types_by_key;
+    }
+
+    /**
+     * @param array<string, string> $files
+     * @param list<string> $analyzed
+     */
+    private function analyze(array $files, array $analyzed): TypeReport
+    {
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $codebase = $this->project_analyzer->getCodebase();
+        $report = $codebase->analyzer->type_report = new TypeReport();
+
+        foreach ($files as $name => $contents) {
+            $this->addFile($directory . $name, $contents);
+        }
+
+        foreach ($analyzed as $name) {
+            $codebase->addFilesToAnalyze([$directory . $name => $directory . $name]);
+        }
+
+        $codebase->scanFiles();
+        $codebase->config->visitStubFiles($codebase);
+
+        foreach ($analyzed as $name) {
+            (new FileAnalyzer(
+                $this->project_analyzer,
+                $directory . $name,
+                $codebase->config->shortenFileName($directory . $name),
+            ))->analyze();
+        }
+
+        return $report;
+    }
+}

@@ -3266,9 +3266,33 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $statements_analyzer = new StatementsAnalyzer($source, new NodeDataProvider(), true);
 
             ClosureAnalyzer::analyzeExpression($statements_analyzer, $closure, clone $class_context);
+            $this->reportTypes($source, $class_context, $statements_analyzer->node_data, $closure);
         }
 
         $source->removeSuppressedIssues($added_suppressions);
+    }
+
+    /**
+     * Adds what the analysis of a method or a property hook found to the type report. The class of an included file is
+     * reported by the analysis of that file.
+     */
+    private function reportTypes(
+        SourceAnalyzer $source,
+        Context $class_context,
+        NodeDataProvider $node_data,
+        PhpParser\Node\FunctionLike $function_like,
+    ): void {
+        $codebase = $source->getCodebase();
+
+        if ($codebase->analyzer->type_report !== null && $this->getRootFilePath() === $this->getFilePath()) {
+            $codebase->analyzer->type_report->addTypes(
+                $codebase,
+                $source->getFilePath(),
+                (string) $class_context->self,
+                $node_data,
+                [$function_like],
+            );
+        }
     }
 
     private static function addOrUpdatePropertyType(
@@ -3515,6 +3539,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $type_provider,
             $global_context ? clone $global_context : null,
         );
+        $this->reportTypes($source, $class_context, $type_provider, $stmt);
 
         if ($stmt->name->name !== '__construct' && $class_context->self) {
             self::analyzeClassMethodReturnType(

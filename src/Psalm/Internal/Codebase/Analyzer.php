@@ -42,6 +42,7 @@ use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Type\TypeTokenizer;
+use Psalm\Internal\TypeReport\TypeReport;
 use Psalm\IssueBuffer;
 use Psalm\Progress\Phase;
 use Psalm\Progress\Progress;
@@ -115,6 +116,7 @@ use const PHP_INT_MAX;
  *      mutable_classes: array<string, CapabilitySet>,
  *      used_traits: array<lowercase-string, true>,
  *      issue_handlers: array{type: string, index: int, count: int}[],
+ *      type_report: ?TypeReportData,
  *      perf?: WorkerPerf,
  * }
  */
@@ -125,6 +127,7 @@ use const PHP_INT_MAX;
  * @internal
  * @psalm-import-type CapabilitySet from Capabilities
  * @psalm-import-type WorkerPerf from Perf\Collector
+ * @psalm-import-type TypeReportData from TypeReport
  */
 final class Analyzer
 {
@@ -252,6 +255,9 @@ final class Analyzer
      * @var array<lowercase-string, true>
      */
     public array $used_traits = [];
+
+    /** Collects the types the analysis infers, null unless they are to be reported */
+    public ?TypeReport $type_report = null;
 
     public bool $analyzed_data_consolidated = false;
 
@@ -734,6 +740,10 @@ final class Analyzer
         }
 
         $this->file_maps = $pool_data['file_maps'] + $this->file_maps;
+
+        if ($pool_data['type_report'] !== null) {
+            $this->type_report?->addData($pool_data['type_report']);
+        }
     }
 
     /**

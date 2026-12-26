@@ -680,6 +680,10 @@ final class AssignmentAnalyzer
 
             $context->inside_assignment = $was_in_assignment;
 
+            if ($statements_analyzer->codebase->analyzer->type_report !== null) {
+                self::reportAssignedType($statements_analyzer, $assign_var, $assigned_type, $context);
+            }
+
             if ($loop_var_id !== null && $context->loop_scope !== null) {
                 if ($is_unchanged_by_loop && isset($context->vars_in_scope[$loop_var_id])) {
                     $context->loop_scope->pass_assigned_types[$loop_var_id] = $context->vars_in_scope[$loop_var_id];
@@ -724,7 +728,7 @@ final class AssignmentAnalyzer
         $statements_analyzer->node_data->markEvaluated($keys);
 
         try {
-            return self::analyzeAfterTheKeys(
+            $assigned_type = self::analyzeAfterTheKeys(
                 $statements_analyzer,
                 $assign_var,
                 $assign_value,
@@ -737,9 +741,46 @@ final class AssignmentAnalyzer
                 false,
                 $doc_comment_analysis,
             );
+
+            if ($statements_analyzer->codebase->analyzer->type_report !== null) {
+                self::reportAssignedType($statements_analyzer, $assign_var, $assigned_type, $context);
+            }
+
+            return $assigned_type;
         } finally {
             $context->inside_assignment = $was_in_assignment;
             $statements_analyzer->node_data->unmarkEvaluated($keys);
+        }
+    }
+
+    /**
+     * Records what the assigned variable or property holds after the assignment, for the type report. For an item of
+     * an array that is the array.
+     */
+    private static function reportAssignedType(
+        StatementsAnalyzer $statements_analyzer,
+        Expr $assign_var,
+        ?Union $assigned_type,
+        Context $context,
+    ): void {
+        $container = $assign_var;
+
+        while ($container instanceof ArrayDimFetch) {
+            $container = $container->var;
+        }
+
+        $var_id = ExpressionIdentifier::getExtendedVarId(
+            $container,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+        $type = $var_id !== null ? $context->vars_in_scope[$var_id] ?? null : null;
+        $type ??= $container === $assign_var
+            ? $assigned_type
+            : $statements_analyzer->node_data->getType($container);
+
+        if ($type !== null) {
+            $statements_analyzer->node_data->setReportedType($assign_var, $type);
         }
     }
 
@@ -2536,6 +2577,10 @@ final class AssignmentAnalyzer
 
         $context->vars_in_scope[$lhs_var_id] =
             $context->vars_in_scope[$lhs_var_id]->addParentNodes([$lhs_node->id => $lhs_node]);
+
+        if ($statements_analyzer->codebase->analyzer->type_report !== null) {
+            self::reportAssignedType($statements_analyzer, $stmt->var, null, $context);
+        }
 
         // The assignment expression itself evaluates to the referenced value.
         if ($from_stmt === null && isset($context->vars_in_scope[$lhs_var_id])) {

@@ -195,6 +195,10 @@ class FileAnalyzer extends SourceAnalyzer
 
         $this->node_data = new NodeDataProvider();
 
+        // an included file is reported by its own analysis
+        $type_report = $this->parent_file_paths ? null : $codebase->analyzer->type_report;
+        $type_report?->addFile($this->file_path, $stmts);
+
         $leftover_stmts = $this->populateCheckers($stmts);
 
         if ($codebase->class_transforms) {
@@ -241,6 +245,8 @@ class FileAnalyzer extends SourceAnalyzer
         }
 
         $this->checkTypeImports($file_storage, $this->context);
+
+        $type_report?->addTypes($codebase, $this->file_path, '', $this->node_data, $stmts);
 
         $event = new AfterFileAnalysisEvent($this, $this->context, $file_storage, $codebase, $stmts);
         $codebase->config->eventDispatcher->dispatchAfterFileAnalysis($event);

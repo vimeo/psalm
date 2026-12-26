@@ -86,6 +86,14 @@ final class PipeAnalyzer
             $statements_analyzer->node_data->getType($call) ?? Type::getMixed(),
         );
 
+        // the callable of a direct call has no type of its own
+        if ($direct_call !== null
+            && $statements_analyzer->codebase->analyzer->type_report !== null
+            && ($call_type = $statements_analyzer->node_data->getType($call)) !== null
+        ) {
+            $statements_analyzer->node_data->setReportedType($right, $call_type);
+        }
+
         if ($call->getAttribute('pure', false)) {
             $stmt->setAttribute('pure', true);
         }

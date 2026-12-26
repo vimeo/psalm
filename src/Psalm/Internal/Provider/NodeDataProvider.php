@@ -39,6 +39,14 @@ final class NodeDataProvider implements NodeTypeProvider
     private SplObjectStorage $node_types;
 
     /**
+     * The types the type report has for nodes whose own type is another one, or is known for a copy of the node only:
+     * what the target of an assignment holds after it, what a function returns. Only set while there is a report.
+     *
+     * @var SplObjectStorage<Node, Union>|null
+     */
+    private ?SplObjectStorage $reported_types = null;
+
+    /**
      * @var SplObjectStorage<Node,list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>|null>
      */
     private SplObjectStorage $node_assertions;
@@ -261,6 +269,38 @@ final class NodeDataProvider implements NodeTypeProvider
     public function getType(NodeAbstract $node): ?Union
     {
         return $this->node_types[$node] ?? null;
+    }
+
+    public function setReportedType(Node $node, Union $type): void
+    {
+        $this->reported_types ??= new SplObjectStorage();
+
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->reported_types, $node);
+        }
+
+        $this->reported_types[$node] = $type;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getReportedType(Node $node): ?Union
+    {
+        return $this->reported_types[$node] ?? null;
+    }
+
+    public function forgetReportedType(Node $node): void
+    {
+        if (!isset($this->reported_types[$node])) {
+            return;
+        }
+
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->reported_types, $node);
+        }
+
+        unset($this->reported_types[$node]);
     }
 
     /**

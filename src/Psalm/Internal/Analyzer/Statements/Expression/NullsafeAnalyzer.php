@@ -324,6 +324,17 @@ final class NullsafeAnalyzer
             return null;
         }
 
+        if ($statements_analyzer->codebase->analyzer->type_report !== null) {
+            // an earlier pass may have analysed the links on a copy, and this one analyse them
+            for ($link = $stmt; $link !== null && $link !== $nullsafe;) {
+                $link = self::getReceiverOfLink($link);
+
+                if ($link !== null) {
+                    $statements_analyzer->node_data->forgetReportedType($link);
+                }
+            }
+        }
+
         $receiver_id = ExpressionIdentifier::getExtendedVarId(
             $nullsafe->var,
             $statements_analyzer->getFQCLN(),
@@ -381,6 +392,10 @@ final class NullsafeAnalyzer
             $statements_analyzer->node_data->getType($ternary) ?? Type::getMixed(),
         );
 
+        if ($statements_analyzer->codebase->analyzer->type_report !== null) {
+            self::reportTypesOfLinks($statements_analyzer, $stmt, $ternary->else, $nullsafe, $receiver_type);
+        }
+
         if ($stmt instanceof PhpParser\Node\Expr\StaticCall) {
             self::copyIfTrueAssertions($statements_analyzer, $ternary->else, $stmt);
         }
@@ -398,6 +413,40 @@ final class NullsafeAnalyzer
         $chain_state->markOn($stmt);
 
         return true;
+    }
+
+    /**
+     * Records the types of the links between the nullsafe operator and $stmt for the type report: only their copies,
+     * read from a receiver that is not null, are analysed
+     */
+    private static function reportTypesOfLinks(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        PhpParser\Node\Expr $copy,
+        PhpParser\Node\Expr $nullsafe,
+        Union $receiver_type,
+    ): void {
+        $node_data = $statements_analyzer->node_data;
+
+        for ($link = $stmt; $link !== $nullsafe;) {
+            $link = self::getReceiverOfLink($link);
+            $copy = self::getReceiverOfLink($copy);
+
+            if ($link === null || $copy === null) {
+                return;
+            }
+
+            $type = $node_data->getReportedType($copy) ?? $node_data->getType($copy);
+
+            if ($receiver_type->isNull()) {
+                $node_data->setReportedType($link, Type::getNull());
+            } elseif ($type !== null) {
+                $node_data->setReportedType(
+                    $link,
+                    Type::combineUnionTypes($type, Type::getNull(), $statements_analyzer->codebase),
+                );
+            }
+        }
     }
 
     /**

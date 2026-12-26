@@ -86,9 +86,19 @@ With `--overlay` or `--overlays-from` the exit statuses differ: `0` no new error
 # Analysis stopped after 300s (timeout) during ANALYSIS: 1840/2000 files analyzed; in flight: src/B.php
 ```
 
-With formats other than `console`, `phpstorm` and `github` the last line goes to stderr, unless [an AI agent](ai_agents.md) runs Psalm; a SARIF report has `executionSuccessful: false`. A stopped run reports no issue that needs the whole project (unused code, taint analysis, unused suppressions and baseline entries), prints no `--stats`, sends nothing to Shepherd and writes no cache of the results. `--init`, `--set-baseline`, `--update-baseline`, `--alter`, `--find-references-to`, `--generate-stubs`, `--generate-json-map` and `--dump-taint-graph` can't be combined with it. If the limit passes while files are being scanned, no file is analysed.
+With formats other than `console`, `phpstorm` and `github` the last line goes to stderr, unless [an AI agent](ai_agents.md) runs Psalm; a SARIF report has `executionSuccessful: false`. A stopped run reports no issue that needs the whole project (unused code, taint analysis, unused suppressions and baseline entries), prints no `--stats`, sends nothing to Shepherd and writes no cache of the results. `--init`, `--set-baseline`, `--update-baseline`, `--alter`, `--find-references-to`, `--generate-stubs`, `--generate-json-map`, `--type-report` and `--dump-taint-graph` can't be combined with it. If the limit passes while files are being scanned, no file is analysed.
 
 Only a file a worker analyses is interrupted at the limit. A file that hangs is not interrupted with `--threads=1`, on Windows or without `pcntl` or `posix`, when there are no more files than threads (`psalm --timeout=60 src/Foo.php`), in a scan of 512 files or fewer, or in the autoloaders, the plugin boot and the taint resolution.
+
+## Type report
+
+`--type-report=PATH` writes the types Psalm infers for assignments, calls, property reads and return values as JSON Lines. The same code gives the same file, so comparing the files of two runs shows which types changed:
+
+```bash
+./vendor/bin/psalm --type-report=types.jsonl
+```
+
+See [Type report](type_report.md) for the format.
 
 ## Testing what Psalm reports
 
