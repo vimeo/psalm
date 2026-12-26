@@ -67,10 +67,9 @@ final class RecursiveUnion extends Union
     /**
      * Sets the flag of the aliases too: a union built from them again is from a docblock if one of them is
      *
-     * @return static
      * @psalm-mutation-free
      */
-    public function setFromDocblockWithAliases(bool $from_docblock): self
+    public function setFromDocblockWithAliases(bool $from_docblock): static
     {
         $parts = [];
 

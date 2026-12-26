@@ -66,10 +66,7 @@ final class TIndexedAccess extends Atomic
         ) . '[' . self::printOperand($this->offset, true, $namespace, $aliased_classes, $this_class) . ']';
     }
 
-    /**
-     * @return static
-     */
-    public function setTypes(Union $array_type, Union $offset): self
+    public function setTypes(Union $array_type, Union $offset): static
     {
         if ($array_type === $this->array_type && $offset === $this->offset) {
             return $this;

@@ -175,9 +175,8 @@ final class TGenericObject extends TNamedObject
      * variance, which is written next to the type it holds.
      *
      * @param non-empty-list<Union> $type_params
-     * @return static
      */
-    public function setTypeParams(array $type_params): self
+    public function setTypeParams(array $type_params): static
     {
         if ($this->type_params === $type_params) {
             return $this;
@@ -209,9 +208,8 @@ final class TGenericObject extends TNamedObject
      *
      * @internal
      * @param non-empty-list<Union> $type_params
-     * @return static
      */
-    public function setHeldTypes(array $type_params): self
+    public function setHeldTypes(array $type_params): static
     {
         if ($this->type_params === $type_params) {
             return $this;
@@ -363,9 +361,6 @@ final class TGenericObject extends TNamedObject
         return [...parent::getChildNodeKeys(), 'type_params'];
     }
 
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithStandins(
         TemplateResult $template_result,
@@ -378,7 +373,7 @@ final class TGenericObject extends TNamedObject
         bool $replace = true,
         bool $add_lower_bound = false,
         int $depth = 0,
-    ): self {
+    ): static {
         $types = $this->replaceTypeParamsTemplateTypesWithStandins(
             $template_result,
             $codebase,
@@ -415,11 +410,8 @@ final class TGenericObject extends TNamedObject
         ))->setIsStatic($this->is_static, $this->is_static_resolved)->setProjections($this->projections);
     }
 
-    /**
-     * @return static
-     */
     #[Override]
-    public function replaceTemplateTypesWithArgTypes(TemplateResult $template_result, ?Codebase $codebase): self
+    public function replaceTemplateTypesWithArgTypes(TemplateResult $template_result, ?Codebase $codebase): static
     {
         // the projection of an argument of a receiver already keeps its methods from writing into what it mentions, so
         // inside it a covariant argument reads what the template is read as
