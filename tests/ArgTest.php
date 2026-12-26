@@ -3116,6 +3116,17 @@ final class ArgTest extends TestCase
                     }',
                 'error_message' => 'PossiblyInvalidArgument',
             ],
+            'intOrNumericStringForANativeStringDocumentedNumericStringIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /** @param numeric-string $number */
+                    function numeric(string $number): void { echo $number; }
+
+                    /** @param int|numeric-string $value */
+                    function f($value): void {
+                        numeric($value);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33',
+            ],
             'templateOfFalseDoesNotMakeAValuePossiblyValidForABoolParameter' => [
                 'code' => '<?php
                     final class Foo {}
