@@ -120,6 +120,7 @@ final class ElseAnalyzer
                 $original_context->vars_in_scope,
                 [],
                 $else_types,
+                $if_scope,
             );
         }
 
