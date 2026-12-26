@@ -75,6 +75,13 @@ final class ConstFetchAnalyzer
     /** @var ?array<string, true> */
     private static ?array $native_constant_names = null;
 
+    /**
+     * The constants whose initializer, unknown when they were declared, is being resolved
+     *
+     * @var array<string, true>
+     */
+    private static array $constants_being_resolved = [];
+
     /** @var ?WeakMap<ClassLikeStorage, list<PhpParser\Node\Stmt>> */
     private static ?WeakMap $initialized_members = null;
 
@@ -1036,7 +1043,18 @@ final class ConstFetchAnalyzer
             : $codebase->getUnresolvedGlobalConstant($const_name);
 
         if ($unresolved !== null) {
-            return self::resolveConstType($codebase, $unresolved, $statements_analyzer);
+            // an initializer that refers back to the constant (`define('X', X)`) is resolved once
+            if (isset(self::$constants_being_resolved[$const_name])) {
+                return Type::getMixed();
+            }
+
+            self::$constants_being_resolved[$const_name] = true;
+
+            try {
+                return self::resolveConstType($codebase, $unresolved, $statements_analyzer);
+            } finally {
+                unset(self::$constants_being_resolved[$const_name]);
+            }
         }
 
         return $declaring_storage

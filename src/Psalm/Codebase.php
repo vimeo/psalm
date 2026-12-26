@@ -1399,6 +1399,8 @@ final class Codebase
 
                 if (isset($file_storage->unresolved_constants[$const_id])) {
                     $this->addUnresolvedGlobalConstant($const_id, $file_storage->unresolved_constants[$const_id]);
+                } else {
+                    $this->removeUnresolvedGlobalConstant($const_id);
                 }
             }
         }
@@ -1915,6 +1917,18 @@ final class Codebase
     public function addUnresolvedGlobalConstant(string $const_id, UnresolvedConstantComponent $value): void
     {
         self::$unresolved_stubbed_constants[$const_id] = $value;
+    }
+
+    /**
+     * Forgets the value an earlier definition of the global constant left to resolve, which a later one with a known
+     * type replaces
+     *
+     * @internal
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public function removeUnresolvedGlobalConstant(string $const_id): void
+    {
+        unset(self::$unresolved_stubbed_constants[$const_id]);
     }
 
     /**

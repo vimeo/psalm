@@ -25,6 +25,8 @@ use Psalm\Internal\PhpVisitor\FuncGetArgsVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Internal\Scanner\FileScanner;
+use Psalm\Internal\Scanner\UnresolvedConstant\InferredType;
+use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedTernary;
 use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
@@ -1035,12 +1037,19 @@ final class ExpressionScanner
 
         // the constant may have been defined before, with another value, unless it polyfills a native
         // constant, which has the value it is given
-        if ($const_type !== null
-            && $node->getAttribute(self::DEFAULT_DEFINE_ATTRIBUTE) === true
-            && !ConstFetchAnalyzer::isNative($const_name)
-        ) {
+        $is_default = $node->getAttribute(self::DEFAULT_DEFINE_ATTRIBUTE) === true
+            && !ConstFetchAnalyzer::isNative($const_name);
+
+        if ($const_type !== null && $is_default) {
             $const_type = self::widenDefaultValue($const_type);
         }
+
+        // a value depending on what another file declares, e.g. a constant scanned after this file or in another
+        // process, is resolved when it is fetched, as for a `const` statement (see ReflectorVisitor::handleConst()):
+        // a class constant whose own value depends on one is mixed until then
+        $unresolved = ($const_type === null || $const_type->isMixed()) && !$is_default
+            ? ExpressionResolver::getUnresolvedClassConstExpr($value, $aliases, null)
+            : null;
 
         // allow docblocks to override the declared value to make constants in stubs configurable
         $doc_comment = $value->getDocComment();
@@ -1053,20 +1062,33 @@ final class ExpressionScanner
                 $aliases,
                 on_error: CommentAnalyzer::ignoreError(...),
             );
-            $const_type = $var_comments[0]->type ?? $const_type;
+            if (isset($var_comments[0]->type)) {
+                $const_type = $var_comments[0]->type;
+                $unresolved = null;
+            }
         }
 
         $const_type ??= Type::getMixed();
 
         $defined_in_file = !$functionlike_storage || Config::getInstance()->hoist_constants;
+        $earlier_const_type = $defined_in_file
+            ? $file_storage->constants[$const_name] ?? null
+            : $functionlike_storage->defined_constants[$const_name] ?? null;
 
         // defined in several branches, the constant has the value of one of the definitions
-        $stored_const_type = Type::combineUnionTypes(
-            $defined_in_file
-                ? $file_storage->constants[$const_name] ?? null
-                : $functionlike_storage->defined_constants[$const_name] ?? null,
-            $const_type,
-        );
+        $stored_const_type = Type::combineUnionTypes($earlier_const_type, $const_type);
+
+        $earlier_unresolved = $defined_in_file ? $file_storage->unresolved_constants[$const_name] ?? null : null;
+
+        if (!$defined_in_file) {
+            $unresolved = null;
+        } elseif ($earlier_const_type !== null && ($unresolved !== null || $earlier_unresolved !== null)) {
+            $unresolved = new UnresolvedTernary(
+                new InferredType(Type::getBool()),
+                $earlier_unresolved ?? new InferredType($earlier_const_type),
+                $unresolved ?? new InferredType($const_type),
+            );
+        }
 
         $deprecated = $defined_in_file
             && $statement_doc_comment !== null
@@ -1078,6 +1100,10 @@ final class ExpressionScanner
 
             if ($deprecated) {
                 $file_storage->deprecated_constants[$const_name] = true;
+            }
+
+            if ($unresolved !== null) {
+                $file_storage->unresolved_constants[$const_name] = $unresolved;
             }
         } else {
             $functionlike_storage->defined_constants[$const_name] = $stored_const_type;
@@ -1096,6 +1122,13 @@ final class ExpressionScanner
 
             if ($deprecated) {
                 $codebase->addDeprecatedGlobalConstant($const_name);
+            }
+
+            // a type known now replaces what an earlier definition left to resolve
+            if ($unresolved !== null) {
+                $codebase->addUnresolvedGlobalConstant($const_name, $unresolved);
+            } else {
+                $codebase->removeUnresolvedGlobalConstant($const_name);
             }
         }
     }
