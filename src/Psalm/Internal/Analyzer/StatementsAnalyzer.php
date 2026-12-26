@@ -231,6 +231,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /** Whether the analysis stopped at a statement: the ones after it, in the blocks around it too, aren't analysed */
     public bool $analysis_stopped = false;
 
+    /** Whether a file that is not analysed was included in the scope so far, which may have defined any variable */
+    public bool $included_unanalyzed_file = false;
+
     /** @var array<int, PhpParser\Node> the statements and the parts of a loop the analysis stopped at, by object id */
     private array $stopping_nodes = [];
 
