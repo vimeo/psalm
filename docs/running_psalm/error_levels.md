@@ -286,6 +286,7 @@ These issues become info (non-blocking) at level 5 and higher.
  - [UndefinedMagicMethod](issues/UndefinedMagicMethod.md)
  - [UndefinedMagicPropertyAssignment](issues/UndefinedMagicPropertyAssignment.md)
  - [UndefinedMagicPropertyFetch](issues/UndefinedMagicPropertyFetch.md)
+ - [UnreachableCatch](issues/UnreachableCatch.md)
 
 ## Errors at level 5 and below
 
