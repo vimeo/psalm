@@ -188,6 +188,9 @@ final class IssueBuffer
     /** The group of the issues being added, see setIssueGroup() */
     private static ?string $issue_group = null;
 
+    /** Said after the message of the issues being added, see setIssueNote() */
+    private static ?string $issue_note = null;
+
     /**
      * The issue reported for each group, by issue type, group and message
      *
@@ -225,6 +228,7 @@ final class IssueBuffer
     {
         ++self::$accepted_issue_count;
         $e->group_key ??= self::$issue_group;
+        $e->note ??= self::$issue_note;
 
         if (self::$accepted_issue_files !== null) {
             self::$accepted_issue_files[$e->getFilePath()] = true;
@@ -536,7 +540,8 @@ final class IssueBuffer
                 $issue_type
                     . ' - ' . $e->getShortLocationWithPrevious()
                     . ':' . $e->code_location->getColumn()
-                    . ' - ' . $message,
+                    . ' - ' . $message
+                    . ($e->note === null ? '' : ' (' . $e->note . ')'),
             );
         }
 
@@ -672,6 +677,22 @@ final class IssueBuffer
         self::$issue_group = $group_key;
 
         return $previous_group_key;
+    }
+
+    /**
+     * Has the issues added until the next call say where what they are about comes from, such as the type a library
+     * declares, after their message
+     *
+     * @internal
+     * @return ?string the note before, to restore
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function setIssueNote(?string $note): ?string
+    {
+        $previous_note = self::$issue_note;
+        self::$issue_note = $note;
+
+        return $previous_note;
     }
 
     /**
