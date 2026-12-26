@@ -705,6 +705,7 @@ final class NegatedAssertionReconciler extends Reconciler
                         $type->min_bound,
                         $value - 1,
                         dependent_list_key: $type->dependent_list_key,
+                        dependent_list_count: $type->dependent_list_count,
                     );
                     $types[$below->getKey()] = $below;
                 }
@@ -714,6 +715,7 @@ final class NegatedAssertionReconciler extends Reconciler
                         $value + 1,
                         $type->max_bound,
                         dependent_list_key: $type->dependent_list_key,
+                        dependent_list_count: $type->dependent_list_count,
                     );
                     $types[$above->getKey()] = $above;
                 }

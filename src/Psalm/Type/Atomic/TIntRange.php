@@ -25,6 +25,8 @@ final class TIntRange extends TInt
         public ?int $max_bound,
         bool $from_docblock = false,
         public ?string $dependent_list_key = null,
+        // the id of the list this int is the count of
+        public ?string $dependent_list_count = null,
     ) {
         parent::__construct($from_docblock);
     }
@@ -173,6 +175,7 @@ final class TIntRange extends TInt
             $new_min_bound,
             $new_max_bound,
             dependent_list_key: $int_range1->dependent_list_key ?? $int_range2->dependent_list_key,
+            dependent_list_count: $int_range1->dependent_list_count ?? $int_range2->dependent_list_count,
         );
     }
 }

@@ -194,7 +194,7 @@ final class NonComparisonOpAnalyzer
 
     /**
      * `count($list) - 1` is a key of the list when it is not negative: writing under it keeps it a list, also after a
-     * check that it is not negative (`$last >= 0`)
+     * check that it is not negative (`$last >= 0`), and when the count was taken into a variable before
      */
     private static function bindToCountedList(
         StatementsAnalyzer $statements_analyzer,
@@ -211,26 +211,34 @@ final class NonComparisonOpAnalyzer
             return $result_type;
         }
 
-        $counted_array = AssertionFinder::getCountedArray($stmt->left, $statements_analyzer);
+        $count_type = $statements_analyzer->node_data->getType($stmt->left);
+        $count = $count_type !== null && $count_type->isSingleAtomic() ? $count_type->getSingleAtomic() : null;
 
-        if ($counted_array === null) {
-            return $result_type;
-        }
+        // the count of the list, also through a variable
+        if ($count instanceof TIntRange && $count->dependent_list_count !== null) {
+            $list_var_id = $count->dependent_list_count;
+        } else {
+            $counted_array = AssertionFinder::getCountedArray($stmt->left, $statements_analyzer);
 
-        $list_var_id = ExpressionIdentifier::getExtendedVarId(
-            $counted_array,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
-        $array_type = $statements_analyzer->node_data->getType($counted_array);
+            if ($counted_array === null) {
+                return $result_type;
+            }
 
-        if ($list_var_id === null
-            || $array_type === null
-            || !$array_type->isSingleAtomic()
-            || !($list = $array_type->getSingleAtomic()) instanceof TKeyedArray
-            || !$list->is_list
-        ) {
-            return $result_type;
+            $list_var_id = ExpressionIdentifier::getExtendedVarId(
+                $counted_array,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+            $array_type = $statements_analyzer->node_data->getType($counted_array);
+
+            if ($list_var_id === null
+                || $array_type === null
+                || !$array_type->isSingleAtomic()
+                || !($list = $array_type->getSingleAtomic()) instanceof TKeyedArray
+                || !$list->is_list
+            ) {
+                return $result_type;
+            }
         }
 
         $context->list_key_bound_lists[$list_var_id] = true;

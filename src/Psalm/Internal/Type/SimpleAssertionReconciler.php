@@ -2951,6 +2951,7 @@ final class SimpleAssertionReconciler extends Reconciler
                             1,
                             $literal_type->max_bound,
                             dependent_list_key: $literal_type->dependent_list_key,
+                            dependent_list_count: $literal_type->dependent_list_count,
                         );
                     }
                 }
