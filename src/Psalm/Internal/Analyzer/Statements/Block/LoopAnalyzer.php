@@ -951,7 +951,7 @@ final class LoopAnalyzer
                 }
             }
 
-            if (!$condition_written_var_ids) {
+            if ($condition_written_var_ids === []) {
                 $condition_written_var_ids = $first_condition_written_var_ids;
             }
 
