@@ -3607,11 +3607,10 @@ final class LoopAnalyzer
         $node_finder = new PhpParser\NodeFinder();
 
         if ($node_finder->findFirst($nodes, ExpressionIdentifier::mayWriteAnyVariable(...)) !== null) {
-            $written_var_ids += array_filter(
-                $context->vars_in_scope,
-                static fn(string $var_id): bool => $var_id !== '$this',
-                ARRAY_FILTER_USE_KEY,
-            );
+            // only the names: a copy of the array would keep its PHP references, and write into the context below
+            $var_ids_in_scope = array_fill_keys(array_keys($context->vars_in_scope), true);
+            unset($var_ids_in_scope['$this']);
+            $written_var_ids += $var_ids_in_scope;
         }
 
         $calls = $node_finder->findFirst(
