@@ -866,21 +866,30 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
 
     public function testAMoveIsShownAndWritten(): void
     {
-        $this->writeShapes();
-        $file = self::$tmpDir . '/src/Greeter.php';
+        $greeter = self::$tmpDir . '/src/Greeter.php';
+        $greeter_contents = "<?php\nnamespace Acme\\SampleProject;\nfinal class Greeter\n{\n"
+            . "    public function name(?User \$user): string\n    {\n        return \$user ? 'a' : 'b';\n    }\n}\n";
+        file_put_contents($greeter, $greeter_contents);
+        $user = self::$tmpDir . '/src/User.php';
+        $user_contents = "<?php\nnamespace Acme\\SampleProject;\nfinal class User {}\n";
+        file_put_contents($user, $user_contents);
         $moved = self::$tmpDir . '/src/Model/User.php';
         $arguments = ['symbols' => ['Acme\SampleProject\User'], 'into' => 'Acme\SampleProject\Model'];
+        $this->initPsalm();
+        $this->startServer();
 
         $output = $this->callTool('psalm_move', $arguments);
         $this->assertStringContainsString('+    public function name(?Model\User $user): string', $output);
         $this->assertStringContainsString('Nothing is written yet.', $output);
-        $this->assertStringEqualsFile($file, self::GREETER);
+        $this->assertStringEqualsFile($greeter, $greeter_contents);
+        $this->assertStringEqualsFile($user, $user_contents);
         $this->assertFileDoesNotExist($moved);
 
         $output = $this->callTool('psalm_apply', ['change' => '1']);
         $this->assertStringContainsString('The files are written.', $output);
-        $this->assertStringContainsString('?Model\User $user', (string) file_get_contents($moved));
-        $this->assertFileDoesNotExist($file);
+        $this->assertStringEqualsFile($greeter, str_replace('?User', '?Model\User', $greeter_contents));
+        $this->assertStringEqualsFile($moved, str_replace('SampleProject;', 'SampleProject\Model;', $user_contents));
+        $this->assertFileDoesNotExist($user);
         unlink($moved);
         rmdir(dirname($moved));
 

@@ -6,6 +6,7 @@ namespace Psalm\Tests\FileManipulation;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
+use Psalm\Exception\RefactorException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Tests\DeferredAnalyzerTestCase;
@@ -66,6 +67,66 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
         $this->assertSame($output, $codebase->getFileContents($file_path));
     }
 
+    /**
+     * @return array<string, array{string, array<string, string>, string}>
+     * @psalm-pure
+     */
+    public static function providerMovesThatTakeSomethingElseAlong(): array
+    {
+        return [
+            'class' => ['namespace Ns; class Near {} class C {}', ['Ns\C' => 'Other\C'], 'Ns\Near'],
+            'function' => ['namespace Ns; class C {} function near(): void {}', ['Ns\C' => 'Other\C'], 'Ns\near()'],
+            'constant' => ['namespace Ns; const A = 1, NEAR = 2; class C {}', ['Ns\C' => 'Other\C'], 'Ns\A'],
+            'constant with the name of the class' => [
+                'namespace Ns; const C = 1; class C {}',
+                ['Ns\C' => 'Other\C'],
+                'Ns\C',
+            ],
+            'in an if' => [
+                'namespace Ns; class C {} if (!\class_exists("Ns\Near")) { class Near {} }',
+                ['Ns\C' => 'Other\C'],
+                'Ns\Near',
+            ],
+            'out of the global namespace' => ['class Near {} class C {}', ['C' => 'Other\C'], 'Near'],
+            'moved elsewhere' => [
+                'namespace Ns; class Near {} class C {}',
+                ['Ns\C' => 'Other\C', 'Ns\Near' => 'Third\Near'],
+                'Ns\Near',
+            ],
+            'all classes of the namespace' => [
+                'namespace Ns; class C {} class D {} function near(): void {}',
+                ['Ns\*' => 'Other\*'],
+                'Ns\near()',
+            ],
+        ];
+    }
+
+    /**
+     * @param array<string, string> $migrations
+     */
+    #[DataProvider('providerMovesThatTakeSomethingElseAlong')]
+    public function testAMoveThatTakesSomethingElseAlongIsRefused(
+        string $code,
+        array $migrations,
+        string $also_moved,
+    ): void {
+        $this->project_analyzer = new ProjectAnalyzer(
+            new TestConfig(),
+            new Providers(
+                $this->file_provider,
+                new FakeParserCacheProvider(),
+            ),
+        );
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php ' . $code);
+        $this->project_analyzer->refactorCodeAfterCompletion($migrations);
+
+        $this->expectException(RefactorException::class);
+        $this->expectExceptionMessage(': ' . $also_moved . ' is declared next to it and would move too');
+
+        $this->analyzeFile($file_path, new Context());
+    }
 
     /**
      * @return array<string,array{input:string,output:string,migrations:array<string, string>}>
@@ -442,48 +503,52 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
             ],
             'moveClassKeepsTheTypeAliasesInTheBoundsOfItsTemplates' => [
                 'input' => '<?php
-                    namespace Ns;
+                    namespace Ns {
+                        class A {}
 
-                    class A {}
+                        /** @psalm-type Imported = array{y: int} */
+                        class Types {}
+                    }
 
-                    /** @psalm-type Imported = array{y: int} */
-                    class Types {}
-
-                    /**
-                     * @psalm-type Al = array{x: int}
-                     * @psalm-import-type Imported from Types
-                     * @template T of Al
-                     * @template U of Imported
-                     * @template V of A
-                     */
-                    final class C {
+                    namespace Ns {
                         /**
-                         * @template O of Al
-                         * @param O $o
+                         * @psalm-type Al = array{x: int}
+                         * @psalm-import-type Imported from Types
+                         * @template T of Al
+                         * @template U of Imported
+                         * @template V of A
                          */
-                        public function f($o): void {}
+                        final class C {
+                            /**
+                             * @template O of Al
+                             * @param O $o
+                             */
+                            public function f($o): void {}
+                        }
                     }',
                 'output' => '<?php
-                    namespace Other;
+                    namespace Ns {
+                        class A {}
 
-                    class A {}
+                        /** @psalm-type Imported = array{y: int} */
+                        class Types {}
+                    }
 
-                    /** @psalm-type Imported = array{y: int} */
-                    class Types {}
-
-                    /**
-                     * @psalm-type Al = array{x: int}
-                     * @psalm-import-type Imported from Types
-                     * @template T of Al
-                     * @template U of Imported
-                     * @template V of \Ns\A
-                     */
-                    final class C {
+                    namespace Other {
                         /**
-                         * @template O of Al
-                         * @param O $o
+                         * @psalm-type Al = array{x: int}
+                         * @psalm-import-type Imported from \Ns\Types
+                         * @template T of Al
+                         * @template U of Imported
+                         * @template V of \Ns\A
                          */
-                        public function f($o): void {}
+                        final class C {
+                            /**
+                             * @template O of Al
+                             * @param O $o
+                             */
+                            public function f($o): void {}
+                        }
                     }',
                 'migrations' => [
                     'Ns\C' => 'Other\C',
@@ -1123,37 +1188,46 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A' => 'Ns\B',
                 ],
             ],
-            'moveClassWithTheTraitOfItsNamespace' => [
+            'moveClassWithTheOneNextToIt' => [
                 'input' => '<?php
                     namespace Ns {
-                        trait Tr {}
                         class Near {}
 
                         /** @mixin Near */
                         class C {
-                            use Tr, Far;
+                            use Far;
+
+                            public function near(): object {
+                                return new class {};
+                            }
                         }
                     }
 
                     namespace Ns {
                         trait Far {}
+                        function far(Near $_): C { return new C(); }
                     }',
                 'output' => '<?php
                     namespace Other {
-                        trait Tr {}
                         class Near {}
 
                         /** @mixin Near */
                         class D {
-                            use Tr, \Ns\Far;
+                            use \Ns\Far;
+
+                            public function near(): object {
+                                return new class {};
+                            }
                         }
                     }
 
                     namespace Ns {
                         trait Far {}
+                        function far(\Other\Near $_): \Other\D { return new \Other\D(); }
                     }',
                 'migrations' => [
                     'Ns\C' => 'Other\D',
+                    'Ns\Near' => 'Other\Near',
                 ],
             ],
             'renameClassKeepsTheWordsWrittenLikeAnImport' => [
