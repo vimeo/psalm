@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DynamicPropertyTaints;
+use Psalm\Internal\Codebase\NarrowedTaints;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\AtomicParts;
@@ -707,6 +708,7 @@ final class InstancePropertyFetchAnalyzer
                     $stmt,
                     $context,
                     $object_type,
+                    $var_id,
                     $prop_name,
                     $stmt_var_id,
                     $stmt_var_type,
@@ -720,7 +722,7 @@ final class InstancePropertyFetchAnalyzer
             }
         }
 
-        $statements_analyzer->node_data->setType($stmt, $stmt_type);
+        $statements_analyzer->node_data->setType($stmt, $stmt_type->setProperties(['narrowed_taints' => 0]));
 
         // isset() on a property doesn't initialize it where it is false: the branch where it is true does (see
         // SimpleAssertionReconciler), so the context keeps what it knew
@@ -801,6 +803,7 @@ final class InstancePropertyFetchAnalyzer
         PhpParser\Node\Expr\PropertyFetch $stmt,
         Context $context,
         TNamedObject $object_type,
+        string $var_id,
         string $prop_name,
         ?string $stmt_var_id,
         Union $stmt_var_type,
@@ -912,6 +915,16 @@ final class InstancePropertyFetchAnalyzer
             $in_assignment,
             $context,
         );
+
+        if (!$in_assignment) {
+            $stmt_type = NarrowedTaints::narrowRead(
+                $statements_analyzer,
+                $stmt_type,
+                $stmt_type->narrowed_taints,
+                $var_id,
+                $context,
+            );
+        }
 
         // a property read through __get() holds what the call returns, whatever narrowed its type
         if ($getter_receiver !== null && !$in_assignment && $statements_analyzer->data_flow_graph) {

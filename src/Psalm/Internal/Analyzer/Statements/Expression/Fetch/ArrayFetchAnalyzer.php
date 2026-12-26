@@ -23,6 +23,7 @@ use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
+use Psalm\Internal\Codebase\NarrowedTaints;
 use Psalm\Internal\Codebase\PropertyBagTaints;
 use Psalm\Internal\Codebase\ServerVariableTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -359,6 +360,13 @@ final class ArrayFetchAnalyzer
                     : null,
                 may_fetch_character: true,
             );
+            $stmt_type = NarrowedTaints::narrowRead(
+                $statements_analyzer,
+                $stmt_type,
+                $context->vars_in_scope[$keyed_array_var_id]->narrowed_taints,
+                $keyed_array_var_id,
+                $context,
+            )->setProperties(['narrowed_taints' => 0]);
 
             // what is written through a reference to the item doesn't flow through the array, and what a method of an
             // ArrayAccess object returned for it doesn't flow through the object
@@ -639,18 +647,22 @@ final class ArrayFetchAnalyzer
         $key = $offset_type->isSingleStringLiteral() && !$offset_type->isFromTypeVariable()
             ? $offset_type->getSingleStringLiteral()->value
             : null;
+        $whole_removed_taints = 0;
+
         if ($var instanceof PhpParser\Node\Expr\Variable && $var->name === '_SERVER') {
             if ($key !== null && !ServerVariableTaints::isUserControlled($key)) {
                 return;
             }
 
             $label = $key === null ? '$_SERVER[]' : '$_SERVER[\'' . $key . '\']';
+            $whole_removed_taints = $key === null ? 0 : ServerVariableTaints::getTaintsRemovedWhileWhole($key);
         } elseif (ServerVariableTaints::isServerParamsCall($statements_analyzer, $var)) {
             if ($key !== null && !ServerVariableTaints::isUserControlled($key)) {
                 return;
             }
 
             $label = 'getServerParams()' . ($key === null ? '[]' : '[\'' . $key . '\']');
+            $whole_removed_taints = $key === null ? 0 : ServerVariableTaints::getTaintsRemovedWhileWhole($key);
         } elseif ($var instanceof PhpParser\Node\Expr\ArrayDimFetch
             && $var->var instanceof PhpParser\Node\Expr\Variable
             && $var->var->name === '_FILES'
@@ -667,7 +679,8 @@ final class ArrayFetchAnalyzer
         $taint_source = DataFlowNode::getForTaint(
             $label,
             new CodeLocation($statements_analyzer, $var),
-            $statements_analyzer->codebase->getInputTaints(),
+            $statements_analyzer->codebase->getInputTaints() & ~$whole_removed_taints
+                | TaintShadows::of($whole_removed_taints),
         );
         $graph->addSource($taint_source);
 

@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\NarrowedTaints;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpureStaticProperty;
@@ -404,6 +405,16 @@ final class StaticPropertyFetchAnalyzer
             false,
         );
 
+        if ($type_in_scope !== null && $var_id !== null) {
+            $stmt_type = NarrowedTaints::narrowRead(
+                $statements_analyzer,
+                $stmt_type,
+                $type_in_scope->narrowed_taints,
+                $var_id,
+                $context,
+            );
+        }
+
         // the type in scope keeps where the value came from, the read itself is still a source
         $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
             $statements_analyzer,
@@ -414,7 +425,7 @@ final class StaticPropertyFetchAnalyzer
             $context,
         );
 
-        $statements_analyzer->node_data->setType($stmt, $stmt_type);
+        $statements_analyzer->node_data->setType($stmt, $stmt_type->setProperties(['narrowed_taints' => 0]));
 
         if ($var_id !== null) {
             $context->vars_in_scope[$var_id] = $stmt_type;

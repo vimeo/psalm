@@ -104,6 +104,13 @@ final class MutableUnion implements TypeNode
     public bool $possibly_missing_offset = false;
 
     /**
+     * Always 0: see Union::$narrowed_taints
+     *
+     * @internal
+     */
+    public int $narrowed_taints = 0;
+
+    /**
      * Whether the property that this type has been derived from has been initialized in a constructor
      */
     public bool $initialized = true;

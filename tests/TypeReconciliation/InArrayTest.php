@@ -1062,7 +1062,7 @@ final class InArrayTest extends TestCase
                         }
 
                         if (in_array("b", $loose, false)) {
-                            /** @psalm-check-type-exact $loose = list{0: "a", 1?: "b"} */
+                            /** @psalm-check-type-exact $loose = list{"a", "b"} */
                             echo $loose[0];
                         }
                     }',

@@ -151,6 +151,7 @@ use function array_push;
 use function array_unshift;
 use function array_values;
 use function count;
+use function count_chars;
 use function explode;
 use function in_array;
 use function is_int;
@@ -172,6 +173,14 @@ use function substr;
 
 use const ARRAY_FILTER_USE_KEY;
 use const COUNT_NORMAL;
+use const FILTER_FORCE_ARRAY;
+use const FILTER_NULL_ON_FAILURE;
+use const FILTER_REQUIRE_ARRAY;
+use const FILTER_VALIDATE_BOOLEAN;
+use const FILTER_VALIDATE_FLOAT;
+use const FILTER_VALIDATE_INT;
+use const FILTER_VALIDATE_IP;
+use const FILTER_VALIDATE_MAC;
 use const PHP_INT_MAX;
 use const PHP_INT_MIN;
 
@@ -376,6 +385,7 @@ final class AssertionFinder
         bool $inside_conditional = true,
     ): array {
         $if_types = [];
+        $conditional = self::withoutErrorSuppress($conditional);
 
         if ($conditional instanceof PhpParser\Node\Expr\Instanceof_) {
             return self::getAndCheckInstanceofAssertions(
@@ -743,9 +753,14 @@ final class AssertionFinder
         bool $negated,
     ): array {
         if ($source instanceof StatementsAnalyzer
-            && ($pattern_match = self::getPatternMatchComparedToOne($conditional, $source))
+            && ($pattern_assertions = self::getComparedPatternMatchAssertions(
+                $conditional,
+                $this_class_name,
+                $source,
+                $negated,
+            )) !== null
         ) {
-            return self::getPatternMatchAssertions($pattern_match, $source, $this_class_name, $negated);
+            return $pattern_assertions;
         }
 
         if ($source instanceof StatementsAnalyzer
@@ -1318,7 +1333,7 @@ final class AssertionFinder
 
         $first_var_name = $first_arg !== null
             ? ExpressionIdentifier::getExtendedVarId(
-                $first_arg->value,
+                self::withoutErrorSuppress($first_arg->value),
                 $this_class_name,
                 $source,
             )
@@ -1450,10 +1465,10 @@ final class AssertionFinder
                 $if_types[$first_arg->value->value] = [[new Any()]];
             }
         } elseif ($source instanceof StatementsAnalyzer
-            && $function_id === 'preg_match'
+            && in_array($function_id, ['preg_match', 'filter_var', 'strpbrk'], true)
             && isset($expr->getArgs()[1])
         ) {
-            return self::getPatternMatchAssertions($expr, $source, $this_class_name);
+            return self::getCharacterCheckAssertions($expr, $function_id, $source, $this_class_name);
         } elseif ($source instanceof StatementsAnalyzer
             && $function_id === 'str_starts_with'
             && isset($expr->getArgs()[1])
@@ -3870,7 +3885,8 @@ final class AssertionFinder
 
         // a call Psalm remembers the result of has an id, but its `@psalm-assert-if-*` assertions say more: they are
         // given, and the call's own assertion is added to them
-        $has_conditional_assertions = self::hasConditionalAssertions($base_conditional, $source);
+        $has_conditional_assertions = self::hasConditionalAssertions($base_conditional, $source)
+            || self::isFunctionCallToOneOf($base_conditional, $source, ['strpbrk'], 2);
         $var_name = $has_conditional_assertions ? null : $call_var_id;
 
         if ($var_name) {
@@ -3897,12 +3913,7 @@ final class AssertionFinder
             if (!$value && $strict && self::canBeFalsyButNotFalse($base_conditional, $source)) {
                 // `preg_match() !== false` is also true when it found no match, and `=== false` false, so only the
                 // assertions a function declares for when it doesn't return false (`strpos() !== false`) hold
-                $base_assertions = ($base_conditional instanceof PhpParser\Node\Expr\FuncCall
-                        || $base_conditional instanceof PhpParser\Node\Expr\MethodCall
-                        || $base_conditional instanceof PhpParser\Node\Expr\StaticCall)
-                    && !$base_conditional->isFirstClassCallable()
-                    ? self::processCustomAssertion($base_conditional, $this_class_name, $source)
-                    : [];
+                $base_assertions = self::getNotFalseAssertions($base_conditional, $this_class_name, $source);
             } elseif ($base_conditional instanceof PhpParser\Node\Expr\FuncCall
                 && !$base_conditional->isFirstClassCallable()
             ) {
@@ -5022,6 +5033,54 @@ final class AssertionFinder
     }
 
     /**
+     * @param 'preg_match'|'filter_var'|'strpbrk' $function_id
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
+     */
+    private static function getCharacterCheckAssertions(
+        PhpParser\Node\Expr\FuncCall $expr,
+        string $function_id,
+        StatementsAnalyzer $source,
+        ?string $this_class_name,
+    ): array {
+        return match ($function_id) {
+            'preg_match' => self::getPatternMatchAssertions($expr, $source, $this_class_name),
+            'filter_var' => self::getValidatedValueAssertions($expr->getArgs(), $source, $this_class_name, false),
+            'strpbrk' => self::getStrpbrkAssertions($expr->getArgs(), $source, $this_class_name, false),
+        };
+    }
+
+    /**
+     * What a call that can return something falsy but false says where it doesn't return false
+     *
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
+     */
+    private static function getNotFalseAssertions(
+        PhpParser\Node\Expr $expr,
+        ?string $this_class_name,
+        FileSource $source,
+    ): array {
+        if ((!$expr instanceof PhpParser\Node\Expr\FuncCall
+                && !$expr instanceof PhpParser\Node\Expr\MethodCall
+                && !$expr instanceof PhpParser\Node\Expr\StaticCall)
+            || $expr->isFirstClassCallable()
+        ) {
+            return [];
+        }
+
+        $function_id = $expr instanceof PhpParser\Node\Expr\FuncCall
+            ? self::getCalledFunctionId($expr, $source)
+            : null;
+
+        if ($source instanceof StatementsAnalyzer && ($function_id === 'filter_var' || $function_id === 'strpbrk')) {
+            return $function_id === 'strpbrk'
+                ? self::getStrpbrkAssertions($expr->getArgs(), $source, $this_class_name, true)
+                : self::getValidatedValueAssertions($expr->getArgs(), $source, $this_class_name, true);
+        }
+
+        return self::processCustomAssertion($expr, $this_class_name, $source);
+    }
+
+    /**
      * A string matching a pattern anchored at both ends holds only the characters it allows, so it can't carry some
      * taints (see PatternCharacters). Where it matched, `$matches` holds the groups of the pattern (see PatternGroups).
      *
@@ -5067,6 +5126,10 @@ final class AssertionFinder
             ]];
         }
 
+        if ($assertions === []) {
+            $assertions = self::getNoMatchAssertions($expr, $source, $this_class_name, !$negated, false)[0] ?? [];
+        }
+
         // the host of a URL matching a list of hosts
         $url_assertion = UrlHosts::getAssertion($source, $pattern, $subject_arg->value, $negated);
         if ($url_assertion !== null) {
@@ -5076,6 +5139,186 @@ final class AssertionFinder
         $assertions = [...$assertions, ...$matches_assertions];
 
         return $assertions === [] ? [] : [$assertions];
+    }
+
+    /**
+     * A string in which preg_match() finds no character of a class (`/[^a-z0-9]/`, `/[<>"']/`) can't carry the taints
+     * that need one
+     *
+     * @param bool $negated whether the assertion is of a match, which says nothing
+     * @param bool $is_zero whether preg_match() is known not to return false, as it does for invalid UTF-8
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
+     */
+    private static function getNoMatchAssertions(
+        PhpParser\Node\Expr\FuncCall $expr,
+        StatementsAnalyzer $source,
+        ?string $this_class_name,
+        bool $negated,
+        bool $is_zero,
+    ): array {
+        $args = $expr->getArgs();
+        $pattern_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 0, 'pattern', stop_at_unpack: false);
+        $subject_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 1, 'subject', stop_at_unpack: false);
+        $pattern_type = $pattern_arg !== null ? $source->node_data->getType($pattern_arg->value) : null;
+
+        if ($subject_arg === null
+            || $pattern_type?->isSingleStringLiteral() !== true
+            || $pattern_type->isFromTypeVariable()
+            || self::hasNonZeroOffsetArg($expr, $source)
+        ) {
+            return [];
+        }
+
+        $pattern = $pattern_type->getSingleStringLiteral()->value;
+
+        return self::getAssertionsOfHeldCharacters(
+            $is_zero || preg_match('/u[a-zA-Z]*$/D', $pattern) !== 1
+                ? PatternCharacters::getCharactersOfTextWithout($pattern)
+                : null,
+            $subject_arg->value,
+            $source,
+            $this_class_name,
+            $negated,
+        );
+    }
+
+    /**
+     * strpbrk() returns false for a string that holds none of the characters
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param bool $not_false whether the result is known not to be false, rather than to be truthy
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
+     */
+    private static function getStrpbrkAssertions(
+        array $args,
+        StatementsAnalyzer $source,
+        ?string $this_class_name,
+        bool $not_false,
+    ): array {
+        $string_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 0, 'string');
+        $characters_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 1, 'characters');
+        $characters_type = $characters_arg !== null ? $source->node_data->getType($characters_arg->value) : null;
+
+        if ($string_arg === null
+            || $characters_type?->isSingleStringLiteral() !== true
+            || $characters_type->isFromTypeVariable()
+        ) {
+            return [];
+        }
+
+        $characters = $characters_type->getSingleStringLiteral()->value;
+
+        return self::getAssertionsOfHeldCharacters(
+            // what is found can be the falsy '0'
+            $not_false || !str_contains($characters, '0') ? count_chars($characters, 4) : null,
+            $string_arg->value,
+            $source,
+            $this_class_name,
+            true,
+        );
+    }
+
+    /**
+     * @param ?string $characters the only ones the value can hold, if known
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
+     */
+    private static function getAssertionsOfHeldCharacters(
+        ?string $characters,
+        PhpParser\Node\Expr $value,
+        StatementsAnalyzer $source,
+        ?string $this_class_name,
+        bool $negated,
+    ): array {
+        $removed_taints = $characters !== null ? PatternCharacters::getTaintsOfTextNotIn($characters) : 0;
+        $var_id = $removed_taints !== 0 ? self::getStringFormVarId($value, $this_class_name, $source) : null;
+
+        return $var_id === null ? [] : [[$var_id => [[new MatchesPattern($removed_taints, $negated)]]]];
+    }
+
+    /**
+     * A string filter_var() validates as an IP or MAC address, a number or a bool holds few characters. As it trims
+     * numbers and bools, these can have a line break around them.
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param bool $not_false whether the result is known not to be false, rather than to be truthy
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
+     */
+    private static function getValidatedValueAssertions(
+        array $args,
+        StatementsAnalyzer $source,
+        ?string $this_class_name,
+        bool $not_false,
+    ): array {
+        $value_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 0, 'value', stop_at_unpack: false);
+        $filter_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 1, 'filter', stop_at_unpack: false);
+        $options_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 2, 'options', stop_at_unpack: false);
+        $filter_type = $filter_arg !== null ? $source->node_data->getType($filter_arg->value) : null;
+
+        if ($value_arg === null
+            || array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)
+            || $filter_type === null
+            || !$filter_type->isSingleIntLiteral()
+            || $filter_type->isFromTypeVariable()
+            || ($options_arg !== null
+                && !self::failsOnInvalidValues($source->node_data->getType($options_arg->value), $not_false))
+        ) {
+            return [];
+        }
+
+        $filter = $filter_type->getSingleIntLiteral()->value;
+
+        // `1'000` is a float with FILTER_FLAG_ALLOW_THOUSAND
+        if ($filter === FILTER_VALIDATE_FLOAT && $options_arg !== null) {
+            return [];
+        }
+
+        $removed_taints = match ($filter) {
+            FILTER_VALIDATE_IP, FILTER_VALIDATE_MAC => PatternCharacters::getTaintsRemoved('/^[0-9a-fA-F.:-]+$/D')
+                | TaintKind::INPUT_SHELL,
+            FILTER_VALIDATE_INT,
+            FILTER_VALIDATE_FLOAT,
+            FILTER_VALIDATE_BOOLEAN => (new Union([new Atomic\TNumericString()]))
+                ->getTaintsToRemove($source->getCodebase()->getInputTaints()),
+            default => 0,
+        };
+        $var_id = self::getStringFormVarId($value_arg->value, $this_class_name, $source);
+
+        return $removed_taints === 0 || $var_id === null
+            ? []
+            : [[$var_id => [[new MatchesPattern($removed_taints)]]]];
+    }
+
+    /**
+     * Whether filter_var() returns false for an invalid value with these options, or null where it only has to be
+     * falsy: not a default value, nor an array of the results for each item of the value
+     *
+     * @psalm-pure
+     */
+    private static function failsOnInvalidValues(?Union $options_type, bool $not_false): bool
+    {
+        if ($options_type?->isSingleIntLiteral() === true) {
+            return ($options_type->getSingleIntLiteral()->value
+                & (FILTER_REQUIRE_ARRAY | FILTER_FORCE_ARRAY | ($not_false ? FILTER_NULL_ON_FAILURE : 0))) === 0;
+        }
+
+        $shape = $options_type?->isSingleAtomic() === true ? $options_type->getSingleAtomic() : null;
+
+        if (!$shape instanceof TKeyedArray || $shape->fallback_params !== null) {
+            return false;
+        }
+
+        $flags_type = $shape->properties['flags'] ?? null;
+        $filter_options_type = $shape->properties['options'] ?? null;
+        $filter_options = $filter_options_type?->isSingleAtomic() === true
+            ? $filter_options_type->getSingleAtomic()
+            : null;
+
+        return ($flags_type === null
+                || ($flags_type->isSingleIntLiteral() && self::failsOnInvalidValues($flags_type, $not_false)))
+            && ($filter_options_type === null
+                || ($filter_options instanceof TKeyedArray
+                    && $filter_options->fallback_params === null
+                    && !isset($filter_options->properties['default'])));
     }
 
     /**
@@ -5221,18 +5464,33 @@ final class AssertionFinder
     }
 
     /**
-     * The preg_match() call of `preg_match(...) === 1` or `1 !== preg_match(...)`, which tell whether it matched
+     * What `preg_match(...) === 1` or `1 !== preg_match(...)` say, which tell whether it matched, or the same with 0,
+     * which tell whether it didn't; null for another comparison, or one with 0 that says nothing
+     *
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>|null
      */
-    private static function getPatternMatchComparedToOne(
+    private static function getComparedPatternMatchAssertions(
         PhpParser\Node\Expr\BinaryOp $conditional,
+        ?string $this_class_name,
         StatementsAnalyzer $source,
-    ): ?PhpParser\Node\Expr\FuncCall {
-        foreach (self::getComparedOperands($conditional) as [$call, , $one]) {
-            if ($one instanceof PhpParser\Node\Scalar\Int_
-                && $one->value === 1
-                && self::isFunctionCallToOneOf($call, $source, ['preg_match'], 2)
+        bool $negated,
+    ): ?array {
+        foreach (self::getComparedOperands($conditional) as [$call, , $int]) {
+            if (!$int instanceof PhpParser\Node\Scalar\Int_
+                || !self::isFunctionCallToOneOf($call, $source, ['preg_match'], 2)
             ) {
-                return $call;
+                continue;
+            }
+
+            if ($int->value === 1) {
+                return self::getPatternMatchAssertions($call, $source, $this_class_name, $negated);
+            }
+
+            if ($int->value === 0) {
+                $is_strict = self::isStrictComparison($conditional);
+                $assertions = self::getNoMatchAssertions($call, $source, $this_class_name, $negated, $is_strict);
+
+                return $assertions !== [] ? $assertions : null;
             }
         }
 
@@ -5270,6 +5528,8 @@ final class AssertionFinder
         ?string $this_class_name,
         StatementsAnalyzer $source,
     ): ?string {
+        $expr = self::withoutErrorSuppress($expr);
+
         if ($expr instanceof PhpParser\Node\Expr\Cast\String_) {
             $type = $source->node_data->getType($expr->expr);
 
@@ -5283,10 +5543,24 @@ final class AssertionFinder
                 }
             }
 
-            $expr = $expr->expr;
+            $expr = self::withoutErrorSuppress($expr->expr);
         }
 
         return ExpressionIdentifier::getExtendedVarId($expr, $this_class_name, $source);
+    }
+
+    /**
+     * The expression whose value `@$expr` is
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function withoutErrorSuppress(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
+    {
+        while ($expr instanceof PhpParser\Node\Expr\ErrorSuppress) {
+            $expr = $expr->expr;
+        }
+
+        return $expr;
     }
 
     /**
@@ -5414,11 +5688,13 @@ final class AssertionFinder
             return [];
         }
 
+        $needle_type = $source->node_data->getType($first_arg);
+        $strict = $strict || self::isLooseSearchStrict($needle_type, $second_arg_type);
+
         $first_var_name = ExpressionIdentifier::getExtendedVarId($first_arg, $this_class_name, $source)
             ?? ($strict ? self::getStringCastNeedleVarId($expr, $source, $this_class_name) : null);
 
         $haystack_var_name = ExpressionIdentifier::getExtendedVarId($haystack_expr, $this_class_name, $source);
-        $needle_type = $source->node_data->getType($first_arg);
         $needle_singleton = $needle_type !== null ? self::getInArraySingletonNeedle($needle_type) : null;
         $is_array_template = $second_arg_type->isSingleAtomic()
             && self::isArrayTemplate($second_arg_type->getSingleAtomic());
@@ -5485,6 +5761,48 @@ final class AssertionFinder
         }
 
         return $if_types !== [] ? [$if_types] : $non_empty_haystack;
+    }
+
+    /**
+     * Whether `==` finds in the haystack what `===` does: `==` compares two strings as numbers only if both are
+     * numeric, and an array never equals a string
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function isLooseSearchStrict(?Union $needle_type, Union $haystack_type): bool
+    {
+        if ($needle_type === null || $needle_type->isFromTypeVariable() || $haystack_type->isFromTypeVariable()) {
+            return false;
+        }
+
+        foreach ($needle_type->getAtomicTypes() as $needle_atomic) {
+            if (!$needle_atomic instanceof TString
+                && !$needle_atomic instanceof TArray
+                && !$needle_atomic instanceof TKeyedArray
+            ) {
+                return false;
+            }
+        }
+
+        foreach ($haystack_type->getAtomicTypes() as $haystack_atomic) {
+            $value_type = match (true) {
+                $haystack_atomic instanceof TKeyedArray => $haystack_atomic->getGenericValueType(),
+                $haystack_atomic instanceof TArray => $haystack_atomic->type_params[1],
+                default => null,
+            };
+
+            if ($value_type === null || !$value_type->allStringLiterals()) {
+                return false;
+            }
+
+            foreach ($value_type->getLiteralStrings() as $literal) {
+                if (is_numeric($literal->value)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**

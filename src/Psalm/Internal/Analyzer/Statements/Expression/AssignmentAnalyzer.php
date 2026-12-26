@@ -42,6 +42,7 @@ use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DynamicPropertyTaints;
+use Psalm\Internal\Codebase\NarrowedTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\TaintValidations;
@@ -2391,6 +2392,8 @@ final class AssignmentAnalyzer
         }
 
         if ($lhs_var_id === null || $rhs_var_id === null) {
+            NarrowedTaints::forgetAll($context);
+
             return false;
         }
 

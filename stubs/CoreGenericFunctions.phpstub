@@ -1037,6 +1037,7 @@ function array_product(array $array) {}
  * encode quotes unless told not to, but for 515
  * @psalm-taint-escape ($filter is 513|515|522 ? 'html' : null)
  * @psalm-taint-escape ($filter is 515 ? 'has_quotes' : null)
+ * @psalm-taint-escape ($filter is 515 ? 'header' : null)
  * @psalm-taint-escape ($filter is 513|522 ? ($options is 0 ? 'has_quotes' : null) : null)
  *
  * 514 is FILTER_SANITIZE_ENCODED, as rawurlencode()
@@ -1167,6 +1168,8 @@ function rawurldecode(string $string) : string {}
  * @psalm-taint-escape header
  * @psalm-taint-escape html_attribute
  * @psalm-taint-escape url_scheme
+ * @psalm-taint-escape ssrf
+ * @psalm-taint-escape file
  * @psalm-flow ($data) -(serialization)-> return
  * @psalm-flow ($numeric_prefix, $arg_separator) -> return
  */
@@ -1940,7 +1943,8 @@ function unpack(string $format, string $string, int $offset = 0) {}
 function base64_decode(string $string, bool $strict = false) {}
 
 /**
- * Letters, digits, `+`, `/` and `=`: no `.` or `%` can make a `..` segment of a URL path either
+ * Letters, digits, `+`, `/` and `=`: no `.` or `%` can make a `..` segment of a URL path either. Outside quotes, letters
+ * are SQL.
  *
  * @psalm-pure
  *
@@ -1950,6 +1954,9 @@ function base64_decode(string $string, bool $strict = false) {}
  * @psalm-taint-escape html_attribute
  * @psalm-taint-escape url_scheme
  * @psalm-taint-escape url_path
+ * @psalm-taint-escape header
+ * @psalm-taint-escape sql_in_quotes
+ * @psalm-taint-escape shell
  * @template T as string
  * @param T $string
  * @return (T is non-empty-string ? non-empty-string : string)

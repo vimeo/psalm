@@ -49,6 +49,7 @@ use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LeafTypes;
+use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -5132,6 +5133,14 @@ final class ArgumentsAnalyzer
         Union $by_ref_out_type,
     ): Union {
         $by_ref_flow_inputs = self::getByRefFlowInputs($method_id, $function_param, $function_params);
+        $pattern_arg = $method_id === 'preg_match' || $method_id === 'preg_match_all'
+            ? self::getArgByPositionOrName($args, 0, 'pattern')
+            : null;
+        $pattern_type = $pattern_arg ? $statements_analyzer->node_data->getType($pattern_arg->value) : null;
+        $removed_taints = $pattern_type?->isSingleStringLiteral() === true && !$pattern_type->isFromTypeVariable()
+            ? PatternCharacters::getTaintsNotInMatches($pattern_type->getSingleStringLiteral()->value)
+            : 0;
+
         foreach ($by_ref_flow_inputs as $input_name => $path_type) {
             // what the callables given to the parameter leave in their by-reference parameters
             $from_callable_refs = str_ends_with($input_name, '(&)');
@@ -5180,7 +5189,7 @@ final class ArgumentsAnalyzer
                     $flow_node,
                     $path_type ?? '=',
                     0,
-                    0,
+                    $removed_taints,
                     0,
                     $from_callable_refs ? 0 : TaintShadows::ALL,
                 );

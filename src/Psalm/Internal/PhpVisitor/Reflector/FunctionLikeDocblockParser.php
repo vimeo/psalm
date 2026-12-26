@@ -599,7 +599,9 @@ final readonly class FunctionLikeDocblockParser
             foreach ($this->parsed_docblock->tags['return-taint'] ?? [] as $source) {
                 $taint_type = DocblockParser::getFirstWord($source);
 
-                if ($taint_type && $taint_type !== 'none') {
+                if ($taint_type === 'escaped') {
+                    $info->removed_taints = [...$info->removed_taints, 'html', 'has_quotes'];
+                } elseif ($taint_type && $taint_type !== 'none') {
                     $info->taint_source_types |= $this->registerTaintOfTag($taint_type) ?? 0;
                 }
             }
