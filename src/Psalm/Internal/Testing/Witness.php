@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Internal\Testing;
 
 use Override;
+use PhpParser\Node;
+use PhpParser\Node\Stmt\Nop;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
+use Psalm\Context;
 use Psalm\Exception\TypeParseTreeException;
+use Psalm\Internal\Analyzer\SourceAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Json\Json;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -26,14 +30,16 @@ use Psalm\Type;
 use Psalm\Type\Union;
 
 /**
- * What an analyzed call of Psalm\Testing\assertType() saw, as JSON, or, without a message, that a file was analyzed to
- * its end. It is recorded, kept or dropped like an issue at that place, but never reported.
+ * What an analyzed call of Psalm\Testing\assertType() saw, as JSON, or that Psalm skipped the code from here on, or,
+ * without a message, that a file was analyzed to its end. It is recorded, kept or dropped like an issue at that place,
+ * but never reported.
  *
  * @internal
  */
 final class Witness extends CodeIssue implements AfterFileAnalysisInterface
 {
     public const FUNCTION_ID = 'psalm\testing\asserttype';
+    public const SKIPPED = 'skipped';
 
     /**
      * No reported issue has a type with a namespace: this is how IssueBuffer tells the data of a witness from an issue
@@ -65,6 +71,22 @@ final class Witness extends CodeIssue implements AfterFileAnalysisInterface
         if ($source->getRequireNesting() === 0) {
             $location = new CodeLocation\Raw('', $source->getFilePath(), $source->getFileName(), 0, 0);
             IssueBuffer::bubbleUp(new self('', $location));
+        }
+    }
+
+    /**
+     * The errors in the code that is skipped would go unnoticed, as the one it is skipped for can be an expected one
+     */
+    public static function skip(SourceAnalyzer $source, ?Node $skipped, ?Context $context): void
+    {
+        // a block with only a comment has nothing to skip
+        if ($skipped !== null
+            && !$skipped instanceof Nop
+            && $source->getProjectAnalyzer()->test_run !== null
+            && !$context?->collect_initializations
+            && !$context?->collect_mutations
+        ) {
+            IssueBuffer::bubbleUp(new self(self::SKIPPED, new CodeLocation($source, $skipped)));
         }
     }
 

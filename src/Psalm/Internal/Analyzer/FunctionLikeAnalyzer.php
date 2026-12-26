@@ -29,6 +29,7 @@ use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Testing\Witness;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -460,6 +461,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         if (!$check_stmts) {
+            Witness::skip($this, $function_stmts[0] ?? null, $context);
+
             return false;
         }
 

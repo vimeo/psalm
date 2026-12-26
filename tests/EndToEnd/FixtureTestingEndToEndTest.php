@@ -18,7 +18,6 @@ use function array_values;
 use function assert;
 use function chmod;
 use function dirname;
-use function explode;
 use function file_get_contents;
 use function file_put_contents;
 use function glob;
@@ -26,10 +25,12 @@ use function is_readable;
 use function json_decode;
 use function mkdir;
 use function realpath;
+use function str_contains;
 use function str_repeat;
 use function str_replace;
 use function strpos;
 use function strtr;
+use function substr_count;
 use function symlink;
 use function sys_get_temp_dir;
 use function tempnam;
@@ -179,7 +180,7 @@ final class FixtureTestingEndToEndTest extends TestCase
                 /**
                  * @param NotThere $value
                  */
-                function documented($value): void { echo gettype($value); }
+                function documented($value): void {}
                 PHP,
         ]);
 
@@ -501,30 +502,84 @@ final class FixtureTestingEndToEndTest extends TestCase
         $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
     }
 
-    /**
-     * @dataProvider provideErrorsThatStopAnOrdinaryRun
-     */
-    public function testAnExpectedErrorDoesNotEndTheAnalysis(string $code, string $types): void
+    public function testSkippedCode(): void
     {
-        $this->write(['fixtures/A.php' => "<?php\n\$x = null;\n$code // error: $types\nmissing();"]);
+        $codes = [
+            '$x->go(); // error: NullReference',
+            '$x::go(); // error: NullReference',
+            'if ($x->go()) { // error: NullReference',
+            'if (rand()) { $x->go(); // error: NullReference',
+            'if (rand()) { $x->go(); /* the end of the block */ } else { // error: NullReference',
+            'while ($x->go()) { // error: NullReference',
+            'while (rand()) { $x->go(); // error: NullReference',
+            'for (; $x->go();) { // error: NullReference',
+            'foreach (null as $_) { // error: NullIterator',
+            'switch ($x->go()) { default: // error: NullReference',
+            'switch (rand()) { case $x->go(): break; default: // error: NullReference',
+            'try { $x->go(); } finally { // error: NullReference',
+            '$x->go(static function (): void { // error: NullReference',
+            '$this->go(); // error: InvalidScope',
+            'new Missing(); // error: UndefinedClass',
+            'Missing::go(); // error: UndefinedClass',
+            'Missing::$p; // error: UndefinedClass',
+            'function f(Missing $_): void { // error: UndefinedClass',
+            'final class A extends Missing { public function f(): void { // error: UndefinedClass',
+            'final class B implements Missing { public function f(): void { // error: UndefinedClass',
+            'final class C implements Countable { public function f(): void { // error: UnimplementedInterfaceMethod',
+        ];
 
-        $process = $this->runTests(['--test']);
-        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
-        $this->assertStringStartsWith('fixtures/A.php:4:1:error - UndefinedFunction', $this->getOutput($process));
+        foreach ($codes as $i => $code) {
+            $closing = str_repeat('}', substr_count($code, '{') - substr_count($code, '}'));
+            $closing .= str_contains($code, 'go(static') ? ');' : '';
+            $this->write(["fixtures/$i.php" => "<?php\n\$x = null;\n$code\nmissing(); $closing"]);
+        }
 
-        // an ordinary run stops at the error
-        $process = $this->runTests(['--ignore-baseline']);
-        $this->assertStringContainsString(explode(',', $types)[0], $process->getOutput());
-        $this->assertStringNotContainsString('UndefinedFunction', $process->getOutput());
+        $process = $this->runTests(['--test', '--test-receipt=receipt.json', '--threads=4']);
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+        $output = $this->getOutput($process);
+
+        foreach ($codes as $i => $code) {
+            $this->assertMatchesRegularExpression(
+                "~^fixtures/$i\\.php:[34]:\\d+:error - (UncheckedTest: Psalm did not analyze the code from|UndefinedFunction)~m",
+                $output,
+                $code,
+            );
+        }
     }
 
-    /**
-     * @return iterable<string, array{string, string}>
-     */
-    public static function provideErrorsThatStopAnOrdinaryRun(): iterable
+    public function testNoCodeAfterAnExpectedError(): void
     {
-        yield 'a method call on null' => ['$x->go();', 'NullReference'];
-        yield 'a loop over null' => ['foreach ($x as $y) { echo gettype($y); }', 'NullIterator, MixedAssignment'];
+        $this->write([
+            'fixtures/A.php' => self::USE . <<<'PHP'
+                function branches(): void {
+                    $x = null;
+                    if (rand() > 1) { echo 1; } else { echo 2; $x->go(); } // error: NullReference
+                }
+                function loop(): void {
+                    $x = null;
+                    foreach ([1, 2] as $y) { echo $y; $x->go(); } // error: NullReference
+                    // the end
+                }
+                /** @param array{x?: int} $a */
+                function offset(array $a): void {
+                    $v = $a['x']; // error: PossiblyUndefinedArrayOffset
+                    assertType('int|null', $v);
+                }
+                final class A extends Missing { // error: UndefinedClass, UnusedClass
+                    // empty
+                }
+                /** @psalm-import-type Foo from Missing */ // error: UndefinedDocblockClass
+                final class B {}
+                branches();
+                loop();
+                offset([]);
+                new B();
+                $x = null;
+                $x->go(); // error: NullReference
+                PHP,
+        ]);
+
+        $this->assertRun(0, '', $this->runTests(['--test']));
     }
 
     public function testTaintAnalysisContinuesAfterAnExpectedError(): void

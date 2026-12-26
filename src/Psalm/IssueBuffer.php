@@ -363,8 +363,8 @@ final class IssueBuffer
             }
         }
 
-        // the caller may stop at the issue: a test run also needs the errors after an expected one
-        return $project_analyzer->test_run === null;
+        // the caller may stop at the issue, and lose the taints of the function
+        return $codebase->taint_flow_graph === null || $is_tainted;
     }
 
     private static function removeRecordedIssue(string $issue_type, int $file_offset): void

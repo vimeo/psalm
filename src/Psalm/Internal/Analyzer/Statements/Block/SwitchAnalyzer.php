@@ -38,6 +38,7 @@ final class SwitchAnalyzer
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->cond, $context) === false) {
             $context->inside_conditional = $was_inside_conditional;
+            $statements_analyzer->witnessStop($stmt, [$stmt], $context);
 
             return;
         }
@@ -136,6 +137,8 @@ final class SwitchAnalyzer
                 $switch_scope,
             ) === false
             ) {
+                $statements_analyzer->witnessStop($stmt, [$stmt], $context);
+
                 return;
             }
         }
