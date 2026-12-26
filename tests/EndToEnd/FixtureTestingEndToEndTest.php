@@ -518,6 +518,11 @@ final class FixtureTestingEndToEndTest extends TestCase
             'switch (rand()) { case $x->go(): break; default: // error: NullReference',
             'try { $x->go(); } finally { // error: NullReference',
             '$x->go(static function (): void { // error: NullReference',
+            '$x->go(1, // error: NullReference',
+            '$x->go()->go(1, // error: NullReference',
+            '$this->go(1, // error: InvalidScope',
+            'foreach (null as $_) { function g(): void { // error: NullIterator',
+            'foreach (null as $_) { final class D { public function f(): void { // error: NullIterator',
             '$this->go(); // error: InvalidScope',
             'new Missing(); // error: UndefinedClass',
             'Missing::go(); // error: UndefinedClass',
@@ -531,7 +536,8 @@ final class FixtureTestingEndToEndTest extends TestCase
         foreach ($codes as $i => $code) {
             $closing = str_repeat('}', substr_count($code, '{') - substr_count($code, '}'));
             $closing .= str_contains($code, 'go(static') ? ');' : '';
-            $this->write(["fixtures/$i.php" => "<?php\n\$x = null;\n$code\nmissing(); $closing"]);
+            $missing = str_contains($code, 'go(1,') ? 'missing());' : 'missing();';
+            $this->write(["fixtures/$i.php" => "<?php\n\$x = null;\n$code\n$missing $closing"]);
         }
 
         $process = $this->runTests(['--test', '--test-receipt=receipt.json', '--threads=4']);
@@ -570,7 +576,21 @@ final class FixtureTestingEndToEndTest extends TestCase
                 }
                 /** @psalm-import-type Foo from Missing */ // error: UndefinedDocblockClass
                 final class B {}
+                function deadCode(): void {
+                    $x = null;
+                    if (rand() > 1) {
+                        return;
+                        $f = static fn(): int => 1; // error: UnevaluatedCode
+                    } else { $x->go(); } // error: NullReference
+                }
+                function arguments(int $a): void {
+                    $x = null;
+                    $class = new class { public function f(): void { echo 1; } };
+                    $x->go(1, $a, $class, static fn(): int => 1, new class { public function f(): void {} }); // error: NullReference
+                }
                 branches();
+                deadCode();
+                arguments(1);
                 loop();
                 offset([]);
                 new B();
