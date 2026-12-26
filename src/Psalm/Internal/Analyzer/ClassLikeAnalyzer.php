@@ -1124,8 +1124,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
         IssueBuffer::maybeAdd(
             new UnsafeStaticAccess(
-                'Private ' . $kind . ' ' . $class_storage->name . '::' . $member . ' is used through static::, which may'
-                    . ' be a subclass: use self::' . $member,
+                'Private ' . $kind . ' ' . $class_storage->name . '::' . $member
+                    . ' is used through static::, which may be a subclass: use self::' . $member,
                 new CodeLocation($statements_analyzer, $class),
                 $class_storage->name,
             ),
