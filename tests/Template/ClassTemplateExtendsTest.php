@@ -9789,7 +9789,8 @@ final class ClassTemplateExtendsTest extends TestCase
                     }
 
                     /**
-                     * @extends Coll<Model>
+                     * @template TModel of Model
+                     * @extends Coll<TModel>
                      */
                     final class Child extends Coll {
                         #[\Override]
@@ -9797,7 +9798,7 @@ final class ClassTemplateExtendsTest extends TestCase
                             parent::partition(new \stdClass());
                         }
                     }',
-                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:47 - Argument 1 of Coll::partition expects Model|string, but stdClass provided',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:27:47 - Argument 1 of Coll::partition expects (TModel:Child as Model)|string, but stdClass provided',
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
