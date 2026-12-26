@@ -517,6 +517,11 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $this->block_start = $first_stmt_start;
         }
 
+        // what code of a trait does for another class using it is checked when the trait is analysed for that class
+        $edits_before_discarded_block = $this->isTraitCodeOfAnotherClass($context)
+            ? IssueBuffer::startDiscardedRecording()
+            : null;
+
         try {
             // hoist functions to the top
             $this->hoistFunctions($stmts);
@@ -588,6 +593,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
             return null;
         } finally {
+            if ($edits_before_discarded_block !== null) {
+                IssueBuffer::stopDiscardedRecording($edits_before_discarded_block);
+            }
+
             $this->depth--;
             $this->block_start = $outer_block_start;
 
@@ -1161,6 +1170,28 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
 
         return $functions;
+    }
+
+    /**
+     * Whether `$this` is, in code of a trait, a class that the class using the trait can't be: a check for another
+     * class using the trait led there
+     *
+     * @psalm-capabilities read-props
+     */
+    private function isTraitCodeOfAnotherClass(Context $context): bool
+    {
+        $trait_analyzer = $this->source->getSource();
+        $this_type = $context->vars_in_scope['$this'] ?? null;
+        $this_object = $this_type !== null && $this_type->isSingleAtomic() ? $this_type->getSingleAtomic() : null;
+
+        return $trait_analyzer instanceof TraitAnalyzer
+            && $trait_analyzer->using_fq_class_name !== null
+            && $this_object instanceof TNamedObject
+            && $this_object->extra_types !== []
+            && strtolower($this_object->value) !== strtolower($trait_analyzer->using_fq_class_name)
+            && $this->codebase->classlike_storage_provider->has($this_object->value)
+            && !$this->codebase->classExtendsOrImplements($trait_analyzer->using_fq_class_name, $this_object->value)
+            && !$this->codebase->classExtendsOrImplements($this_object->value, $trait_analyzer->using_fq_class_name);
     }
 
     /**
