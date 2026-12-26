@@ -936,18 +936,27 @@ final class ForeachAnalyzer
             return;
         }
 
-        if ($array_var_id !== null && isset($context->vars_in_scope[$array_var_id])) {
+        $is_in_scope = $array_var_id !== null && isset($context->vars_in_scope[$array_var_id]);
+
+        if (!$is_in_scope && self::isItemOfAnObject($statements_analyzer, $stmt->expr)) {
+            return;
+        }
+
+        $array_type = $is_in_scope
+            ? $context->vars_in_scope[$array_var_id]
+            : $statements_analyzer->node_data->getType($stmt->expr);
+
+        if ($array_type !== null) {
             self::addItemsWrittenByRef(
                 $statements_analyzer,
                 $stmt,
-                $array_var_id,
+                $is_in_scope ? $array_var_id : null,
+                $array_type,
                 $value_var_id,
                 $context,
                 $inner_loop_context,
                 $loop_scope,
             );
-        } elseif (self::isItemOfAnObject($statements_analyzer, $stmt->expr)) {
-            return;
         }
 
         self::taintItemsWrittenByRef(
@@ -964,11 +973,14 @@ final class ForeachAnalyzer
      * The items of the array a foreach by reference iterates over may hold, after the loop, what the value variable
      * holds where an iteration ends or where the loop is left, under each of their keys. Not what it held before the
      * loop: the context after the loop has it where the loop was not entered, but then nothing was written.
+     *
+     * @param ?string $array_var_id null when the array is not in scope under an id (`$rows[f()]`)
      */
     private static function addItemsWrittenByRef(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Foreach_ $stmt,
-        string $array_var_id,
+        ?string $array_var_id,
+        Union $array_type,
         string $value_var_id,
         Context $context,
         Context $inner_loop_context,
@@ -1004,16 +1016,17 @@ final class ForeachAnalyzer
             $statements_analyzer->node_data,
             $iterated_exprs,
         );
+        $value_var_name = substr($value_var_id, 1);
         // iterating an item by reference adds no key to it
-        $written_keys = self::getKeysWrittenToTheItem($written_exprs, substr($value_var_id, 1));
-
-        $array_type = $context->vars_in_scope[$array_var_id];
+        $written_keys = self::getKeysWrittenToTheItem($written_exprs, $value_var_name);
+        $may_detach_value = self::mayDetachTheValueVariable($stmt->stmts, $value_var_name);
 
         // a loop that is not left early visits every item, and an iteration that leaves the variable as it was
         // keeps the item's type in what it ends with: when an item's type isn't in the written type, every
         // iteration wrote the variable
-        $visits_every_item = !in_array(ScopeAnalyzer::ACTION_BREAK, $loop_scope->final_actions, true)
-            && !self::mayDetachTheValueVariable($stmt->stmts, substr($value_var_id, 1))
+        $visits_every_item = $array_var_id !== null
+            && !in_array(ScopeAnalyzer::ACTION_BREAK, $loop_scope->final_actions, true)
+            && !$may_detach_value
             && !self::mayWriteTheArrayOtherwise(
                 $statements_analyzer,
                 $stmt,
@@ -1070,8 +1083,25 @@ final class ForeachAnalyzer
             $atomic_types[] = $atomic_type;
         }
 
-        $context->vars_in_scope[$array_var_id] = $array_type->setTypes($atomic_types);
-        $context->removeDescendents($array_var_id, $array_type, null, $statements_analyzer, false);
+        $array_type_after_loop = $array_type->setTypes($atomic_types);
+
+        if ($array_var_id !== null) {
+            $context->vars_in_scope[$array_var_id] = $array_type_after_loop;
+            $context->removeDescendents($array_var_id, $array_type, null, $statements_analyzer, false);
+        }
+
+        // the type of an item of several keys or shapes is not that of each of them
+        if ($may_detach_value
+            || $written_keys !== []
+            || self::getKeysWrittenToTheItem($iterated_exprs, $value_var_name) !== []
+        ) {
+            ArrayAssignmentAnalyzer::updateArraysHoldingItemWrittenByRef(
+                $statements_analyzer,
+                $stmt->expr,
+                $array_type_after_loop,
+                $context,
+            );
+        }
     }
 
     /**
