@@ -4819,6 +4819,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
 
             if (!$context->collect_initializations) {
+                MethodAnalyzer::checkInheritedReturnTypes(
+                    $codebase,
+                    $storage,
+                    $appearing_class_storage,
+                    $cased_method_id,
+                    $codeLocation,
+                    $storage->suppressed_issues + $this->getSuppressedIssues(),
+                );
+
                 $this->compareWithOverriddenMethods(
                     $codebase,
                     $storage,
