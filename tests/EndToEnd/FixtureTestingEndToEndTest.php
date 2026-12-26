@@ -121,6 +121,15 @@ final class FixtureTestingEndToEndTest extends TestCase
                 (new A())->f();
                 (new B())->f();
                 PHP,
+            'Extra.php' => <<<'PHP'
+                <?php
+                // Errors::clear();
+                # errno: 2 (No such file or directory)
+                // err: retry
+                // Error: invalid state
+                // Error Handling
+                ids();
+                PHP,
             'fixtures/Errors.php' => <<<'PHP'
                 <?php
                 // error: UndefinedFunction "outer"
