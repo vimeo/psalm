@@ -142,7 +142,7 @@ class PDO
      *
      * @return PDOStatement|false
      */
-    public function query(string $query, ?int $fetchMode = null) {}
+    public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs) {}
 
     /**
      * @psalm-flow ($string) -> return
