@@ -582,6 +582,7 @@ final class ArrayFetchAnalyzer
                 ? self::getKeyPrefixPathSuffix($statements_analyzer, $stmt->dim)
                 : null,
             may_fetch_character: true,
+            taint_key: false,
         );
 
         // an item of an ArrayAccess object is what the method called for it returns, not a part of the object
@@ -730,6 +731,7 @@ final class ArrayFetchAnalyzer
         ?string $key_prefix_path_suffix = null,
         ?string $foreach_marker = null,
         bool $may_fetch_character = false,
+        bool $taint_key = true,
     ): void {
         if ($statements_analyzer->data_flow_graph
             && ($stmt_var_type = $var_type ?? $statements_analyzer->node_data->getType($var))
@@ -773,7 +775,7 @@ final class ArrayFetchAnalyzer
                     ? $offset_type->getSingleIntLiteral()->value
                     : null);
 
-            if ($keyed_array_var_id === null && $dim_value === null) {
+            if ($taint_key && $keyed_array_var_id === null && $dim_value === null) {
                 $array_key_node = DataFlowNode::getForAssignment(
                     'arraykey-fetch',
                     $var_location,
@@ -898,8 +900,8 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * Gives the key of a fetch the type it was used with. A key evaluated before the fetch keeps its own: the write of
-     * `$a[f()] ??= 1` needs the data flow of `f()`, not the one of the keys `$a` had.
+     * Gives the key of a fetch the type it was used with. A key evaluated before the fetch (`??=`, `++`,
+     * by-reference writes) keeps its own type.
      */
     private static function setKeyType(
         StatementsAnalyzer $statements_analyzer,

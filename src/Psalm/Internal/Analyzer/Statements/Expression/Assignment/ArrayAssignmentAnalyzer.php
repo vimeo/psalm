@@ -2543,6 +2543,116 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * Propagates only key taints along an array-fetch chain bound by reference when `assignByRef()` cannot track the
+     * reference itself, without mutating variable/property types or variable-use edges.
+     */
+    public static function taintReferencedArrayKeys(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Context $context,
+    ): void {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+        if (!$graph) {
+            return;
+        }
+
+        $fetches = [];
+        $current = $stmt;
+        while ($current instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $fetches[] = $current;
+            $current = $current->var;
+        }
+
+        $child_node = null;
+
+        foreach ($fetches as $fetch) {
+            $array_type = $statements_analyzer->node_data->getType($fetch->var) ?? Type::getMixed();
+            $key_type = $fetch->dim ? $statements_analyzer->node_data->getType($fetch->dim) : null;
+            $has_key_taint = $key_type !== null
+                && $key_type->parent_nodes !== []
+                && !$key_type->allSpecificLiterals()
+                && !$array_type->isString();
+
+            if (!$has_key_taint && $child_node === null) {
+                continue;
+            }
+
+            $var_id = ExpressionIdentifier::getExtendedVarId(
+                $fetch->var,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+            $location = new CodeLocation($statements_analyzer, $fetch->var);
+            $array_node = DataFlowNode::getForAssignment($var_id ?? 'assignment', $location);
+            $graph->addNode($array_node);
+            $statements_analyzer->variable_use_graph?->addTaintOnlySource($array_node);
+
+            if ($has_key_taint && $fetch->dim) {
+                self::taintKey(
+                    $statements_analyzer,
+                    $key_type,
+                    $array_type,
+                    $array_node,
+                    new CodeLocation($statements_analyzer, $fetch->dim),
+                );
+            }
+
+            if ($child_node !== null) {
+                $key_values = self::getDimKeyValues($statements_analyzer, $fetch->dim);
+                if (count($key_values) > 1) {
+                    self::taintAssignmentUnderKeys(
+                        $graph,
+                        $child_node,
+                        $array_node,
+                        $key_values,
+                        $location,
+                        0,
+                    );
+                } else {
+                    $graph->addPath(
+                        $child_node,
+                        $array_node,
+                        $key_values
+                            ? 'arrayvalue-assignment-\'' . $key_values[0]->value . '\''
+                            : 'arrayvalue-assignment',
+                    );
+                }
+            }
+
+            if ($var_id !== null && isset($context->vars_in_scope[$var_id])) {
+                $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]->addParentNodes([
+                    $array_node->id => $array_node,
+                ]);
+            }
+
+            $child_node = $array_node;
+        }
+
+        if ($child_node !== null
+            && $current instanceof PhpParser\Node\Expr\PropertyFetch
+            && $current->name instanceof PhpParser\Node\Identifier
+            && ($object_type = $statements_analyzer->node_data->getType($current->var))
+        ) {
+            foreach ($object_type->getAtomicTypes() as $atomic) {
+                if (!$atomic instanceof TNamedObject) {
+                    continue;
+                }
+
+                $appearing_class = $statements_analyzer->codebase->properties->getAppearingClassForProperty(
+                    $atomic->value . '::$' . $current->name->name,
+                );
+                if ($appearing_class === null) {
+                    continue;
+                }
+
+                $property_node = DataFlowNode::getForPropertyFetch($appearing_class . '::$' . $current->name->name);
+                $graph->addNode($property_node);
+                $graph->addPath($child_node, $property_node, 'property-assignment');
+            }
+        }
+    }
+
+    /**
      * The type of the path from an array to the array it becomes once it is written to under one of $key_values
      *
      * @param list<TLiteralInt|TLiteralString> $key_values
