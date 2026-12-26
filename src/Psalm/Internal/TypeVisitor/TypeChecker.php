@@ -549,16 +549,19 @@ final class TypeChecker extends TypeVisitor
         $expected_type_params = $class_storage->template_types ?: [];
 
         // an argument left to its bound is not written: a class without any (`Foo`) gives none of them
-        $template_param_count = count($atomic->type_params) - count(array_filter(
+        $omitted_count = count(array_filter(
             $atomic->getProjections(),
             static fn(TypeArgumentProjection $projection): bool => $projection === TypeArgumentProjection::Omitted,
         ));
+        $template_param_count = count($atomic->type_params) - $omitted_count;
         [$type_args, $purity_args] = PurityArguments::split($atomic->type_params);
         $type_template_count = PurityArguments::countTypeTemplates($class_storage);
         $purity_template_count = count($expected_type_params) - $type_template_count;
 
         // trailing templates with a default need not be given
-        if ($template_param_count > 0 && $class_storage->getRequiredTemplateParamCount() > $template_param_count) {
+        if (count($type_args) > $omitted_count
+            && $class_storage->getRequiredTemplateParamCount() > $template_param_count
+        ) {
             IssueBuffer::maybeAdd(
                 new MissingTemplateParam(
                     $atomic->value . ' has missing template params, expecting '
