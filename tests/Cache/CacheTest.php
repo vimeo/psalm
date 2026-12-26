@@ -1843,7 +1843,9 @@ final class CacheTest extends TestCase
                             'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist',
                         ],
                         'src/A.php' => [
-                            'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist',
+                            'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist'
+                                . ' (the return type of Library::make(), declared in vendor' . DIRECTORY_SEPARATOR
+                                . 'Library.php:3:17)',
                         ],
                     ],
                 ],
@@ -1860,7 +1862,9 @@ final class CacheTest extends TestCase
                             'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist',
                         ],
                         'src/B.php' => [
-                            'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist',
+                            'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist'
+                                . ' (the return type of Library::make(), declared in vendor' . DIRECTORY_SEPARATOR
+                                . 'Library.php:3:17)',
                         ],
                     ],
                 ],
