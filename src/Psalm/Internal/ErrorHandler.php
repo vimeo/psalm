@@ -21,6 +21,7 @@ use function getmypid;
 use function implode;
 use function in_array;
 use function ini_set;
+use function posix_getpid;
 use function register_shutdown_function;
 use function set_error_handler;
 use function set_exception_handler;
@@ -51,7 +52,7 @@ final class ErrorHandler
      * What the code of the project that is running does, how many files were included before it ran, and the process
      * it runs in
      *
-     * @var array{description: string, included_files: int, pid: int|false}|null
+     * @var array{description: string, included_files: int, pid: int|null}|null
      */
     private static ?array $project_code = null;
 
@@ -127,8 +128,13 @@ final class ErrorHandler
      */
     private static function reportProjectCodeThatEndedTheProcess(): void
     {
-        // a process that the code forked, or a worker that it made Psalm fork, may end
-        if (self::$project_code === null || self::$project_code['pid'] !== self::getProcessId()) {
+        $pid = self::getProcessId();
+
+        // a process that the code forked, or a worker that it made Psalm fork, may end: without an id it could be one
+        if (self::$project_code === null
+            || self::$project_code['pid'] !== $pid
+            || ($pid === null && function_exists('pcntl_fork'))
+        ) {
             return;
         }
 
@@ -153,10 +159,16 @@ final class ErrorHandler
         exit(1);
     }
 
-    private static function getProcessId(): int|false
+    /**
+     * @return int|null null if disable_functions names the functions that give it
+     */
+    private static function getProcessId(): ?int
     {
-        // disable_functions may name it
-        return function_exists('getmypid') ? getmypid() : false;
+        if (function_exists('getmypid')) {
+            return (int) getmypid();
+        }
+
+        return function_exists('posix_getpid') ? posix_getpid() : null;
     }
 
     /**
