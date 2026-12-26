@@ -14,18 +14,23 @@ use RecursiveIteratorIterator;
 use SplFileInfo;
 use Symfony\Component\Filesystem\Filesystem;
 
+use function array_filter;
+use function count;
 use function file_put_contents;
 use function filemtime;
+use function glob;
 use function hash_file;
 use function is_writable;
 use function json_decode;
 use function mkdir;
+use function scandir;
 use function sort;
 use function sys_get_temp_dir;
 use function touch;
 use function uniqid;
 
 use const DIRECTORY_SEPARATOR;
+use const GLOB_ONLYDIR;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 
@@ -209,6 +214,100 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
         }
     }
 
+    public function testTheCacheStopsGrowingWhenTheConfigKeepsChanging(): void
+    {
+        file_put_contents($this->project . '/src/A.php', "<?php\n\nfinal class A extends B {}\n");
+        $issues = null;
+
+        for ($run = 1; $run <= 7; ++$run) {
+            $this->writeConfig("<!-- $run -->");
+            $found = $this->psalm([]);
+            $issues ??= $found;
+            $this->assertSame($issues, $found);
+        }
+
+        $this->assertNotSame([], $issues);
+        foreach (['php-parser', 'file_cache', 'classlike_cache', 'file_reference'] as $cache) {
+            $keys = glob($this->project . "/cache/*/$cache/*", GLOB_ONLYDIR);
+            $this->assertNotFalse($keys);
+            // the lock file of a directory outlives its entries by one run
+            $with_entries = array_filter($keys, static fn(string $key): bool => count((array) scandir($key)) > 3);
+            $this->assertCount(5, $with_entries, $cache);
+            $this->assertCount(6, $keys, $cache);
+        }
+    }
+
+    public function testOnlyACompleteRunThatWritesTheCacheDeletesUnusedDirectories(): void
+    {
+        $this->writeConfig();
+        file_put_contents($this->project . '/src/A.php', "<?php\n\nfinal class A {}\n");
+        $this->psalm([]);
+        $unused = $this->project . '/cache/0123456789abcdef';
+        mkdir($unused);
+        file_put_contents($unused . '/good_run', '');
+        file_put_contents($unused . '/lock', '');
+        touch($unused . '/good_run', 1);
+        touch($unused . '/lock', 1);
+        touch($unused, 1);
+        touch($this->project . '/cache/psalm-gc', 1);
+        $cache = $this->readCache();
+
+        $this->psalm(['--no-cache']);
+        $this->assertEquals($cache, $this->readCache());
+
+        $this->psalm(['--read-only-cache']);
+        $this->assertEquals($cache, $this->readCache());
+
+        // a deadline that has passed
+        $this->psalm(['--timeout=5'], [], ['PSALM_DEADLINE' => '1:5']);
+        $this->assertFileExists($unused . '/good_run');
+
+        $this->psalm([]);
+        $this->assertFileDoesNotExist($unused . '/good_run');
+    }
+
+    public function testARunWithoutCachesOnDiskKeepsTheDirectoryOfTheProject(): void
+    {
+        $this->writeConfig();
+        file_put_contents($this->project . '/src/A.php', "<?php\n\nfinal class A {}\n");
+        $this->psalm([]);
+        $directories = glob($this->project . '/cache/*', GLOB_ONLYDIR);
+        $this->assertNotFalse($directories);
+        $this->assertCount(1, $directories);
+        $directory = $directories[0];
+        mkdir($directory . '/plugin');
+        file_put_contents($directory . '/plugin/data', '');
+        foreach (['/lock', '/good_run', ''] as $path) {
+            touch($directory . $path, 1);
+        }
+        touch($this->project . '/cache/psalm-gc', 1);
+
+        // some paths: not a complete run, which good_run would tell
+        $this->psalm(
+            ['--no-file-cache', '--no-reflection-cache', '--no-reference-cache', $this->project . '/src/A.php'],
+        );
+
+        $this->assertFileExists($directory . '/plugin/data');
+        $this->assertGreaterThan(1, filemtime($directory . '/lock'));
+    }
+
+    /** It waits for the processes that use the cache, which must not include itself */
+    public function testClearCacheDeletesTheDirectoryOfTheProject(): void
+    {
+        $this->writeConfig();
+        file_put_contents($this->project . '/src/A.php', "<?php\n\nfinal class A {}\n");
+        $this->psalm([]);
+        $this->assertCount(1, (array) glob($this->project . '/cache/*', GLOB_ONLYDIR));
+
+        self::newProcess(
+            [PHP_BINARY, $this->psalm, '-c=' . $this->project . '/psalm.xml', '--clear-cache'],
+            $this->project,
+            self::agentEnvVarsToUnset(),
+        )->mustRun();
+
+        $this->assertSame([], glob($this->project . '/cache/*', GLOB_ONLYDIR));
+    }
+
     /**
      * @param list<string> $args
      * @param list<string> $php_options
@@ -266,9 +365,10 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
     /**
      * @param list<string> $args
      * @param list<string> $php_options
+     * @param array<string, string> $env
      * @return list<string> the issues, sorted
      */
-    private function psalm(array $args, array $php_options = []): array
+    private function psalm(array $args, array $php_options = [], array $env = []): array
     {
         $process = self::newProcess(
             [
@@ -282,7 +382,7 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
                 ...$args,
             ],
             null,
-            self::agentEnvVarsToUnset(),
+            $env + self::agentEnvVarsToUnset(),
         );
         $process->run();
         $this->error_output = $process->getErrorOutput();
