@@ -1300,6 +1300,16 @@ final class TypeExpander
                 && $this->codebase->classlike_storage_provider->has($return_type->value)
             ) {
                 $class_storage = $this->codebase->classlike_storage_provider->get($return_type->value);
+                $read_type = TemplateDefaults::readTheOnlyArgumentAsTheValue(
+                    $return_type,
+                    $class_storage,
+                    $this->codebase,
+                );
+
+                if ($read_type !== $return_type) {
+                    $return_type = $read_type;
+                    $type_params = [$this->expand($read_type->type_params[0]), ...$type_params];
+                }
 
                 // the variance of the template's declaration written again (`Source<covariant X>` for
                 // `@template-covariant T`) is the same type as without it
