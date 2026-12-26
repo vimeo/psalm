@@ -23,6 +23,7 @@ It is also emitted when
 - a file changed during the run;
 - a run of [some of the fixtures](../command_line_usage.md#some-of-the-fixtures) needs one that isn't selected, or
   can't check what a trait expects or whether an expected `UnusedClass` is there;
+- a link in `fixtures/` or `support/` leads to a directory with a file Psalm didn't analyze or couldn't read, or its target doesn't exist;
 - there is no PHP file in `fixtures/`.
 
 This issue can't be suppressed or expected by an `// error:` comment.
