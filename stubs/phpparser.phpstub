@@ -400,11 +400,6 @@ class Name extends NodeAbstract {
     public function __toString(): string {}
 }
 
-class Attribute extends NodeAbstract {
-    /** @var list<Arg|VariadicPlaceholder|ArgPlaceholder> placeholders of a partial application too, reported later */
-    public array $args;
-}
-
 class AttributeGroup extends NodeAbstract {
     /** @var list<Attribute> */
     public array $attrs;
