@@ -69,6 +69,7 @@ use function array_keys;
 use function array_pop;
 use function array_reverse;
 use function array_slice;
+use function array_unique;
 use function array_values;
 use function count;
 use function end;
@@ -868,7 +869,6 @@ final class TaintFlowGraph extends DataFlowGraph
                 foreach (explode('+', $steps) as $step) {
                     $next_node = DataFlowNode::getForPathVariant($step_node->id, $step_node, $step);
                     $this->addNode($next_node);
-                    $this->keepEarlierPath($step_node->id, $next_node->id);
                     parent::addPath($step_node, $next_node, $step);
                     $step_node = $next_node;
                 }
@@ -1745,11 +1745,38 @@ final class TaintFlowGraph extends DataFlowGraph
         ?DataFlowNode $data_sink,
         array $data,
     ): void {
-        $this->hashes[$result->id] = [
+        $this->recordHash($result->id, [
             'function' => $function_id,
             'is_secret' => $is_secret,
             'data' => $data_sink ? [$data_sink->id, $this->table->encode($data_sink), array_keys($data)] : null,
-        ];
+        ]);
+    }
+
+    /**
+     * Records a hash, with what the other analyses of its call hashed: those of a file included by several others
+     *
+     * @param array{
+     *     function: string,
+     *     is_secret: bool,
+     *     data: array{string, string|DataFlowNode, list<string>}|null,
+     * } $hash
+     * @psalm-external-mutation-free
+     */
+    private function recordHash(string $id, array $hash): void
+    {
+        $known = $this->hashes[$id] ?? null;
+
+        if ($known !== null) {
+            $hash['is_secret'] = $hash['is_secret'] || $known['is_secret'];
+
+            if ($hash['data'] === null) {
+                $hash['data'] = $known['data'];
+            } elseif ($known['data'] !== null) {
+                $hash['data'][2] = array_values(array_unique([...$known['data'][2], ...$hash['data'][2]]));
+            }
+        }
+
+        $this->hashes[$id] = $hash;
     }
 
     /**
@@ -2636,15 +2663,11 @@ final class TaintFlowGraph extends DataFlowGraph
         self::mergeMaps($this->comparison_paths, $other->comparison_paths);
 
         foreach ($other->hashes as $id => $hash) {
-            if (isset($this->hashes[$id])) {
-                continue;
-            }
-
             if ($hash['data'] !== null) {
                 $hash['data'][1] = $import($hash['data'][1]);
             }
 
-            $this->hashes[$id] = $hash;
+            $this->recordHash($id, $hash);
         }
     }
 
