@@ -22,9 +22,9 @@ use function array_column;
 use function array_keys;
 use function array_reverse;
 use function array_shift;
-use function array_unique;
 use function count;
 use function dirname;
+use function file_exists;
 use function fopen;
 use function fwrite;
 use function implode;
@@ -121,13 +121,13 @@ final class TestRun
 
         $config_path = (string) $this->codebase->config->source_filename;
         $fixtures = $this->getFiles(dirname($config_path) . '/fixtures');
-        $files = [...$fixtures, ...$this->getFiles(dirname($config_path) . '/support'), ...array_keys($this->analyzed)];
+        $files = $fixtures + $this->getFiles(dirname($config_path) . '/support') + $this->analyzed + $this->calls;
 
         if ($fixtures === []) {
             $this->report(UncheckedTest::class, 'There is no PHP file in fixtures/ next to the config', $config_path);
         }
 
-        foreach (array_unique([...$files, ...array_keys($this->calls)]) as $path) {
+        foreach (array_keys($files) as $path) {
             // a worker may have seen other contents than this process
             $this->codebase->file_provider->forgetContents($path);
             $contents = $this->codebase->file_provider->getContents($path);
@@ -178,14 +178,66 @@ final class TestRun
     }
 
     /**
-     * @return list<string>
+     * The files in the directory, and those the analysis reached behind its links to other directories: it only does if
+     * the config includes them. Reports each link that leads to a file it didn't reach, or nowhere.
+     *
+     * @return array<string, string>
      */
     private function getFiles(string $directory): array
     {
+        $extensions = $this->codebase->config->getFileExtensions();
         $files = [];
         $seen = [];
+        $directories = is_dir($directory) ? [$directory] : [];
 
-        return is_dir($directory) ? $this->codebase->file_provider->getFilesInDir($directory, $extensions) : [];
+        while ($directories !== []) {
+            // of several links to a directory, the first one is reported
+            sort($directories);
+            $path = array_shift($directories);
+            $real_path = (string) realpath($path);
+
+            if (isset($seen[$real_path])) {
+                continue;
+            }
+
+            $seen[$real_path] = true;
+            $links = [];
+            $found = $this->codebase->file_provider->getFilesInDir(
+                $path,
+                $extensions,
+                static function (string $entry) use (&$links): bool {
+                    $is_listed = !is_link($entry) || (file_exists($entry) && !is_dir($entry));
+
+                    if (!$is_listed) {
+                        $links[] = $entry;
+                    }
+
+                    return $is_listed;
+                },
+            );
+            sort($found);
+
+            foreach ($found as $file) {
+                if ($path !== $directory && !isset($files[$file]) && !isset($this->analyzed[$file])) {
+                    $message = 'Psalm did not analyze ' . $this->codebase->config->shortenFileName($file)
+                        . ' behind this link. Include it in <projectFiles>';
+                    $this->report(UncheckedTest::class, $message, $path);
+                    continue 2;
+                }
+
+                $files[$file] = $file;
+            }
+
+            foreach ($links as $link) {
+                if (file_exists($link)) {
+                    $directories[] = $link;
+                } else {
+                    $this->report(UncheckedTest::class, 'The target of this link does not exist', $link);
+                }
+            }
+        }
+
+        return $files;
     }
 
     /**
