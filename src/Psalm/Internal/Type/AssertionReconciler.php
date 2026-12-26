@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\ClassLikeStringComparator;
@@ -49,6 +50,7 @@ use Psalm\Storage\Assertion\NotInArray;
 use Psalm\Storage\Assertion\PassesCtype;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
@@ -895,13 +897,16 @@ final class AssertionReconciler extends Reconciler
 
         if (!$this_object instanceof TNamedObject
             || !$codebase->classlike_storage_provider->has($this_object->value)
-            || !$codebase->classlike_storage_provider->get($this_object->value)->final
             || !self::isAnalysedForAnotherClass($statements_analyzer, $this_type)
             // the code itself narrowed `$this` to that class, e.g. with `$this instanceof FinalChild`
             || (!$this_object->is_static
                 && !$statements_analyzer->getSource()->getSource() instanceof TraitAnalyzer)
         ) {
             return null;
+        }
+
+        if (!$codebase->classlike_storage_provider->get($this_object->value)->final) {
+            return self::getThisOfAnotherUserOfTheTrait($statements_analyzer, $this_object, $asserted_type);
         }
 
         if ($asserted_type instanceof TCallable) {
@@ -924,6 +929,61 @@ final class AssertionReconciler extends Reconciler
         }
 
         return new Union([$this_object->addIntersectionType($asserted_type)]);
+    }
+
+    /**
+     * What `$this` is in a trait where the code checks for a class that the class using the trait can't be, for
+     * another class using it: `$this instanceof Invoice` in a trait used by `Order` and by `Invoice`. The check comes
+     * first, so its methods are the ones called. Null when no class related to the checked one uses the trait: the
+     * code is then checked here only.
+     */
+    private static function getThisOfAnotherUserOfTheTrait(
+        StatementsAnalyzer $statements_analyzer,
+        TNamedObject $this_object,
+        ?Atomic $asserted_type,
+    ): ?Union {
+        $codebase = $statements_analyzer->codebase;
+        $trait_analyzer = $statements_analyzer->getSource()->getSource();
+
+        if (!$trait_analyzer instanceof TraitAnalyzer
+            || !$asserted_type instanceof TNamedObject
+            || $asserted_type->extra_types
+            || !$codebase->classExists($asserted_type->value)
+            || strtolower($this_object->value) === strtolower($asserted_type->value)
+            || $codebase->classExtends($this_object->value, $asserted_type->value)
+            || $codebase->classExtends($asserted_type->value, $this_object->value)
+        ) {
+            return null;
+        }
+
+        $trait_lc = strtolower($trait_analyzer->getFQCLN());
+        $asserted_lc = strtolower($asserted_type->value);
+        $asserted_storage = $codebase->classlike_storage_provider->get($asserted_type->value);
+        $is_used = isset($asserted_storage->used_traits[$trait_lc])
+            || array_any(
+                array_keys($asserted_storage->parent_classes),
+                static fn(string $parent_lc): bool => isset(
+                    $codebase->classlike_storage_provider->get($parent_lc)->used_traits[$trait_lc],
+                ),
+            )
+            || array_any(
+                ClassLikeStorageProvider::getAll(),
+                static fn(ClassLikeStorage $storage): bool => isset(
+                    $storage->used_traits[$trait_lc],
+                    $storage->parent_classes[$asserted_lc],
+                ),
+            );
+
+        if (!$is_used) {
+            return null;
+        }
+
+        // the branch initialises nothing of this class
+        if ($statements_analyzer->collects_initializations) {
+            return Type::getNever();
+        }
+
+        return new Union([$asserted_type->addIntersectionType($this_object->setIsStatic(false))]);
     }
 
     /**
