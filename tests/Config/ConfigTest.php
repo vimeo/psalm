@@ -1811,10 +1811,6 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $all_possible_handlers = implode(
             ' ',
             array_map(
-                /**
-                 * @param string $issue_name
-                 * @return string
-                 */
                 static fn(string $issue_name): string => '<' . $issue_name . ' errorLevel="suppress" />' . "\n",
                 IssueHandler::getAllIssueTypes(),
             ),
