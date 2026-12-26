@@ -1572,6 +1572,19 @@ final class UnusedCodeTest extends TestCase
                     public const NAME = 1;
                 }
 
+                abstract class Kinds {
+                    public const string KIND_BASE = "b";
+
+                    /** @param static::KIND_* $kind */
+                    public function kind(string $kind): string {
+                        return $kind;
+                    }
+                }
+
+                final class MoreKinds extends Kinds {
+                    public const KIND_MORE = "m";
+                }
+
                 final class Shapes {
                     /** @var Limits::MAX */
                     public int $max = 10;
@@ -1591,7 +1604,7 @@ final class UnusedCodeTest extends TestCase
                     }
                 }
 
-                echo (new Shapes())->run("a", "x", new OnMixed());',
+                echo (new Shapes())->run("a", "x", new OnMixed()), (new MoreKinds())->kind("b");',
         );
         $this->analyzeFile($file_path, new Context(), false);
         $this->project_analyzer->consolidateAnalyzedData();

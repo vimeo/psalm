@@ -76,6 +76,7 @@ final class ClassConstantReferenceCollector extends TypeVisitor
         $pattern_resolver = new StorageByPatternResolver();
 
         foreach ($collector->references as [$fq_class_name, $pattern, $may_be_a_subclass, $only_cases]) {
+            $may_be_a_subclass = $may_be_a_subclass || strtolower($fq_class_name) === 'static';
             $fq_class_name = match (strtolower($fq_class_name)) {
                 'self' => $self,
                 'static' => $self,
