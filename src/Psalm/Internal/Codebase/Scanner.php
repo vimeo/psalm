@@ -1262,10 +1262,6 @@ final class Scanner
     }
 
     /**
-     * Checks whether a class exists, and if it does then records what file it's in
-     * for later checking
-     */
-    /**
      * The class-like that the name is an alias of in this process, if the file that gave it the name has run
      */
     private static function getClassAliasedBy(string $file_path, string $name): ?string
@@ -1281,6 +1277,10 @@ final class Scanner
         return strtolower($aliased_name) === strtolower($name) ? null : $aliased_name;
     }
 
+    /**
+     * Checks whether a class exists, and if it does then records what file it's in
+     * for later checking
+     */
     private function fileExistsForClassLike(ClassLikes $classlikes, string $fq_class_name): bool
     {
         if ($fq_class_name === 'self') {
