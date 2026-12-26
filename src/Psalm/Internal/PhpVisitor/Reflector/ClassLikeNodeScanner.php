@@ -43,6 +43,7 @@ use Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateLowerBoundDeclaration;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
@@ -1042,7 +1043,7 @@ final class ClassLikeNodeScanner
                     : Type::getMixed(),
             ];
 
-            if (!trim($template_map[2])) {
+            if (trim($template_map[2]) === '') {
                 $storage->docblock_issues[] = new InvalidDocblock('Template missing as type', $docblock_location);
                 continue;
             }
@@ -1128,6 +1129,25 @@ final class ClassLikeNodeScanner
                 new TypeScanner($this->codebase->scanner, $this->file_storage, $storage->template_types),
             );
         $storage->docblock_issues = [...$storage->docblock_issues, ...$default_issues];
+
+        // a stub declaring the templates of a class it overrides replaces their lower bounds too
+        $storage->type_template_lower_bounds = [];
+
+        if ($docblock_info->template_lower_bounds !== []) {
+            [$storage->type_template_lower_bounds, $lower_bound_issues] = TemplateLowerBoundDeclaration::parse(
+                $docblock_info->template_lower_bounds,
+                $storage->template_types,
+                $storage->template_types,
+                $this->aliases,
+                $this->type_aliases,
+                $fq_classlike_name,
+                $storage->parent_class,
+                $docblock_location,
+                $fq_classlike_name,
+                new TypeScanner($this->codebase->scanner, $this->file_storage, $storage->template_types),
+            );
+            $storage->docblock_issues = [...$storage->docblock_issues, ...$lower_bound_issues];
+        }
 
         foreach ($purity_templates as $purity_template) {
             try {
