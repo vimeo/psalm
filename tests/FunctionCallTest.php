@@ -5481,7 +5481,7 @@ final class FunctionCallTest extends TestCase
                             new \FilesystemIterator($dir, \RecursiveDirectoryIterator::SKIP_DOTS),
                             $file->flock(LOCK_SH),
                             $statement->fetch(\PDO::FETCH_CLASS | \PDO::FETCH_PROPS_LATE),
-                            $statement->bindValue(1, $json, \PDO::PARAM_STR | \PDO::PARAM_STR_NATL),
+                            $statement->bindParam(1, $json, \PDO::PARAM_STR | \PDO::PARAM_INPUT_OUTPUT),
                             array_unique([$json], SORT_STRING | SORT_FLAG_CASE),
                         ]);
                     }',
