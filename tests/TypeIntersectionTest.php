@@ -232,6 +232,26 @@ final class TypeIntersectionTest extends TestCase
         }
     }
 
+    public function testShapeIntersectsWithTheValuesOfAnArrayWhoseKeysItHas(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+
+        foreach ([
+            ['list{mixed}', 'array<array-key, int>', 'list{int}'],
+            ['list{mixed, mixed}', 'iterable<int, string>', 'list{string, string}'],
+            ['array{a: mixed, b?: string, c?: scalar}', 'array<string, int>', 'array{a: int, c?: int}'],
+            ['array{a: mixed, ...<string, mixed>}', 'array<string, int>', 'array{a: int, ...<string, int>}'],
+            ['array{a: string}', 'array<string, int>', null],
+            ['array{a: mixed}', 'array<int, int>', null],
+            ['array{a?: mixed}', 'non-empty-array<string, int>', null],
+        ] as [$type_1, $type_2, $expected]) {
+            foreach ([[$type_1, $type_2], [$type_2, $type_1]] as [$left, $right]) {
+                $intersection = Type::intersectUnionTypes(Type::parseString($left), Type::parseString($right), $codebase);
+                $this->assertSame($expected, $intersection?->getId(), "$left & $right");
+            }
+        }
+    }
+
     public function testIntersectionWithMixedKeepsTheOtherType(): void
     {
         $codebase = $this->project_analyzer->getCodebase();
