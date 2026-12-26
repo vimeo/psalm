@@ -1877,12 +1877,13 @@ final class AssertAnnotationTest extends TestCase
                     /**
                      * @template T of A|B
                      * @param class-string<T> $c
+                     * @return class-string<B>
                      */
                     function f(string $c): string {
                         if (isI($c)) {
                             return $c;
                         }
-                        return "";
+                        throw new \Exception();
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['ClassMustBeFinal'],
