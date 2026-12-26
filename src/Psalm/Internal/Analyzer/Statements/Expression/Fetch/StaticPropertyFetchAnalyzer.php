@@ -149,18 +149,22 @@ final class StaticPropertyFetchAnalyzer
         Context $context,
     ): void {
         $codebase = $statements_analyzer->codebase;
+        [, $calling_method_id] = $codebase->classlikes->getCodeAroundAnonymousClasses(
+            $statements_analyzer,
+            $context->calling_method_id,
+        );
 
         // the class of `$object::$property` is not a name in the code
         if ($class instanceof VirtualNode
-            || $context->calling_method_id === null
-            || !isset($codebase->methods_to_move[$context->calling_method_id])
+            || $calling_method_id === null
+            || !isset($codebase->methods_to_move[$calling_method_id])
         ) {
             return;
         }
 
         $codebase->classlikes->airliftClassLikeReference(
             $fq_class_name,
-            explode('::', $codebase->methods_to_move[$context->calling_method_id])[0],
+            explode('::', $codebase->methods_to_move[$calling_method_id])[0],
             $statements_analyzer->getFilePath(),
             (int) $class->getAttribute('startFilePos'),
             (int) $class->getAttribute('endFilePos') + 1,

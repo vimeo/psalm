@@ -1135,6 +1135,10 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     namespace Ns {
                         class A {
                             public function make(D $d): object {
+                                $bound = (function (): D {
+                                    return new D();
+                                })->call(new class {});
+
                                 return new class ($d) extends D implements I {
                                     use T;
 
@@ -1160,6 +1164,10 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     namespace Other {
                         class A {
                             public function make(\Ns\D $d): object {
+                                $bound = (function (): \Ns\D {
+                                    return new \Ns\D();
+                                })->call(new class {});
+
                                 return new class ($d) extends \Ns\D implements \Ns\I {
                                     use \Ns\T;
 
@@ -1226,6 +1234,31 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     }',
                 'migrations' => [
                     'Ns\A' => 'Other\B',
+                ],
+            ],
+            'renameClassNextToAFileClosureBoundToAnAnonymousObject' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+                    class D {}
+
+                    $o = new class {};
+                    (function (): D {
+                        return new D();
+                    })->call($o);',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+                    class D {}
+
+                    $o = new class {};
+                    (function (): D {
+                        return new D();
+                    })->call($o);',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
                 ],
             ],
             'renameClassKeepsTheWordsWrittenLikeAnImport' => [
