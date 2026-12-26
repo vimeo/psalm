@@ -11,6 +11,7 @@ use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
+use Psalm\Internal\Scanner\TemplateTag;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\TemplateDefaultFiller;
@@ -490,7 +491,7 @@ final class TemplateDefaults
      * dropping the unusable ones: empty, invalid, or using a template of the declaration declared after it (which
      * rules out cycles). Purity templates take no type default, but a default may use them wherever they are declared.
      *
-     * @param array<string, array{type: string, line_number: int}> $entries
+     * @param list<TemplateTag> $templates
      * @param array<string, array<string, Union>> $template_types the templates of the declaration
      * @param array<string, array<string, Union>> $scope_template_types the templates the defaults may use
      * @param array<string, true> $purity_templates
@@ -498,7 +499,7 @@ final class TemplateDefaults
      * @return array{array<string, Union>, array<string, CodeLocation>, list<InvalidDocblock>}
      */
     public static function parseDefaults(
-        array $entries,
+        array $templates,
         array $template_types,
         array $scope_template_types,
         array $purity_templates,
@@ -515,20 +516,26 @@ final class TemplateDefaults
         $issues = [];
         $declared = [];
 
-        foreach ($template_types as $template_name => $type_map) {
-            $entry = $entries[$template_name] ?? null;
-            $declared_before = $declared;
-            $declared[$template_name] = true;
+        foreach ($templates as $template) {
+            $template_name = $template->name;
+            $type_map = $template_types[$template_name] ?? null;
 
-            if ($entry === null || isset($purity_templates[$template_name])) {
+            if ($type_map === null) {
                 continue;
             }
 
-            $default_location = $location->setCommentLine($entry['line_number']);
+            $declared_before = $declared;
+            $declared[$template_name] = true;
+
+            if ($template->default === null || isset($purity_templates[$template_name])) {
+                continue;
+            }
+
+            $default_location = $location->setCommentLine($template->line_number);
             $default = self::parseTagType(
                 ['default', '='],
                 $template_name,
-                $entry['type'],
+                $template->default,
                 $default_location,
                 $owner,
                 $aliases,

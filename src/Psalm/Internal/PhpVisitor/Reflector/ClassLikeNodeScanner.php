@@ -39,6 +39,7 @@ use Psalm\Internal\Scanner\ClassLikeDocblockComment;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\ParsedDocblock;
+use Psalm\Internal\Scanner\TemplateTag;
 use Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\TemplateDefaults;
@@ -987,13 +988,8 @@ final class ClassLikeNodeScanner
         $purity_templates = $docblock_info->purity_templates;
         usort(
             $docblock_info->templates,
-            /**
-             * @param array{string, ?string, ?string, TemplateVariance, int} $l
-             * @param array{string, ?string, ?string, TemplateVariance, int} $r
-             */
-            static fn(array $l, array $r): int
-                => [in_array($l[0], $purity_templates, true), $l[4]]
-                    <=> [in_array($r[0], $purity_templates, true), $r[4]],
+            static fn(TemplateTag $l, TemplateTag $r): int
+                => in_array($l->name, $purity_templates, true) <=> in_array($r->name, $purity_templates, true),
         );
 
         // but the bounds of the type templates may use them (`TIterator as Traversable[P]<K, V>`):
@@ -1003,14 +999,14 @@ final class ClassLikeNodeScanner
         // a bound may name a template declared after it
         $declared_template_types = [];
 
-        foreach ($docblock_info->templates as $template_map) {
-            $declared_template_types[$template_map[0]] = [$fq_classlike_name => Type::getMixed()];
+        foreach ($docblock_info->templates as $template) {
+            $declared_template_types[$template->name] = [$fq_classlike_name => Type::getMixed()];
 
-            if (in_array($template_map[0], $purity_templates, true) && $template_map[2] !== null) {
+            if (in_array($template->name, $purity_templates, true) && $template->upper_bound !== null) {
                 try {
-                    $purity_template_types[$template_map[0]] = [
+                    $purity_template_types[$template->name] = [
                         $fq_classlike_name => $this->parseDocblockType(
-                            CommentAnalyzer::sanitizeDocblockType($template_map[2]),
+                            CommentAnalyzer::sanitizeDocblockType($template->upper_bound),
                             [],
                         ),
                     ];
@@ -1022,16 +1018,16 @@ final class ClassLikeNodeScanner
 
         $dependent_bounds = [];
 
-        foreach ($docblock_info->templates as $i => $template_map) {
-            $template_name = $template_map[0];
+        foreach ($docblock_info->templates as $i => $template) {
+            $template_name = $template->name;
 
-            $storage->template_covariants[$i] = $template_map[3] === TemplateVariance::Covariant;
+            $storage->template_covariants[$i] = $template->variance === TemplateVariance::Covariant;
 
-            if ($template_map[3] === TemplateVariance::Contravariant) {
+            if ($template->variance === TemplateVariance::Contravariant) {
                 $storage->template_contravariants[$i] = true;
             }
 
-            if ($template_map[1] === null || $template_map[2] === null) {
+            if ($template->upper_bound === null) {
                 $storage->template_types[$template_name][$fq_classlike_name] = Type::getMixed();
                 continue;
             }
@@ -1043,13 +1039,13 @@ final class ClassLikeNodeScanner
                     : Type::getMixed(),
             ];
 
-            if (trim($template_map[2]) === '') {
+            if (trim($template->upper_bound) === '') {
                 $storage->docblock_issues[] = new InvalidDocblock('Template missing as type', $docblock_location);
                 continue;
             }
 
             try {
-                $type_string = ClassLikeDocblockParser::getTagType($template_map[2]);
+                $type_string = ClassLikeDocblockParser::getTagType($template->upper_bound);
                 $template_type = $this->parseDocblockType(
                     $type_string,
                     $storage->template_types + $purity_template_types + $declared_template_types,
@@ -1064,7 +1060,7 @@ final class ClassLikeNodeScanner
 
             $other_templates = array_map(
                 preg_quote(...),
-                array_diff(array_column($docblock_info->templates, 0), [$template_name]),
+                array_diff(array_column($docblock_info->templates, 'name'), [$template_name]),
             );
 
             if ($other_templates !== []
@@ -1116,7 +1112,7 @@ final class ClassLikeNodeScanner
 
         [$storage->template_defaults, $storage->template_default_locations, $default_issues]
             = TemplateDefaults::parseDefaults(
-                $docblock_info->template_defaults,
+                $docblock_info->templates,
                 $storage->template_types,
                 $storage->template_types,
                 $storage->purity_templates,
@@ -1131,23 +1127,19 @@ final class ClassLikeNodeScanner
         $storage->docblock_issues = [...$storage->docblock_issues, ...$default_issues];
 
         // a stub declaring the templates of a class it overrides replaces their lower bounds too
-        $storage->type_template_lower_bounds = [];
-
-        if ($docblock_info->template_lower_bounds !== []) {
-            [$storage->type_template_lower_bounds, $lower_bound_issues] = TemplateLowerBoundDeclaration::parse(
-                $docblock_info->template_lower_bounds,
-                $storage->template_types,
-                $storage->template_types,
-                $this->aliases,
-                $this->type_aliases,
-                $fq_classlike_name,
-                $storage->parent_class,
-                $docblock_location,
-                $fq_classlike_name,
-                new TypeScanner($this->codebase->scanner, $this->file_storage, $storage->template_types),
-            );
-            $storage->docblock_issues = [...$storage->docblock_issues, ...$lower_bound_issues];
-        }
+        [$storage->type_template_lower_bounds, $lower_bound_issues] = TemplateLowerBoundDeclaration::parse(
+            $docblock_info->templates,
+            $storage->template_types,
+            $storage->template_types,
+            $this->aliases,
+            $this->type_aliases,
+            $fq_classlike_name,
+            $storage->parent_class,
+            $docblock_location,
+            $fq_classlike_name,
+            new TypeScanner($this->codebase->scanner, $this->file_storage, $storage->template_types),
+        );
+        $storage->docblock_issues = [...$storage->docblock_issues, ...$lower_bound_issues];
 
         foreach ($purity_templates as $purity_template) {
             try {
@@ -1272,7 +1264,7 @@ final class ClassLikeNodeScanner
         $purity_template_map = array_fill_keys($docblock_info->purity_templates, ['' => Type::getImpure()]);
         // the class's other templates, for its parameter types
         $param_template_map = $purity_template_map
-            + array_fill_keys(array_column($docblock_info->templates, 0), true);
+            + array_fill_keys(array_column($docblock_info->templates, 'name'), true);
         $type_alias_names = array_fill_keys(array_keys($this->type_aliases), true);
 
         $methods = [];
