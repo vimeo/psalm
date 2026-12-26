@@ -226,6 +226,9 @@ abstract class TypeMismatchReporter
                 ));
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function isOfAnUnknownClass(Codebase $codebase, Atomic $atomic_type): bool
     {
         return $atomic_type instanceof TNamedObject
