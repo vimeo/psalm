@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Testing;
 
+use PhpParser\Error;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Name;
 use PhpParser\NodeFinder;
@@ -11,7 +12,7 @@ use PhpToken;
 use Psalm\CodeLocation\Raw;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\IssueData;
-use Psalm\Internal\ErrorHandler;
+use Psalm\Internal\Cli\TestExitGuard;
 use Psalm\Internal\Json\Json;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Issue\AssertTypeMismatch;
@@ -217,7 +218,7 @@ final class TestRun
             }
         }
 
-        ErrorHandler::setUnfinishedExitStatus(null);
+        TestExitGuard::setExitStatus($exit_code);
         exit($exit_code);
     }
 
@@ -410,10 +411,13 @@ final class TestRun
         );
         $ends = [];
 
-        // the config or a plugin may hide the ParseError, and the parser drops what it can't read
-        if ($parse_errors !== [] && !$this->hasParseError($path)) {
-            $message = 'Psalm could not parse all of this file: ' . $parse_errors[0]->getMessage();
-            $this->report(new UncheckedTest($message, $this->getLocation($path)));
+        foreach ($parse_errors as $error) {
+            // the config or a plugin may hide the ParseError, and the parser drops what it can't read
+            if (!$this->isReported($error, $path)) {
+                $message = 'Psalm could not parse all of this file: ' . $error->getMessage();
+                $this->report(new UncheckedTest($message, $this->getLocation($path)));
+                break;
+            }
         }
 
         foreach ((new NodeFinder())->findInstanceOf($stmts, FuncCall::class) as $call) {
@@ -441,10 +445,14 @@ final class TestRun
         }
     }
 
-    private function hasParseError(string $path): bool
+    private function isReported(Error $error, string $path): bool
     {
         foreach ($this->result[$path] ?? [] as $issue) {
-            if ($issue->type === 'ParseError' && $issue->severity === IssueData::SEVERITY_ERROR) {
+            if ($issue->type === 'ParseError'
+                && $issue->severity === IssueData::SEVERITY_ERROR
+                && $issue->from === ($error->getAttributes()['startFilePos'] ?? null)
+                && $issue->message === $error->getMessage()
+            ) {
                 return true;
             }
         }

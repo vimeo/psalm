@@ -107,6 +107,7 @@ require_once __DIR__ . '/../IncludeCollector.php';
 require_once __DIR__ . '/../../IssueBuffer.php';
 require_once __DIR__ . '/../../Report.php';
 require_once __DIR__ . '/IdeDetector.php';
+require_once __DIR__ . '/TestExitGuard.php';
 require_once __DIR__ . '/../Perf/Collector.php';
 
 /**
@@ -235,8 +236,6 @@ final class Psalm
 
         self::startPerformanceCollector($options, $given_option_names, $options_without_values);
 
-        self::refuseUnreadTestOptions($args, count($option_args), $options_without_values);
-
         CliUtils::setMemoryLimit($options);
 
         self::syncShortOptions($options);
@@ -257,19 +256,20 @@ final class Psalm
             exit;
         }
 
+        self::rejectTestOptions($options, $args, count($option_args), $options_without_values);
+
         $current_dir = self::getCurrentDir($options);
 
         $path_to_config = CliUtils::getPathToConfig($options);
 
         $vendor_dir = CliUtils::getVendorDir($current_dir);
 
+        if (isset($options['test']) && !isset($options['v'])) {
+            TestExitGuard::arm();
+        }
+
         // capture environment before registering autoloader (it may destroy it)
         IssueBuffer::captureServer($_SERVER);
-
-        if (isset($options['test'])) {
-            // an autoloader that calls exit(0) must not pass for a run without mismatches
-            ErrorHandler::setUnfinishedExitStatus(1);
-        }
 
         $include_collector = new IncludeCollector();
         $first_autoloader = $include_collector->runAndCollect(
@@ -278,10 +278,6 @@ final class Psalm
             static fn(): ?\Composer\Autoload\ClassLoader =>
                 CliUtils::requireAutoloaders($current_dir, isset($options['r']), $vendor_dir),
         );
-
-        if (isset($options['test'])) {
-            ErrorHandler::setUnfinishedExitStatus(null);
-        }
 
         $run_taint_analysis = self::shouldRunTaintAnalysis($options);
 
@@ -334,8 +330,7 @@ final class Psalm
 
         if (isset($options['set-baseline'])) {
             if (is_array($options['set-baseline'])) {
-                fwrite(STDERR, 'Only one baseline file can be created at a time' . PHP_EOL);
-                exit(1);
+                CliUtils::rejectUsage('Only one baseline file can be created at a time');
             }
         }
 
@@ -501,7 +496,6 @@ final class Psalm
         $path = is_string($receipt) ? Path::makeAbsolute($receipt, $cwd) : null;
         $error = match (true) {
             $test === null => '--test-receipt needs --test',
-            $test !== false => self::TEST_WITH_VALUE,
             $path === null && $receipt !== null => self::RECEIPT_WITHOUT_PATH,
             $path !== null && file_exists($path) => $path . ' already exists',
             $has_paths || isset($options['set-baseline']) || isset($options['update-baseline'])
@@ -512,35 +506,46 @@ final class Psalm
         };
 
         if ($error !== null) {
-            fwrite(STDERR, $error . PHP_EOL);
-            exit(1);
+            CliUtils::rejectUsage($error);
         }
 
         // the baseline hides errors
         $options['ignore-baseline'] = false;
 
-        // a run that ends before TestRun::finish() checked nothing; the plugins are loaded after this
-        ErrorHandler::setUnfinishedExitStatus(255);
-
         return $path;
     }
 
     /**
-     * Refuses the test options that getopt() drops without a word, as the run would not be a test then
+     * Refuses the test options that getopt() drops without a word, as the run would not be a test then, and what
+     * initTest() would refuse too late: --init writes the config before
      *
+     * @param array<string, bool|list<mixed>|string> $options
      * @param array<int, string> $args
      * @param int $read_count how many arguments getopt() read
      * @param array<int, string> $options_without_values
      */
-    private static function refuseUnreadTestOptions(array $args, int $read_count, array $options_without_values): void
-    {
+    private static function rejectTestOptions(
+        array $options,
+        array $args,
+        int $read_count,
+        array $options_without_values,
+    ): void {
+        if (isset($options['v'])) {
+            return;
+        }
+
+        $test = $options['test'] ?? null;
         $error = null;
         $last_option = $options_without_values[$read_count - 1] ?? null;
 
-        if (in_array('--test=', $options_without_values, true)) {
+        if (is_string($test) || (is_array($test) && array_filter($test, is_string(...)) !== [])
+            || in_array('--test=', $options_without_values, true)
+        ) {
             $error = self::TEST_WITH_VALUE;
         } elseif ($last_option === '--test-receipt' || in_array('--test-receipt=', $options_without_values, true)) {
             $error = self::RECEIPT_WITHOUT_PATH;
+        } elseif ($test !== null && isset($options['i'])) {
+            $error = '--test cannot be combined with --init';
         }
 
         foreach ($last_option === '--' ? array_slice($args, 0, $read_count) : $args as $i => $arg) {
@@ -559,8 +564,7 @@ final class Psalm
         }
 
         if ($error !== null) {
-            fwrite(STDERR, $error . PHP_EOL);
-            exit(1);
+            CliUtils::rejectUsage($error);
         }
     }
 
@@ -841,6 +845,8 @@ final class Psalm
             $config_level = (int) $options['error-level'];
 
             if (!in_array($config_level, [1, 2, 3, 4, 5, 6, 7, 8], true)) {
+                TestExitGuard::setExitStatus(1);
+
                 throw new ConfigException(
                     'Invalid error level ' . $config_level,
                 );
@@ -1245,6 +1251,7 @@ final class Psalm
         }
         if ($force_jit && !$hasJit) {
             $progress->write('Exiting because --force-jit was set but JIT is not available.' . PHP_EOL . PHP_EOL);
+            TestExitGuard::setExitStatus(1);
             exit(1);
         }
 
@@ -1273,6 +1280,7 @@ final class Psalm
             
             fwrite(STDERR, $err);
             if (getenv('PSALM_IGNORE_NO_OVERCOMMIT') !== '1') {
+                TestExitGuard::setExitStatus(1);
                 exit(1);
             }
         }
@@ -1401,8 +1409,7 @@ final class Psalm
 
         if (isset($options['use-baseline'])) {
             if (!is_string($options['use-baseline'])) {
-                fwrite(STDERR, '--use-baseline must be a string' . PHP_EOL);
-                exit(1);
+                CliUtils::rejectUsage('--use-baseline must be a string');
             }
 
             $baseline_file_path = $options['use-baseline'];

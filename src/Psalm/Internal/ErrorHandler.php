@@ -12,7 +12,6 @@ use function error_reporting;
 use function fwrite;
 use function implode;
 use function ini_set;
-use function register_shutdown_function;
 use function set_error_handler;
 use function set_exception_handler;
 
@@ -27,10 +26,6 @@ final class ErrorHandler
     private static bool $exceptions_enabled = true;
 
     private static string $args = '';
-
-    private static bool $shutdown_function_registered = false;
-
-    private static ?int $unfinished_exit_status = null;
 
     /**
      * @param array<int,string> $argv
@@ -55,25 +50,6 @@ final class ErrorHandler
             return $f();
         } finally {
             self::$exceptions_enabled = true;
-        }
-    }
-
-    /**
-     * Until this is called with null, the process ends with this status, whatever ends it: a crash, or an exit() of a
-     * plugin, also in a shutdown function. The first call has to come before the first code of the project runs, as an
-     * exit() in a shutdown function skips those registered later.
-     */
-    public static function setUnfinishedExitStatus(?int $exit_status): void
-    {
-        self::$unfinished_exit_status = $exit_status;
-
-        if (!self::$shutdown_function_registered) {
-            self::$shutdown_function_registered = true;
-            register_shutdown_function(static function (): void {
-                if (self::$unfinished_exit_status !== null) {
-                    exit(self::$unfinished_exit_status);
-                }
-            });
         }
     }
 

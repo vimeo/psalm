@@ -92,6 +92,7 @@ echo strlen($json);                // error: PossiblyFalseArgument
 | Exit status | Meaning |
 |---|---|
 | `0` | Psalm checked all fixtures and found what they expect, and nothing else |
+| `1` | Psalm can't start: an option or the config is wrong, or the Composer autoloader is missing |
 | `2` | An expectation isn't met, or there is another error |
 | `255` | Something wasn't checked ([UncheckedTest](issues/UncheckedTest.md)), or Psalm crashed or was ended by a plugin |
 
@@ -139,7 +140,8 @@ assertType('int', $one); // AssertTypeMismatch: Expected int, actual 1
 - Comments and `assertType()` calls count in every file of `<projectFiles>`. In `fixtures/` and `support/`, a file Psalm didn't analyze fails the run.
 - The baseline and the caches aren't used, so `--no-cache` isn't needed.
 - With [taint analysis](../security_analysis/index.md), Psalm 6 only reports `Tainted*` issues and a `ParseError` in the code: an `// error:` comment for any other issue isn't met. What `--test` itself finds, such as an `AssertTypeMismatch`, and issues about the config, such as `UnusedIssueHandlerSuppression`, still count. Give the taint fixtures a directory and a config of their own.
-- File paths and the options that write a baseline, or clear or consolidate the cache, are refused with exit status `1`.
+- File paths, `--init` and the options that write a baseline, or clear or consolidate the cache, are refused with exit status `1`.
+- An `exit()` in your code or in a plugin doesn't hide a failure, also in a shutdown function. An `exit()` in a destructor can: it replaces the exit status of the run.
 
 ### JSON receipt
 
