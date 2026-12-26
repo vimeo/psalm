@@ -24,13 +24,10 @@ use function basename;
 use function bin2hex;
 use function count;
 use function ctype_xdigit;
-use function error_clear_last;
-use function error_get_last;
 use function fclose;
 use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
-use function flock;
 use function fopen;
 use function fread;
 use function fseek;
@@ -46,10 +43,8 @@ use function implode;
 use function ini_get;
 use function intdiv;
 use function is_dir;
-use function is_file;
 use function iterator_to_array;
 use function min;
-use function mkdir;
 use function pack;
 use function random_bytes;
 use function rename;
@@ -68,7 +63,6 @@ use function unpack;
 use const DIRECTORY_SEPARATOR;
 use const LOCK_EX;
 use const LOCK_SH;
-use const LOCK_UN;
 
 /**
  * A key/value store with one file per entry (or, after consolidate(), one data file for all of them).
@@ -94,7 +88,7 @@ final class Cache
     private const LAYOUT_VERSION = '5';
     private const RECORD_PREFIX_LENGTH = 28;
     private const DIGEST_LENGTH = 16;
-    private const CONSOLIDATED_INDEX = 'consolidated';
+    public const CONSOLIDATED_INDEX = 'consolidated';
     private const TEMP_SUFFIX = '.tmp';
     private const DICTIONARY_SAMPLES = 14;
     private const DICTIONARY_SAMPLE_LENGTH = 8192;
@@ -137,6 +131,9 @@ final class Cache
     /** @var resource|null */
     private mixed $lock = null;
 
+    /** @var resource|null keeps CacheGc from deleting the directory of the project */
+    private readonly mixed $project_lock;
+
     private readonly bool $arrayCache;
 
     private readonly bool $persistent;
@@ -158,10 +155,13 @@ final class Cache
         $this->persistent = $mode !== CacheMode::Memory;
         $this->read_only = $mode === CacheMode::ReadOnly;
         if (!$this->persistent) {
+            $this->project_lock = null;
+
             return;
         }
 
-        $dir = $mode->getDirectory($config) . DIRECTORY_SEPARATOR . $subdir;
+        $project_dir = (string) $mode->getDirectory($config);
+        $dir = $project_dir . DIRECTORY_SEPARATOR . $subdir;
 
         $hash = hash_init('xxh128');
         foreach ($dependencies as $dep) {
@@ -185,31 +185,10 @@ final class Cache
         $dir .= DIRECTORY_SEPARATOR . hash_final($hash);
 
         $this->dir = $dir.DIRECTORY_SEPARATOR;
-        if ($this->read_only) {
-            // the lock of a cache that exists keeps consolidate() from replacing the data file under the reader;
-            // --clear-cache can delete it after is_file()
-            $lock = is_file($this->dir . 'lock') ? self::quietly(fn() => fopen($this->dir . 'lock', 'r')) : false;
-            if ($lock !== false) {
-                flock($lock, LOCK_SH);
-                $this->lock = $lock;
-            }
-        } else {
-            if (!is_dir($this->dir)) {
-                error_clear_last();
-                // Another process may create the directory between the check and mkdir() (#4483)
-                if (!@mkdir($this->dir, 0777, true) && !is_dir($this->dir)) {
-                    $reason = error_get_last()['message'] ?? null;
-                    throw new RuntimeException(
-                        'Failed to create ' . $this->dir . ' cache directory' . ($reason !== null ? ": $reason" : ''),
-                    );
-                }
-            }
-
-            $lock = fopen($this->dir.'lock', 'c');
-            assert($lock !== false);
-            flock($lock, LOCK_SH);
-            $this->lock = $lock;
-        }
+        // before the directory in it, which a collector may be deleting
+        $this->project_lock = CacheGc::lock($project_dir, LOCK_SH, !$this->read_only);
+        // the lock of a read-only cache that exists keeps consolidate() from replacing the data file under the reader
+        $this->lock = CacheGc::lock($dir, LOCK_SH, !$this->read_only);
 
         $this->readConsolidatedIndex();
     }
@@ -288,8 +267,7 @@ final class Cache
             return;
         }
 
-        flock($this->lock, LOCK_UN);
-        flock($this->lock, LOCK_EX);
+        $this->relock(LOCK_EX);
         // another process may have consolidated the cache since this one opened it
         $this->readConsolidatedIndex();
 
@@ -413,8 +391,19 @@ final class Cache
         $this->consolidated_path = $this->dir . $data_file;
         $this->consolidated_serializer = $consolidated_zstd ?? $this->serializer;
 
-        flock($this->lock, LOCK_UN);
-        flock($this->lock, LOCK_SH);
+        $this->relock(LOCK_SH);
+    }
+
+    /** Opens the directory again, as a collector may delete it (not the one of the project) while it is not locked */
+    private function relock(int $operation): void
+    {
+        assert($this->project_lock !== null);
+        $lock = $this->lock;
+        $this->lock = null;
+        if ($lock !== null) {
+            fclose($lock);
+        }
+        $this->lock = CacheGc::lock($this->dir, $operation, true);
     }
 
     /**
@@ -883,7 +872,7 @@ final class Cache
      * @param callable(): R $operation
      * @return R
      */
-    private static function quietly(callable $operation): mixed
+    public static function quietly(callable $operation): mixed
     {
         set_error_handler(static fn(): bool => true);
         try {

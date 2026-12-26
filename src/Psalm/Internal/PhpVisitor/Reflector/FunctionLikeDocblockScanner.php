@@ -27,10 +27,12 @@ use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\FunctionDocblockComment;
+use Psalm\Internal\Scanner\TemplateTag;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\PurityWildcard;
 use Psalm\Internal\Type\TemplateDefaults;
+use Psalm\Internal\Type\TemplateLowerBoundDeclaration;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeParser;
@@ -2419,24 +2421,36 @@ final class FunctionLikeDocblockScanner
         $storage->template_types = [];
 
         $defining_id = 'fn-' . strtolower($cased_function_id);
-        $template_names = array_column($docblock_info->templates, 0);
+
+        // several files may declare the function, each conditionally and with a lower bound of its own
+        if ($storage instanceof FunctionStorage
+            && !str_ends_with($cased_function_id, ':closure')
+            && array_any(
+                $docblock_info->templates,
+                static fn(TemplateTag $template): bool => $template->lower_bound !== null,
+            )
+        ) {
+            $defining_id .= '@' . $codebase->config->shortenFileName($file_storage->file_path);
+        }
+
+        $template_names = array_column($docblock_info->templates, 'name');
         // a bound may name a template declared after it
         $declared_template_types = array_fill_keys($template_names, [$defining_id => Type::getMixed()]);
         $dependent_bounds = [];
 
-        foreach ($docblock_info->templates as $template_map) {
-            $template_name = $template_map[0];
+        foreach ($docblock_info->templates as $template) {
+            $template_name = $template->name;
             $template_type = Type::getMixed();
 
-            if ($template_map[1] !== null && $template_map[2] !== null) {
-                if (!trim($template_map[2])) {
+            if ($template->upper_bound !== null) {
+                if (trim($template->upper_bound) === '') {
                     $storage->docblock_issues[] = new InvalidDocblock(
                         'Template ' . $template_name . ' missing as type',
                         $location,
                     );
                 } else {
                     try {
-                        $type_string = ClassLikeDocblockParser::getTagType($template_map[2]);
+                        $type_string = ClassLikeDocblockParser::getTagType($template->upper_bound);
                         $other_templates = array_map(
                             preg_quote(...),
                             array_diff($template_names, [$template_name]),
@@ -2523,7 +2537,7 @@ final class FunctionLikeDocblockScanner
 
         [$storage->template_defaults, $storage->template_default_locations, $default_issues]
             = TemplateDefaults::parseDefaults(
-                $docblock_info->template_defaults,
+                $docblock_info->templates,
                 $storage->template_types,
                 $storage->template_types + $template_types,
                 array_fill_keys($docblock_info->purity_templates, true),
@@ -2536,6 +2550,21 @@ final class FunctionLikeDocblockScanner
                 new TypeScanner($codebase->scanner, $file_storage, $storage->template_types),
             );
         $storage->docblock_issues = [...$storage->docblock_issues, ...$default_issues];
+
+        // a stub declaring the templates of a function-like it overrides replaces their lower bounds too
+        [$storage->type_template_lower_bounds, $lower_bound_issues] = TemplateLowerBoundDeclaration::parse(
+            $docblock_info->templates,
+            $storage->template_types,
+            $storage->template_types + $template_types,
+            $aliases,
+            $type_aliases,
+            $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->name : null,
+            $classlike_storage?->parent_class,
+            $location,
+            $cased_function_id,
+            new TypeScanner($codebase->scanner, $file_storage, $storage->template_types),
+        );
+        $storage->docblock_issues = [...$storage->docblock_issues, ...$lower_bound_issues];
 
         return array_merge($template_types, $storage->template_types);
     }
@@ -2598,10 +2627,12 @@ final class FunctionLikeDocblockScanner
             ? $signature_return_type
             : null;
 
-        foreach ($template_types as $template_name => $bounds) {
-            if (!isset($bounds[$defining_id])
-                || !$bounds[$defining_id]->isVanillaMixed()
-                || isset($docblock_info->template_defaults[$template_name])
+        foreach ($docblock_info->templates as $template) {
+            $template_name = $template->name;
+
+            if ($template->default !== null
+                || !isset($template_types[$template_name][$defining_id])
+                || !$template_types[$template_name][$defining_id]->isVanillaMixed()
             ) {
                 continue;
             }

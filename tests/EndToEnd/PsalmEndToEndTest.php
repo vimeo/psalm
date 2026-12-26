@@ -217,6 +217,22 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             'loading the plugin file %aPlugin.php: the code it ran called exit() or die().'
                 . ' The last file it included is %aPlugin.php',
         ];
+        $plugin = static fn(string $interface, string $method): array => [
+            'composer.json' => '{"autoload":{"classmap":["lib/"],"files":["boot.php"]}}',
+            'psalm.xml' => $config('<pluginClass class="Plugin"/>'),
+            'lib/Plugin.php' => "<?php\nfinal class Plugin implements Psalm\\Plugin\\$interface {\n$method\n}\n",
+        ];
+        yield 'exit in the constructor of a plugin' => [
+            $plugin('PluginInterface', 'public function __construct() { exit(0); }'),
+            'constructing the plugin Plugin: the code it ran called exit() or die().',
+        ];
+        yield 'exit where a plugin registers its hooks' => [
+            $plugin(
+                'PluginEntryPointInterface',
+                'public function __invoke($registration, $config = null): void { exit(0); }',
+            ),
+            'initializing the plugin Plugin: the code it ran called exit() or die().',
+        ];
         yield 'exit in the class of a plugin another autoloader finds' => [
             [
                 'boot.php' => $autoloader,
