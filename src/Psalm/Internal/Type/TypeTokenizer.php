@@ -47,6 +47,16 @@ final class TypeTokenizer
     ];
 
     /**
+     * The scalars that `boolean`, `integer`, `double` and `real` mean, written in another case
+     */
+    private const SCALAR_NAMES_OF_CLASSES = [
+        'boolean' => 'bool',
+        'integer' => 'int',
+        'double' => 'float',
+        'real' => 'float',
+    ];
+
+    /**
      * @var array<string, bool|int>
      */
     public const PSALM_RESERVED_WORDS = [
@@ -398,8 +408,8 @@ final class TypeTokenizer
     /**
      * Replaces each `empty` or `falsy` of an assertion with the values `empty()` is true for, instead of `never`
      *
-     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
-     * @return list<array{0: string, 1: int, 2?: string, 3?: string}>
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $type_tokens
+     * @return list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}>
      * @psalm-pure
      */
     private static function replaceFalsyKeywords(array $type_tokens): array
@@ -426,7 +436,7 @@ final class TypeTokenizer
      * Whether the token at `$i` is the `invariant` keyword before a type argument (`Foo<invariant Bar>`), not a
      * class named `invariant` (`Foo<invariant>`, `Foo<invariant|Bar>`)
      *
-     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $type_tokens
      * @psalm-pure
      */
     public static function isInvariantKeyword(array $type_tokens, int $i): bool
@@ -443,7 +453,7 @@ final class TypeTokenizer
     /**
      * Whether the token at `$i` is a key of a shape, optional or not, as the `a` of `array{a?: int}`
      *
-     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $type_tokens
      * @psalm-pure
      */
     public static function isShapeKey(array $type_tokens, int $i): bool
@@ -459,7 +469,7 @@ final class TypeTokenizer
     /**
      * @param array<string, mixed>|null       $template_type_map
      * @param array<string, TypeAlias>|null   $type_aliases
-     * @return list<array{0: string, 1: int, 2?: string, 3?: string}>
+     * @return list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}>
      * @psalm-external-mutation-free
      */
     public static function getFullyQualifiedTokens(
@@ -616,15 +626,22 @@ final class TypeTokenizer
                     $token,
                     $aliases,
                 );
+
+                // `Boolean` is the scalar if no class has the name, known once every file is scanned
+                $scalar = self::SCALAR_NAMES_OF_CLASSES[strtolower($token)] ?? null;
+
+                if ($scalar !== null && !isset($aliases->uses[strtolower($token)])) {
+                    $type_tokens[$i][4] = $scalar;
+                }
             }
         }
 
-        /** @var list<array{0: string, 1: int, 2?: string, 3?: string}> */
+        /** @var list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> */
         return $type_tokens;
     }
 
     /**
-     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $type_tokens
      * @psalm-pure
      */
     private static function isBuiltinClosure(array $type_tokens, int $i): bool
@@ -640,7 +657,7 @@ final class TypeTokenizer
      * The `>` that ends the templates of a callable type starting at the `<` at `$i`, if followed by `(`:
      * `Closure<T>(T): T` is the built-in type, while `Closure<int>` may be a class of the namespace
      *
-     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $type_tokens
      * @psalm-pure
      */
     public static function findTemplateHeaderEnd(array $type_tokens, int $i): ?int
@@ -665,7 +682,7 @@ final class TypeTokenizer
      * bound of a template of a callable type (`callable<T super Foo>`, which follows a type, where no type can
      * start), where ParseTreeCreator reads it as a keyword; elsewhere it is a class name
      *
-     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $type_tokens
      * @psalm-pure
      */
     private static function isTemplateBoundOf(array $type_tokens, int $i): bool
@@ -685,7 +702,7 @@ final class TypeTokenizer
      * A keyword is no type, while a class named like one has the name as written: `T of super` bounds `T` by the
      * class `super`.
      *
-     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $type_tokens
      * @psalm-pure
      */
     public static function followsType(array $type_tokens, int $i): bool

@@ -112,7 +112,7 @@ final class CommentAnalyzer
     }
 
     /**
-     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $tokens
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $tokens
      * @psalm-pure
      */
     private static function isFollowedByIs(array $tokens, int $offset): bool
@@ -130,8 +130,8 @@ final class CommentAnalyzer
      * The tokens with a reference to a param of the function the comment is in (`$f` in `($f is null ? T : int)`)
      * replaced with the template its conditional return type made of the param, as in the `@return` of the function
      *
-     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $tokens
-     * @return list<array{0: string, 1: int, 2?: string, 3?: string}>
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $tokens
+     * @return list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}>
      */
     private static function replaceParamReferences(array $tokens, FileSource $source): array
     {

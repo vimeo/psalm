@@ -43,6 +43,12 @@ class TNamedObject extends Atomic
     public ?string $imported_constant = null;
 
     /**
+     * The scalar (`bool`, `int` or `float`) a name like `Boolean` written in a docblock is if no class has it, unless
+     * the file imports the name
+     */
+    public ?string $scalar = null;
+
+    /**
      * Whether the object comes from narrowing a value of any type (`isset($mixed['a']['b'])`, `$mixed instanceof I`):
      * it may be of any class, unlike an object whose type is declared
      */
