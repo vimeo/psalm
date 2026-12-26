@@ -28,6 +28,7 @@ use function is_array;
 final class InfiniteRecursionAnalyzer
 {
     /**
+     * @param FunctionLikeAnalyzer<*> $source
      * @param list<Stmt> $stmts
      */
     public static function analyze(
@@ -109,6 +110,7 @@ final class InfiniteRecursionAnalyzer
      * The expressions of a statement that run whenever the statement does
      *
      * @return list<Expr>
+     * @psalm-capabilities read-props
      */
     private static function getEvaluatedExprs(Stmt $stmt): array
     {
@@ -193,9 +195,10 @@ final class InfiniteRecursionAnalyzer
         $sub_exprs = [];
 
         foreach ($expr->getSubNodeNames() as $name) {
-            /** @var mixed */
+            /** @var mixed $sub_node */
             $sub_node = $expr->$name;
 
+            /** @var mixed $node */
             foreach ($sub_node instanceof Node ? [$sub_node] : (is_array($sub_node) ? $sub_node : []) as $node) {
                 if ($node instanceof Expr) {
                     $sub_exprs[] = $node;
