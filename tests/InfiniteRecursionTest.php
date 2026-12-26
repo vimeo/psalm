@@ -131,6 +131,47 @@ final class InfiniteRecursionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'callsInAFinallyThatTheTryMayNeverReach' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function stop(): never {
+                        exit(1);
+                    }
+
+                    final class A {
+                        public function exits(): void {
+                            try {
+                                exit(0);
+                            } finally {
+                                $this->exits();
+                            }
+                        }
+
+                        public function loopsForever(): void {
+                            try {
+                                while (true) {
+                                    echo 1;
+                                }
+                            } finally {
+                                $this->loopsForever();
+                            }
+                        }
+
+                        public function callsCodeThatNeverReturns(): void {
+                            try {
+                                echo 1;
+                            } catch (RuntimeException $e) {
+                                stop();
+                            } finally {
+                                $this->callsCodeThatNeverReturns();
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callOfAGlobalFunctionWithTheNameOfANamespacedOne' => [
                 'code' => <<<'PHP'
                     <?php
@@ -248,6 +289,36 @@ final class InfiniteRecursionTest extends TestCase
                                 $this->retry($attempts);
                             } catch (RuntimeException $e) {
                             }
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InfiniteRecursion',
+            ],
+            'callInAFinallyAfterAReturnInTheTry' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        public function close(): int {
+                            try {
+                                return 1;
+                            } finally {
+                                $this->close();
+                            }
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InfiniteRecursion',
+            ],
+            'callInAFinallyAfterACatchThatReturns' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function flushBuffer(): void {
+                        try {
+                            echo 1;
+                        } catch (RuntimeException $e) {
+                            return;
+                        } finally {
+                            flushBuffer();
                         }
                     }
                     PHP,

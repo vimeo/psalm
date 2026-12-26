@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer\FunctionLike;
 use PhpParser\Node;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Stmt;
+use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\FunctionAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
@@ -81,9 +82,13 @@ final class InfiniteRecursionAnalyzer
     ): ?Expr {
         foreach ($stmts as $stmt) {
             $call = match (true) {
-                $stmt instanceof Stmt\Block,
-                $stmt instanceof Stmt\TryCatch
+                $stmt instanceof Stmt\Block
                     => self::findCall($statements_analyzer, $stmt->stmts, $own_id, $context_self),
+                $stmt instanceof Stmt\TryCatch
+                    => self::findCall($statements_analyzer, $stmt->stmts, $own_id, $context_self)
+                        ?? ($stmt->finally !== null && !self::mayStopBeforeFinally($statements_analyzer, $stmt)
+                            ? self::findCall($statements_analyzer, $stmt->finally->stmts, $own_id, $context_self)
+                            : null),
                 default => self::findCallInExprs(
                     $statements_analyzer,
                     self::getEvaluatedExprs($stmt),
@@ -104,6 +109,31 @@ final class InfiniteRecursionAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * Whether the try or a catch may end without running the finally: by exiting, looping forever or calling code
+     * that never returns
+     */
+    private static function mayStopBeforeFinally(StatementsAnalyzer $statements_analyzer, Stmt\TryCatch $stmt): bool
+    {
+        $stmts = $stmt->stmts;
+
+        foreach ($stmt->catches as $catch) {
+            $stmts = [...$stmts, ...$catch->stmts];
+        }
+
+        return (new NodeFinder())->findFirst(
+            $stmts,
+            static fn(Node $node): bool => $node instanceof Expr\Exit_
+                || $node instanceof Stmt\While_
+                || $node instanceof Stmt\Do_
+                || $node instanceof Stmt\For_
+                || $node instanceof Stmt\Foreach_
+                || $node instanceof Stmt\Goto_
+                || ($node instanceof Expr\CallLike
+                    && $statements_analyzer->node_data->getType($node)?->isNever() === true),
+        ) !== null;
     }
 
     /**
