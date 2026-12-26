@@ -280,7 +280,49 @@ final class ReflectionReferenceFromArrayElementTest extends TestCase
             ',
             'assertions' => [
                 '$r===' => 'ReflectionReference|null',
+                '$a===' => 'mixed',
             ],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'byRefElementPreservesVarType' => [
+            'code' => '<?php
+                function test(int &$var): void {
+                    $parentRef = ReflectionReference::fromArrayElement([&$var], 0)->getId();
+                    /** @psalm-check-type-exact $var = int */
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['UnusedVariable'],
+            'php_version' => '8.0',
+        ];
+
+        yield 'byRefElementPreservesLocalAndNamedArgType' => [
+            'code' => '<?php
+                $a = 1;
+                $b = "hello";
+                ReflectionReference::fromArrayElement([&$a], 0);
+                ReflectionReference::fromArrayElement(key: 0, array: [&$b]);
+            ',
+            'assertions' => [
+                '$a===' => '1',
+                '$b===' => "'hello'",
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'byRefArrayElementPreservesType' => [
+            'code' => '<?php
+                /** @param array{k: int} $arr */
+                function testArr(array $arr): void {
+                    ReflectionReference::fromArrayElement([&$arr["k"]], 0);
+                    $v = $arr["k"];
+                    /** @psalm-check-type-exact $v = int */
+                }
+            ',
+            'assertions' => [],
             'ignored_issues' => [],
             'php_version' => '8.0',
         ];
@@ -300,6 +342,31 @@ final class ReflectionReferenceFromArrayElementTest extends TestCase
             'error_message' => 'PossiblyNullReference',
             'error_levels' => [],
             'php_version' => '8.0',
+        ];
+
+        yield 'byRefGlobalsIsParseError' => [
+            'code' => '<?php
+                ReflectionReference::fromArrayElement([&$GLOBALS], 0);
+            ',
+            'error_message' => 'ParseError',
+            'error_levels' => [],
+            'php_version' => '8.1',
+        ];
+
+        yield 'byRefReadonlyPropertyIsInaccessibleProperty' => [
+            'code' => '<?php
+                class C {
+                    public readonly int $p;
+                    public function __construct() {
+                        $this->p = 1;
+                    }
+                }
+                $c = new C();
+                ReflectionReference::fromArrayElement([&$c->p], 0);
+            ',
+            'error_message' => 'InaccessibleProperty',
+            'error_levels' => [],
+            'php_version' => '8.1',
         ];
     }
 }

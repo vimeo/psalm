@@ -273,6 +273,18 @@ final class ArgumentsAnalyzer
         $union_receiver_assertions = UnionReceiverAssertions::forArguments($args, $context);
         $union_receiver_assertions?->startArguments($statements_analyzer);
 
+        $read_only_ref_array = null;
+        if ($method_id !== null && strtolower($method_id) === 'reflectionreference::fromarrayelement') {
+            $array_arg = self::getArgByPositionOrName($args, 0, 'array');
+            if ($array_arg !== null
+                && $array_arg->value instanceof PhpParser\Node\Expr\Array_
+                && !$array_arg->value->hasAttribute(ArrayAnalyzer::READ_ONLY_REF_ARRAY_ATTRIBUTE)
+            ) {
+                $read_only_ref_array = $array_arg->value;
+                $read_only_ref_array->setAttribute(ArrayAnalyzer::READ_ONLY_REF_ARRAY_ATTRIBUTE, true);
+            }
+        }
+
         try {
             $result = self::analyzeArguments(
                 $statements_analyzer,
@@ -286,6 +298,12 @@ final class ArgumentsAnalyzer
             $context->inside_negation = $was_inside_negation;
             $context->inside_assert = $was_inside_assert;
             $union_receiver_assertions?->endArguments($statements_analyzer);
+
+            if ($read_only_ref_array !== null) {
+                $attributes = $read_only_ref_array->getAttributes();
+                unset($attributes[ArrayAnalyzer::READ_ONLY_REF_ARRAY_ATTRIBUTE]);
+                $read_only_ref_array->setAttributes($attributes);
+            }
         }
 
         // the callee may call a callable it is given, which may write properties of its object or of what a closure

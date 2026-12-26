@@ -88,6 +88,8 @@ final class ArrayAnalyzer
      */
     public const MAX_SHAPE_COMBINATIONS = 64;
 
+    public const READ_ONLY_REF_ARRAY_ATTRIBUTE = 'psalm_read_only_ref_array';
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Array_ $stmt,
@@ -104,6 +106,7 @@ final class ArrayAnalyzer
 
         $array_creation_info = new ArrayCreationInfo();
         $array_creation_info->is_command = $stmt->hasAttribute(ShellCommandTaints::COMMAND_ATTRIBUTE);
+        $array_creation_info->is_read_only_ref_array = $stmt->hasAttribute(self::READ_ONLY_REF_ARRAY_ATTRIBUTE);
 
         // the array built with each shape kept apart in the arrays unpacked, once one has such shapes
         $shape_creation_infos = null;
@@ -767,23 +770,25 @@ final class ArrayAnalyzer
                 ArgumentsAnalyzer::handleByRefPropertyFetch($statements_analyzer, $context, $item->value);
             }
 
-            $var_id = ExpressionIdentifier::getExtendedVarId(
-                $item->value,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
+            if (!$array_creation_info->is_read_only_ref_array) {
+                $var_id = ExpressionIdentifier::getExtendedVarId(
+                    $item->value,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                );
 
-            if ($var_id) {
-                if (isset($context->vars_in_scope[$var_id])) {
-                    $context->removeDescendents(
-                        $var_id,
-                        $context->vars_in_scope[$var_id],
-                        null,
-                        $statements_analyzer,
-                    );
+                if ($var_id) {
+                    if (isset($context->vars_in_scope[$var_id])) {
+                        $context->removeDescendents(
+                            $var_id,
+                            $context->vars_in_scope[$var_id],
+                            null,
+                            $statements_analyzer,
+                        );
+                    }
+
+                    $context->vars_in_scope[$var_id] = Type::getMixed();
                 }
-
-                $context->vars_in_scope[$var_id] = Type::getMixed();
             }
         }
 
