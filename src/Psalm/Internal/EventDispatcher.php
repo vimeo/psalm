@@ -589,22 +589,16 @@ final class EventDispatcher
     {
         foreach ($this->after_codebase_populated as $handler) {
             try {
-                ErrorHandler::runProjectCode(
-                    'running ' . $handler . '::afterCodebasePopulated()',
-                    static function () use ($handler, $event): void {
-                        if (Perf\Collector::$enabled) {
-                            Perf\Collector::timed(
-                                [$handler, 'afterCodebasePopulated'],
-                                $event,
-                                $handler,
-                                'AfterCodebasePopulated',
-                            );
-                        } else {
-                            $handler::afterCodebasePopulated($event);
-                        }
-                    },
-                    may_fork: true,
-                );
+                if (Perf\Collector::$enabled) {
+                    Perf\Collector::timed(
+                        [$handler, 'afterCodebasePopulated'],
+                        $event,
+                        $handler,
+                        'AfterCodebasePopulated',
+                    );
+                } else {
+                    $handler::afterCodebasePopulated($event);
+                }
             } catch (Throwable $e) {
                 CrashContext::recordHook($e, AfterCodebasePopulatedInterface::class, $handler);
                 throw $e;
