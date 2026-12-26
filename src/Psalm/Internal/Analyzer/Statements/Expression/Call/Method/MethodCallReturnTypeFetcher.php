@@ -1729,7 +1729,8 @@ final class MethodCallReturnTypeFetcher
         );
         // the caller can't fix the return type, so the issues say where it is written
         $issue_note = IssueBuffer::setIssueNote(
-            'the return type of ' . $method_id . '(), declared in ' . $return_type_location->getShortSummary(),
+            'the return type of ' . $codebase->methods->getCasedMethodId($method_id) . '(), declared in '
+                . $return_type_location->getShortSummary(),
         );
 
         try {
