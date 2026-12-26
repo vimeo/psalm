@@ -1130,6 +1130,137 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\C' => 'Other\D',
                 ],
             ],
+            'moveClassWithTheNamesInItsAnonymousClass' => [
+                'input' => '<?php
+                    namespace Ns {
+                        class A {
+                            public function make(D $d): object {
+                                $bound = (function (): D {
+                                    return new D();
+                                })->call(new class {});
+
+                                return new class ($d) extends D implements I {
+                                    use T;
+
+                                    public ?D $p = null;
+
+                                    /** @param D $x */
+                                    public function same(D $d, $x): D {
+                                        echo D::class;
+                                        $e = new class extends D {};
+                                        return new D();
+                                    }
+                                };
+                            }
+                        }
+                    }
+
+                    namespace Ns {
+                        interface I {}
+                        trait T {}
+                        class D {}
+                    }',
+                'output' => '<?php
+                    namespace Other {
+                        class A {
+                            public function make(\Ns\D $d): object {
+                                $bound = (function (): \Ns\D {
+                                    return new \Ns\D();
+                                })->call(new class {});
+
+                                return new class ($d) extends \Ns\D implements \Ns\I {
+                                    use \Ns\T;
+
+                                    public ?\Ns\D $p = null;
+
+                                    /** @param \Ns\D $x */
+                                    public function same(\Ns\D $d, $x): \Ns\D {
+                                        echo \Ns\D::class;
+                                        $e = new class extends \Ns\D {};
+                                        return new \Ns\D();
+                                    }
+                                };
+                            }
+                        }
+                    }
+
+                    namespace Ns {
+                        interface I {}
+                        trait T {}
+                        class D {}
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Other\A',
+                ],
+            ],
+            'moveClassKeepsSelfInItsAnonymousClass' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public function make(): object {
+                            return new class {
+                                const C = 1;
+
+                                /**
+                                 * @param A $a
+                                 * @return self
+                                 */
+                                public function same(A $a): self {
+                                    echo self::C . static::class . A::class;
+                                    return new self();
+                                }
+                            };
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Other;
+
+                    class B {
+                        public function make(): object {
+                            return new class {
+                                const C = 1;
+
+                                /**
+                                 * @param B $a
+                                 * @return self
+                                 */
+                                public function same(B $a): self {
+                                    echo self::C . static::class . B::class;
+                                    return new self();
+                                }
+                            };
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Other\B',
+                ],
+            ],
+            'renameClassNextToAFileClosureBoundToAnAnonymousObject' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+                    class D {}
+
+                    $o = new class {};
+                    (function (): D {
+                        return new D();
+                    })->call($o);',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+                    class D {}
+
+                    $o = new class {};
+                    (function (): D {
+                        return new D();
+                    })->call($o);',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
             'renameClassKeepsTheWordsWrittenLikeAnImport' => [
                 'input' => '<?php
                     namespace Ns {

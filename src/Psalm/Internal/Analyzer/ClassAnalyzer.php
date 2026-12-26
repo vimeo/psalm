@@ -4276,7 +4276,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             return;
         }
 
-        if ($codebase->alter_code && $codebase->classes_to_move) {
+        if ($codebase->alter_code) {
             $codebase->classlikes->handleClassLikeReferenceInMigration(
                 $codebase,
                 $this,
