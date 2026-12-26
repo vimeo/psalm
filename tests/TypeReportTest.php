@@ -548,8 +548,8 @@ final class TypeReportTest extends TestCase
                 " assign \$a = '%FF' ~0ab6cea6" => "'%FF ~96bcd8cc'",
                 " assign \$b = '%FE' ~6df49cbc" => "'%FE ~d3d761ef'",
                 " assign \$c = '%FF'" => "'%FF'",
-                ' assign $d = new Caf%E9() ~c0f162e8' => 'Caf%E9',
-                ' new new Caf%E9() ~6310e46e' => 'Caf%E9',
+                ' assign $d = new Caf%E9() ~c0f162e8' => 'Caf%E9 ~c26a613c',
+                ' new new Caf%E9() ~6310e46e' => 'Caf%E9 ~c26a613c',
             ],
         ];
 

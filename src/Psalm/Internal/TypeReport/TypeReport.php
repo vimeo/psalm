@@ -44,8 +44,8 @@ use const SORT_STRING;
  * The types a run inferred, for `--type-report`
  *
  * The sites of a file come from its code alone. The types come from the node data an analysis ended with, by site and
- * by what the code was analysed for: the class using the trait it is in, say (see TypeCollector). One analysis reports a
- * file with its classes, so joining the results of the workers gives the same whatever their order.
+ * by what the code was analysed for: the class using the trait it is in, say (see TypeCollector). One analysis reports
+ * a file with its classes, so joining the results of the workers gives the same whatever their order.
  *
  * @internal
  * @psalm-type Site = array{string, int, string, string, string} the id, the line, the symbol, the kind and the code

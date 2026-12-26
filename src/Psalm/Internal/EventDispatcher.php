@@ -660,7 +660,12 @@ final class EventDispatcher
         foreach ($this->after_assignment_checks as $handler) {
             try {
                 if (Perf\Collector::$enabled) {
-                    Perf\Collector::timed([$handler, 'afterAssignmentAnalysis'], $event, $handler, 'AfterAssignmentAnalysis');
+                    Perf\Collector::timed(
+                        [$handler, 'afterAssignmentAnalysis'],
+                        $event,
+                        $handler,
+                        'AfterAssignmentAnalysis',
+                    );
                 } else {
                     $handler::afterAssignmentAnalysis($event);
                 }
