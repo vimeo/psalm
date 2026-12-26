@@ -6078,6 +6078,40 @@ final class ArrayAssignmentTest extends TestCase
                     /** @psalm-suppress MixedMethodCall */
                     $a->offsetExists("baz");',
             ],
+            'globalsItemIsTheGlobalVariableOutsideFunctions' => [
+                'code' => '<?php
+                    $title = null;
+                    $GLOBALS["title"] = "a";
+                    echo strlen($title);
+
+                    $GLOBALS["name"] = null;
+                    $name = "b";
+                    echo strlen($GLOBALS["name"]);
+
+                    $list = ["k" => 1];
+                    $GLOBALS["list"]["k"] = "x";
+
+                    $count = 1;
+                    $GLOBALS["count"]++;
+
+                    $text = "a";
+                    $GLOBALS["text"] .= "b";
+
+                    $GLOBALS["created"] = 5;
+
+                    function f(): int {
+                        $local = 1;
+                        $GLOBALS["local"] = "x";
+
+                        return $local;
+                    }',
+                'assertions' => [
+                    '$list===' => "array{k: 'x'}",
+                    '$count===' => '2',
+                    '$text===' => "'ab'",
+                    '$created===' => '5',
+                ],
+            ],
             'implementsArrayAccessInheritingDocblock' => [
                 'code' => '<?php
                     /**
@@ -10564,6 +10598,13 @@ final class ArrayAssignmentTest extends TestCase
                         return $payload;
                     }',
                 'error_message' => 'MixedArrayAssignment',
+            ],
+            'itemWrittenThroughGlobalsIsCheckedInTheGlobalVariable' => [
+                'code' => '<?php
+                    $list = ["k" => 1];
+                    $GLOBALS["list"]["k"] = "x";
+                    echo intdiv($list["k"], 2);',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33',
             ],
             'objectKeyNextToAKnownKey' => [
                 'code' => '<?php

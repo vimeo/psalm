@@ -7741,7 +7741,7 @@ final class FunctionCallTest extends TestCase
                     $y2 = date("Y", 10000);
                     $F2 = date("F", 10000);
                     /** @psalm-suppress MixedArgument */
-                    $F3 = date("F", $GLOBALS["F3"]);
+                    $F3 = date("F", $GLOBALS["timestamp"]);
                     $gm_y = gmdate("Y");
                     $gm_ym = gmdate("Ym");
                     $gm_m = gmdate("m");
@@ -7749,7 +7749,7 @@ final class FunctionCallTest extends TestCase
                     $gm_y2 = gmdate("Y", 10000);
                     $gm_F2 = gmdate("F", 10000);
                     /** @psalm-suppress MixedArgument */
-                    $gm_F3 = gmdate("F", $GLOBALS["F3"]);',
+                    $gm_F3 = gmdate("F", $GLOBALS["timestamp"]);',
                 'assertions' => [
                     '$y===' => 'numeric-string',
                     '$ym===' => 'numeric-string',
