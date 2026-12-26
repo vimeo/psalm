@@ -1169,9 +1169,11 @@ final class FunctionLikeDocblockScanner
     }
 
     /**
+     * The rules of an assertion, all of which hold, each a list of alternatives
+     *
      * @param array<string, array<string, Union>> $template_types
      * @param array<string, TypeAlias> $type_aliases
-     * @return non-empty-list<Assertion>|null
+     * @return non-empty-list<non-empty-list<Assertion>>|null
      */
     private static function getAssertionParts(
         Codebase $codebase,
@@ -1204,19 +1206,19 @@ final class FunctionLikeDocblockScanner
         }
 
         if ($assertion_type === 'array-key-exists') {
-            return [$is_negation ? new ArrayKeyDoesNotExist() : new ArrayKeyExists()];
+            return [[$is_negation ? new ArrayKeyDoesNotExist() : new ArrayKeyExists()]];
         }
 
         if ($assertion_type === 'falsy') {
-            return [$is_negation ? new Truthy() : new Falsy()];
+            return [[$is_negation ? new Truthy() : new Falsy()]];
         }
 
         if ($assertion_type === 'truthy') {
-            return [$is_negation ? new Falsy() : new Truthy()];
+            return [[$is_negation ? new Falsy() : new Truthy()]];
         }
 
         if ($assertion_type === 'empty') {
-            return [$is_negation ? new NonEmpty() : new Empty_()];
+            return [[$is_negation ? new NonEmpty() : new Empty_()]];
         }
 
         try {
@@ -1237,7 +1239,9 @@ final class FunctionLikeDocblockScanner
             return null;
         }
 
-        if (($is_negation || $is_loose_equality || $is_strict_equality)
+        // `!A|B` is neither A nor B, but `=A|B` is not one assertion of equality
+        if (!$is_negation
+            && ($is_loose_equality || $is_strict_equality)
             && count($namespaced_type->getAtomicTypes()) > 1
         ) {
             $storage->docblock_issues[] = new InvalidDocblock(
@@ -1275,7 +1279,10 @@ final class FunctionLikeDocblockScanner
             }
         }
 
-        return $assertion_type_parts;
+        // the alternatives of a rule are ORed, but a value is none of the types a negation lists
+        return $is_negation
+            ? array_map(static fn(Assertion $part): array => [$part], $assertion_type_parts)
+            : [$assertion_type_parts];
     }
 
     /**
@@ -2137,7 +2144,7 @@ final class FunctionLikeDocblockScanner
         $assertions = [];
 
         foreach ($docblock_assertions as $assertion) {
-            $assertion_type_parts = self::getAssertionParts(
+            $assertion_rules = self::getAssertionParts(
                 $codebase,
                 $file_storage,
                 $aliases,
@@ -2149,49 +2156,53 @@ final class FunctionLikeDocblockScanner
                 $classlike_storage,
             );
 
-            if (!$assertion_type_parts) {
+            if ($assertion_rules === null) {
                 continue;
             }
 
-            if ($assertion['param_name'] === FunctionLikeDocblockParser::PHP_SAPI_ASSERTION_TARGET) {
-                $assertions[] = new Possibilities(Context::PHP_SAPI_VAR_ID, $assertion_type_parts);
-                continue;
+            $target = self::getAssertionTarget($storage, $location, $assertion['param_name']);
+
+            foreach ($assertion_rules as $assertion_type_parts) {
+                $assertions[] = new Possibilities($target, $assertion_type_parts);
             }
-
-            $offset_target = self::getArrayOffsetTarget($storage, $location, $assertion['param_name']);
-
-            if ($offset_target !== null) {
-                $assertions[] = new Possibilities($offset_target, $assertion_type_parts);
-                continue;
-            }
-
-            foreach ($storage->params as $i => $param) {
-                if ($param->name === $assertion['param_name']) {
-                    $assertions[] = new Possibilities($i, $assertion_type_parts);
-                    continue 2;
-                }
-
-                if (str_starts_with($assertion['param_name'], $param->name.'->')) {
-                    $assertions[] = new Possibilities(
-                        substr_replace($assertion['param_name'], (string) $i, 0, strlen($param->name)),
-                        $assertion_type_parts,
-                    );
-                    continue 2;
-                }
-
-                if (self::isOffsetOfParameter($param, $assertion['param_name'])) {
-                    $assertions[] = new Possibilities($i . ':' . $assertion['param_name'], $assertion_type_parts);
-                    continue 2;
-                }
-            }
-
-            $assertions[] = new Possibilities(
-                (!str_contains($assertion['param_name'], '$') ? '$' : '') . $assertion['param_name'],
-                $assertion_type_parts,
-            );
         }
 
         return $assertions;
+    }
+
+    /**
+     * What the assertion is about: a parameter by its index, something of a parameter, or a variable by its id
+     */
+    private static function getAssertionTarget(
+        FunctionLikeStorage $storage,
+        CodeLocation $location,
+        string $param_name,
+    ): int|string {
+        if ($param_name === FunctionLikeDocblockParser::PHP_SAPI_ASSERTION_TARGET) {
+            return Context::PHP_SAPI_VAR_ID;
+        }
+
+        $offset_target = self::getArrayOffsetTarget($storage, $location, $param_name);
+
+        if ($offset_target !== null) {
+            return $offset_target;
+        }
+
+        foreach ($storage->params as $i => $param) {
+            if ($param->name === $param_name) {
+                return $i;
+            }
+
+            if (str_starts_with($param_name, $param->name.'->')) {
+                return substr_replace($param_name, (string) $i, 0, strlen($param->name));
+            }
+
+            if (self::isOffsetOfParameter($param, $param_name)) {
+                return $i . ':' . $param_name;
+            }
+        }
+
+        return (!str_contains($param_name, '$') ? '$' : '') . $param_name;
     }
 
     /**
