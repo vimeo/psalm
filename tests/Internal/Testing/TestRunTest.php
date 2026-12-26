@@ -112,6 +112,10 @@ final class TestRunTest extends TestCase
         yield 'a semicolon' => ['// error; InvalidArgument'];
         yield 'an equals sign' => ['// error=InvalidArgument'];
         yield 'an equals sign, a list' => ['// error = InvalidArgument, Trace "message"'];
+        yield 'an equals sign, a type of one word' => ['// Error = Trace'];
+        yield 'an equals sign after a typo' => ['// eror = InvalidArgument'];
+        yield 'an equals sign after a typo, a type of one word first' => ['// eror = Trace, InvalidArgument'];
+        yield 'a semicolon after a typo' => ['// eror; InvalidArgument'];
         yield 'three slashes' => ['/// error: InvalidArgument'];
         yield 'two hashes' => ['## error: InvalidArgument'];
         yield 'a block comment without a colon' => ['/* error InvalidArgument */'];
@@ -146,6 +150,13 @@ final class TestRunTest extends TestCase
         yield 'an assignment' => ['// $error = InvalidArgument::class;'];
         yield 'an assignment to a constant' => ['// ERROR = InvalidArgument::class;'];
         yield 'a comparison' => ['// error == InvalidArgument'];
+        yield 'an error number' => ['// errno = ENOENT'];
+        yield 'an error number after a hash' => ['# errno = EACCES'];
+        yield 'an error number after a colon' => ['// errno: ENOENT'];
+        yield 'an error number without a separator' => ['// errno ENOENT'];
+        yield 'an error number in an abbreviation' => ['// err = ENOENT'];
+        yield 'an error number after a semicolon' => ['// err; ENOENT'];
+        yield 'an error number with a text' => ['// err = ENOENT "InvalidArgument"'];
         yield 'a sentence with a type of one word' => ['// error Trace is not reported here'];
         yield 'a sentence with an issue type' => ['// Error InvalidArgument is not reported here'];
         yield 'a sentence with an issue type and a comma' => [

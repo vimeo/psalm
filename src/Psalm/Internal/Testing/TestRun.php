@@ -256,10 +256,17 @@ final class TestRun
             return false;
         }
 
+        // `err = ENOENT` assigns a constant, `err = InvalidArgument` doesn't
+        if (($separator === '=' || $separator === ';') && $lower !== 'error'
+            && !preg_match('/^[^"]*[A-Z]\w*[a-z]\w*[A-Z]/', $items)
+        ) {
+            return false;
+        }
+
         $typos = levenshtein($lower, 'error');
 
-        // other words are two letters off too: `mirror`, `arrow`, `prior`
-        return $typos <= 1 || ($typos === 2 && ($lower[0] === 'e' || $lower[0] === 'r'));
+        // other words are two letters off too: `errno`, `mirror`, `arrow`, `prior`
+        return $typos <= 1 || ($typos === 2 && $lower !== 'errno' && ($lower[0] === 'e' || $lower[0] === 'r'));
     }
 
     private function checkMarkers(string $path, string $contents): void
