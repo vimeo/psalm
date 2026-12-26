@@ -274,7 +274,7 @@ bar&#13;
 
         $totalIssues = ErrorBaseline::countTotalIssues($existingIssues);
 
-        $this->assertSame($totalIssues, 5);
+        $this->assertSame(5, $totalIssues);
     }
 
     public function testCreateShouldAggregateIssuesPerFile(): void
