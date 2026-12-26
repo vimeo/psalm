@@ -322,6 +322,70 @@ final class GlobalConstantsFromCacheTest extends TestCase
     }
 
     /**
+     * Neither with hoistConstants, which makes it a constant of the file: from the cache, the storage of the file is
+     * the one of a scan that visited the method
+     */
+    public function testShallowScanDoesNotRegisterWhatAMethodDefinesWithHoistedConstants(): void
+    {
+        $config = self::createConfig(false);
+        $config->hoist_constants = true;
+        $providers = self::createProviders(
+            $config,
+            ['a.php' => '<?php final class A { public static function f(): void { define("ONLY_IN_A_METHOD", 1); } }'],
+        );
+        $this->analyze($config, $providers);
+        RuntimeCaches::clearAll();
+
+        $codebase = (new ProjectAnalyzer($config, $providers))->getCodebase();
+        $codebase->register_autoload_files = true;
+        $codebase->scanner->addFileToShallowScan(
+            $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'a.php',
+        );
+        $codebase->scanFiles();
+
+        self::assertTrue($codebase->classlike_storage_provider->has('A'));
+        self::assertNull($codebase->getStubbedConstantType('ONLY_IN_A_METHOD'));
+        // nor through the storage of the file, which docblock names and wildcards read
+        self::assertFalse(ConstFetchAnalyzer::isDeclaredInCode($codebase, 'ONLY_IN_A_METHOD'));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideConstantsDefinedInAMethodAndOutside(): iterable
+    {
+        yield 'outside first' => [
+            '<?php define("BOTH", 1); final class A { public static function f(): void { define("BOTH", 2); } }',
+        ];
+        yield 'method first' => [
+            '<?php final class A { public static function f(): void { define("BOTH", 2); } } define("BOTH", 1);',
+        ];
+        yield 'const statement' => [
+            '<?php final class A { public static function f(): void { define("BOTH", 2); } } const BOTH = 1;',
+        ];
+    }
+
+    #[DataProvider('provideConstantsDefinedInAMethodAndOutside')]
+    public function testShallowScanRegistersWhatAMethodAndTheFileDefineWithHoistedConstants(string $contents): void
+    {
+        $config = self::createConfig(false);
+        $config->hoist_constants = true;
+        $providers = self::createProviders($config, ['a.php' => $contents]);
+        $this->analyze($config, $providers);
+        RuntimeCaches::clearAll();
+
+        $codebase = (new ProjectAnalyzer($config, $providers))->getCodebase();
+        $codebase->register_autoload_files = true;
+        $codebase->scanner->addFileToShallowScan(
+            $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'a.php',
+        );
+        $codebase->scanFiles();
+
+        self::assertSame('1', $codebase->getStubbedConstantType('BOTH')?->getId());
+    }
+
+    /**
      * Not known in other files after a fresh scan either
      */
     public function testNamespacedConstantThatOnlyAFunctionDefines(): void

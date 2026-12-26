@@ -92,6 +92,14 @@ final class FileStorage
     public array $registered_constants = [];
 
     /**
+     * Whether a define() in a function or a method of the file adds to $constants, as hoistConstants makes it do: a
+     * scan that skips their bodies gives other constants
+     *
+     * @internal
+     */
+    public bool $has_function_like_constants = false;
+
+    /**
      * The constants declared here with @deprecated or #[\Deprecated]
      *
      * @var array<string, true>
