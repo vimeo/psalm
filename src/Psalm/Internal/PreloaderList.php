@@ -778,6 +778,7 @@ final class PreloaderList {
         \Psalm\Internal\Analyzer\Statements\Expression\PrintAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer::class,
+        \Psalm\Internal\Analyzer\Statements\Expression\SyntaxVersionAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\TernaryAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\TimingComparisonAnalyzer::class,

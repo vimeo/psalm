@@ -4448,7 +4448,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'nonGenericChildBindsTheTemplatesOfItsGenericParentOnItsCallables' => [
                 'code' => '<?php
@@ -4731,7 +4731,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'inheritedPropertyGivenATemplatePassedThroughClassesInBetween' => [
                 'code' => '<?php

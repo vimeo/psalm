@@ -284,15 +284,15 @@ final class ClassTest extends TestCase
             ],
             'constantOfAClass' => [
                 'code' => '<?php
-                    class A extends B { const int X = 1; }
-                    class B extends A { const int Y = self::X; }
+                    class A extends B { const X = 1; }
+                    class B extends A { const Y = self::X; }
                     echo A::X, B::X, B::Y;',
                 'expected_issues' => ['2 CircularReference'],
             ],
             'constantOfAnInterface' => [
                 'code' => '<?php
-                    interface A extends B { const int X = 1; }
-                    interface B extends A { const int Y = self::X; }
+                    interface A extends B { const X = 1; }
+                    interface B extends A { const Y = self::X; }
                     final class C implements A {}
                     echo A::X, B::X, B::Y, C::X;',
                 'expected_issues' => ['2 CircularReference'],
