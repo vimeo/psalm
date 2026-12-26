@@ -619,9 +619,37 @@ final class CommentAnalyzerTest extends BaseTestCase
                 'doc_line' => 'callable (PHP 8 only): converts the response',
                 'expected' => ['callable', '(PHP', '8', 'only):', 'converts', 'the', 'response'],
             ],
-            'callableWithSpaceBeforeParametersStaysDescription' => [
+            'descriptionInParenthesesAfterCallableWithoutReturnType' => [
+                'doc_line' => 'callable (see the docs)',
+                'expected' => ['callable', '(see', 'the', 'docs)'],
+            ],
+            'callableWithSpaceBeforeParameters' => [
                 'doc_line' => 'callable (int):  void $cb',
-                'expected' => ['callable', '(int):', 'void', '$cb'],
+                'expected' => ['callable (int):  void', '$cb'],
+            ],
+            'callableWithRunOfSpacesBeforeReturnType' => [
+                'doc_line' => 'callable(int):  void $cb',
+                'expected' => ['callable(int):  void', '$cb'],
+            ],
+            'callableWithSpaceBeforeNamedParameters' => [
+                'doc_line' => 'Closure (array<int, string> $a, callable (int): void ...$f): void $cb',
+                'expected' => ['Closure (array<int, string> $a, callable (int): void ...$f): void', '$cb'],
+            ],
+            'pureCallableWithSpaceBeforeParameters' => [
+                'doc_line' => 'pure-Closure[pure] (int &$a, int=): void $cb',
+                'expected' => ['pure-Closure[pure] (int &$a, int=): void', '$cb'],
+            ],
+            'nullableWithSpace' => [
+                'doc_line' => '?  int $x',
+                'expected' => ['?  int', '$x'],
+            ],
+            'classConstantWithSpacesAroundDoubleColon' => [
+                'doc_line' => 'Foo :: BAR|null $x the value',
+                'expected' => ['Foo :: BAR|null', '$x', 'the', 'value'],
+            ],
+            'classConstantWildcardWithSpaceAfterDoubleColon' => [
+                'doc_line' => 'Foo:: * $x',
+                'expected' => ['Foo:: *', '$x'],
             ],
             'descriptionStartingWithDoubleColon' => [
                 'doc_line' => 'string  ::1 on IPv6 loopback',

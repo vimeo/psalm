@@ -4075,6 +4075,61 @@ final class AnnotationTest extends TestCase
                     '$_r6' => 'string',
                 ],
             ],
+            'spacesAtTheTopLevelOfATypeKeepItWhole' => [
+                'code' => '<?php
+                    final class Foo {
+                        public const BAR = 1;
+                        public const BAZ = 2;
+                    }
+
+                    interface R {
+                        /** @return ? int */
+                        public function r1();
+
+                        /** @return Foo :: BAR */
+                        public function r2();
+
+                        /** @return Foo:: * */
+                        public function r3();
+
+                        /** @return callable (int): void */
+                        public function r4();
+
+                        /** @return Closure ( int ) :  string the callback */
+                        public function r5();
+
+                        /** @return callable (see the docs) */
+                        public function r6();
+                    }
+
+                    /**
+                     * @param ? string $s
+                     * @param callable (int $a, string ...$b): void $cb
+                     * @return list{?string, callable(int, string...): void}
+                     */
+                    function f($s, $cb) { return [$s, $cb]; }
+
+                    /** @var R $r */
+                    $r = json_decode(\'1\');
+                    $_r1 = $r->r1();
+                    $_r2 = $r->r2();
+                    $_r3 = $r->r3();
+                    $_r4 = $r->r4();
+                    $_r5 = $r->r5();
+                    $_r6 = $r->r6();
+                    $_f = f(null, function (int $a, string ...$b): void {
+                        echo $a, implode(\'\', $b);
+                    });',
+                'assertions' => [
+                    '$_r1' => 'int|null',
+                    '$_r2' => 'int',
+                    '$_r3' => 'int',
+                    '$_r4' => 'callable[impure](int):void',
+                    '$_r5' => 'Closure[impure](int):string',
+                    '$_r6' => 'callable[impure]',
+                    '$_f' => 'list{null|string, callable[impure](int, string...):void}',
+                ],
+            ],
             'htmlTagEndingTheLineOfATypeStartsTheDescription' => [
                 'code' => '<?php
                     /** @template T */
