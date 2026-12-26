@@ -4860,6 +4860,90 @@ final class ClassTemplateExtendsTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['ImmutableDependency'],
             ],
+            'parentMethodThroughAGenericClassInBetweenTakesTheTemplatesOfTheChild' => [
+                'code' => '<?php
+                    class Model {}
+
+                    /** @template TModel of Model */
+                    final class Builder {}
+
+                    /**
+                     * @template TRel of Model
+                     * @template TDecl of Model
+                     */
+                    abstract class Relation {
+                        /**
+                         * @param Builder<TRel> $query
+                         * @param Builder<TDecl> $parent
+                         */
+                        public function __construct(Builder $query, Builder $parent) {
+                            $this->set($query, $parent);
+                        }
+
+                        /**
+                         * @param Builder<TRel> $query
+                         * @param Builder<TDecl> $parent
+                         * @return Builder<TDecl>
+                         */
+                        public function set(Builder $query, Builder $parent): Builder {
+                            echo $query::class;
+                            return $parent;
+                        }
+                    }
+                    /**
+                     * @template TRel of Model
+                     * @template TDecl of Model
+                     * @extends Relation<TRel, TDecl>
+                     */
+                    class HasMany extends Relation {}
+
+                    /**
+                     * @template TRel of Model
+                     * @template TDecl of Model
+                     * @extends HasMany<TRel, TDecl>
+                     */
+                    final class SameNames extends HasMany {
+                        /**
+                         * @param Builder<TRel> $query
+                         * @param Builder<TDecl> $parent
+                         */
+                        public function __construct(Builder $query, Builder $parent) {
+                            parent::__construct($query, $parent);
+                        }
+
+                        #[Override]
+                        public function set(Builder $query, Builder $parent): Builder {
+                            return parent::set($query, $parent);
+                        }
+                    }
+
+                    /**
+                     * @template TDecl of Model
+                     * @template TRel of Model
+                     * @extends Relation<TRel, TDecl>
+                     */
+                    class Swapped extends Relation {}
+
+                    /**
+                     * @template TFirst of Model
+                     * @template TSecond of Model
+                     * @extends Swapped<TFirst, TSecond>
+                     */
+                    final class OtherNames extends Swapped {
+                        /**
+                         * @param Builder<TSecond> $query
+                         * @param Builder<TFirst> $parent
+                         * @return Builder<TFirst>
+                         */
+                        #[Override]
+                        public function set(Builder $query, Builder $parent): Builder {
+                            return parent::set($query, $parent);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'templateExtendsOnceWithSpecificStaticCall' => [
                 'code' => '<?php
                     /**
@@ -10096,6 +10180,61 @@ final class ClassTemplateExtendsTest extends TestCase
                     /** @template-extends BaseRepository<Bar> */
                     class BarRepository extends BaseRepository implements FooRepositoryInterface {}',
                 'error_message' => 'ImplementedReturnTypeMismatch',
+            ],
+            'parentMethodThroughAGenericClassInBetweenChecksTheTemplatesOfTheChild' => [
+                'code' => '<?php
+                    class Model {}
+
+                    /** @template TModel of Model */
+                    final class Builder {}
+
+                    /**
+                     * @template TRel of Model
+                     * @template TDecl of Model
+                     */
+                    abstract class Relation {
+                        /**
+                         * @param Builder<TRel> $query
+                         * @param Builder<TDecl> $parent
+                         */
+                        public function __construct(Builder $query, Builder $parent) {
+                            $this->set($query, $parent);
+                        }
+
+                        /**
+                         * @param Builder<TRel> $query
+                         * @param Builder<TDecl> $parent
+                         * @return Builder<TDecl>
+                         */
+                        public function set(Builder $query, Builder $parent): Builder {
+                            echo $query::class;
+                            return $parent;
+                        }
+                    }
+                    /**
+                     * @template TDecl of Model
+                     * @template TRel of Model
+                     * @extends Relation<TRel, TDecl>
+                     */
+                    class Swapped extends Relation {}
+
+                    /**
+                     * @template TFirst of Model
+                     * @template TSecond of Model
+                     * @extends Swapped<TFirst, TSecond>
+                     */
+                    final class OtherNames extends Swapped {
+                        /**
+                         * @param Builder<TFirst> $first
+                         * @return Builder<TFirst>
+                         */
+                        public function wrong(Builder $first): Builder {
+                            return parent::set($first, $first);
+                        }
+                    }',
+                'error_message' => 'expects Builder<TSecond:OtherNames as Model>, but Builder<TFirst:OtherNames as Model> provided',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
             'untypedOverrideChecksTheClosureAgainstTheBoundMethodTemplate' => [
                 'code' => '<?php
