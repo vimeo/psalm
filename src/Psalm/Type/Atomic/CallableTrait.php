@@ -10,6 +10,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
+use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Internal\TypeVisitor\LiteralStringHasher;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
@@ -191,7 +192,10 @@ trait CallableTrait
             ? count($recursive_parts) > 1
             : count($this->return_type->getAtomicTypes()) > 1 || $this->return_type->hasDisjointShapes();
 
-        return ':' . ($return_type_multiple ? '(' . $type_string . ')' : $type_string);
+        return ':' . ($return_type_multiple
+            || (str_contains($type_string, '&') && TypeTokenizer::hasTopLevelOperator($type_string, '&'))
+                ? '(' . $type_string . ')'
+                : $type_string);
     }
 
     public function getParamString(): string

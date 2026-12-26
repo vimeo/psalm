@@ -30,7 +30,7 @@ trait HasIntersectionTrait
 
     /**
      * A template param is parenthesised so that `(T as A)&B` doesn't read as `T as A&B`, and a callable-object
-     * with a signature so that the next type doesn't read as part of its return type
+     * with a signature to show where its return type ends
      */
     protected function getIntersectionTypesId(bool $exact): string
     {

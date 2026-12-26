@@ -23,12 +23,14 @@ function run(callable $inc, callable $f): void {
 }
 ```
 
-`|` ends the return type, `&` does not:
+`|` and `&` end the return type. Write parentheses to return a union or an intersection:
 
 ```php
 /** @return callable(): ?A|B */   // (callable(): ?A)|B
-/** @return callable(): A&B|C */  // (callable(): A&B)|C
+/** @return callable(): A&B */    // (callable(): A)&B
+/** @return callable(): A&B|C */  // ((callable(): A)&B)|C
 /** @return callable(): (?A|B) */ // returns ?A|B
+/** @return callable(): (A&B) */  // returns A&B
 ```
 
 Using this annotation you can specify that a given function return a `Closure` e.g.
@@ -63,7 +65,7 @@ function callIdentity(object $c): int {
     return $c(1);
 }
 
-/** @param (callable-object(int): string)&Countable $c */ // parenthesised: the return type is string, not string&Countable
+/** @param (callable-object(int): string)&Countable $c */ // same as callable-object(int): string&Countable
 function callCountable(object $c): string {
     return $c(count($c));
 }
