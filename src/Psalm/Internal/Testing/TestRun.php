@@ -6,7 +6,8 @@ namespace Psalm\Internal\Testing;
 
 use PhpParser\Error;
 use PhpParser\Node\Expr\FuncCall;
-use PhpParser\Node\Stmt\TraitUse;
+use PhpParser\Node\Stmt;
+use PhpParser\Node\Stmt\Trait_;
 use PhpParser\NodeFinder;
 use PhpToken;
 use Psalm\CodeLocation\Raw;
@@ -47,8 +48,6 @@ use function ksort;
 use function levenshtein;
 use function preg_match;
 use function preg_match_all;
-use function preg_quote;
-use function preg_replace;
 use function realpath;
 use function str_contains;
 use function str_starts_with;
@@ -91,6 +90,8 @@ final class TestRun
         . '\s*(?:[@+][^\s:]*|-?\d+|\([^)]*\)|\[[^]]*\])?'
         . '\s*([:;=]?)(' . self::LIKELY_ITEM . '(?:,' . self::LIKELY_ITEM . ')*)(?:\*/)?$~s';
 
+    private const IN_TRAIT = 'Only a run of --test without paths checks what a trait expects';
+
     /** @var list<array<array-key, mixed>> every issue of the run, for the receipt */
     private array $issues = [];
 
@@ -107,6 +108,9 @@ final class TestRun
 
     /** @var array<string, string> the files of the selection */
     private array $selected = [];
+
+    /** @var array<string, string> the project files in support/ */
+    private array $support = [];
 
     /** @var array<string, string> the project files in fixtures/ that are not selected */
     private array $left_out = [];
@@ -136,11 +140,11 @@ final class TestRun
 
         $directory = dirname((string) $this->codebase->config->source_filename);
         $fixtures = $this->getProjectFilesIn($directory . '/fixtures', $project_files);
-        $support = $this->getProjectFilesIn($directory . '/support', $project_files);
+        $this->support = $this->getProjectFilesIn($directory . '/support', $project_files);
 
         foreach ($this->selection as $path) {
             if (!isset($fixtures[$path])
-                && !isset($support[$path])
+                && !isset($this->support[$path])
                 && !self::isInDirectory($path, realpath($directory . '/fixtures'))
                 && !self::isInDirectory($path, realpath($directory . '/support'))
             ) {
@@ -167,7 +171,7 @@ final class TestRun
             }
         }
 
-        $this->left_out = array_diff_key($fixtures, $support, $this->selected);
+        $this->left_out = array_diff_key($fixtures, $this->support, $this->selected);
         // the issues that a suppression is for may need the whole project
         $this->codebase->track_unused_suppressions = false;
 
@@ -233,14 +237,21 @@ final class TestRun
             $this->report(UncheckedTest::class, $message, $path);
         }
 
-        $this->checkTraits();
-
         foreach (array_unique([...$files, ...array_keys($this->calls)]) as $path) {
             // a worker may have seen other contents than this process
             $this->codebase->file_provider->forgetContents($path);
             $contents = $this->codebase->file_provider->getContents($path);
-            $this->checkMarkers($path, $contents);
-            $this->checkCalls($path, $contents);
+            $parse_errors = [];
+            $stmts = StatementsProvider::parseFile(
+                $contents,
+                $this->codebase->analysis_php_version_id,
+                $this->codebase->scanner->isStubFile($path),
+                $parse_errors,
+            );
+            // a fixture that is not selected may use them too, for which they are not analyzed
+            $traits = $this->selection === null ? [] : (new NodeFinder())->findInstanceOf($stmts, Trait_::class);
+            $this->checkMarkers($path, $contents, $traits);
+            $this->checkCalls($path, $stmts, $parse_errors, $traits);
 
             if (!isset($this->analyzed[$path]) || $this->codebase->scanner->changedSinceScan($path)) {
                 $message = 'Psalm did not analyze all of this file, or it changed since';
@@ -378,63 +389,25 @@ final class TestRun
     }
 
     /**
-     * A trait is only analyzed for the classes that use it, some of which may be in a fixture that is not selected
+     * @param array<Trait_> $traits
      */
-    private function checkTraits(): void
-    {
-        $traits = [];
-
-        foreach ($this->selected as $path) {
-            foreach ($this->getClassLikes($path) as $storage) {
-                if ($storage->is_trait && $storage->location?->file_path === $path) {
-                    $traits[strtolower($storage->name)] = $storage->location;
-                }
-            }
-        }
-
-        $short_names = array_map(
-            static fn(string $name): string => preg_quote((string) preg_replace('/^.*\\\\/', '', $name), '/'),
-            array_keys($traits),
-        );
-
-        foreach ($traits === [] ? [] : $this->left_out as $path) {
-            $contents = $this->codebase->file_provider->getContents($path);
-
-            // parsing them all takes long, and an alias needs the name too
-            if (!preg_match('/' . implode('|', $short_names) . '/i', $contents)) {
-                continue;
-            }
-
-            $errors = [];
-            $stmts = StatementsProvider::parseFile(
-                $contents,
-                $this->codebase->analysis_php_version_id,
-                $this->codebase->scanner->isStubFile($path),
-                $errors,
-            );
-
-            foreach ((new NodeFinder())->findInstanceOf($stmts, TraitUse::class) as $use) {
-                foreach ($use->traits as $name) {
-                    $name = strtolower((string) $name->getAttribute('resolvedName'));
-
-                    if (isset($traits[$name])) {
-                        $user = $this->codebase->config->shortenFileName($path);
-                        $message = 'Psalm did not analyze this trait for its use in ' . $user . ': select it too';
-                        [$from, $to] = $traits[$name]->getSelectionBounds();
-                        $this->report(UncheckedTest::class, $message, $traits[$name]->file_path, $from, $to);
-                        unset($traits[$name]);
-                    }
-                }
-            }
-        }
-    }
-
-    private function checkMarkers(string $path, string $contents): void
+    private function checkMarkers(string $path, string $contents, array $traits): void
     {
         $markers = self::getMarkers($contents);
         $issues = $this->result[$path] ?? [];
+        $matches = self::matchMarkers($markers, $issues);
 
-        foreach (self::matchMarkers($markers, $issues) as $j => $i) {
+        foreach ($traits as $trait) {
+            foreach ($markers as $i => ['line' => $line, 'comment' => $comment]) {
+                if ($line >= $trait->getStartLine() && $line <= $trait->getEndLine()) {
+                    $end = $comment->pos + strlen($comment->text) - 1;
+                    $this->report(UncheckedTest::class, self::IN_TRAIT, $path, $comment->pos, $end);
+                    unset($markers[$i]);
+                }
+            }
+        }
+
+        foreach ($matches as $j => $i) {
             $issues[$j]->severity = IssueData::SEVERITY_INFO;
             unset($markers[$i]);
         }
@@ -444,15 +417,12 @@ final class TestRun
             $end = $comment->pos + strlen($comment->text) - 1;
 
             if ($line !== 0 && $this->needsAllFiles($path, $type, $marker['first_line'], $line)) {
-                if (isset($this->selected[$path])) {
+                // or each run of one fixture would fail
+                if (isset($this->selected[$path]) || !isset($this->support[$path])) {
                     $message = 'Only a run of --test without paths can check this error: ' . $type;
                     $this->report(UncheckedTest::class, $message, $path, $comment->pos, $end);
                 }
 
-                continue;
-            }
-
-            if ($line !== 0 && $this->isInTraitOfSupport($path, $line)) {
                 continue;
             }
 
@@ -493,28 +463,6 @@ final class TestRun
                         return true;
                     }
                 }
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * Whether what a line expects may depend on a class in a fixture that is not selected: it uses the trait
-     */
-    private function isInTraitOfSupport(string $path, int $line): bool
-    {
-        if ($this->selection === null || isset($this->selected[$path])) {
-            return false;
-        }
-
-        foreach ($this->getClassLikes($path) as $storage) {
-            if ($storage->is_trait
-                && $storage->stmt_location?->file_path === $path
-                && $storage->stmt_location->getLineNumber() <= $line
-                && $storage->stmt_location->getEndLineNumber() >= $line
-            ) {
-                return true;
             }
         }
 
@@ -588,17 +536,15 @@ final class TestRun
         return false;
     }
 
-    private function checkCalls(string $path, string $contents): void
+    /**
+     * @param array<Stmt> $stmts
+     * @param array<Error> $parse_errors
+     * @param array<Trait_> $traits
+     */
+    private function checkCalls(string $path, array $stmts, array $parse_errors, array $traits): void
     {
         $calls = $this->calls[$path] ?? [];
         // the calls in the source too: the analysis doesn't see those in dead code
-        $parse_errors = [];
-        $stmts = StatementsProvider::parseFile(
-            $contents,
-            $this->codebase->analysis_php_version_id,
-            $this->codebase->scanner->isStubFile($path),
-            $parse_errors,
-        );
         $ends = [];
 
         foreach ($parse_errors as $error) {
@@ -613,9 +559,7 @@ final class TestRun
         foreach ((new NodeFinder())->findInstanceOf($stmts, FuncCall::class) as $call) {
             // an unqualified name in a namespace is only resolved if it is imported
             $name = $call->name->getAttribute('resolvedName') ?? $call->name->getAttribute('namespacedName');
-            if (strtolower((string) $name) === Witness::FUNCTION_ID
-                && !$this->isInTraitOfSupport($path, $call->getStartLine())
-            ) {
+            if (strtolower((string) $name) === Witness::FUNCTION_ID) {
                 $ends[$call->getStartFilePos()] = $call->getEndFilePos();
             }
         }
@@ -627,6 +571,15 @@ final class TestRun
                 1 => $seen[0]['mismatch'],
                 default => 'Analyzed with different types, ' . implode(' and ', array_column($seen, 'actual')),
             };
+
+            if ($message === null || $seen === []) {
+                foreach ($traits as $trait) {
+                    if ($from >= $trait->getStartFilePos() && $from <= $trait->getEndFilePos()) {
+                        $message = self::IN_TRAIT;
+                        $seen = [];
+                    }
+                }
+            }
 
             if ($message !== null) {
                 $issue = $seen === [] ? UncheckedTest::class : AssertTypeMismatch::class;
