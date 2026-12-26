@@ -118,6 +118,7 @@ use function array_filter;
 use function array_find_key;
 use function array_keys;
 use function array_map;
+use function array_pop;
 use function array_slice;
 use function array_values;
 use function count;
@@ -3202,6 +3203,46 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * The taints of the `@psalm-taint-source` of the class-like $fq_class_name of a public method (the one using
+     * its trait), of its ancestors, of the interfaces it implements and of the traits they use: what the method gets
+     * in its parameters is a source of them
+     *
+     * @psalm-capabilities read-props
+     */
+    private function getClassParamTaintSources(FunctionLikeStorage $storage, ?string $fq_class_name): int
+    {
+        if (!$storage instanceof MethodStorage
+            || $storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
+            || $storage->cased_name === null
+            || strtolower($storage->cased_name) === '__construct'
+            || $fq_class_name === null
+            || !$this->codebase->classlike_storage_provider->has($fq_class_name)
+        ) {
+            return 0;
+        }
+
+        $class_storage = $this->codebase->classlike_storage_provider->get($fq_class_name);
+        $taints = 0;
+        $class_likes = [$fq_class_name, ...$class_storage->parent_classes, ...$class_storage->class_implements];
+        $seen = [];
+
+        while (($class_like = array_pop($class_likes)) !== null) {
+            if (isset($seen[strtolower($class_like)])
+                || !$this->codebase->classlike_storage_provider->has($class_like)
+            ) {
+                continue;
+            }
+
+            $seen[strtolower($class_like)] = true;
+            $class_like_storage = $this->codebase->classlike_storage_provider->get($class_like);
+            $taints |= $class_like_storage->param_taint_sources;
+            $class_likes = [...$class_likes, ...$class_like_storage->used_traits];
+        }
+
+        return $taints;
+    }
+
+    /**
      * @return array<string, DataFlowNode> the node of the parameter, by its id
      */
     private function addParamToDataFlow(
@@ -3209,6 +3250,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         FunctionLikeStorage $storage,
         FunctionLikeParameter $function_param,
         int $offset,
+        ?string $fq_class_name,
     ): array {
         if ($statements_analyzer->data_flow_graph === null || $function_param->location === null) {
             return [];
@@ -3274,7 +3316,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
             // what the body gets in a parameter with `@psalm-taint-source` is a source, not the arguments of
             // the calls; without a body, nothing gets it
-            $source_taints = $function_param->taint_source_types & ~$removed_taints;
+            $source_taints = ($function_param->taint_source_types
+                    | $this->getClassParamTaintSources($storage, $fq_class_name))
+                & ~$removed_taints;
             if ($source_taints !== 0 && $this->function->getStmts() !== null) {
                 $statements_analyzer->getTaintFlowGraphWithSuppressed()?->addSource(
                     $param_assignment->setTaints($source_taints),
@@ -3370,6 +3414,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $storage,
                 $function_param,
                 $offset,
+                $context->self,
             );
 
             if ($function_param->type) {

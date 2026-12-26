@@ -11,6 +11,35 @@ See [Custom taint sources](custom_taint_sources.md#taint-source-annotation),
 Each read of the property is a source. A property takes neither a conditional taint type nor `return['key']`. See
 [Properties](custom_taint_sources.md#properties).
 
+## `@psalm-taint-source <taint-type>` on a class-like
+
+What the public methods of the class, interface or trait, of its descendants and of the classes using it get in their
+parameters is a source, as for the methods of an API whose arguments come from the request. The constructor is not
+one of them. A class-like takes neither a conditional taint type nor `return['key']`.
+
+```php
+<?php // --taint-analysis
+
+/**
+ * @psalm-taint-source input
+ */
+abstract class Endpoint {}
+
+final class Users extends Endpoint {
+    public function __construct(string $title) {
+        echo $title; // safe
+    }
+
+    public function show(string $name): void {
+        echo $name; // TaintedHtml
+    }
+
+    private function render(string $html): void {
+        echo $html; // safe
+    }
+}
+```
+
 ## `@psalm-taint-source <taint-type> $<param-name>`
 
 In the docblock of a function or method, or inline before a parameter without `$<param-name>`: what the body gets in
