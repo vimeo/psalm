@@ -2318,6 +2318,93 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * PHP doesn't run the statements after one that may end the file, even in a condition or a braced namespace: a
+     * class after it may not be declared, as PHP declares one with an interface when its declaration runs, and another
+     * declaration may give its name other constants
+     */
+    public function testFlagsDeclaredAfterTheEndOfAFileDontEscape(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->addFile(self::$src_dir_path . 'returned.php', '<?php
+            namespace Returned;
+
+            interface Marker {}
+
+            function helper(): int {
+                return 1;
+            }
+
+            final class Before implements Marker {
+                public const FLAGS = JSON_HEX_TAG | JSON_HEX_AMP;
+            }
+
+            const BEFORE = JSON_HEX_TAG | JSON_HEX_AMP;
+
+            return;
+
+            final class After implements Marker {
+                public const FLAGS = JSON_HEX_TAG | JSON_HEX_AMP;
+            }
+
+            const AFTER = JSON_HEX_TAG | JSON_HEX_AMP;
+        ');
+        $this->addFile(self::$src_dir_path . 'conditional.php', '<?php
+            namespace Conditional;
+
+            if (\getenv("LEGACY") !== false) {
+                return;
+            }
+
+            final class After {
+                public const FLAGS = JSON_HEX_TAG | JSON_HEX_AMP;
+            }
+        ');
+        $this->addFile(self::$src_dir_path . 'exited.php', '<?php
+            interface ExitedMarker {}
+
+            exit;
+
+            final class Exited implements ExitedMarker {
+                public const FLAGS = JSON_HEX_TAG | JSON_HEX_AMP;
+            }
+        ');
+        $this->addFile(self::$src_dir_path . 'thrown.php', '<?php
+            namespace Thrown {
+                interface Marker {}
+
+                throw new \RuntimeException("legacy");
+            }
+
+            namespace Thrown\Later {
+                final class Flags implements \Thrown\Marker {
+                    public const FLAGS = JSON_HEX_TAG | JSON_HEX_AMP;
+                }
+            }
+        ');
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            echo json_encode($_GET["a"], \Returned\Before::FLAGS);
+            echo json_encode($_GET["b"], \Returned\BEFORE);
+            echo json_encode($_GET["c"], \Returned\After::FLAGS);
+            echo json_encode($_GET["d"], \Returned\AFTER);
+            echo json_encode($_GET["e"], \Conditional\After::FLAGS);
+            echo json_encode($_GET["f"], \Exited::FLAGS);
+            echo json_encode($_GET["g"], \Thrown\Later\Flags::FLAGS);
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => $issue->type === 'TaintedHtml',
+        ));
+
+        self::assertSame([4, 5, 6, 7, 8], array_map(static fn(IssueData $issue): int => $issue->line_from, $issues));
+    }
+
+    /**
      * A define() of a name psalm doesn't know may declare any constant of the project, and a write to `$GLOBALS` under
      * a name it doesn't know any variable of the global code. A builtin constant stays known, also unqualified in a
      * namespace: such a define() isn't taken to declare the constant of the namespace shadowing it.

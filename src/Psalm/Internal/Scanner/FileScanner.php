@@ -292,8 +292,9 @@ class FileScanner implements FileSource
     }
 
     /**
-     * The statements PHP always runs when it includes the file, those of its namespaces and `declare` blocks included,
-     * each with the prefix of the names it declares as its key: `Foo\` in the namespace `Foo`
+     * The statements of the file out of conditions and function-likes, those of its namespaces and `declare` blocks
+     * included, each with the prefix of the names it declares as its key: `Foo\` in the namespace `Foo`. Those after
+     * a `return` or another statement ending the file are included, though PHP doesn't run them.
      *
      * @param array<PhpParser\Node\Stmt> $stmts
      * @return Generator<string, PhpParser\Node\Stmt>
