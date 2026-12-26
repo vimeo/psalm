@@ -17,6 +17,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_values;
 use function count;
 use function implode;
@@ -143,13 +144,10 @@ final class TGenericObject extends TNamedObject
      */
     public function hasUnknownArgument(): bool
     {
-        foreach ($this->projections as $projection) {
-            if ($projection->isUnknown()) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $this->projections,
+            static fn(TypeArgumentProjection $projection): bool => $projection->isUnknown(),
+        );
     }
 
     /**

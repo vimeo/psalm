@@ -21,6 +21,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_keys;
 use function array_reverse;
 use function array_values;
@@ -902,13 +903,10 @@ final class ClassLikeStorage implements HasAttributesInterface
      */
     private function hasAttribute(string $fq_class_name): bool
     {
-        foreach ($this->attributes as $attribute) {
-            if ($fq_class_name === $attribute->fq_class_name) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $this->attributes,
+            static fn(AttributeStorage $attribute): bool => $fq_class_name === $attribute->fq_class_name,
+        );
     }
 
     /**

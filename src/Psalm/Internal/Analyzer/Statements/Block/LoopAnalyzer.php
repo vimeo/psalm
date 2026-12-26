@@ -1549,16 +1549,12 @@ final class LoopAnalyzer
      */
     private static function hasNewParentNodes(array $before, array $after): bool
     {
-        foreach ($after as $var_id => $type) {
-            if ($type->parent_nodes
+        return array_any(
+            $after,
+            static fn(Union $type, string $var_id): bool => $type->parent_nodes
                 && isset($before[$var_id])
-                && array_diff_key($type->parent_nodes, $before[$var_id]->parent_nodes)
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                && array_diff_key($type->parent_nodes, $before[$var_id]->parent_nodes),
+        );
     }
 
     /**
