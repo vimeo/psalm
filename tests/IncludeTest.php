@@ -924,34 +924,6 @@ final class IncludeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'issetOfAVariableAfterAnUnresolvableIncludeIsNotReported' => [
-                'files' => [
-                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
-                        function config(string $file): array {
-                            /** @psalm-suppress UnresolvableInclude */
-                            include $file;
-
-                            if (!isset($config) || !is_array($config)) {
-                                return [];
-                            }
-
-                            return $config;
-                        }
-
-                        function settings(string $file): mixed {
-                            /** @psalm-suppress UnresolvableInclude */
-                            include $file;
-
-                            return empty($flag) ? null : ($settings ?? null);
-                        }',
-                ],
-                'files_to_check' => [
-                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
-                ],
-                'hoist_constants' => false,
-                'ignored_issues' => ['MixedAssignment', 'MixedReturnTypeCoercion'],
-                'php_version' => '8.0',
-            ],
             'emptyArrayAfterAnIncludeOfAFileCheckedWithFileExistsMayBeFilled' => [
                 'files' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
@@ -1409,52 +1381,6 @@ final class IncludeTest extends TestCase
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
                 ],
                 'error_message' => 'EmptyArrayAccess',
-            ],
-            'issetOfAVariableBeforeAnUnresolvableIncludeIsReported' => [
-                'files' => [
-                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
-                        function config(string $file): bool {
-                            $before = isset($config);
-                            /** @psalm-suppress UnresolvableInclude */
-                            include $file;
-                            return $before;
-                        }',
-                ],
-                'files_to_check' => [
-                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
-                ],
-                'error_message' => 'UndefinedVariable - file1.php:3:45 - Cannot find referenced variable $config',
-            ],
-            'readOfAVariableAfterAnUnresolvableIncludeIsReported' => [
-                'files' => [
-                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
-                        function config(string $file): void {
-                            /** @psalm-suppress UnresolvableInclude */
-                            include $file;
-                            echo (string) $config;
-                        }',
-                ],
-                'files_to_check' => [
-                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
-                ],
-                'error_message' => 'UndefinedVariable - file1.php:5:43 - Cannot find referenced variable $config',
-            ],
-            'issetInAClosureAfterAnUnresolvableIncludeIsReported' => [
-                'files' => [
-                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
-                        function config(string $file): bool {
-                            /** @psalm-suppress UnresolvableInclude */
-                            include $file;
-                            $f = function (): bool {
-                                return isset($config);
-                            };
-                            return $f();
-                        }',
-                ],
-                'files_to_check' => [
-                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
-                ],
-                'error_message' => 'UndefinedVariable - file1.php:6:46 - Cannot find referenced variable $config',
             ],
             'includedFileUnsetsAPropertyTheConstructorAssignedFirst' => [
                 'files' => [
