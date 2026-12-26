@@ -458,7 +458,16 @@ final class Psalm
         // before the caches, which are keyed on the plugins
         /** @var string $plugin_path */
         foreach ($plugins as $plugin_path) {
-            $config->addPluginPath($plugin_path);
+            try {
+                $config->addPluginPath($plugin_path);
+            } catch (ConfigException $e) {
+                if ($overlay_mode) {
+                    OverlayExitGuard::fail('config', $e->getMessage());
+                }
+
+                fwrite(STDERR, $e->getMessage() . PHP_EOL);
+                exit(1);
+            }
         }
 
         if (isset($options['consolidate-cache'])) {
@@ -567,7 +576,11 @@ final class Psalm
                 // before the caches, which are keyed on the plugins
                 /** @var string $plugin_path */
                 foreach ($plugins as $plugin_path) {
-                    $config->addPluginPath($plugin_path);
+                    try {
+                        $config->addPluginPath($plugin_path);
+                    } catch (ConfigException $e) {
+                        OverlayExitGuard::fail('config', $e->getMessage());
+                    }
                 }
 
                 return ProjectBootstrap::createProjectAnalyzer(

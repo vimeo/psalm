@@ -2429,10 +2429,13 @@ final class Config
         }
     }
 
+    /**
+     * @throws ConfigException
+     */
     public function addPluginPath(string $path): void
     {
         if (!file_exists($path)) {
-            throw new InvalidArgumentException('Cannot find plugin file ' . $path);
+            throw new ConfigException('Cannot find plugin file ' . $path);
         }
 
         $this->plugin_paths[] = $path;
