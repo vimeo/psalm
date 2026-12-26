@@ -1175,6 +1175,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /**
      * Whether `$this` is, in code of a trait, a class that the class using the trait can't be: a check for another
      * class using the trait led there
+     *
+     * @psalm-capabilities read-props
      */
     private function isTraitCodeOfAnotherClass(Context $context): bool
     {
