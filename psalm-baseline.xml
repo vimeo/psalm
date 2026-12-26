@@ -232,9 +232,9 @@
   </file>
   <file src="src/Psalm/Internal/Analyzer/MethodComparator.php">
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$guide_classlike_storage->template_types]]></code>
       <code><![CDATA[$guide_method_storage->cased_name]]></code>
-      <code><![CDATA[$guide_method_storage->cased_name]]></code>
+      <code><![CDATA[$this->guide_classlike_storage->template_types]]></code>
+      <code><![CDATA[$this->guide_method_storage->cased_name]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/NamespaceAnalyzer.php">
