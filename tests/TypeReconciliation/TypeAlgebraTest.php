@@ -627,35 +627,46 @@ final class TypeAlgebraTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'instanceofOnAUnionOfClassesReadsThePropertyTheNarrowedClassRedeclares' => [
+            'instanceofOnAUnionOfClassesReadsThePropertyTypeTheNarrowedClassDocuments' => [
                 'code' => '<?php
-                    final class C {
-                        public function yay(): string {
-                            return "yay";
-                        }
+                    abstract class Base {
+                        public ?string $p = null;
                     }
-                    class A {
-                        /** @var object */
-                        public $value;
-                        public function __construct() {
-                            $this->value = new C();
-                        }
-                    }
-                    final class B extends A {
-                        /** @var C */
-                        public $value;
-                    }
-                    final class D extends A {}
+                    /** @property string $p */
+                    final class A extends Base {}
+                    final class B extends Base {}
 
-                    function redeclared(B|D $v): string {
-                        $before = $v->value;
-                        if ($v instanceof B) {
-                            return $v->value->yay();
+                    function takesString(string $s): void {}
+
+                    function f(A|B $x): ?string {
+                        $before = $x->p;
+                        if ($x instanceof A) {
+                            takesString($x->p);
                         }
-                        return $before::class;
+                        return $before;
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['NonInvariantDocblockPropertyType'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofOnAUnionOfClassesReadsAStaticPropertyTypeForTheNarrowedClass' => [
+                'code' => '<?php
+                    abstract class Node {
+                        /** @var ?static */
+                        public ?Node $next = null;
+                    }
+                    final class First extends Node {}
+                    final class Second extends Node {}
+
+                    function f(First|Second $n): ?First {
+                        $before = $n->next;
+                        if ($n instanceof First) {
+                            return $n->next;
+                        }
+                        return $before instanceof First ? $before : null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
             'instanceofForgetsTheResultOfAMethodASubclassMayOverride' => [
