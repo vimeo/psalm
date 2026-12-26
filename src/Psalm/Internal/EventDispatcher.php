@@ -603,6 +603,7 @@ final class EventDispatcher
                             $handler::afterCodebasePopulated($event);
                         }
                     },
+                    may_fork: true,
                 );
             } catch (Throwable $e) {
                 CrashContext::recordHook($e, AfterCodebasePopulatedInterface::class, $handler);
