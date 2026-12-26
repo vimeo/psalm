@@ -705,32 +705,21 @@ final class TypeChecker extends TypeVisitor
                         }
                     }
 
-                    $lower_bound = $class_storage->template_lower_bounds[$expected_template_name] ?? null;
+                    $problem = ClassLikeAnalyzer::getTemplateBoundProblem(
+                        $codebase,
+                        $class_storage,
+                        $expected_template_name,
+                        $defining_class,
+                        $class_storage,
+                        $expected_type_param,
+                        $type_param,
+                    );
 
-                    if (!UnionTypeComparator::isContainedBy($codebase, $type_param, $expected_type_param)) {
+                    if ($problem !== null) {
                         IssueBuffer::maybeAdd(
                             new InvalidTemplateParam(
-                                'Extended template param ' . $expected_template_name
-                                    . ' of ' . $atomic->getId()
-                                    . ' expects type '
-                                    . $expected_type_param->getId()
-                                    . ', type ' . $type_param->getId() . ' given',
-                                $this->code_location,
-                            ),
-                            $this->getSuppressedIssues(),
-                        );
-                    } elseif ($lower_bound !== null
-                        && Capabilities::isPurityType($type_param)
-                        && !Capabilities::allowsAnyOf(Capabilities::fromType($type_param), $lower_bound)
-                    ) {
-                        // a purity template with a lower bound: the value must require at least that
-                        IssueBuffer::maybeAdd(
-                            new InvalidTemplateParam(
-                                'Extended template param ' . $expected_template_name
-                                    . ' of ' . $atomic->getId()
-                                    . ' must include at least '
-                                    . Capabilities::toString($lower_bound)
-                                    . ', ' . $type_param->getId() . ' given',
+                                'Extended template param ' . $expected_template_name . ' of ' . $atomic->getId()
+                                    . $problem . $type_param->getId() . ' given',
                                 $this->code_location,
                             ),
                             $this->getSuppressedIssues(),

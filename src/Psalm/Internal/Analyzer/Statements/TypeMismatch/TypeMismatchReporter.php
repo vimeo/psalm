@@ -6,13 +6,17 @@ namespace Psalm\Internal\Analyzer\Statements\TypeMismatch;
 
 use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\CodeIssue;
 use Psalm\IssueBuffer;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
@@ -279,12 +283,16 @@ abstract class TypeMismatchReporter
 
     protected function acceptsNull(): bool
     {
-        return UnionTypeComparator::allowsNull($this->expected_type) || $this->expectsTypeVariable();
+        return UnionTypeComparator::allowsNull($this->expected_type)
+            || $this->expectsTypeVariable()
+            || $this->templateAccepts(TNull::class);
     }
 
     protected function acceptsFalse(): bool
     {
-        return self::typeAcceptsFalse($this->expected_type) || $this->expectsTypeVariable();
+        return self::typeAcceptsFalse($this->expected_type)
+            || $this->expectsTypeVariable()
+            || $this->templateAccepts(TFalse::class);
     }
 
     /**
@@ -319,6 +327,33 @@ abstract class TypeMismatchReporter
     {
         foreach ($this->expected_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTypeVariable) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the expected type is a template whose lower bound contains the value, so it takes the value whatever
+     * type it stands for
+     *
+     * @param class-string<TNull>|class-string<TFalse> $value_class
+     */
+    private function templateAccepts(string $value_class): bool
+    {
+        if ($this->statements_analyzer->codebase->type_template_lower_bounds->isEmpty()) {
+            return false;
+        }
+
+        foreach ($this->expected_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam
+                && AtomicTypeComparator::isContainedBy(
+                    $this->statements_analyzer->codebase,
+                    new $value_class(),
+                    $atomic_type,
+                )
+            ) {
                 return true;
             }
         }
