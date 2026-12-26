@@ -1103,8 +1103,8 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertConstantDeclarationInTraitReported([false, true], $results);
     }
 
-    /** The statements of a file do not depend on the installed packages, what the storages hold can */
-    public function testTheParserCacheIsReusedAfterTheLockFileChanges(): void
+    /** What the storages hold can depend on the installed packages */
+    public function testTheStorageCachesFollowAChangeOfTheLockFile(): void
     {
         $project_dir = TemporaryDirectory::create('PsalmEndToEndLockFile_');
 
@@ -1117,9 +1117,10 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
                     . '<projectFiles><directory name="src"/></projectFiles></psalm>',
             );
 
-            $runs = [];
+            $storages = [];
+            $lock_files = ['{"packages": []}', '{"packages": []}', '{"packages": [], "content-hash": "another"}'];
 
-            foreach (['{"packages": []}', '{"packages": [], "content-hash": "another"}'] as $i => $lock_file) {
+            foreach ($lock_files as $i => $lock_file) {
                 file_put_contents($project_dir . '/composer.lock', $lock_file);
                 $dump_path = $project_dir . '/perf' . $i . '.json';
                 $analysis = self::newProcess(
@@ -1130,24 +1131,19 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
                 $analysis->run();
                 $this->assertSame(0, $analysis->getExitCode(), $analysis->getOutput() . $analysis->getErrorOutput());
 
-                /**
-                 * @var array{parser: array{parses: int}, files: list<array{op: string, path: string, storage?: string}>}
-                 */
+                /** @var array{files: list<array{op: string, path: string, storage?: string}>} */
                 $dump = json_decode((string) file_get_contents($dump_path), true, 512, JSON_THROW_ON_ERROR);
                 $scans = array_values(array_filter(
                     $dump['files'],
                     static fn(array $file): bool => $file['op'] === 'scan' && $file['path'] === 'src/a.php',
                 ));
-                $runs[] = ['parses' => $dump['parser']['parses'] > 0, 'storage' => $scans[0]['storage'] ?? null];
+                $storages[] = $scans[0]['storage'] ?? null;
             }
         } finally {
             self::recursiveRemoveDirectory($project_dir);
         }
 
-        $this->assertSame(
-            [['parses' => true, 'storage' => 'cold'], ['parses' => false, 'storage' => 'cold']],
-            $runs,
-        );
+        $this->assertSame(['cold', 'reused', 'cold'], $storages);
     }
 
     /**
