@@ -308,6 +308,28 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
         $this->assertSame([], glob($this->project . '/cache/*', GLOB_ONLYDIR));
     }
 
+    public function testConsolidatingWithTheOptionsOfARunConsolidatesItsCaches(): void
+    {
+        $this->writeConfig();
+        file_put_contents($this->project . '/src/A.php', "<?php\n\nfinal class A {}\n");
+        $this->psalm(['--taint-analysis']);
+
+        self::newProcess(
+            [PHP_BINARY, $this->psalm, '-c=' . $this->project . '/psalm.xml', '--taint-analysis', '--consolidate-cache'],
+            $this->project,
+            self::agentEnvVarsToUnset(),
+        )->mustRun();
+
+        foreach (['php-parser', 'file_cache', 'classlike_cache', 'file_reference'] as $cache) {
+            $keys = glob($this->project . "/cache/*/$cache/*", GLOB_ONLYDIR);
+            $this->assertNotFalse($keys);
+            $this->assertCount(1, $keys, $cache);
+            // and no entry in a file of its own
+            $this->assertCount(3, (array) glob($keys[0] . '/*'), $cache);
+            $this->assertFileExists($keys[0] . '/consolidated');
+        }
+    }
+
     /**
      * @param list<string> $args
      * @param list<string> $php_options
