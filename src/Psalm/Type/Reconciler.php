@@ -2961,10 +2961,10 @@ class Reconciler
                             if (!$codebase->classOrInterfaceExists($existing_key_type_part->value)) {
                                 $class_property_type = Type::getMixed();
                             } else {
-                                if (str_ends_with($property_name, '()')) {
+                                if (str_ends_with($property_name, ')')) {
                                     $method_id = new MethodIdentifier(
                                         $existing_key_type_part->value,
-                                        strtolower(substr($property_name, 0, -2)),
+                                        strtolower(substr($property_name, 0, (int) strpos($property_name, '('))),
                                     );
 
                                     if (!$codebase->methodExists($method_id)) {
@@ -2986,7 +2986,12 @@ class Reconciler
                                         $declaring_class,
                                     );
 
-                                    if ($method_return_type) {
+                                    // what a method of its own templates returns depends on the arguments of the call
+                                    if (!str_ends_with($property_name, '()')
+                                        && $codebase->methods->getStorage($declaring_method_id)->template_types !== null
+                                    ) {
+                                        $class_property_type = Type::getMixed();
+                                    } elseif ($method_return_type) {
                                         $class_property_type = self::resolveZeroArgCallReturnType(
                                             $codebase,
                                             TypeExpander::expandUnion(
@@ -3259,7 +3264,8 @@ class Reconciler
     }
 
     /**
-     * The key `$x->m()` denotes a call without arguments, so the method's parameters take their defaults.
+     * The key `$x->m()` denotes a call without arguments, so the method's parameters take their defaults (with
+     * arguments, `$x->m('a')`, the method has no template the parameters could bind).
      * Templates that neither defaults nor the receiver can bind become `never`, as for an actual call,
      * unless that turns the whole type into `never`: those templates are then left unbound.
      */

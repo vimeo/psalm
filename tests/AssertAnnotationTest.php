@@ -5764,6 +5764,103 @@ final class AssertAnnotationTest extends TestCase
                         echo count($a->getArray());
                     }',
             ],
+            'assertIfTrueOnAMethodCallGivenAParameter' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get($locale)
+                         */
+                        public function has(string $locale): bool {
+                            return isset($this->translations[$locale]);
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get("en")
+                         */
+                        public function hasEnglish(): bool {
+                            return isset($this->translations["en"]);
+                        }
+
+                        public function set(string $locale, string $text): void {
+                            $this->translations[$locale] = $text;
+                        }
+                    }
+
+                    function getLocale(): string {
+                        return "en";
+                    }
+
+                    $t = new Translations(["en" => "Hello"]);
+                    $locale = getLocale();
+                    $en = $t->has($locale) ? $t->get($locale) : "none";
+                    $de = $t->has($locale) ? $t->get("de") : "none";
+                    $fr = $t->has("fr") ? $t->get("fr") : "none";
+                    $english = $t->hasEnglish() ? $t->get("en") : "none";',
+                'assertions' => [
+                    '$en===' => 'string',
+                    '$de===' => 'null|string',
+                    '$fr===' => 'string',
+                    '$english===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertIfTrueOnAMethodCallGivenParametersWrittenWithSpaces' => [
+                'code' => '<?php
+                    final class Store {
+                        /** @param array<string, array<string, string>> $values */
+                        public function __construct(private array $values) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $ns, string $key): ?string {
+                            return $this->values[$ns][$key] ?? null;
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get($ns, $key)
+                         */
+                        public function has(string $ns, string $key): bool {
+                            return isset($this->values[$ns][$key]);
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get(\'my app\', $key)
+                         */
+                        public function hasInMyApp(string $key): bool {
+                            return isset($this->values["my app"][$key]);
+                        }
+                    }
+
+                    function getName(): string {
+                        return "a";
+                    }
+
+                    $s = new Store([]);
+                    $a = getName();
+                    $b = getName();
+                    $same = $s->has($a, $b) ? $s->get($a, $b) : "";
+                    $swapped = $s->has($a, $b) ? $s->get($b, $a) : "";
+                    $app = $s->hasInMyApp($b) ? $s->get("my app", $b) : "";',
+                'assertions' => [
+                    '$same===' => 'string',
+                    '$swapped===' => 'null|string',
+                    '$app===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'preventErrorWhenAssertingOnArrayUnion' => [
                 'code' => '<?php
                     /**
@@ -11664,6 +11761,140 @@ final class AssertAnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'assertIfTrueOnAMethodCallGivenAParameterIsForgottenWhenTheArgumentChanges' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get($locale)
+                         */
+                        public function has(string $locale): bool {
+                            return isset($this->translations[$locale]);
+                        }
+
+                        public function set(string $locale, string $text): void {
+                            $this->translations[$locale] = $text;
+                        }
+                    }
+
+                    function f(Translations $t, string $locale): string {
+                        if ($t->has($locale)) {
+                            $locale = "de";
+                            return $t->get($locale);
+                        }
+                        return "none";
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertIfTrueOnAMethodCallGivenAParameterIsForgottenWhenTheObjectChanges' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get($locale)
+                         */
+                        public function has(string $locale): bool {
+                            return isset($this->translations[$locale]);
+                        }
+
+                        public function set(string $locale, string $text): void {
+                            $this->translations[$locale] = $text;
+                        }
+                    }
+
+                    function f(Translations $t, string $locale): string {
+                        if ($t->has($locale)) {
+                            $t->set("de", "Hallo");
+                            return $t->get($locale);
+                        }
+                        return "none";
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertOnAMethodCallGivenAnArgumentThatIsNotAParameter' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $locale === "" ? null : $locale;
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get($language)
+                         */
+                        public function has(string $locale): bool {
+                            return $locale !== "";
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25 - Assertion on $this->get($language) needs each argument to be a parameter or a literal',
+            ],
+            'assertIfTrueOnAMethodCallOnAParameterOfAMethodIsReported' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @psalm-mutation-free */
+                        public function get(string $k): ?string {
+                            return $k === "a" ? "x" : null;
+                        }
+                    }
+
+                    final class Checker {
+                        /**
+                         * @psalm-pure
+                         * @psalm-assert-if-true !null $c->get($k)
+                         */
+                        public function has(Box $c, string $k): bool {
+                            return $c->get($k) !== null;
+                        }
+                    }
+
+                    function f(Checker $checker, Box $c, string $k): ?string {
+                        return $checker->has($c, $k) ? $c->get($k) : "";
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:32 - Property get($k) is not defined on variable c so the assertion cannot be applied',
+            ],
+            'assertIfTrueOnAMethodCallOnAParameterOfAFunctionIsReportedWithTheParameter' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @psalm-mutation-free */
+                        public function get(string $k): ?string {
+                            return $k === "a" ? "x" : null;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @psalm-assert-if-true !null $c->get($k)
+                     */
+                    function has(Box $c, string $k): bool {
+                        return $c->get($k) !== null;
+                    }
+
+                    function f(Box $c, string $k): ?string {
+                        return has($c, $k) ? $c->get($k) : "";
+                    }',
+                'error_message' => 'Property get($k) is not defined on variable c so the assertion cannot be applied',
             ],
             'assertIfStaticTrueMethodCall' => [
                 'code' => '<?php

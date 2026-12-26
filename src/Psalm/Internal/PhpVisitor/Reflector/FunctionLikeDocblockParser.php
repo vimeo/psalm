@@ -29,6 +29,7 @@ use function array_keys;
 use function array_shift;
 use function array_values;
 use function count;
+use function ctype_space;
 use function explode;
 use function implode;
 use function preg_last_error_msg;
@@ -39,6 +40,7 @@ use function str_ends_with;
 use function str_starts_with;
 use function stripos;
 use function strlen;
+use function strpos;
 use function strtolower;
 use function substr;
 use function trim;
@@ -458,7 +460,13 @@ final readonly class FunctionLikeDocblockParser
      */
     private static function parseAssertion(string $assertion): array
     {
-        [$type, $target] = self::sanitizeAssertionLineParts(CommentAnalyzer::splitDocLine($assertion));
+        $line_parts = CommentAnalyzer::splitDocLine($assertion);
+
+        if (isset($line_parts[1]) && str_contains($line_parts[1], '(')) {
+            $line_parts[1] = self::getCallTarget($assertion, $line_parts[1]);
+        }
+
+        [$type, $target] = self::sanitizeAssertionLineParts($line_parts);
 
         if (self::isPhpSapiAssertionTarget($target)) {
             $target = self::PHP_SAPI_ASSERTION_TARGET;
@@ -467,6 +475,45 @@ final readonly class FunctionLikeDocblockParser
         }
 
         return ['type' => $type, 'param_name' => $target];
+    }
+
+    /**
+     * The target of an assertion naming a call, which goes on to the first space outside of its parentheses and quotes
+     * (`$this->get($ns, 'my app')`): $start is its first word
+     *
+     * @psalm-pure
+     */
+    private static function getCallTarget(string $assertion, string $start): string
+    {
+        $offset = strpos($assertion, $start);
+
+        if ($offset === false) {
+            return $start;
+        }
+
+        $depth = 0;
+
+        for ($i = $offset, $l = strlen($assertion); $i < $l; ++$i) {
+            $char = $assertion[$i];
+
+            if ($char === '"' || $char === '\'') {
+                $quote_end = strpos($assertion, $char, $i + 1);
+
+                if ($quote_end === false) {
+                    break;
+                }
+
+                $i = $quote_end;
+            } elseif ($char === '(') {
+                ++$depth;
+            } elseif ($char === ')') {
+                --$depth;
+            } elseif ($depth === 0 && ctype_space($char)) {
+                break;
+            }
+        }
+
+        return substr($assertion, $offset, $i - $offset);
     }
 
     /**
@@ -757,8 +804,10 @@ final readonly class FunctionLikeDocblockParser
             $param_name_parts = explode('->', $line_parts[1]);
 
             foreach ($param_name_parts as $i => $param_name_part) {
-                if (str_ends_with($param_name_part, '()')) {
-                    $param_name_parts[$i] = strtolower($param_name_part);
+                if (str_ends_with($param_name_part, ')')) {
+                    $call_start = (int) strpos($param_name_part, '(');
+                    $param_name_parts[$i] = strtolower(substr($param_name_part, 0, $call_start))
+                        . substr($param_name_part, $call_start);
                 }
             }
 

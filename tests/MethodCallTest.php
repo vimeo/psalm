@@ -3371,6 +3371,56 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'memoizedResultOfACallGivenArgumentsIsNarrowed' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+                    }
+
+                    function getLocale(): string {
+                        return "en";
+                    }
+
+                    $t = new Translations(["en" => "Hello"]);
+                    $locale = getLocale();
+                    $en = $t->get("en") !== null ? $t->get("en") : "none";
+                    $de = $t->get("en") !== null ? $t->get("de") : "none";
+                    $any = $t->get($locale) !== null ? $t->get($locale) : "none";
+                    $get = $t->get(...);',
+                'assertions' => [
+                    '$en===' => 'string',
+                    '$de===' => 'null|string',
+                    '$any===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'memoizedResultOfACallGivenANarrowedArgumentIsNarrowedToo' => [
+                'code' => '<?php
+                    final class Lookup {
+                        /**
+                         * @psalm-mutation-free
+                         * @return ($key is int ? int : string)
+                         */
+                        public function get(int|string $key): int|string {
+                            return $key;
+                        }
+                    }
+
+                    function f(Lookup $lookup, int|string $key): int {
+                        $lookup->get($key);
+                        return is_int($key) ? $lookup->get($key) : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'offsetsAndNamesANullsafeOperatorShortCircuits' => [
                 'code' => '<?php
                     final class Row {
@@ -13370,6 +13420,33 @@ final class MethodCallTest extends TestCase
                     /** @psalm-suppress UndefinedClass */
                     new Missing($class_arg);',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'resultOfACallGivenAnObjectIsNotMemoized' => [
+                'code' => '<?php
+                    final class Key {
+                        public string $name = "";
+                    }
+
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(Key $key): ?string {
+                            return $this->translations[$key->name] ?? null;
+                        }
+                    }
+
+                    function f(Translations $t, Key $key): string {
+                        if ($t->get($key) !== null) {
+                            $key->name = "de";
+                            return $t->get($key);
+                        }
+                        return "none";
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'getterThatChangesOnTheSecondReceiverIsNotMemoized' => [
                 'code' => <<<'PHP'

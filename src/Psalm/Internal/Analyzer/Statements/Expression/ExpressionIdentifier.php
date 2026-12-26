@@ -12,6 +12,7 @@ use PhpParser\Node\Expr\PostDec;
 use PhpParser\Node\Expr\PostInc;
 use PhpParser\Node\Expr\PreDec;
 use PhpParser\Node\Expr\PreInc;
+use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\FileSource;
@@ -42,6 +43,7 @@ use function preg_replace;
 use function str_contains;
 use function str_starts_with;
 use function stripslashes;
+use function strpbrk;
 use function strtolower;
 use function substr;
 use function var_export;
@@ -55,6 +57,11 @@ final class ExpressionIdentifier
      * What is before an id inside a key: `$v` is not part of `A::$v[0]`, nor `A::$v` of `BA::$v[0]`
      */
     public const ID_START_PATTERN = '(?<![\w\\\\\x80-\xff]|::)';
+
+    /**
+     * The characters that separate the parts of an id ({@see Reconciler::breakUpPathIntoParts()})
+     */
+    private const METHOD_CALL_ARGUMENT_SEPARATORS = "-[]{}()$:,'\"\\";
 
     private const MAX_LITERAL_PROPERTY_NAMES = 8;
 
@@ -431,22 +438,24 @@ final class ExpressionIdentifier
         if ($stmt instanceof PhpParser\Node\Expr\MethodCall
             && $stmt->name instanceof PhpParser\Node\Identifier
             && !$stmt->isFirstClassCallable()
-            && !$stmt->getArgs()
         ) {
             $config = Config::getInstance();
+            $args = $stmt->getArgs();
 
-            if ($config->memoize_method_calls || $stmt->getAttribute('memoizable', false)) {
+            // what a call given arguments returns is remembered only when they keep their values
+            if (($args === [] && $config->memoize_method_calls) || $stmt->getAttribute('memoizable', false)) {
                 $lhs_var_name = self::getExtendedVarId(
                     $stmt->var,
                     $this_class_name,
                     $source,
                 );
+                $arguments = self::getCallArgumentsId($args, true);
 
-                if (!$lhs_var_name) {
+                if (!$lhs_var_name || $arguments === null) {
                     return null;
                 }
 
-                return $lhs_var_name . '->' . strtolower($stmt->name->name) . '()';
+                return $lhs_var_name . '->' . strtolower($stmt->name->name) . $arguments;
             }
         }
 
@@ -759,48 +768,169 @@ final class ExpressionIdentifier
         }
 
         $args = $stmt->getArgs();
+        $by_param = array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->name !== null);
 
-        if (array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->name !== null)) {
+        if ($by_param) {
             $args = ArgumentsAnalyzer::getArgsByParam($args, $function_params);
 
-            // some are given to no parameter
-            if (count($args) !== count($stmt->getArgs())) {
+            // some are given to no parameter, or to a variadic one, which keeps the name
+            if (count($args) !== count($stmt->getArgs())
+                || array_any(
+                    $args,
+                    static fn(PhpParser\Node\Arg $arg, int $offset): bool => $arg->name !== null
+                        && $function_params[$offset]->is_variadic,
+                )
+            ) {
                 return null;
             }
         }
 
-        $arguments = [];
+        $arguments = self::getCallArgumentsId($args, false, $by_param);
 
-        foreach ($args as $offset => $arg) {
-            // the default value of a parameter before it isn't known here, and a variadic one keeps the name
-            if ($arg->unpack
-                || $offset !== count($arguments)
-                || ($arg->name !== null && $function_params[$offset]->is_variadic)
-            ) {
-                return null;
-            }
-
-            $value = $arg->value;
-
-            if ($value instanceof PhpParser\Node\Scalar\String_
-                || $value instanceof PhpParser\Node\Scalar\Int_
-                || $value instanceof PhpParser\Node\Scalar\Float_
-            ) {
-                // the exact form of the literal tells `1`, `1.0` and `'1'` apart and keeps any bytes of a string
-                $arguments[] = var_export($value->value, true);
-            } elseif ($value instanceof PhpParser\Node\Expr\ConstFetch
-                && in_array(strtolower($value->name->toString()), ['true', 'false', 'null'], true)
-            ) {
-                $arguments[] = strtolower($value->name->toString());
-            } elseif ($value instanceof PhpParser\Node\Expr\Variable && is_string($value->name)) {
-                $arguments[] = '$' . $value->name;
-            } else {
-                return null;
-            }
+        if ($arguments === null) {
+            return null;
         }
 
         $resolved_name = $stmt->name->getAttribute('resolvedName');
 
-        return strtolower($resolved_name ?? $stmt->name->toString()) . '(' . implode(', ', $arguments) . ')';
+        return strtolower($resolved_name ?? $stmt->name->toString()) . $arguments;
+    }
+
+    /**
+     * The arguments of a remembered call as its id writes them, `('a', $k)`, or null when one isn't a scalar literal
+     * or a variable. The id of a method call is split into the receiver and the call
+     * ({@see Reconciler::breakUpPathIntoParts()}), so in one a string can't hold a character that separates parts.
+     * Named arguments are allowed only by_param, ordered by the parameter they are given to.
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @psalm-capabilities read-props
+     */
+    public static function getCallArgumentsId(array $args, bool $of_method, bool $by_param = false): ?string
+    {
+        $arguments = [];
+
+        foreach ($args as $offset => $arg) {
+            // the default value of a parameter before it isn't known here
+            if ($arg->unpack || ($arg->name !== null && !$by_param) || $offset !== count($arguments)) {
+                return null;
+            }
+
+            $argument = self::getCallArgumentId($arg->value, $of_method);
+
+            if ($argument === null) {
+                return null;
+            }
+
+            $arguments[] = $argument;
+        }
+
+        return '(' . implode(', ', $arguments) . ')';
+    }
+
+    /**
+     * The arguments of a method call whose result can be remembered, as getCallArgumentsId() writes them, or null when
+     * one may hold an object, which can change while its variable keeps it
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getRememberedMethodCallArgumentsId(
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Context $context,
+        Codebase $codebase,
+    ): ?string {
+        if ($stmt->isFirstClassCallable()) {
+            return null;
+        }
+
+        foreach ($stmt->getArgs() as $arg) {
+            if (self::getRememberedMethodCallArgumentId($arg->value, $context, $codebase) === null) {
+                return null;
+            }
+        }
+
+        return self::getCallArgumentsId($stmt->getArgs(), true);
+    }
+
+    /**
+     * An argument of a method call whose result can be remembered, as getCallArgumentId() writes it
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getRememberedMethodCallArgumentId(
+        PhpParser\Node\Expr $value,
+        Context $context,
+        Codebase $codebase,
+    ): ?string {
+        if ($value instanceof PhpParser\Node\Expr\Variable && is_string($value->name)) {
+            $type = $context->vars_in_scope['$' . $value->name] ?? null;
+
+            if ($type === null || $type->canContainObjectType($codebase)) {
+                return null;
+            }
+        }
+
+        return self::getCallArgumentId($value, true);
+    }
+
+    /**
+     * A string given to a method call as its id writes it, or null when it holds a character that separates the parts
+     * of the id. The exact form of the literal tells `1`, `1.0` and `'1'` apart and keeps any bytes of a string.
+     *
+     * @psalm-pure
+     */
+    public static function getMethodCallStringArgumentId(string $value): ?string
+    {
+        return strpbrk($value, self::METHOD_CALL_ARGUMENT_SEPARATORS) === false ? var_export($value, true) : null;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public static function getCallArgumentId(PhpParser\Node\Expr $value, bool $of_method): ?string
+    {
+        if ($value instanceof PhpParser\Node\Scalar\String_) {
+            return $of_method
+                ? self::getMethodCallStringArgumentId($value->value)
+                : var_export($value->value, true);
+        }
+
+        if ($value instanceof PhpParser\Node\Scalar\Int_ || $value instanceof PhpParser\Node\Scalar\Float_) {
+            return var_export($value->value, true);
+        }
+
+        if ($value instanceof PhpParser\Node\Expr\ConstFetch
+            && in_array(strtolower($value->name->toString()), ['true', 'false', 'null'], true)
+        ) {
+            return strtolower($value->name->toString());
+        }
+
+        if ($value instanceof PhpParser\Node\Expr\Variable && is_string($value->name) && $value->name !== 'this') {
+            return '$' . $value->name;
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether a key of the types of a context is or holds the remembered result of a method call
+     * (`$a->get()`, `$a->get('k')->b`)
+     *
+     * @psalm-pure
+     */
+    public static function hasMethodCallResult(string $key): bool
+    {
+        return str_contains($key, '()') || self::hasMethodCallWithArgumentsResult($key);
+    }
+
+    /**
+     * Whether a key of the types of a context is or holds the remembered result of a method call given arguments
+     * (`$a->get('k')`), which depends on the variables among them as a function call does
+     * ({@see self::isFunctionCallId()})
+     *
+     * @psalm-pure
+     */
+    public static function hasMethodCallWithArgumentsResult(string $key): bool
+    {
+        return str_contains($key, '(') && preg_match('/->\w+\([^()]+\)/', $key) === 1;
     }
 }
