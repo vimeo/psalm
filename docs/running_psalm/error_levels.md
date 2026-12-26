@@ -184,6 +184,7 @@ These issues become info (non-blocking) at level 3 and higher.
  - [MissingTypeArguments](issues/MissingTypeArguments.md)
  - [NoValueGivenDocblockType](issues/NoValueGivenDocblockType.md)
  - [NullOperand](issues/NullOperand.md)
+ - [PossiblyUnhandledMatchCondition](issues/PossiblyUnhandledMatchCondition.md)
  - [PrivateFinalMethod](issues/PrivateFinalMethod.md)
  - [PropertyNotSetInConstructor](issues/PropertyNotSetInConstructor.md)
  - [RawObjectIteration](issues/RawObjectIteration.md)

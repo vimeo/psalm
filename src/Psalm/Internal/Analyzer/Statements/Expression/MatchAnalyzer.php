@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use PhpParser;
+use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Algebra;
@@ -17,13 +18,16 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\SimpleAssertionReconciler;
 use Psalm\Issue\ParadoxicalCondition;
+use Psalm\Issue\PossiblyUnhandledMatchCondition;
 use Psalm\Issue\UnhandledMatchCondition;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanOr;
 use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
 use Psalm\Node\Expr\BinaryOp\VirtualNotIdentical;
 use Psalm\Node\Expr\VirtualArray;
+use Psalm\Node\Expr\VirtualBooleanNot;
 use Psalm\Node\Expr\VirtualConstFetch;
 use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Expr\VirtualNew;
@@ -36,6 +40,7 @@ use Psalm\Node\VirtualArrayItem;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TNull;
@@ -49,6 +54,7 @@ use function array_reverse;
 use function array_slice;
 use function count;
 use function intdiv;
+use function reset;
 use function spl_object_id;
 use function str_starts_with;
 use function substr;
@@ -58,6 +64,12 @@ use function substr;
  */
 final class MatchAnalyzer
 {
+    /**
+     * The attribute of the throw of a match without a default arm: ThrowAnalyzer sets it to the types of the
+     * variables where all the conditions have failed
+     */
+    public const VARS_WHERE_UNHANDLED = 'psalmVarsWhereMatchIsUnhandled';
+
     /**
      * On an arm of a `match (true)`, the properties that the evaluation of the arm and of those after it forgot, by id
      */
@@ -117,7 +129,8 @@ final class MatchAnalyzer
         }
 
         $has_default = $ternary !== null;
-        $ternary ??= new VirtualThrow(
+        $unhandled_throw = null;
+        $ternary ??= $unhandled_throw = new VirtualThrow(
             new VirtualNew(
                 new VirtualFullyQualified(
                     'UnhandledMatchError',
@@ -126,6 +139,7 @@ final class MatchAnalyzer
                 [],
                 $stmt->getAttributes(),
             ),
+            [self::VARS_WHERE_UNHANDLED => null],
         );
 
         $arm_ternaries = [];
@@ -176,6 +190,19 @@ final class MatchAnalyzer
             foreach ($arm_ternaries as [$arm, $arm_ternary]) {
                 $arm->setAttribute(self::FORGOTTEN_FROM_ARM, $node_data->getVarIdsWrittenByCall($arm_ternary));
                 self::recordPropertiesForgottenByConditions($node_data, $arm_ternary->cond);
+            }
+
+            if ($unhandled_throw !== null && $all_conds !== [] && AssertionFinder::isBoolLiteral($stmt->cond, true)) {
+                /** @var array<string, Union>|null */
+                $vars_where_unhandled = $unhandled_throw->getAttribute(self::VARS_WHERE_UNHANDLED);
+
+                self::checkConditionsAreExhaustive(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $all_conds,
+                    $vars_where_unhandled,
+                );
             }
         } else {
             foreach ($stmt->arms as $arm) {
@@ -305,10 +332,19 @@ final class MatchAnalyzer
         if ($reconcilable_types !== []) {
             $changed_var_ids = [];
 
+            $vars_in_scope = $context->vars_in_scope;
+
+            // the arms exclude the values of the bound of a template, not of the template
+            if (isset($vars_in_scope[$switch_var_id])) {
+                $vars_in_scope[$switch_var_id] = SimpleAssertionReconciler::withTemplatesAsTheirBounds(
+                    $vars_in_scope[$switch_var_id],
+                );
+            }
+
             [$vars_in_scope_reconciled, $_] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_types,
                 [],
-                $context->vars_in_scope,
+                $vars_in_scope,
                 $context->references_in_scope,
                 $changed_var_ids,
                 [],
@@ -326,6 +362,22 @@ final class MatchAnalyzer
                 IssueBuffer::maybeAdd(
                     new UnhandledMatchCondition(
                         'This match expression is not exhaustive - consider values ' . $unhandled_type->getId(),
+                        new CodeLocation($statements_analyzer, $stmt->cond),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            } elseif ($unhandled_type !== null
+                && !$unhandled_type->isNever()
+                && !$unhandled_type->hasMixed()
+                && !array_all(
+                    $unhandled_type->getAtomicTypes(),
+                    static fn(Atomic $type): bool => $type instanceof TNull || $type instanceof TBool,
+                )
+            ) {
+                // a mixed subject is left to the Mixed* issues, null and booleans to the rules above
+                IssueBuffer::maybeAdd(
+                    new PossiblyUnhandledMatchCondition(
+                        'This match expression may not be exhaustive - consider values ' . $unhandled_type->getId(),
                         new CodeLocation($statements_analyzer, $stmt->cond),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -502,6 +554,127 @@ final class MatchAnalyzer
         }
 
         return [new VirtualVariable(substr($var_id, 1), $expr->getAttributes()), $var_id];
+    }
+
+    /**
+     * Reports a `match (true)` without a default arm unless no value of the variables its conditions test can fail
+     * them all: where its final throw is analysed they have all failed, with what was known before the match
+     *
+     * @param non-empty-list<PhpParser\Node\Expr> $conds
+     * @param array<string, Union>|null $vars_where_unhandled the types there, null if the throw is not analysed
+     */
+    private static function checkConditionsAreExhaustive(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Match_ $stmt,
+        Context $context,
+        array $conds,
+        ?array $vars_where_unhandled,
+    ): void {
+        // the throw is not reached, or a condition always holds
+        if ($vars_where_unhandled === null
+            || array_any(
+                $conds,
+                static fn(PhpParser\Node\Expr $cond): bool
+                    => $statements_analyzer->node_data->getType($cond)?->isTrue() ?? false,
+            )
+        ) {
+            return;
+        }
+
+        // an arm is taken only by a condition identical to true, as the arms were analysed
+        $none_of_the_conditions = self::getArmCondition($conds, $stmt->cond, $stmt->cond->getAttributes());
+
+        // a condition binding a reference changes what the variables it and the following ones test refer to
+        if ((new NodeFinder())->findFirstInstanceOf($none_of_the_conditions, PhpParser\Node\Expr\AssignRef::class)) {
+            return;
+        }
+
+        $none_of_the_conditions = new VirtualBooleanNot($none_of_the_conditions, $stmt->cond->getAttributes());
+
+        // the arms reported what the conditions make of the types already
+        $edits_before = IssueBuffer::startDiscardedRecording();
+
+        $clauses = FormulaGenerator::getFormula(
+            spl_object_id($none_of_the_conditions),
+            spl_object_id($none_of_the_conditions),
+            $none_of_the_conditions,
+            $context->self,
+            $statements_analyzer,
+            $statements_analyzer->codebase,
+            false,
+            false,
+        );
+
+        IssueBuffer::stopDiscardedRecording($edits_before);
+
+        $simplified_clauses = Algebra::simplifyCNF($clauses);
+
+        // the conditions contradict each other's negation: one of them always holds
+        if (array_any($simplified_clauses, static fn(Clause $clause): bool => $clause->possibilities === [])
+            || self::hasContradictingUnitClauses($simplified_clauses)
+        ) {
+            return;
+        }
+
+        $reconcilable_types = Algebra::getTruthsFromFormula($simplified_clauses);
+
+        // nothing is known of what the conditions test
+        if ($reconcilable_types === []) {
+            return;
+        }
+
+        foreach ($reconcilable_types as $var_id => $_) {
+            $type = $vars_where_unhandled[$var_id] ?? null;
+
+            // no value of the variable fails the conditions, or nothing is known of it
+            if ($type === null || $type->isNever() || $type->failed_reconciliation || $type->hasMixed()) {
+                return;
+            }
+        }
+
+        IssueBuffer::maybeAdd(
+            new PossiblyUnhandledMatchCondition(
+                'This match expression may not be exhaustive - all its conditions may be false',
+                new CodeLocation($statements_analyzer, $stmt->cond),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
+     * Whether two of the clauses each say one thing of the same variable, one the negation of the other
+     * (`$x === 5` and `$x !== 5`)
+     *
+     * @param list<Clause> $clauses
+     * @psalm-pure
+     */
+    private static function hasContradictingUnitClauses(array $clauses): bool
+    {
+        $assertions_by_var = [];
+
+        foreach ($clauses as $clause) {
+            if (count($clause->possibilities) !== 1) {
+                continue;
+            }
+
+            foreach ($clause->possibilities as $var_id => $assertions) {
+                if (count($assertions) !== 1) {
+                    continue;
+                }
+
+                $assertion = reset($assertions);
+
+                foreach ($assertions_by_var[$var_id] ?? [] as $other_assertion) {
+                    if ($assertion->isNegationOf($other_assertion)) {
+                        return true;
+                    }
+                }
+
+                $assertions_by_var[$var_id][] = $assertion;
+            }
+        }
+
+        return false;
     }
 
     /**

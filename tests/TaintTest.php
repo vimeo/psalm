@@ -102,6 +102,7 @@ final class TaintTest extends TestCase
         'InvalidArgument', 'UndefinedVariable', 'WeakHash', 'InsecureCookie',
         'DeprecatedFunction', 'DeprecatedMethod', 'DeprecatedSyntax', 'DynamicPropertyAssignment',
         'InvalidToString', 'LessSpecificReturnType', 'MissingReturnType', 'MixedReturnTypeCoercion',
+        'PossiblyUnhandledMatchCondition',
     ];
 
     public function testBuiltinsCalledInAnotherCaseRemoveTheSameTaints(): void

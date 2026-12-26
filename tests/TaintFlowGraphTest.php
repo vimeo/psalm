@@ -1391,6 +1391,7 @@ final class TaintFlowGraphTest extends TestCase
                     'int' => 1_000 + $index,
                     'bool' => true,
                     'string' => 'value of ' . $name,
+                    default => self::fail('No value for a property of type ' . $type->getName()),
                 };
                 $property->setValue($location, $value);
                 $expected[$name] = $value;
