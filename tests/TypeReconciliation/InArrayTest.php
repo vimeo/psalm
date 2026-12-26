@@ -209,6 +209,47 @@ final class InArrayTest extends TestCase
                     '$found===' => 'int|null|string',
                 ],
             ],
+            'strictInArrayOfACoalescedValue' => [
+                'code' => '<?php
+                    /** @param array{k?: string} $a */
+                    function f(?string $s, ?int $i, array $a): void {
+                        if (in_array($s ?? "", ["a", "b"], true)) {
+                            /** @psalm-check-type-exact $s = "a"|"b" */
+                        } else {
+                            /** @psalm-check-type-exact $s = null|string */
+                        }
+
+                        if (in_array($s ?? "a", ["a", "b"], true)) {
+                            /** @psalm-check-type-exact $s = "a"|"b"|null */
+                        } else {
+                            /** @psalm-check-type-exact $s = string */
+                        }
+
+                        if (!in_array($i ?? 0, [0, 1], true)) {
+                            /** @psalm-check-type-exact $i = int */
+                        }
+
+                        if (in_array($a["k"] ?? "", ["a", "b"], true)) {
+                            /** @psalm-check-type-exact $a = array{k: "a"|"b"} */
+                        }
+                    }',
+            ],
+            'strictInArrayOfACoalescedValueThatMayNotHoldTheDefault' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $list
+                     * @param list{0: "", 1?: "a"} $shape
+                     */
+                    function f(?string $s, array $list, array $shape): void {
+                        if (!in_array($s ?? "", $list, true)) {
+                            /** @psalm-check-type-exact $s = null|string */
+                        }
+
+                        if (!in_array($s ?? "a", $shape, true)) {
+                            /** @psalm-check-type-exact $s = null|string */
+                        }
+                    }',
+            ],
             'notInTwoDifferentArraysOfTheSameType' => [
                 'code' => '<?php
                     class User {}
