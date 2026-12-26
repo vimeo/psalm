@@ -1152,21 +1152,18 @@ final class StubTest extends DeferredAnalyzerTestCase
                          * @return mixed
                          * 
                          * @psalm-mutation-free
-                         * @psalm-suppress InvalidReturnType
                          */
                         public function create(string $s) {}
 
                         /**
                          * @return mixed
                          * @psalm-mutation-free
-                         * @psalm-suppress InvalidReturnType
                          */
                         public function create2(string $s) {}
 
                         /**
                          * @return mixed
                          * @psalm-mutation-free
-                         * @psalm-suppress InvalidReturnType
                          */
                         public function create3(string $s) {}
 
@@ -1174,14 +1171,12 @@ final class StubTest extends DeferredAnalyzerTestCase
                          * @param mixed $s
                          * @return mixed
                          * @psalm-mutation-free
-                         * @psalm-suppress InvalidReturnType
                          */
                         public function foo($s) {}
 
                         /**
                          * @return mixed
                          * @psalm-mutation-free
-                         * @psalm-suppress InvalidReturnType
                          */
                         public function bar(array $a) {}
                     }
@@ -1190,14 +1185,12 @@ final class StubTest extends DeferredAnalyzerTestCase
                     /**
                      * @psalm-mutation-free
                      * @return mixed
-                     * @psalm-suppress InvalidReturnType
                      */
                     function create(string $s) {}
 
                     /**
                      * @psalm-mutation-free
                      * @return mixed
-                     * @psalm-suppress InvalidReturnType
                      */
                      function create2(string $s) {}
 
@@ -1205,14 +1198,12 @@ final class StubTest extends DeferredAnalyzerTestCase
                      * @psalm-mutation-free
                      * @param mixed $s
                      * @return mixed
-                     * @psalm-suppress InvalidReturnType
                      */
                     function foo($s) {}
 
                     /**
                      * @psalm-mutation-free
                      * @return mixed
-                     * @psalm-suppress InvalidReturnType
                      */
                     function bar(array $a) {}
 
