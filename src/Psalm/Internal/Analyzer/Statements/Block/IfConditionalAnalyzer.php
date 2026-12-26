@@ -1414,7 +1414,7 @@ final class IfConditionalAnalyzer
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_node */
-            $sub_node = $node->$name;
+            $sub_node = $node->{$name};
 
             if ($sub_node instanceof PhpParser\Node) {
                 self::addAssignmentsInCondition($sub_node, $only_unconditional, $assignments);

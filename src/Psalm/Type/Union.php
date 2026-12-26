@@ -136,7 +136,7 @@ class Union implements TypeNode
      */
     protected static function readProperty(self $union, string $name): mixed
     {
-        return $union->$name;
+        return $union->{$name};
     }
 
     /**
