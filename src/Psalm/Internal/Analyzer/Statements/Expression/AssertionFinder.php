@@ -531,16 +531,7 @@ final class AssertionFinder
                     : [];
             }
 
-            $order_assertions = [
-                ...self::getOrderComparisonAssertions($conditional, $source, $this_class_name),
-                ...self::getNonEmptyCountAssertions($conditional, $this_class_name, $source),
-            ];
-
-            if ($order_assertions === [] && $source instanceof StatementsAnalyzer) {
-                self::processIrreconcilableOrderComparison($conditional, $source, $this_class_name, $inside_negation);
-            }
-
-            return $order_assertions;
+            return self::getOrderAssertions($conditional, $source, $this_class_name, $inside_negation);
         }
 
         if ($conditional instanceof PhpParser\Node\Expr\FuncCall && !$conditional->isFirstClassCallable()) {
@@ -5935,6 +5926,30 @@ final class AssertionFinder
         }
 
         return $if_types !== [] ? [$if_types] : [];
+    }
+
+    /**
+     * The assertions of an order comparison, which is reported when its operands decide it and it asserts nothing
+     *
+     * @param Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
+     */
+    private static function getOrderAssertions(
+        PhpParser\Node\Expr\BinaryOp $conditional,
+        FileSource $source,
+        ?string $this_class_name,
+        bool $inside_negation,
+    ): array {
+        $order_assertions = [
+            ...self::getOrderComparisonAssertions($conditional, $source, $this_class_name),
+            ...self::getNonEmptyCountAssertions($conditional, $this_class_name, $source),
+        ];
+
+        if ($order_assertions === [] && $source instanceof StatementsAnalyzer) {
+            self::processIrreconcilableOrderComparison($conditional, $source, $this_class_name, $inside_negation);
+        }
+
+        return $order_assertions;
     }
 
     /**
