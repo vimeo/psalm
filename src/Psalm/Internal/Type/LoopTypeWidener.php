@@ -177,7 +177,7 @@ final class LoopTypeWidener
      * @param array<string, Union> $vars_at_end
      * @param array<string, Union> $widened_var_types
      * @return array<string, Union>
-     * @psalm-capabilities read-props|write-this-props
+     * @psalm-capabilities read-props
      */
     public static function getWidenedLists(
         array $vars_at_start,
@@ -291,7 +291,7 @@ final class LoopTypeWidener
      * @param array<string, Union> $vars_at_end
      * @param array<string, Union> $widened_var_types
      * @return array<string, Union>
-     * @psalm-capabilities read-props|write-this-props
+     * @psalm-capabilities read-props
      */
     public static function getWidenedNestedArrays(
         array $vars_at_start,
@@ -341,7 +341,7 @@ final class LoopTypeWidener
      * null if the type holds arrays of any depth (`array<array-key, mixed>`)
      *
      * @param array<string, true>|null $keys only the arrays under these keys; a shape holding none is no level
-     * @psalm-capabilities read-props|write-this-props
+     * @psalm-capabilities read-props
      */
     private static function getArrayDepth(Union $type, ?array $keys = null): ?int
     {
@@ -413,7 +413,7 @@ final class LoopTypeWidener
      *
      * @param array<string, true> $path_keys
      * @return array<string, true>
-     * @psalm-capabilities read-props|write-this-props
+     * @psalm-capabilities read-props
      */
     private static function getNestingKeys(Union $whole_start, Union $start, Union $end, array $path_keys): array
     {

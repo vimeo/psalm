@@ -1750,7 +1750,7 @@ abstract class CallAnalyzer
      * @param array<Possibilities> $assertions
      * @param list<PhpParser\Node\Arg> $args
      * @return list<Possibilities>
-     * @psalm-capabilities read-props|write-this-props
+     * @psalm-capabilities read-props
      */
     public static function getAssertionsOnArgs(
         array $assertions,
