@@ -40,10 +40,7 @@ final class ShutdownScannerTask implements Task
             'classlikes_data' => $codebase->classlikes->getThreadData(),
             'scanner_data' => $codebase->scanner->getThreadData(),
             'issues' => IssueBuffer::getIssuesData(),
-            // for a receipt that doesn't depend on the number of workers
-            'issue_handlers' => $project_analyzer->test_run !== null
-                ? $codebase->config->getIssueHandlerSuppressions()
-                : [],
+            'issue_handlers' => $codebase->config->getIssueHandlerSuppressions(),
             'changed_members' => $statements_provider->getChangedMembers(),
             'unchanged_signature_members' => $statements_provider->getUnchangedSignatureMembers(),
             'diff_map' => $statements_provider->getDiffMap(),

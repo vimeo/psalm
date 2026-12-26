@@ -565,6 +565,11 @@ final class FixtureTestingEndToEndTest extends TestCase
 
         $this->assertFileEquals($this->dir . '/1.json', $this->dir . '/4.json');
         $this->assertCount(553, $this->readReceipt($this->dir . '/4.json')['analyzed']);
+
+        $process = $this->runTests(['--threads=4', '--ignore-baseline', '--no-cache'], issue_handlers: $issue_handlers);
+        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertStringContainsString('UndefinedFunction', $process->getOutput());
+        $this->assertStringNotContainsString('UnusedIssueHandlerSuppression', $process->getOutput());
     }
 
     public function testNoFixtures(): void
