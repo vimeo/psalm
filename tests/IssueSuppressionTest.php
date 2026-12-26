@@ -575,6 +575,29 @@ final class IssueSuppressionTest extends TestCase
         ]));
     }
 
+    public function testSuppressionOfATraitUseStatementAppliesToItOnly(): void
+    {
+        $this->assertSame(['DeprecatedTrait', 'UnusedPsalmSuppress'], $this->getIssueTypes([
+            'somefile.php' => '<?php
+                /** @deprecated */
+                trait Old {}
+
+                /** @deprecated */
+                trait Older {}
+
+                trait Current {}
+
+                final class A {
+                    /** @psalm-suppress DeprecatedTrait */
+                    use Old;
+                    use Older;
+
+                    /** @psalm-suppress DeprecatedTrait */
+                    use Current;
+                }',
+        ]));
+    }
+
     public function testSuppressionOfAMethodDoesNotApplyToAPropertyBecauseOfAClosure(): void
     {
         $this->assertSame(['UndefinedDocblockClass', 'UnusedPsalmSuppress'], $this->getIssueTypes([
@@ -1474,6 +1497,46 @@ final class IssueSuppressionTest extends TestCase
                     /** @psalm-suppress UndefinedDocblockClass */
                     final class A {
                         use T;
+                    }',
+            ],
+            'issuesOfTheTraitsOfAUseStatement' => [
+                'code' => '<?php
+                    trait Counter {
+                        public int $count = 0;
+
+                        public function increment(): void {
+                            $this->count++;
+                        }
+                    }
+
+                    /** @deprecated */
+                    trait Old {}
+
+                    /** @psalm-require-extends Exception */
+                    trait ForExceptions {}
+
+                    /** @psalm-require-implements Countable */
+                    trait ForCountables {}
+
+                    trait UsesOld {
+                        /** @psalm-suppress DeprecatedTrait */
+                        use Old;
+                    }
+
+                    /** @psalm-immutable */
+                    final class A {
+                        /** @psalm-suppress MutableDependency Counts on purpose */
+                        use Counter;
+                    }
+
+                    final class B {
+                        use UsesOld;
+
+                        /** @psalm-suppress ExtensionRequirementViolation, ImplementationRequirementViolation */
+                        use ForExceptions, ForCountables;
+
+                        /** @psalm-suppress UndefinedTrait */
+                        use Missing;
                     }',
             ],
             'undefinedDocblockClassAtPropertyLevelOfAPromotedProperty' => [
