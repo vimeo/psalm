@@ -1443,12 +1443,20 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     $fq_class_name,
                 );
 
+                if ($this->codebase->analyzer->type_report !== null) {
+                    $class_analyzer->reported_members = [];
+                }
+
                 $class_analyzer->analyze(
                     null,
                     $global_context,
                     // the class is analysed without the context of the code declaring it, which is only known here
                     $stmt->name === null && CliOutput::isInCliOnlyCode($this, $context),
                 );
+
+                if ($class_analyzer->reported_members !== null) {
+                    $this->node_data->setClassMembers($stmt, $class_analyzer->reported_members);
+                }
             }
         } catch (InvalidArgumentException) {
             // disregard this exception, we'll likely see it elsewhere in the form

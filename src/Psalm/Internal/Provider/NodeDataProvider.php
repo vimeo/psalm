@@ -14,11 +14,13 @@ use PhpParser\Node\Expr\New_;
 use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Name;
+use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\If_;
 use PhpParser\Node\Stmt\Return_;
 use PhpParser\NodeAbstract;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Codebase\StringContext;
+use Psalm\Internal\TypeReport\ClassMember;
 use Psalm\NodeTypeProvider;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Possibilities;
@@ -45,6 +47,13 @@ final class NodeDataProvider implements NodeTypeProvider
      * @var SplObjectStorage<Node, Union>|null
      */
     private ?SplObjectStorage $reported_types = null;
+
+    /**
+     * What the analysis of the class-likes declared in the code found, for the type report
+     *
+     * @var SplObjectStorage<ClassLike, list<ClassMember>>|null
+     */
+    private ?SplObjectStorage $class_members = null;
 
     /**
      * @var SplObjectStorage<Node,list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>|null>
@@ -288,6 +297,29 @@ final class NodeDataProvider implements NodeTypeProvider
     public function getReportedType(Node $node): ?Union
     {
         return $this->reported_types[$node] ?? null;
+    }
+
+    /**
+     * @param list<ClassMember> $members
+     */
+    public function setClassMembers(ClassLike $node, array $members): void
+    {
+        $this->class_members ??= new SplObjectStorage();
+
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->class_members, $node);
+        }
+
+        $this->class_members[$node] = $members;
+    }
+
+    /**
+     * @return list<ClassMember>
+     * @psalm-capabilities read-props
+     */
+    public function getClassMembers(ClassLike $node): array
+    {
+        return $this->class_members[$node] ?? [];
     }
 
     public function forgetReportedType(Node $node): void

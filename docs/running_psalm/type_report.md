@@ -73,10 +73,12 @@ final class Order
 | `line` | The line, for a reader: it is not a part of the key |
 | `in` | The function, the method or the property hook the code is in, empty for code outside of these. Code in a closure is in the function around it. A method of an anonymous class is in `App\f/App\Base@anonymous::method` |
 | `kind` | See below |
-| `expr` | The code, on one line without comments. The bodies of closures and anonymous classes are `{…}`. Code longer than 160 bytes is cut in the middle and ends in a hash of all of it |
+| `expr` | The code, on one line without comments. The bodies of closures and anonymous classes are `{…}`. Code longer than 160 bytes is cut in the middle and ends in a hash of all of it, ` ~1f2e3d4c` |
 | `n` | From `2`, for the second and later entries with the same `file`, `in`, `kind` and `expr` |
 | `type` | The type, or `null` if Psalm has none |
-| `types` | Instead of `type`: the types of code in a trait, if it has different ones for the classes using the trait |
+| `types` | Instead of `type`: the types of code in a trait, if it has different ones for the classes using the trait. The type `null` has the classes Psalm has no type for, for example because the code is unreachable in them |
+
+The `classes` of `types` are named as in `in`. The second class with the same name in a file has `#2` after it: `App\f/class@anonymous#2`. If an anonymous class using the trait is itself in a trait, the class using that one comes first: `App\Cart > App\Fluent::make/class@anonymous`.
 
 `file`, `in`, `kind`, `expr` and `n` are the key of an entry: no two entries have the same one. An edit elsewhere in the file doesn't change it.
 
@@ -84,26 +86,30 @@ final class Order
 |---|---|
 | `assign` | What the variable or the property holds after `=`, `=&`, `+=`, `??=`, `++`, …, or as the key or the value of a `foreach`. An assignment to an item (`$a['k'] = 1`) has the type of the array. One with several targets has an entry for each: `[$a, $b] = f() → $a` |
 | `call`, `method`, `static-method`, `new` | What the call returns, or the closure for `strlen(...)` and `strlen(?)`. On the right side of a `\|>`, `strlen(...)` has what the call returns |
-| `property`, `static-property` | What the property holds where it is read |
+| `property`, `static-property` | What the property holds where it is read. In a write to an item (`$this->items[] = 1`), what it holds after the write |
 | `return` | What the body of a function, a method, a closure or a property hook returns, whatever it declares |
 
 Each type is what the analysis ends with: for the code of a loop, that of any iteration, not only of the first one. After `$box = new Box(5); $box->set('a');`, the type of `$box = new Box(5)` is `Box<'a'|5>`.
 
 ## Names in types
 
-The text of a type doesn't depend on where the project is:
+The text of a type doesn't depend on where the project is, nor on where in a file a class without a name is:
 
 | Text | Meaning |
 |---|---|
-| `App\Base@anonymous`, `class@anonymous` | An anonymous class, named after its parent class or its first interface |
+| `App\Base@anonymous`, `class@anonymous` | An anonymous class, named after its parent class or its first interface. Its name in a string, as from `__METHOD__`, is the same |
 | `T:fn-{closure} as object` | A template of a closure |
-| `'{root}/src'`, `'{root}/..'` | A string with the path of the project, or the path of a directory above it |
+| `'{root}/src'`, `'{root}/..'` | A string that starts with the path of the project, or of a directory above it. A scheme can come before it: `'file://{root}/src'` |
+| `'Lorem ipsum … est laborum ~1f2e3d4c'` | A string longer than 80 bytes: its start, its end and a hash of all of it |
+
+Bytes that aren't valid UTF-8 are written as in a URL, `%FF`. A string or an expression with such bytes also ends in its hash.
 
 ## Limits
 
 * A type is `null` if the code isn't analysed (it is unreachable, no class uses the trait, or Psalm stopped before it because of an error), or if it reads or calls something that doesn't exist.
+* A file with a parse error, or with a class that another file declares too, has no entries for the code that isn't analysed.
 * An expression added before an equal one in the same function shifts the `n` of the later ones.
 * Constant expressions have no entries: the values of constants, enum cases and property defaults, and the arguments of attributes.
-* A type computed from the path of the project, like that of `strlen(__DIR__)`, differs between directories.
+* Some types still depend on the directory of the project: a type computed from its path, like that of `strlen(__DIR__)`, and a string with the path after other text. Directories of the top level, like `/home`, are left as they are. In a project in `/app`, any string that starts with `/app/` is taken for a path in it.
 * Only the analysed files have entries, not those they include.
 * `--type-report` can't be combined with [`--timeout`](command_line_usage.md#time-limit) or with [overlays](overlays.md), which don't analyse all the code.

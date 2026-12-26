@@ -42,6 +42,8 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\TypeReport\ClassMember;
+use Psalm\Internal\TypeReport\TypeReport;
 use Psalm\Internal\TypeVisitor\ContainsConditionalVisitor;
 use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
 use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
@@ -207,6 +209,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
      * @var array<string, Union>
      */
     public array $inferred_property_types = [];
+
+    /**
+     * What the type report has of the class, if it is reported with the code around it
+     *
+     * @var list<ClassMember>|null
+     */
+    public ?array $reported_members = null;
 
     /** @var array<string, true>|null */
     private ?array $properties_only_read_under_isset = null;
@@ -3211,6 +3220,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $source->getSuppressedIssues(),
         );
         $source->addSuppressedIssues($added_suppressions);
+        $type_report = $this->getCodebase()->analyzer->type_report;
 
         foreach ($hooks as $hook) {
             $hook_name = $hook->name->toLowerString();
@@ -3266,29 +3276,41 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $statements_analyzer = new StatementsAnalyzer($source, new NodeDataProvider(), true);
 
             ClosureAnalyzer::analyzeExpression($statements_analyzer, $closure, clone $class_context);
-            $this->reportTypes($source, $class_context, $statements_analyzer->node_data, $closure);
+
+            if ($type_report !== null) {
+                $this->reportTypes($type_report, $source, $statements_analyzer->node_data, $closure);
+            }
         }
 
         $source->removeSuppressedIssues($added_suppressions);
     }
 
     /**
-     * Adds what the analysis of a method or a property hook found to the type report. The class of an included file is
-     * reported by the analysis of that file.
+     * Gives what the analysis of a method or a property hook found to the type report, or to the code around the class.
+     * The class of an included file is reported by the analysis of that file.
      */
     private function reportTypes(
+        TypeReport $type_report,
         SourceAnalyzer $source,
-        Context $class_context,
         NodeDataProvider $node_data,
         PhpParser\Node\FunctionLike $function_like,
     ): void {
-        $codebase = $source->getCodebase();
-
-        if ($codebase->analyzer->type_report !== null && $this->getRootFilePath() === $this->getFilePath()) {
-            $codebase->analyzer->type_report->addTypes(
-                $codebase,
+        if ($this->reported_members !== null) {
+            $this->reported_members[] = new ClassMember(
+                $function_like,
+                $node_data,
                 $source->getFilePath(),
-                (string) $class_context->self,
+                match (true) {
+                    $this->class->name !== null => $this->fq_class_name,
+                    $source === $this => null,
+                    default => TypeReport::getAnonymousClassId($this->getFilePath(), $this->class),
+                },
+            );
+        } elseif ($this->getRootFilePath() === $this->getFilePath()) {
+            $type_report->addTypes(
+                $this->getCodebase(),
+                $source->getFilePath(),
+                $this->fq_class_name,
                 $node_data,
                 [$function_like],
             );
@@ -3539,7 +3561,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $type_provider,
             $global_context ? clone $global_context : null,
         );
-        $this->reportTypes($source, $class_context, $type_provider, $stmt);
+
+        if ($codebase->analyzer->type_report !== null) {
+            $this->reportTypes($codebase->analyzer->type_report, $source, $type_provider, $stmt);
+        }
 
         if ($stmt->name->name !== '__construct' && $class_context->self) {
             self::analyzeClassMethodReturnType(

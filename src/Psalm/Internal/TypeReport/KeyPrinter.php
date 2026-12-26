@@ -24,10 +24,7 @@ use PhpParser\PrettyPrinter\Standard;
 use Psalm\Node\Expr\PartialApplication;
 use SplObjectStorage;
 
-use function hash;
-use function mb_strcut;
 use function preg_replace;
-use function strlen;
 
 /**
  * Prints the expressions of a file on one line, without their comments and the bodies in them, so that editing these
@@ -45,8 +42,6 @@ final class KeyPrinter extends NodeVisitorAbstract
 
     /** Of an expression within another one */
     private const MAX_INNER_LENGTH = 1_000;
-
-    private const MAX_PART_LENGTH = 70;
 
     private readonly Standard $printer;
 
@@ -68,7 +63,7 @@ final class KeyPrinter extends NodeVisitorAbstract
 
     public function print(Expr $expr): string
     {
-        return self::shorten($this->getCode($expr), self::MAX_LENGTH);
+        return Text::shorten($this->getCode($expr), self::MAX_LENGTH);
     }
 
     /**
@@ -82,7 +77,7 @@ final class KeyPrinter extends NodeVisitorAbstract
         if ($this->assignment !== $assignment) {
             $this->assignment = $assignment;
             $this->assignment_code = $assignment instanceof Foreach_
-                ? self::shorten($this->getForeachCode($assignment), self::MAX_LENGTH)
+                ? Text::shorten($this->getForeachCode($assignment), self::MAX_LENGTH)
                 : $this->print($assignment);
         }
 
@@ -115,7 +110,7 @@ final class KeyPrinter extends NodeVisitorAbstract
             $code = (string) preg_replace('/\s*\{\s*\}$/D', ' {…}', $code);
         }
 
-        return $this->codes[$expr] = self::shorten($code, self::MAX_INNER_LENGTH);
+        return $this->codes[$expr] = Text::shorten($code, self::MAX_INNER_LENGTH);
     }
 
     #[Override]
@@ -207,16 +202,5 @@ final class KeyPrinter extends NodeVisitorAbstract
     private static function createPlaceholder(string $code): Expr\ConstFetch
     {
         return new Expr\ConstFetch(new Name($code));
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function shorten(string $code, int $max_length): string
-    {
-        return strlen($code) <= $max_length
-            ? $code
-            : mb_strcut($code, 0, self::MAX_PART_LENGTH, 'UTF-8') . ' … '
-                . mb_strcut($code, -self::MAX_PART_LENGTH, null, 'UTF-8') . ' ~' . hash('xxh32', $code);
     }
 }

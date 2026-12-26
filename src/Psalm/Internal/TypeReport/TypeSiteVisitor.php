@@ -31,17 +31,23 @@ final class TypeSiteVisitor extends NodeVisitorAbstract
     /** @var list<string> the named class-likes and function-likes around the node */
     private array $symbols = [];
 
+    /** @var array<int, string> the symbols of the anonymous classes by offset, numbered from the second equal one on */
+    public array $anonymous_classes = [];
+
+    /** @var array<string, int> */
+    private array $anonymous_class_counts = [];
+
     /** @var SplObjectStorage<Node, true> the expressions that are written, unset or a part of another site, not read */
     private SplObjectStorage $not_read;
 
     /**
      * @param Closure(SiteKind, Node, string, ?Assignment): void $on_site gets the kind, the node, the symbol it is in
      *     and the assignment it is a target of
-     * @param bool $enters_members whether to go into class-likes and property hooks, whose bodies have node data of
-     *     their own
+     * @param (Closure(Stmt\ClassLike): void)|null $on_class_like gets the class-likes instead of going into them, as
+     *     their members have node data of their own
      * @psalm-capabilities read-props
      */
-    public function __construct(private readonly Closure $on_site, private readonly bool $enters_members)
+    public function __construct(private readonly Closure $on_site, private readonly ?Closure $on_class_like = null)
     {
         $this->not_read = new SplObjectStorage();
     }
@@ -59,9 +65,11 @@ final class TypeSiteVisitor extends NodeVisitorAbstract
             return NodeVisitor::DONT_TRAVERSE_CHILDREN;
         }
 
-        if (!$this->enters_members
-            && ($node instanceof Stmt\ClassLike || $node instanceof Node\PropertyHook)
-        ) {
+        if ($this->on_class_like !== null && self::hasOwnNodeData($node)) {
+            if ($node instanceof Stmt\ClassLike) {
+                ($this->on_class_like)($node);
+            }
+
             return NodeVisitor::DONT_TRAVERSE_CHILDREN;
         }
 
@@ -73,6 +81,11 @@ final class TypeSiteVisitor extends NodeVisitorAbstract
 
         if ($symbol !== null) {
             $this->symbols[] = $symbol;
+        }
+
+        if ($node instanceof Stmt\ClassLike && $node->name === null && $symbol !== null) {
+            $count = $this->anonymous_class_counts[$symbol] = ($this->anonymous_class_counts[$symbol] ?? 0) + 1;
+            $this->anonymous_classes[$node->getStartFilePos()] = $symbol . ($count > 1 ? '#' . (string) $count : '');
         }
 
         if ($node instanceof Node\FunctionLike
@@ -125,9 +138,7 @@ final class TypeSiteVisitor extends NodeVisitorAbstract
     #[Override]
     public function leaveNode(Node $node): ?int
     {
-        if (!$this->enters_members
-            && ($node instanceof Stmt\ClassLike || $node instanceof Node\PropertyHook)
-        ) {
+        if ($this->on_class_like !== null && self::hasOwnNodeData($node)) {
             return null;
         }
 
@@ -138,6 +149,14 @@ final class TypeSiteVisitor extends NodeVisitorAbstract
         }
 
         return null;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function hasOwnNodeData(Node $node): bool
+    {
+        return $node instanceof Stmt\ClassLike || $node instanceof Node\PropertyHook;
     }
 
     /**

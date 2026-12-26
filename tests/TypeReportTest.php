@@ -17,7 +17,6 @@ use function array_keys;
 use function array_map;
 use function array_reverse;
 use function count;
-use function dirname;
 use function getcwd;
 use function implode;
 use function is_array;
@@ -32,7 +31,8 @@ use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
 
 /**
- * @psalm-type Types = string|null|array<string, list<string>>
+ * @psalm-type Types = string|null|array<string, list<string>> the type, or the classes by type, with the empty type for
+ *     those without one
  */
 final class TypeReportTest extends TestCase
 {
@@ -399,6 +399,146 @@ final class TypeReportTest extends TestCase
             ],
         ];
 
+        yield 'aTypeVariableThatHoldsItself' => [
+            '/** @template T */
+            final class Box {
+                /** @param T $v */
+                public function __construct(private mixed $v) {}
+                /** @param T $v */
+                public function set(mixed $v): void { echo gettype($this->v); }
+            }
+            $box = new Box(5);
+            $box->set($box);',
+            [
+                'Box::__construct return ' => 'void',
+                'Box::set return ' => 'void',
+                'Box::set call gettype($this->v)' => 'string',
+                'Box::set property $this->v' => 'T:Box as mixed',
+                ' assign $box = new Box(5)' => 'Box<5|Box<mixed>>',
+                ' new new Box(5)' => 'Box<5|Box<mixed>>',
+                ' method $box->set($box)' => 'void',
+            ],
+        ];
+
+        yield 'typesOfTemplates' => [
+            '$f =
+                /**
+                 * @template A of array<string, int>
+                 * @template T of object
+                 * @param A $a
+                 * @param key-of<A> $k
+                 * @param properties-of<T> $p
+                 */
+                function (array $a, string $k, array $p): void {
+                    $x = $k;
+                    $y = $a[$k];
+                    $z = $p;
+                };',
+            [
+                ' assign $f = function (array $a, string $k, array $p): void {…}'
+                    => 'Closure[pure]<A of array<string, int>, T of object>(A, key-of<A>, properties-of<T>):void',
+                ' return function (array $a, string $k, array $p): void {…}' => 'void',
+                ' assign $x = $k' => 'key-of<A:fn-{closure} as array<string, int>>',
+                ' assign $y = $a[$k]' => 'value-of<A:fn-{closure} as array<string, int>>',
+                ' assign $z = $p' => 'properties-of<T:fn-{closure} as object>',
+            ],
+        ];
+
+        yield 'shapesAndIntersections' => [
+            'interface I {}
+            $x = rand(0, 1) ? [__DIR__ => 1, "b" => 2] : ["a" => "x", "c" => __DIR__];
+            /** @param I&Closure(int): int $c */
+            function f($c): void { $d = $c; }',
+            [
+                " assign \$x = rand(0, 1) ? [__DIR__ => 1, 'b' => 2] : ['a' => 'x', 'c' => __DIR__]"
+                    => "array{'{root}/src': 1, b: 2}|array{a: 'x', c: '{root}/src'}",
+                ' call rand(0, 1)' => 'int<0, 1>',
+                'f return ' => 'void',
+                'f assign $d = $c' => 'I&Closure[impure](int):int',
+            ],
+        ];
+
+        yield 'theNameOfAnAnonymousClassInOtherText' => [
+            'interface I {}
+            $o = new class implements I {
+                public function m(): void {
+                    $a = __METHOD__;
+                    $b = __CLASS__ . "x";
+                    $c = [self::class => 1, __METHOD__ => 2];
+                    $d = self::class;
+                }
+                /**
+                 * @template T
+                 * @param T $t
+                 * @return T
+                 */
+                public function t(mixed $t): mixed { return $t; }
+            };
+            $e = get_class($o);',
+            [
+                ' assign $o = new class implements I {…}' => 'I@anonymous',
+                ' new new class implements I {…}' => 'I@anonymous',
+                'I@anonymous::m return ' => 'void',
+                'I@anonymous::m assign $a = __METHOD__' => "'I@anonymous::m'",
+                "I@anonymous::m assign \$b = __CLASS__ . 'x'" => "'I@anonymousx'",
+                'I@anonymous::m assign $c = [self::class => 1, __METHOD__ => 2]'
+                    => "array{'I@anonymous'::class: 1, 'I@anonymous::m': 2}",
+                'I@anonymous::m assign $d = self::class' => 'I@anonymous::class',
+                'I@anonymous::t return ' => 'T:fn-I@anonymous::t as mixed',
+                ' assign $e = get_class($o)' => 'class-string<I@anonymous>',
+                ' call get_class($o)' => 'class-string<I@anonymous>',
+            ],
+        ];
+
+        yield 'aGeneratorClosureHasThePurityOfItsCalls' => [
+            '$g = function (): Generator { yield 1; };
+            $i = $g();',
+            [
+                ' assign $g = function (): Generator {…}' => 'Closure[pure]():Generator[pure]<int, 1, mixed, null>',
+                ' return function (): Generator {…}' => 'Generator[pure]<int, 1, mixed, null>',
+                ' assign $i = $g()' => 'Generator[pure]<int, 1, mixed, null>',
+                ' call $g()' => 'Generator[pure]<int, 1, mixed, null>',
+            ],
+        ];
+
+        yield 'bytesThatAreNotUtf8' => [
+            "class Caf\xe9 {}
+            strlen(\"\\xff\"); strlen(\"\\xfe\"); strlen(\"\\xff\");
+            \$a = \"\\xff\"; \$b = \"\\xfe\"; \$c = '%FF'; \$d = new Caf\xe9();",
+            [
+                " call strlen('%FF') ~74a2cfe0" => '1',
+                " call strlen('%FE') ~44ec50b8" => '1',
+                " call strlen('%FF') ~74a2cfe0 #2" => '1',
+                " assign \$a = '%FF' ~0ab6cea6" => "'%FF ~96bcd8cc'",
+                " assign \$b = '%FE' ~6df49cbc" => "'%FE ~d3d761ef'",
+                " assign \$c = '%FF'" => "'%FF'",
+                ' assign $d = new Caf%E9() ~c0f162e8' => 'Caf%E9',
+                ' new new Caf%E9() ~6310e46e' => 'Caf%E9',
+            ],
+        ];
+
+        // the initialization check of the constructor doesn't know the constant
+        yield 'anInitializationCheckDoesNotReportAnAnonymousClass' => [
+            'define("MODE", getenv("X") ?: "a");
+            final class A {
+                public int $i;
+                public function __construct() { $this->init(); $this->i = 1; }
+                private function init(): object {
+                    return new class { public function m() { return MODE; } };
+                }
+            }',
+            [
+                " call define('MODE', getenv('X') ?: 'a')" => 'bool',
+                " call getenv('X')" => 'false|string',
+                'A::__construct return ' => 'void',
+                'A::__construct method $this->init()' => 'object',
+                'A::__construct assign $this->i = 1' => '1',
+                'A::init return ' => 'class@anonymous',
+                'A::init new new class {…}' => 'class@anonymous',
+                'A::init/class@anonymous::m return ' => 'non-falsy-string',
+            ],
+        ];
+
         yield 'constantExpressionsAreLeftOut' => [
             '#[Attribute]
             final class A { public const X = 1 + 1; public A|null $p = null; }
@@ -434,6 +574,94 @@ final class TypeReportTest extends TestCase
 
         $this->setUp();
         $this->assertSame($in_order, $this->getTypes(array_reverse($files)));
+    }
+
+    public function testAnAnonymousClassInATraitIsReportedForEachUserOfTheTrait(): void
+    {
+        $files = [
+            't.php' => '<?php trait T {
+                public function make(): object { return new class { public function m() { return MODE; } }; }
+            }',
+            'a.php' => '<?php define("MODE", getenv("X") ?: "a"); final class A { use T; }',
+            'b.php' => '<?php final class B { use T; }',
+        ];
+        $expected = ['mixed' => ['B'], 'non-falsy-string' => ['A']];
+
+        $this->assertSame($expected, $this->getTypes($files)['T::make/class@anonymous::m return '] ?? null);
+
+        $this->setUp();
+        $this->assertSame(
+            $expected,
+            $this->getTypes(array_reverse($files))['T::make/class@anonymous::m return '] ?? null,
+        );
+    }
+
+    public function testTheClassesOfATypeAreNamedAndSorted(): void
+    {
+        $code = static fn(string $before): string => '<?php
+            namespace N;
+            trait T { public function get(): mixed { return $this->p; } }
+            ' . $before . '
+            class Z { use T; public int $p = 1; }
+            class A { use T; public int $p = 1; }
+            class B {
+                public function make(): void {
+                    new class { use T; public string $p = ""; };
+                    new class { use T; public int $p = 1; };
+                    new class extends B { use T; public string $p = ""; };
+                }
+            }
+            trait U { public function make(): object { return new class { use T; public float $p = 1.0; }; } }
+            class C { use U; }
+            class D { use U; }';
+        $expected = [
+            'float' => ['N\C > N\U::make/class@anonymous', 'N\D > N\U::make/class@anonymous'],
+            'int' => ['N\A', 'N\B::make/class@anonymous#2', 'N\Z'],
+            'string' => ['N\B::make/N\B@anonymous', 'N\B::make/class@anonymous'],
+        ];
+
+        $this->assertSame($expected, $this->getTypes(['a.php' => $code('')])['N\T::get return '] ?? null);
+
+        // they have no offsets
+        $this->setUp();
+        $this->assertSame(
+            $expected,
+            $this->getTypes(['a.php' => $code("// a line\nnew class {};")])['N\T::get return '] ?? null,
+        );
+    }
+
+    public function testAUserOfATraitThatDoesNotReachTheCodeIsNamed(): void
+    {
+        $types = $this->getTypes(['a.php' => '<?php
+            trait T { public function run(): void { $this->stop(); $x = 5; } }
+            final class Stops { use T; private function stop(): never { exit; } }
+            final class GoesOn { use T; private function stop(): void {} }']);
+
+        $this->assertSame(['5' => ['GoesOn'], '' => ['Stops']], $types['T::run assign $x = 5'] ?? null);
+    }
+
+    public function testLongStringsThatDifferHaveDifferentTypesAndClassNamesAreKept(): void
+    {
+        $start = str_repeat('x', 100);
+        $types = $this->getTypes(['a.php' => '<?php
+            const A = "' . $start . '1"; const B = "' . $start . '2";
+            $a = A; $b = B; $c = [A => 1]; $d = [B => 1]; $e = "' . str_repeat('é', 40) . '";']);
+
+        $this->assertNotSame($types[' assign $a = A'], $types[' assign $b = B']);
+        $this->assertNotSame($types[' assign $c = [A => 1]'], $types[' assign $d = [B => 1]']);
+        $this->assertSame("'" . str_repeat('é', 40) . "'", $types[" assign \$e = '" . str_repeat('é', 40) . "'"]);
+
+        foreach ($types as $type) {
+            $this->assertIsString($type);
+            $this->assertLessThan(100, strlen($type));
+        }
+
+        $this->setUp();
+        $class = str_repeat('C', 100);
+        $types = $this->getTypes(['a.php' => '<?php
+            class ' . $class . ' { public function f(): void { $a = self::class; $b = [self::class => 1]; } }']);
+        $this->assertSame($class . '::class', $types[$class . '::f assign $a = self::class']);
+        $this->assertSame('array{' . $class . '::class: 1}', $types[$class . '::f assign $b = [self::class => 1]']);
     }
 
     public function testTheReportsOfWorkersAreJoinedWhateverTheirOrder(): void
@@ -634,7 +862,9 @@ final class TypeReportTest extends TestCase
     #[DataProvider('provideCanonicalTypes')]
     public function testATypeHasOneText(array $types, string $expected): void
     {
-        $names = new CanonicalNames($this->project_analyzer->getCodebase());
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->base_dir = '/srv/app/project/';
+        $names = new CanonicalNames($codebase);
 
         foreach ($types as $type) {
             $this->assertSame($expected, $names->print(Type::parseString($type)));
@@ -643,10 +873,11 @@ final class TypeReportTest extends TestCase
 
     /**
      * @return iterable<string, array{list<string>, string}>
+     * @psalm-pure
      */
     public static function provideCanonicalTypes(): iterable
     {
-        $root = (string) getcwd();
+        $root = '/srv/app/project';
 
         yield 'union' => [['string|int|A', 'A|string|int'], 'A|int|string'];
         yield 'intersection' => [['A&B&C', 'C&A&B', 'B&C&A'], 'A&B&C'];
@@ -661,13 +892,20 @@ final class TypeReportTest extends TestCase
         ];
         yield 'array shape' => [['array{b: X&Y, a: 1}', 'array{a: 1, b: Y&X}'], 'array{a: 1, b: X&Y}'];
         yield 'paths in the project' => [
-            ["'" . $root . "/src/a.php'|'x" . $root . "'"],
-            "'x{root}'|'{root}/src/a.php'",
+            ["'" . $root . "/src/a.php'|'" . $root . "'|'file://" . $root . "/x'"],
+            "'file://{root}/x'|'{root}'|'{root}/src/a.php'",
         ];
-        yield 'the directory above the project' => [["'" . dirname($root) . "'"], "'{root}/..'"];
+        yield 'paths next to the project' => [
+            ["'/srv/app'|'/srv/app/autoload.php'|'" . $root . "le'"],
+            "'{root}/..'|'{root}/../autoload.php'|'{root}/../projectle'",
+        ];
+        yield 'text that is no path of the project' => [
+            ["'https://example.com" . $root . "/login'|'x" . $root . "'|'/srv'|'/'"],
+            "'/'|'/srv'|'https://example.com" . $root . "/login'|'x" . $root . "'",
+        ];
         yield 'paths in keys' => [
-            ["array{'" . $root . "/a': 1, 'zz': 2, '-': 3}"],
-            "array{'-': 3, '{root}/a': 1, zz: 2}",
+            ["array{'" . $root . "/a': 1, zz: 2, '-': 3, '/srv/app/b': 4}"],
+            "array{'-': 3, '{root}/../b': 4, '{root}/a': 1, zz: 2}",
         ];
     }
 
@@ -688,7 +926,7 @@ final class TypeReportTest extends TestCase
         for ($i = 1; $i < count($lines); $i++) {
             /**
              * @var array{in: string, kind: string, expr: string, n?: int, type?: ?string,
-             *     types?: list<array{type: string, classes: list<string>}>} $entry
+             *     types?: list<array{type: ?string, classes: list<string>}>} $entry
              */
             $entry = json_decode($lines[$i], true, 512, JSON_THROW_ON_ERROR);
             $key = $entry['in'] . ' ' . $entry['kind'] . ' ' . $entry['expr']
@@ -702,7 +940,7 @@ final class TypeReportTest extends TestCase
                     $types_by_key[$key] = [];
                 }
 
-                $types_by_key[$key][$type] = $classes;
+                $types_by_key[$key][(string) $type] = $classes;
             }
         }
 

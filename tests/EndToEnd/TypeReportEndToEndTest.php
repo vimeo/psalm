@@ -84,6 +84,7 @@ final class TypeReportEndToEndTest extends TestCase
             $report,
         );
         $this->assertStringContainsString('"type":"App\\\\A0@anonymous"', $report);
+        $this->assertStringContainsString('{"type":"non-falsy-string","classes":["Mode"]}', $report);
         $this->assertSame([], glob($this->project_dir . '/*.tmp'));
     }
 
@@ -92,7 +93,9 @@ final class TypeReportEndToEndTest extends TestCase
         $arguments = ['--no-cache', '--threads=1', '--output-format=json'];
 
         $without = $this->runInProject($this->project_dir, $arguments);
+        $this->assertFileDoesNotExist($this->project_dir . '/types.jsonl');
         $with = $this->runInProject($this->project_dir, [...$arguments, '--type-report=types.jsonl']);
+        $this->assertFileExists($this->project_dir . '/types.jsonl');
 
         $this->assertSame(2, $without->getExitCode(), $without->getErrorOutput());
         $this->assertSame(2, $with->getExitCode(), $with->getErrorOutput());
@@ -239,7 +242,15 @@ final class TypeReportEndToEndTest extends TestCase
         );
         file_put_contents(
             $directory . '/src/T.php',
-            '<?php namespace App; trait T { public function me(): static { $me = $this; return $me; } }',
+            '<?php namespace App; trait T {
+                public function me(): static { $me = $this; return $me; }
+                public function make(): object { return new class { public function m() { return \\MODE; } }; }
+            }',
+        );
+        // only the analysis of this file knows the type of the constant
+        file_put_contents(
+            $directory . '/src/Mode.php',
+            '<?php define("MODE", getenv("X") ?: "a"); final class Mode { use App\\T; }',
         );
 
         for ($i = 0; $i < 8; $i++) {

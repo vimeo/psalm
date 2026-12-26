@@ -10,7 +10,6 @@ use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TAnonymousClassInstance;
 use Psalm\Type\Atomic\TCallableObject;
-use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TIterable;
@@ -32,12 +31,19 @@ use Psalm\Type\Union;
 
 use function array_key_first;
 use function dirname;
+use function explode;
+use function in_array;
 use function is_string;
 use function ksort;
+use function preg_match;
+use function preg_replace_callback;
 use function rtrim;
 use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
+use function strlen;
+use function substr;
+use function substr_compare;
 use function substr_count;
 
 use const SORT_STRING;
@@ -50,30 +56,26 @@ use const SORT_STRING;
  */
 final class CanonicalNames extends MutableTypeVisitor
 {
-    private const ROOT = '{root}';
+    /** The length Psalm cuts a literal string at too, without telling the strings with the same start apart */
+    private const MAX_LITERAL_LENGTH = 80;
 
-    private readonly string $root;
-
-    /** @var array<string, string> the directories above the root, but those of the top level, like `/tmp` */
-    private readonly array $parents;
+    /** @var array<string, string> the root, and the directories above it but those of the top level, like `/tmp` */
+    private readonly array $directories;
 
     /**
      * @psalm-mutation-free
      */
     public function __construct(private readonly Codebase $codebase)
     {
-        $this->root = rtrim($codebase->config->base_dir, '/\\');
+        $directory = rtrim($codebase->config->base_dir, '/\\');
+        $directories = [$directory => '{root}'];
 
-        $parents = [];
-        $label = self::ROOT . '/..';
-
-        for ($parent = dirname($this->root); substr_count(str_replace('\\', '/', $parent), '/') > 1;) {
-            $parents[$parent] = $label;
-            $label .= '/..';
-            $parent = dirname($parent);
+        while (substr_count(str_replace('\\', '/', $parent = dirname($directory)), '/') > 1) {
+            $directories[$parent] = $directories[$directory] . '/..';
+            $directory = $parent;
         }
 
-        $this->parents = $parents;
+        $this->directories = $directories;
     }
 
     public function print(Union $type): string
@@ -130,21 +132,15 @@ final class CanonicalNames extends MutableTypeVisitor
         } elseif ($type instanceof TLiteralClassString) {
             $type = $type->setValue($this->getClassName($type->value));
         } elseif ($type instanceof TLiteralString) {
-            $type = $type->setValue($this->withoutRoot($type->value));
+            $type = $type->setValue($this->getLiteral($type->value));
         } elseif ($type instanceof TKeyedArray) {
-            $type = $this->withoutRootInKeys($type);
+            $type = $this->renameKeys($type);
         } elseif ($type instanceof TObjectWithProperties) {
             $properties = $type->properties;
             $methods = $type->methods;
             ksort($properties, SORT_STRING);
             ksort($methods, SORT_STRING);
             $type = $type->setProperties($properties)->setMethods($methods);
-        } elseif ($type instanceof TClassConstant) {
-            $type = new TClassConstant(
-                $this->getClassName($type->fq_classlike_name),
-                $type->const_name,
-                from_static: $type->from_static,
-            );
         } elseif ($type instanceof TDependentGetClass) {
             $as_type = $type->as_type;
             $this->traverse($as_type);
@@ -205,19 +201,42 @@ final class CanonicalNames extends MutableTypeVisitor
     }
 
     /**
-     * What `__DIR__` and `__FILE__` make of a literal string
+     * The value of a string without the internal names of anonymous classes, as in `__METHOD__`, and the path of the
+     * project, as in `__DIR__`
      *
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props
      */
-    private function withoutRoot(string $value): string
+    private function getLiteral(string $value): string
     {
-        return $this->parents[$value] ?? str_replace($this->root, self::ROOT, $value);
+        if (preg_match('/_\d+_\d+/', $value) === 1) {
+            $value = preg_replace_callback(
+                '/(?:\w+\\\\)*\w+_\d+_\d+/',
+                fn(array $match): string => $this->getClassName($match[0] ?? ''),
+                $value,
+            ) ?? $value;
+        }
+
+        $start = preg_match('~^[a-z][a-z\d+.-]*://~i', $value, $match) === 1 ? strlen($match[0]) : 0;
+
+        foreach ($this->directories as $directory => $label) {
+            $end = $start + strlen($directory);
+
+            if ($directory !== ''
+                && substr_compare($value, $directory, $start, strlen($directory)) === 0
+                && in_array($value[$end] ?? '/', ['/', '\\'], true)
+            ) {
+                $value = substr($value, 0, $start) . $label . substr($value, $end);
+                break;
+            }
+        }
+
+        return Text::shorten($value, self::MAX_LITERAL_LENGTH);
     }
 
     /**
      * @psalm-capabilities read-props
      */
-    private function withoutRootInKeys(TKeyedArray $type): Atomic
+    private function renameKeys(TKeyedArray $type): Atomic
     {
         // it prints its shapes, which are traversed too
         if ($type->hasDisjointMembers()) {
@@ -225,12 +244,22 @@ final class CanonicalNames extends MutableTypeVisitor
         }
 
         $properties = [];
+        $class_strings = [];
 
         foreach ($type->properties as $key => $property) {
-            $properties[is_string($key) ? $this->withoutRoot($key) : $key] = $property;
+            if (is_string($key)) {
+                $is_class_string = isset($type->class_strings[$key]);
+                $key = $is_class_string ? $this->getClassName($key) : $this->getLiteral($key);
+
+                if ($is_class_string) {
+                    $class_strings[$key] = true;
+                }
+            }
+
+            $properties[$key] = $property;
         }
 
-        return $type->setProperties($properties);
+        return $type->withItems($properties, $type->fallback_params, $class_strings);
     }
 
     private function renameTemplate(TTemplateParam $type): TTemplateParam
@@ -266,6 +295,12 @@ final class CanonicalNames extends MutableTypeVisitor
             return 'fn-{closure}';
         }
 
-        return str_starts_with($id, 'fn-') ? $id : $this->getClassName($id);
+        if (!str_starts_with($id, 'fn-')) {
+            return $this->getClassName($id);
+        }
+
+        [$class, $method] = explode('::', substr($id, strlen('fn-')), 2) + [1 => null];
+
+        return $method !== null ? 'fn-' . $this->getClassName($class) . '::' . $method : $id;
     }
 }
