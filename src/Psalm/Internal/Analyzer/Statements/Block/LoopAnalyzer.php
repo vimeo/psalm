@@ -252,7 +252,10 @@ final class LoopAnalyzer
                 $forgets_mixed_items,
             );
 
-            $loop_parent_context->vars_possibly_in_scope += $continue_context->vars_possibly_in_scope;
+            // the jumps give theirs to where they land
+            if ($body_end_is_reached) {
+                $loop_parent_context->vars_possibly_in_scope += $continue_context->vars_possibly_in_scope;
+            }
 
             self::keepNullArrayOffsetsReadOnEveryPath($loop_parent_context, $continue_context, $loop_scope);
 
