@@ -1167,9 +1167,12 @@ final class ArrayFetchAnalyzer
             if (!$has_valid_absolute_offset) {
                 //we didn't find a single type that could be valid
                 $expected_offset_types[] = 'array-key';
-            } elseif ($in_assignment && self::hasOffsetTypeThatIsNotAKey($offset_type, $codebase)) {
+            } elseif ($in_assignment
+                ? self::hasOffsetTypeThatIsNotAKey($offset_type, $codebase)
+                : self::hasScalarOffsetType($offset_type)
+            ) {
                 // an assignment gives the array the keys it is written with, so only an offset
-                // that can't be a key at all is wrong
+                // that can't be a key at all is wrong; a scalar may be a float or a bool
                 $expected_offset_types[] = 'array-key';
                 $has_valid_expected_offset = true;
             }
@@ -3866,7 +3869,25 @@ final class ArrayFetchAnalyzer
                 continue;
             }
 
-            if (!self::canBeAnArrayKey([$atomic_offset_type], $codebase)) {
+            if ($atomic_offset_type instanceof TScalar
+                || !self::canBeAnArrayKey([$atomic_offset_type], $codebase)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the offset may be a scalar, a key or a value that is not one
+     *
+     * @psalm-pure
+     */
+    private static function hasScalarOffsetType(Union $offset_type): bool
+    {
+        foreach ($offset_type->getAtomicTypes() as $atomic_offset_type) {
+            if ($atomic_offset_type instanceof TScalar) {
                 return true;
             }
         }
@@ -3886,6 +3907,7 @@ final class ArrayFetchAnalyzer
                 || $offset_type instanceof TInt
                 || $offset_type instanceof TArrayKey
                 || $offset_type instanceof TNumeric
+                || $offset_type instanceof TScalar
                 || $offset_type instanceof TMixed
             ) {
                 return true;

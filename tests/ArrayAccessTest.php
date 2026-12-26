@@ -1528,6 +1528,79 @@ final class ArrayAccessTest extends TestCase
         );
     }
 
+    public function testAScalarOffsetIsPossiblyInvalid(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param array<int, string> $items */
+                function read(array $items, mixed $key): string {
+                    if (!is_scalar($key)) {
+                        return "";
+                    }
+
+                    return $items[$key];
+                }
+
+                /** @param array<int, string> $items */
+                function write(array $items, mixed $key): array {
+                    if (!is_scalar($key)) {
+                        return [];
+                    }
+
+                    $items[$key] = "x";
+
+                    return $items;
+                }
+
+                /** @return array<array-key, int> */
+                function literal(mixed $key): array {
+                    if (!is_scalar($key)) {
+                        return [];
+                    }
+
+                    return [$key => 1];
+                }
+
+                /** @param array<int, string> $items */
+                function inIsset(array $items, mixed $key): string {
+                    if (!is_scalar($key)) {
+                        return "";
+                    }
+
+                    return $items[$key] ?? "";
+                }
+
+                /** @param array<int, string> $items */
+                function fromBool(array $items, bool $key): string {
+                    return $items[$key];
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $messages = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $messages[] = $issue->line_from . ' ' . $issue->type . ': ' . $issue->message;
+        }
+
+        self::assertSame(
+            [
+                '8 PossiblyInvalidArrayOffset: Cannot access value on variable $items using a scalar offset $key, '
+                    . 'expecting array-key',
+                '17 PossiblyInvalidArrayOffset: Cannot access value on variable $items using a scalar offset $key, '
+                    . 'expecting array-key',
+                '28 PossiblyInvalidArrayOffset: Cannot create offset of type scalar, expecting array-key',
+                '42 InvalidArrayOffset: Cannot access value on variable $items using a bool offset $key, '
+                    . 'expecting array-key',
+            ],
+            $messages,
+        );
+    }
+
     public function testAnOffsetReadAndWrittenIsReportedOnce(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
