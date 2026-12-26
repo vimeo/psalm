@@ -1149,7 +1149,7 @@ final class NewAnalyzer extends CallAnalyzer
 
         // an inherited constructor analyzed for the class of the object (see InheritedMethodTaints) returns into a node
         // of its own
-        $body_suffix = $method_storage && $declaring_method_id && (string) $declaring_method_id !== (string) $method_id
+        $body_suffix = $method_storage && (string) $declaring_method_id !== (string) $method_id
             ? InheritedMethodTaints::getBodySuffix($statements_analyzer, $fq_class_name, $declaring_method_id)
             : null;
 
@@ -1166,7 +1166,7 @@ final class NewAnalyzer extends CallAnalyzer
             );
         } else {
             $method_source = InheritedMethodTaints::withMethodSuffix(
-                $declaring_method_id ?? $method_id,
+                $declaring_method_id,
                 $body_suffix,
                 static fn(): DataFlowNode => DataFlowNode::getForMethodReturn(
                     $cased_constructor_id,

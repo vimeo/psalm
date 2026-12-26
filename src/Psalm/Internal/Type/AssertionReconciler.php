@@ -2433,7 +2433,7 @@ final class AssertionReconciler extends Reconciler
                 }
             }
 
-            if ($property !== null && $property_1 !== null && $property_2 !== null) {
+            if ($property !== null) {
                 $properties[$key] = $property->setPossiblyUndefined(
                     $property_1->possibly_undefined && $property_2->possibly_undefined,
                 );

@@ -144,6 +144,13 @@ final class IfScope
     public array $negated_clauses = [];
 
     /**
+     * The clauses of the condition
+     *
+     * @var list<Clause>
+     */
+    public array $cond_clauses = [];
+
+    /**
      * The hashes of the clauses from before the condition that name a variable it assigns
      *
      * @var array<string, true>

@@ -43,6 +43,7 @@ use Psalm\Issue\UnhandledMatchCondition;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
 use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\ArrayKeyExists;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TFloat;
@@ -80,6 +81,7 @@ use function spl_object_id;
 use function str_contains;
 use function str_starts_with;
 use function strcspn;
+use function strpbrk;
 use function strrpos;
 use function substr;
 
@@ -91,6 +93,8 @@ use const PHP_INT_MAX;
  */
 final class LoopAnalyzer
 {
+    private const MAX_CLAUSES_OF_LOOP_VALUES = 64;
+
     /**
      * Checks an array of statements in a loop
      *
@@ -1355,6 +1359,114 @@ final class LoopAnalyzer
     }
 
     /**
+     * A loop that may not run is left with what the variables held before it or with what an iteration left: a
+     * variable that held one literal before the loop and may hold another after it, and one an iteration always
+     * leaves with one literal or defines, make `$x === before || $y === after`, so that the first tells whether the
+     * loop ran
+     *
+     * @param array<string, Union> $entry_vars_in_scope
+     */
+    private static function addClausesOfValuesTheLoopLeaves(
+        Context $context,
+        Context $inner_loop_context,
+        LoopScope $loop_scope,
+        PhpParser\Node\Stmt\Foreach_|PhpParser\Node\Stmt\For_|PhpParser\Node\Stmt\While_|PhpParser\Node\Stmt\Do_ $stmt,
+        array $entry_vars_in_scope,
+        bool $is_only_left_by_break,
+    ): void {
+        if ($stmt instanceof PhpParser\Node\Stmt\Do_
+            || $is_only_left_by_break
+            || $stmt->getAttribute('alwaysEntered') === true
+            || $loop_scope->breaks_through_finally
+            || $loop_scope->continues_through_finally
+        ) {
+            return;
+        }
+
+        // what the conditions and the post-expressions of a `for` write is evaluated again after each iteration
+        $written_var_ids = self::getAssignedVarIds(
+            match (true) {
+                $stmt instanceof PhpParser\Node\Stmt\For_ => [...$stmt->cond, ...$stmt->loop],
+                $stmt instanceof PhpParser\Node\Stmt\While_ => [$stmt->cond],
+                default => [],
+            },
+            $context->self,
+        );
+
+        // what the variables hold after an iteration, whichever way it leaves
+        $vars_after_an_iteration = $loop_scope->vars_at_breaks;
+
+        if ($loop_scope->final_actions !== [ScopeAnalyzer::ACTION_BREAK]) {
+            $vars_after_an_iteration = LoopScope::addVarsAtJump(
+                $vars_after_an_iteration,
+                $inner_loop_context->vars_in_scope,
+            );
+
+            if ($loop_scope->vars_at_continues !== null) {
+                $vars_after_an_iteration = LoopScope::addVarsAtJump(
+                    $vars_after_an_iteration,
+                    $loop_scope->vars_at_continues,
+                );
+            }
+        }
+
+        $before_assertions = [];
+        $after_assertions = [];
+
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            if (strpbrk($var_id, '[-:') !== false || isset($written_var_ids[$var_id])) {
+                continue;
+            }
+
+            if (isset($entry_vars_in_scope[$var_id])
+                && ($assertion = IfElseAnalyzer::getAssertionOfTheValue($entry_vars_in_scope[$var_id], $type))
+            ) {
+                $before_assertions[$var_id] = $assertion;
+            }
+
+            $type_after_an_iteration = $vars_after_an_iteration[$var_id] ?? null;
+
+            if ($type_after_an_iteration === null || $type_after_an_iteration->possibly_undefined) {
+                continue;
+            }
+
+            if ($type->possibly_undefined) {
+                $after_assertions[$var_id] = new ArrayKeyExists();
+            } elseif ($assertion = IfElseAnalyzer::getAssertionOfTheValue($type_after_an_iteration, $type)) {
+                $after_assertions[$var_id] = $assertion;
+            }
+        }
+
+        if (count($before_assertions) * count($after_assertions) > self::MAX_CLAUSES_OF_LOOP_VALUES) {
+            Perf\Collector::cap('loop.too_many_clauses_of_values');
+
+            return;
+        }
+
+        $clause_id = spl_object_id($stmt);
+        $new_clauses = [];
+
+        foreach ($before_assertions as $before_var_id => $before_assertion) {
+            foreach ($after_assertions as $after_var_id => $after_assertion) {
+                if ($before_var_id !== $after_var_id) {
+                    $new_clauses[] = new Clause(
+                        [
+                            $before_var_id => [(string) $before_assertion => $before_assertion],
+                            $after_var_id => [(string) $after_assertion => $after_assertion],
+                        ],
+                        $clause_id,
+                        $clause_id,
+                    );
+                }
+            }
+        }
+
+        if ($new_clauses !== []) {
+            $context->clauses = Algebra::simplifyCNF([...$context->clauses, ...$new_clauses]);
+        }
+    }
+
+    /**
      * A variable unset before a `break` or a `continue` is possibly undefined after the loop, unless the conditions
      * or post-expressions evaluated after the `continue` may assign it
      *
@@ -1790,6 +1902,15 @@ final class LoopAnalyzer
             );
 
             self::addVarsDefinedByTheLoop($context, $entry_vars_in_scope, $stmt);
+
+            self::addClausesOfValuesTheLoopLeaves(
+                $context,
+                $inner_loop_context,
+                $loop_scope,
+                $stmt,
+                $entry_vars_in_scope,
+                $is_only_left_by_break,
+            );
         } else {
             $context->vars_possibly_in_scope = $vars_possibly_in_scope_before_loop;
         }

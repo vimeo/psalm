@@ -629,6 +629,8 @@ final class IfConditionalAnalyzer
 
         self::setBodyClauses($if_context, $body_entry_clauses, $simplified_if_clauses);
 
+        $if_scope->cond_clauses = $simplified_if_clauses;
+
         try {
             $if_scope->negated_clauses = $get_negated_clauses();
         } catch (ComplicatedExpressionException) {

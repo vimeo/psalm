@@ -3699,6 +3699,81 @@ final class ForeachTest extends TestCase
 
                     echo $car;',
             ],
+            'flagAnIterationSetsTellsThatTheLoopRan' => [
+                'code' => '<?php
+                    /**
+                     * @param list<list<null>> $list
+                     * @return true
+                     */
+                    function test1(array $list): bool {
+                        $a = false;
+                        $b = false;
+                        foreach ($list as $subList) {
+                            $a = true;
+                            foreach ($subList as $_) {
+                                $b = true;
+                            }
+                        }
+                        if ($b) {
+                            return $a;
+                        } else {
+                            throw new LogicException("psalm");
+                        }
+                    }',
+            ],
+            'flagAnIterationSetsDefinesWhatTheIterationDefined' => [
+                'code' => '<?php
+                    /** @param list<int> $xs */
+                    function lastOf(array $xs): int {
+                        $found = false;
+                        foreach ($xs as $x) {
+                            $found = true;
+                            $last = $x;
+                        }
+                        if ($found) {
+                            return $last;
+                        }
+                        return 0;
+                    }',
+            ],
+            'flagAnIterationSetsDefinesWhatEachExitOfTheIterationDefinesWithAnotherType' => [
+                'code' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs): void {
+                        $ran = false;
+                        foreach ($xs as $x) {
+                            $ran = true;
+                            if ($x > 5) {
+                                $last = "big";
+                                break;
+                            }
+                            $last = $x;
+                        }
+                        if ($ran) {
+                            echo $last;
+                        }
+                    }',
+            ],
+            'flagAnIterationSetsFromADocblockMakesNoContradictionLater' => [
+                'code' => '<?php
+                    /** @return true */
+                    function docTrue(): bool {
+                        return true;
+                    }
+
+                    /** @param list<int> $xs */
+                    function f(array $xs): void {
+                        $s = false;
+                        $ran = false;
+                        foreach ($xs as $_) {
+                            $ran = true;
+                            $s = docTrue();
+                        }
+                        if ($ran && !$s) {
+                            echo "x";
+                        }
+                    }',
+            ],
             'possiblyUndefinedVariableInForeachDueToBreakAfter' => [
                 'code' => '<?php
                     foreach ([1, 2, 3, 4] as $b) {
@@ -5869,6 +5944,62 @@ final class ForeachTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'flagSetBeforeABreakOutOfTheLoopDoesNotDefineWhatTheIterationDefinesAfterIt' => [
+                'code' => '<?php
+                    /** @param list<list<int>> $xss */
+                    function f(array $xss): void {
+                        $found = false;
+                        foreach ($xss as $xs) {
+                            $found = true;
+                            foreach ($xs as $x) {
+                                if ($x) {
+                                    break 2;
+                                }
+                            }
+                            $last = $xs;
+                        }
+                        if ($found) {
+                            print_r($last);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'flagSetBeforeAThrowCaughtAfterTheLoopDoesNotDefineWhatTheIterationDefinesAfterIt' => [
+                'code' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs): void {
+                        $found = false;
+                        try {
+                            foreach ($xs as $x) {
+                                $found = true;
+                                if ($x > 3) {
+                                    throw new RuntimeException();
+                                }
+                                $last = $x;
+                            }
+                        } catch (RuntimeException $e) {}
+                        if ($found) {
+                            echo $last;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'conditionContradictingWhatTheLoopLeavesIsReported' => [
+                'code' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs): void {
+                        $found = false;
+                        $count = 0;
+                        foreach ($xs as $_) {
+                            $found = true;
+                            $count = 1;
+                        }
+                        if ($found && $count === 0) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
             'variableNotAssignedBeforeAContinueInsideALoopIsPossiblyUndefinedAfterIt' => [
                 'code' => '<?php
                     /** @param non-empty-list<string> $candidates */

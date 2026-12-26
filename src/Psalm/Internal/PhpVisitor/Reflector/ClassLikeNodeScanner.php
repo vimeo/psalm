@@ -535,7 +535,7 @@ final class ClassLikeNodeScanner
             }
         }
 
-        if ($docblock_info && $doc_comment) {
+        if ($docblock_info) {
             if ($docblock_info->stub_override && !$is_classlike_overridden) {
                 throw new InvalidClasslikeOverrideException(
                     'Class/interface/trait ' . $fq_classlike_name . ' is marked as stub override,'

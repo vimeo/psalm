@@ -28,15 +28,25 @@ use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\ConflictingReferenceConstraint;
 use Psalm\IssueBuffer;
+use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\ArrayKeyExists;
+use Psalm\Storage\Assertion\Falsy;
+use Psalm\Storage\Assertion\IsIdentical;
+use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\NestedAssertions;
 use Psalm\Storage\Assertion\NotNestedAssertions;
+use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObjectWithProperties;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
@@ -52,6 +62,7 @@ use function array_unique;
 use function array_values;
 use function count;
 use function in_array;
+use function reset;
 use function str_contains;
 use function strpbrk;
 use function strtolower;
@@ -486,6 +497,17 @@ final class IfElseAnalyzer
                     )
                     : $if_negated_clauses,
                 $pre_if_vars,
+            );
+        }
+
+        if (!$stmt->elseifs) {
+            self::addClausesOfValuesTheBranchesAssign(
+                $context,
+                $if_scope,
+                $if_context,
+                $else_context,
+                $post_if_context,
+                $if_negated_clauses,
             );
         }
 
@@ -1123,50 +1145,178 @@ final class IfElseAnalyzer
         array $negated_clauses,
         array $pre_if_vars,
     ): void {
-        if ($negated_clauses === []) {
-            return;
-        }
-
-        foreach ($negated_clauses as $negated_clause) {
-            if ($negated_clause->wedge || !$negated_clause->reconcilable) {
-                return;
-            }
-        }
-
         $defined = new ArrayKeyExists();
-        $new_clauses = [];
+        $assertions = [];
 
         foreach (array_diff_key($context->vars_in_scope, $pre_if_vars) as $var_id => $type) {
-            if (!$type->possibly_undefined
-                || $type->possibly_undefined_from_try
-                || !isset($if_context->vars_in_scope[$var_id])
-                || $if_context->vars_in_scope[$var_id]->possibly_undefined
-                || strpbrk($var_id, '[-:') !== false
+            if ($type->possibly_undefined
+                && !$type->possibly_undefined_from_try
+                && isset($if_context->vars_in_scope[$var_id])
+                && !$if_context->vars_in_scope[$var_id]->possibly_undefined
+                && strpbrk($var_id, '[-:') === false
             ) {
-                continue;
-            }
-
-            foreach ($negated_clauses as $negated_clause) {
-                if (isset($negated_clause->possibilities[$var_id])) {
-                    continue 2;
-                }
-            }
-
-            foreach ($negated_clauses as $negated_clause) {
-                $possibilities = $negated_clause->possibilities;
-                $possibilities[$var_id] = [(string) $defined => $defined];
-
-                $new_clauses[] = new Clause(
-                    $possibilities,
-                    $negated_clause->creating_conditional_id,
-                    $negated_clause->creating_object_id,
-                );
+                $assertions[$var_id] = $defined;
             }
         }
+
+        $new_clauses = self::getGuardedClauses($negated_clauses, $assertions);
 
         if ($new_clauses !== []) {
             $context->clauses = Algebra::simplifyCNF([...$context->clauses, ...$new_clauses]);
         }
+    }
+
+    /**
+     * `guard || assertion` for each variable's assertion, one clause per clause of the guard: none if one of these is
+     * a wedge or can't be reconciled, and none for a variable the guard names
+     *
+     * @param list<Clause> $guard_clauses
+     * @param array<string, Assertion> $assertions
+     * @return list<Clause>
+     * @psalm-pure
+     */
+    private static function getGuardedClauses(array $guard_clauses, array $assertions): array
+    {
+        foreach ($guard_clauses as $guard_clause) {
+            if ($guard_clause->wedge || !$guard_clause->reconcilable) {
+                return [];
+            }
+        }
+
+        $new_clauses = [];
+
+        foreach ($assertions as $var_id => $assertion) {
+            foreach ($guard_clauses as $guard_clause) {
+                if (isset($guard_clause->possibilities[$var_id])) {
+                    continue 2;
+                }
+            }
+
+            foreach ($guard_clauses as $guard_clause) {
+                $possibilities = $guard_clause->possibilities;
+                $possibilities[$var_id] = [(string) $assertion => $assertion];
+
+                $new_clauses[] = new Clause(
+                    $possibilities,
+                    $guard_clause->creating_conditional_id,
+                    $guard_clause->creating_object_id,
+                );
+            }
+        }
+
+        return $new_clauses;
+    }
+
+    /**
+     * A variable each branch leaves with one value has that value whenever the branch's condition held:
+     * `!cond || $x === value` for the if and `cond || $x === value` for the else, so that a flag checked later tells
+     * which branch ran (and what it defined)
+     *
+     * @param list<Clause> $if_negated_clauses
+     */
+    private static function addClausesOfValuesTheBranchesAssign(
+        Context $context,
+        IfScope $if_scope,
+        Context $if_context,
+        Context $else_context,
+        Context $post_if_context,
+        array $if_negated_clauses,
+    ): void {
+        $branches = [];
+
+        if (in_array($if_context, $if_scope->end_contexts, true)) {
+            $branches[] = [
+                $if_context,
+                self::withoutClausesChangedInOtherBranches(
+                    $if_negated_clauses,
+                    $if_context,
+                    $post_if_context,
+                    $if_scope->end_contexts,
+                ),
+            ];
+        }
+
+        if (in_array($else_context, $if_scope->end_contexts, true)) {
+            $branches[] = [
+                $else_context,
+                self::withoutClausesChangedInOtherBranches(
+                    $if_scope->cond_clauses,
+                    $else_context,
+                    $post_if_context,
+                    $if_scope->end_contexts,
+                ),
+            ];
+        }
+
+        $new_clauses = [];
+
+        foreach ($branches as [$branch_context, $guard_clauses]) {
+            $assertions = [];
+
+            foreach ($context->vars_in_scope as $var_id => $type) {
+                if (isset($branch_context->vars_in_scope[$var_id])
+                    && strpbrk($var_id, '[-:') === false
+                    && ($assertion = self::getAssertionOfTheValue(
+                        $branch_context->vars_in_scope[$var_id],
+                        $type,
+                    )) !== null
+                ) {
+                    $assertions[$var_id] = $assertion;
+                }
+            }
+
+            $new_clauses = [...$new_clauses, ...self::getGuardedClauses($guard_clauses, $assertions)];
+        }
+
+
+        if ($new_clauses !== []) {
+            $context->clauses = Algebra::simplifyCNF([...$context->clauses, ...$new_clauses]);
+        }
+    }
+
+    /**
+     * The assertion a condition checking the value a way into the code after a branching leaves a variable with
+     * makes, if it is one literal and the variable may have another after the branching. A value only a docblock gives
+     * makes none: a check contradicting it would be reported as a TypeDoesNotContainType, not as a
+     * DocblockTypeContradiction.
+     *
+     * @psalm-pure
+     */
+    public static function getAssertionOfTheValue(Union $branch_type, Union $type): ?Assertion
+    {
+        $atomics = $branch_type->getAtomicTypes();
+
+        if ($branch_type->possibly_undefined
+            || $branch_type->from_docblock
+            || count($atomics) !== 1
+            || $branch_type->getId() === $type->getId()
+        ) {
+            return null;
+        }
+
+        $atomic = reset($atomics);
+
+        if ($atomic->from_docblock) {
+            return null;
+        }
+
+        if ($atomic instanceof TTrue || $atomic instanceof TFalse) {
+            if ($type->isBool()) {
+                return $atomic instanceof TTrue ? new Truthy() : new Falsy();
+            }
+
+            return new IsType($atomic);
+        }
+
+        if ($atomic instanceof TNull) {
+            return new IsType($atomic);
+        }
+
+        if ($atomic instanceof TLiteralInt || $atomic instanceof TLiteralString) {
+            return new IsIdentical($atomic);
+        }
+
+        return null;
     }
 
     /**
