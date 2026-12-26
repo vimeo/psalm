@@ -732,6 +732,55 @@ final class CapabilitiesTest extends TestCase
                         new Box();
                     }',
             ],
+            'staticMethodsAndFunctionsWithoutAThisDoNotWriteThatOfTheCaller' => [
+                'code' => '<?php
+                    final class Names {
+                        /**
+                         * @param list<string> $names
+                         * @psalm-external-mutation-free
+                         */
+                        public static function join(array $names): string {
+                            return implode(", ", $names);
+                        }
+                    }
+
+                    /** @psalm-external-mutation-free */
+                    abstract class Titles {
+                        public static function title(string $name): string {
+                            return ucfirst($name);
+                        }
+                    }
+
+                    /** @psalm-external-mutation-free */
+                    function shout(string $name): string {
+                        return strtoupper($name);
+                    }
+
+                    final class Group {
+                        /** @var list<string> */
+                        public array $names = [];
+
+                        /** @psalm-mutation-free */
+                        public function describe(): string {
+                            return Names::join($this->names);
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function describeFromAnInstance(Names $names): string {
+                            return $names->join($this->names);
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function title(): string {
+                            return Titles::title($this->names[0] ?? "");
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function shout(): string {
+                            return shout($this->names[0] ?? "");
+                        }
+                    }',
+            ],
             'parentCallOfATraitMethodReturnsThisInEveryClassUsingTheTrait' => [
                 'code' => <<<'PHP'
                     <?php
@@ -9237,6 +9286,50 @@ final class CapabilitiesTest extends TestCase
                         return 1;
                     }',
                 'error_message' => 'ImpureStaticProperty',
+            ],
+            'staticMethodCallingAClosureWritesTheThisOfTheClosure' => [
+                'code' => '<?php
+                    final class Runner {
+                        /**
+                         * @param Closure[read-props|write-this-props](): void $f
+                         * @psalm-external-mutation-free
+                         */
+                        public static function run(Closure $f): void {
+                            $f();
+                        }
+                    }
+
+                    final class A {
+                        public int $n = 0;
+
+                        /** @psalm-mutation-free */
+                        public function get(): int {
+                            Runner::run(function (): void {
+                                $this->n = 1;
+                            });
+                            return $this->n;
+                        }
+                    }',
+                'error_message' => 'The context is read-props but method Runner::run requires',
+            ],
+            'parentCallOfAnExternalMutationFreeMethodWritesThis' => [
+                'code' => '<?php
+                    class A {
+                        public int $n = 0;
+
+                        /** @psalm-external-mutation-free */
+                        public function set(): int {
+                            return $this->n = 1;
+                        }
+                    }
+
+                    final class B extends A {
+                        /** @psalm-mutation-free */
+                        public function get(): int {
+                            return parent::set();
+                        }
+                    }',
+                'error_message' => 'ImpureMethodCall',
             ],
             'readGlobalsCannotWrite' => [
                 'code' => '<?php

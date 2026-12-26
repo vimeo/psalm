@@ -66,10 +66,6 @@ final class TTypeVariable extends Atomic
      * variable rather than silently masquerading as its resolved bound, which is
      * what let one leak unnoticed into array access (`$var[0]` on a variable
      * that prints like an array but was never resolved to one).
-     *
-     * @psalm-suppress ImpureMethodCall the bounds accumulate while the variable
-     *      flows through the function body, and the variable always displays
-     *      their current state
      */
     #[Override]
     public function getId(bool $exact = true): string
@@ -125,10 +121,6 @@ final class TTypeVariable extends Atomic
      *
      * Returns null when the variable was minted with no bounds at all and there
      * is therefore nothing to resolve it to.
-     *
-     * @psalm-suppress ImpureMethodCall the bounds accumulate while the variable
-     *      flows through the function body; resolving reflects the bounds
-     *      recorded up to this point
      */
     public function getResolvedType(?Codebase $codebase, bool $construction_site_only = true): ?Union
     {

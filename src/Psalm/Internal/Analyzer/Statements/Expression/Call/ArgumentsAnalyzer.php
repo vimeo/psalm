@@ -817,7 +817,7 @@ final class ArgumentsAnalyzer
      * missing, so that what follows them starts at the parameter after the last one.
      *
      * @return array{list<string>|null, int|null, bool}
-     * @psalm-capabilities read-props|write-this-props
+     * @psalm-capabilities read-props
      */
     private static function getUnpackedShape(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Arg $arg): array
     {
@@ -864,7 +864,7 @@ final class ArgumentsAnalyzer
      * value of a list may be possibly undefined. Null for what is not known.
      *
      * @return list<Union>|null
-     * @psalm-capabilities read-props|write-this-props
+     * @psalm-capabilities read-props
      */
     public static function getUnpackedValues(Codebase $codebase, ?Union $unpacked_type): ?array
     {
@@ -874,7 +874,7 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props
+     * @psalm-capabilities read-props
      */
     private static function getSealedUnpackedShape(Codebase $codebase, ?Union $unpacked_type): ?TKeyedArray
     {
