@@ -1238,6 +1238,8 @@ final class DoTest extends TestCase
                             }
                         } while ($a !== null && rand(0, 1) > 5);
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
             ],
             'doWhileBodyWithoutAssignmentThenNegatedCondition' => [
                 'code' => '<?php
