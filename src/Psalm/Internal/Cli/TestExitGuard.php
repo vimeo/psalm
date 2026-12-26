@@ -8,8 +8,8 @@ use function register_shutdown_function;
 
 /**
  * Until a `--test` run ends itself, it ends with 255, whatever ends it: a crash, or an exit() of the project or of a
- * plugin. A shutdown function of theirs that calls exit() doesn't hide a failure either. Loaded before the autoloaders,
- * so that it covers them.
+ * plugin. A shutdown function of theirs that calls exit() doesn't hide a failure either; a destructor that does still
+ * wins, as PHP then skips the remaining ones. Loaded before the autoloaders, so that it covers them.
  *
  * @internal
  */

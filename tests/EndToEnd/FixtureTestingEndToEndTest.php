@@ -31,6 +31,7 @@ use function var_export;
 use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
+use const PHP_EOL;
 
 /** @psalm-type Receipt = array{analyzed: list<string>, calls: array<string, array<int, mixed>>, issues: list<mixed>, failed_policy: ?string, ...} */
 final class FixtureTestingEndToEndTest extends TestCase
@@ -530,6 +531,7 @@ final class FixtureTestingEndToEndTest extends TestCase
 
         $this->assertStringContainsString($error, $process->getErrorOutput());
         $this->assertSame(1, $process->getExitCode());
+        $this->assertDirectoryDoesNotExist($this->dir . '/.github');
     }
 
     /**
@@ -545,6 +547,51 @@ final class FixtureTestingEndToEndTest extends TestCase
         yield 'files' => [['--test', __FILE__], '--test cannot be combined'];
         yield 'a time limit' => [['--test', '--timeout=5'], '--timeout cannot be used with --test'];
         yield 'a run that only clears the cache' => [['--test', '--clear-cache'], '--test cannot be combined'];
+        yield 'a new config' => [['--test', '--init'], '--test cannot be combined with --init'];
+        yield 'a new workflow' => [['--test', '--init-ci'], '--test cannot be combined with --init'];
+    }
+
+    public function testNoConfigIsCreated(): void
+    {
+        $process = $this->runPsalm(['--test', '--init', '--error-level=1']);
+
+        $this->assertSame(1, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertFileDoesNotExist($this->dir . '/psalm.xml');
+    }
+
+    public function testTheVersionTakesPrecedence(): void
+    {
+        foreach ([['--test', '-v'], ['--test=', '-v'], ['--test', '--init', '-v']] as $args) {
+            $this->assertRun(0, 'Psalm ' . VersionUtils::getPsalmVersion() . PHP_EOL, $this->runPsalm($args));
+        }
+    }
+
+    /**
+     * @param array<string, string> $files
+     */
+    #[DataProvider('provideRefusedSetups')]
+    public function testRefusedSetups(array $files, string $error): void
+    {
+        $this->write($files);
+        if (isset($files['composer.json'])) {
+            (new Filesystem())->remove($this->dir . '/vendor');
+        }
+
+        $process = $this->runPsalm(['--test']);
+
+        $this->assertStringContainsString($error, $process->getErrorOutput());
+        $this->assertSame(1, $process->getExitCode());
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>, string}>
+     * @psalm-pure
+     */
+    public static function provideRefusedSetups(): iterable
+    {
+        yield 'a malformed config' => [['psalm.xml' => '<psalm'], 'psalm.xml'];
+        yield 'no config' => [[], 'Config not found'];
+        yield 'no Composer installation' => [['composer.json' => '{}'], 'Could not find any composer autoloaders'];
     }
 
     /**
@@ -583,6 +630,16 @@ final class FixtureTestingEndToEndTest extends TestCase
                 <issueHandlers><UndefinedGlobalVariable errorLevel="info"/>$issue_handler</issueHandlers>
             </psalm>
             XML]);
+
+        return $this->runPsalm($args, $env);
+    }
+
+    /**
+     * @param list<string> $args
+     * @param array<string, string> $env
+     */
+    private function runPsalm(array $args, array $env = []): Process
+    {
         $process = self::newProcess(
             [PHP_BINARY, $this->psalm, '--output-format=compact', '--monochrome', '--no-progress', ...$args],
             $this->dir,

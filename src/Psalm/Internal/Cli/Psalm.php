@@ -297,6 +297,8 @@ final class Psalm
             self::explainIssue($options['explain']);
         }
 
+        self::rejectTestOptions($options, $args);
+
         $current_dir = CliUtils::getCurrentDir($options);
 
         if (array_key_exists('init-ci', $options)) {
@@ -308,7 +310,7 @@ final class Psalm
 
         $vendor_dir = CliUtils::getVendorDir($current_dir);
 
-        self::armTestExitGuard($options, $args);
+        self::armTestExitGuard($options);
 
         // capture environment before registering autoloader (it may destroy it)
         IssueBuffer::captureServer($_SERVER);
@@ -815,17 +817,34 @@ final class Psalm
     }
 
     /**
+     * What initTest() would refuse too late: --init-ci and --init write their files before
+     *
      * @param list<string> $args
      */
-    private static function armTestExitGuard(array $options, array $args): void
+    private static function rejectTestOptions(array $options, array $args): void
     {
-        if (self::hasValue($options['test'] ?? null)
-            || in_array('--test', CliUtils::getDroppedOptions($args, self::SHORT_OPTIONS, self::LONG_OPTIONS), true)
-        ) {
-            fwrite(STDERR, '--test takes no value' . PHP_EOL);
-            exit(1);
+        $is_empty = in_array(
+            '--test',
+            CliUtils::getDroppedOptions($args, self::SHORT_OPTIONS, self::LONG_OPTIONS),
+            true,
+        );
+
+        // --version comes before all but --init-ci
+        if ((!$is_empty && !isset($options['test'])) || (isset($options['v']) && !isset($options['init-ci']))) {
+            return;
         }
 
+        if ($is_empty || self::hasValue($options['test'] ?? null)) {
+            CliUtils::rejectUsage('--test takes no value');
+        }
+
+        if (isset($options['i']) || isset($options['init-ci'])) {
+            CliUtils::rejectUsage('--test cannot be combined with --init or --init-ci');
+        }
+    }
+
+    private static function armTestExitGuard(array $options): void
+    {
         if (isset($options['test']) && !isset($options['v'])) {
             TestExitGuard::arm();
         }
@@ -1458,10 +1477,9 @@ final class Psalm
         $has_opcache = function_exists('opcache_get_status');
         $hasJit = $has_opcache && true === (opcache_get_status()['jit']['on'] ?? false);
         if ($force_jit && !$hasJit) {
-            fwrite(STDERR, 'JIT is not available, but --force-jit was set. ' . ($has_opcache
+            CliUtils::rejectUsage('JIT is not available, but --force-jit was set. ' . ($has_opcache
                 ? 'Please report this to https://github.com/vimeo/psalm with your OS and PHP configuration!'
-                : 'Install and enable the opcache extension to use JIT.') . PHP_EOL);
-            exit(1);
+                : 'Install and enable the opcache extension to use JIT.'));
         }
 
         $overcommit = null;
@@ -1489,6 +1507,7 @@ final class Psalm
             
             fwrite(STDERR, $err);
             if (getenv('PSALM_IGNORE_NO_OVERCOMMIT') !== '1') {
+                TestExitGuard::setExitStatus(1);
                 exit(1);
             }
         }

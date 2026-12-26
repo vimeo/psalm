@@ -180,8 +180,7 @@ final class CliUtils
                         . 'to specify a particular project to run Psalm on.';
                 }
 
-                fwrite(STDERR, $error_message . PHP_EOL);
-                exit(1);
+                self::rejectUsage($error_message);
             }
         }
 
@@ -198,20 +197,11 @@ final class CliUtils
         }
 
         if (!$autoloaders && !$in_phar) {
-            if (!$autoload_files) {
-                fwrite(STDERR, 'Failed to find a valid Composer autoloader' . "\n");
-            } else {
-                fwrite(
-                    STDERR,
-                    'Failed to find a valid Composer autoloader in ' . implode(', ', $autoload_files) . "\n",
-                );
-            }
-
-            fwrite(
-                STDERR,
-                'Please make sure you’ve run `composer install` in the current directory before using Psalm.' . "\n",
+            self::rejectUsage(
+                'Failed to find a valid Composer autoloader'
+                    . ($autoload_files ? ' in ' . implode(', ', $autoload_files) : '') . PHP_EOL
+                    . 'Please make sure you’ve run `composer install` in the current directory before using Psalm.',
             );
-            exit(1);
         }
 
         define('PSALM_VERSION', VersionUtils::getPsalmVersion());
@@ -562,14 +552,20 @@ final class CliUtils
     }
 
     /**
-     * Ends the process because of its arguments, once code of the project may have run
+     * Ends the process with 1, also in a test run: Psalm can't start with these arguments, this config or this
+     * installation
      *
      * @psalm-capabilities read-globals|write-globals|io
      */
     public static function rejectUsage(string $message): never
     {
         fwrite(STDERR, $message . PHP_EOL);
-        TestExitGuard::setExitStatus(1);
+
+        // only the psalm command loads it before the autoloaders, which may be what is missing
+        if (class_exists(TestExitGuard::class, false)) {
+            TestExitGuard::setExitStatus(1);
+        }
+
         exit(1);
     }
 
@@ -1015,12 +1011,10 @@ final class CliUtils
                         if (in_array($output_format, [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM], true)
                             || ($output_format === Report::TYPE_COMPACT && self::runningUnderAiAgent())
                         ) {
-                            fwrite(
-                                STDERR,
+                            self::rejectUsage(
                                 'Could not locate a config XML file in path ' . $current_dir
-                                    . '. Have you run \'psalm --init\' ?' . PHP_EOL,
+                                    . '. Have you run \'psalm --init\' ?',
                             );
-                            exit(1);
                         }
 
                         throw $e;
@@ -1035,12 +1029,8 @@ final class CliUtils
             }
         } catch (ConfigException | ConfigCreationException | UnexpectedValueException $e) {
             // Config throws an UnexpectedValueException if it can't read the composer.json of the project
-            fwrite(
-                STDERR,
-                $e->getMessage() . PHP_EOL,
-            );
             OverlayExitGuard::explain($e->getMessage());
-            exit(1);
+            self::rejectUsage($e->getMessage());
         } finally {
             Config::setAddCommandLinePaths(false);
         }
