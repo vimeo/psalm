@@ -14952,6 +14952,38 @@ final class CapabilitiesTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testWithoutRememberedPropertiesTheArgumentsOfACallOfAMethodOfAnObjectSeePropertyRefinements(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                function name(Child $child): string {
+                    return "child";
+                }
+                function f(Owner $owner, object $o): void {
+                    /** @var Missing $service */
+                    $service = $o;
+                    if ($owner->child === null) {
+                        return;
+                    }
+                    $service->run(name($owner->child));
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            ['UndefinedDocblockClass', 'UndefinedDocblockClass'],
+            array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($file_path)),
+        );
+    }
+
     public function testWithoutRememberedPropertiesACallableOfAMethodOfAnObjectKeepsPropertyRefinements(): void
     {
         Config::getInstance()->remember_property_assignments_after_call = false;

@@ -214,6 +214,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 || $result->non_existent_class_method_ids
                 || $result->non_existent_interface_method_ids)
         ) {
+            // the arguments are evaluated before the method runs
+            if (!$result->existent_method_ids) {
+                AtomicMethodCallAnalyzer::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
+            }
+
             $context->removeMutableObjectVars(false, Capabilities::ALL);
         }
 
