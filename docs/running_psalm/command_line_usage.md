@@ -180,6 +180,7 @@ assertType('int', $one); // AssertTypeMismatch: Expected int, actual 1
 |---|---|
 | `version` | `1`. New keys may be added to this version |
 | `psalm`, `exit_code`, `plugins` | The version, the exit status and the plugin classes of the run |
+| `plugin_files` | The real path of the file that defines each plugin class, by its name in `plugins`, and of each `<plugin filename>` and `--plugin` file, by the path Psalm loads it from |
 | `analyzed` | The files Psalm analyzed to their end |
 | `calls` | By file and byte offset, what each analysis of an `assertType()` call saw: `line`, `expected`, `actual`, `mismatch` (why they differ, or `null`) and `suggested_type` (the actual type as you can write it there, or `null`) |
 | `issues` | Every issue as in the JSON report, before the expectations are applied |
