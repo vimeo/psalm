@@ -552,14 +552,18 @@ final class ProjectAnalyzer
         );
     }
 
-    public function check(string $base_dir, bool $is_diff = false): void
+    /**
+     * @param ?array<string, string> $files_to_analyze the project files to analyse if not all, against a codebase that
+     *                                                 still has every project file
+     */
+    public function check(string $base_dir, bool $is_diff = false, ?array $files_to_analyze = null): void
     {
         if (!$base_dir) {
             throw new InvalidArgumentException('Cannot work with empty base_dir');
         }
 
         // in diff mode, the files that didn't change keep their results instead of being analysed
-        $this->codebase->analyzer->analyzes_part_of_the_project = $is_diff;
+        $this->codebase->analyzer->analyzes_part_of_the_project = $is_diff || $files_to_analyze !== null;
 
         $this->startScan();
         $project_files = $this->initProjectFiles();
@@ -609,13 +613,13 @@ final class ProjectAnalyzer
             || $deleted_files === null
             || count($diff_files) > 200
         ) {
-            $this->full_run = true;
+            $this->full_run = $files_to_analyze === null;
 
-            $this->preloadForAnalysisWorkers(count($project_files));
+            $this->preloadForAnalysisWorkers(count($files_to_analyze ?? $project_files));
 
             $this->loadSetup();
             $this->codebase->scanner->addFilesToDeepScan($project_files);
-            $this->codebase->analyzer->addFilesToAnalyze($project_files);
+            $this->codebase->analyzer->addFilesToAnalyze($files_to_analyze ?? $project_files);
 
             $this->codebase->scanFiles($this->scanThreads, 'scan.project');
 
@@ -714,7 +718,7 @@ final class ProjectAnalyzer
             $this,
             $this->threads,
             $this->codebase->alter_code,
-            true,
+            $files_to_analyze === null,
         );
     }
 
