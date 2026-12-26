@@ -123,7 +123,7 @@ echo strlen($json);                // error: PossiblyFalseArgument
 |---|---|
 | `0` | Psalm checked all fixtures and found what they expect, and nothing else |
 | `2` | An expectation isn't met, there is another error, or the [type coverage](#minimum-type-coverage) is too low |
-| `255` | Something wasn't checked ([UncheckedTest](issues/UncheckedTest.md)), or Psalm crashed |
+| `255` | Something wasn't checked ([UncheckedTest](issues/UncheckedTest.md)), or Psalm crashed or was ended by a plugin |
 
 ### Expected errors
 
