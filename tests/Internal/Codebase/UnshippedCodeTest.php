@@ -104,6 +104,49 @@ final class UnshippedCodeTest extends TestCase
         ];
     }
 
+    /**
+     * The expected results are those of git check-attr.
+     */
+    #[DataProvider('providerCharacterClasses')]
+    public function testCharacterClass(string $pattern, string $file, bool $export_ignored): void
+    {
+        $code = UnshippedCode::fromContents('/root', [], $pattern . " export-ignore\n");
+
+        $this->assertSame($export_ignored, $code->contains('Foo', '/root/' . $file));
+    }
+
+    /**
+     * @return iterable<string, array{string, string, bool}>
+     * @psalm-pure
+     */
+    public static function providerCharacterClasses(): iterable
+    {
+        yield 'named class' => ['/docs/My[[:space:]]File.md', 'docs/My File.md', true];
+        yield 'named class, other character' => ['/docs/My[[:space:]]File.md', 'docs/My-File.md', false];
+        yield 'several named classes' => ['a[[:upper:][:digit:]]b', 'a1b', true];
+        yield 'named class and characters' => ['a[_[:digit:]-]b', 'a-b', true];
+        yield 'negated named class' => ['a[![:digit:]]b', 'a1b', false];
+        yield 'unknown named class' => ['a[[:word:]]b', 'aab', false];
+        yield 'unclosed named class' => ['a[[:digit]b', 'atb', true];
+        yield 'hyphen after a named class' => ['a[[:digit:]-z]b', 'a-b', true];
+        yield 'reversed range' => ['a[z-a]b', 'abb', false];
+        yield 'first character of a reversed range' => ['a[z-a]b', 'azb', true];
+        yield 'reversed range and a character' => ['a[z-ac]b', 'acb', true];
+        yield 'negated reversed range' => ['a[!z-a]b', 'abb', true];
+        yield 'escaped closing bracket' => ['a[x\]y]b', 'a]b', true];
+        yield 'escaped letter' => ['a[\d]b', 'a1b', false];
+        yield 'range to an escaped character' => ['a[+-\-]b', 'a,b', true];
+        yield 'leading closing bracket' => ['a[]x]b', 'a]b', true];
+        yield 'negated leading closing bracket' => ['a[!]x]b', 'a]b', false];
+        yield 'negated with a caret' => ['a[^x]b', 'axb', false];
+        yield 'delimiter of the regex' => ['a[#]b', 'a#b', true];
+        yield 'negated class on a slash' => ['/a[!x]b', 'a/b', false];
+        yield 'range around a slash' => ['/a[+-9]b', 'a/b', false];
+        yield 'class at the start' => ['[Tt]ests', 'tests/T.php', true];
+        yield 'unclosed class' => ['a[b', 'a[b', false];
+        yield 'class closed by an escaped bracket' => ['a[b\]', 'ab', false];
+    }
+
     public function testAutoloadDev(): void
     {
         $code = UnshippedCode::fromContents(
