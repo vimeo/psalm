@@ -166,15 +166,26 @@ assertType('int', $one); // AssertTypeMismatch: Expected int, actual 1
 
 ### Some of the fixtures
 
-Paths limit a run to files and directories in `fixtures/` or `support/`:
+Paths select files and directories in `fixtures/` or `support/`:
 
 ```bash
 ./vendor/bin/psalm -c tests/psalm/psalm.xml --test tests/psalm/fixtures/Example.php
 ```
 
-Psalm scans the whole project as without paths, and checks the selected files and all of `support/` with the same config. The other files are neither analyzed nor reported. A second selection uses the scan caches of the first.
+The run is as if the other files weren't in `fixtures/`: Psalm neither scans, analyzes nor reports them. `support/` and the rest of the project stay, with the same config and the same scan caches.
 
-Such a run leaves out what needs the whole project, so it doesn't replace a run without paths:
+So a fixture must not need another one, and none may change what Psalm finds in it. Shared declarations go into `support/`, and if a fixture has several files, select them all or their directory:
+
+```php
+<?php // fixtures/Page.php
+
+echo Input::name();
+// UndefinedClass: fixtures/Input.php declares Input and isn't selected
+```
+
+It is an [UncheckedTest](issues/UncheckedTest.md) if the autoloader leads Psalm to a fixture that isn't selected, or if such a fixture uses a trait of a selected one. Psalm doesn't notice if it passes a tainted value to a function of a selected one.
+
+A run with paths doesn't replace one without, as it leaves out what needs the whole project:
 
 ```php
 <?php // fixtures/Example.php
@@ -187,11 +198,8 @@ final class B {} // error: UnusedClass
 ```
 
 - These are unused classes, methods, properties, return values and parameters of non-private methods, `ClassMustBeFinal`, `MissingImmutableAnnotation`, `MissingInterfaceImmutableAnnotation`, `UnusedPsalmSuppress`, `UnusedIssueHandlerSuppression` and the [type coverage](#minimum-type-coverage).
-- The same goes for an expectation in a trait that isn't met, if a class in another file uses the trait.
-- In a file of `support/` that you didn't select, such expectations are skipped without an `UncheckedTest`.
-- A trait and an included file are only analyzed for the checked files that use them.
-- Taints and the calls that `MissingPureAnnotation` depends on are only followed through the checked files.
-- A path outside `fixtures/` and `support/`, or a file that isn't in `<projectFiles>`, is refused with exit status `1`.
+- In a file of `support/` that you didn't select, Psalm skips such an expected error, and what a trait expects, if it isn't met.
+- A path outside `fixtures/` and `support/`, or a file that isn't in `<projectFiles>` or is in `<ignoreFiles>`, is refused with exit status `1`.
 
 ### Files and options
 
