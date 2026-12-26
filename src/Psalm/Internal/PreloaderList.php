@@ -1694,6 +1694,7 @@ final class PreloaderList {
         \Psalm\Issue\UnimplementedInterfaceMethod::class,
         \Psalm\Issue\UninitializedProperty::class,
         \Psalm\Issue\UnnecessaryVarAnnotation::class,
+        \Psalm\Issue\UnreachableCatch::class,
         \Psalm\Issue\UnrecognizedExpression::class,
         \Psalm\Issue\UnrecognizedStatement::class,
         \Psalm\Issue\UnresolvableConstant::class,
