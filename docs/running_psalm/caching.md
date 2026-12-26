@@ -24,7 +24,7 @@ A change of a PHP file replaces the entries of that file. Other changes start a 
 |---|---|---|---|
 | `composer.lock` | kept | new | new |
 | the code of a plugin | kept | new | kept |
-| `--taint-analysis` added or removed | kept | new | kept |
+| `--no-taint-analysis` (or `--taint-analysis`, if the config turns it off) added or removed | kept | new | kept |
 | `psalm.xml` (even a comment), `--error-level`, `--php-version` | new | new | new |
 | the version of Psalm, the loaded PHP extensions, the [`compressor`](configuration.md#compressor) | new | new | new |
 
@@ -75,7 +75,7 @@ vendor/bin/psalm --consolidate-cache  # no analysis: merges the entries into an 
 ```
 
 - Consolidate after the last run. A later run writes its entries as separate files again.
-- Pass `--consolidate-cache` the same `--error-level` and `--php-version` as the run, because they choose the `<key>` directory.
+- Pass `--consolidate-cache` the same `--error-level`, `--php-version` and `--no-taint-analysis` (or `--taint-analysis`) as the run, because they choose the `<key>` directory.
 - With `ext-zstd`, the merged cache is about a third smaller than the separate files.
 - Psalm finds the restored cache only if the project is at the same path and none of the changes in the [table above](#what-starts-a-new-cache) happened.
 
