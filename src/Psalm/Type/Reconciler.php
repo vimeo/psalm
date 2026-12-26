@@ -42,6 +42,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ConditionTypeCollector;
+use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\DocblockTypeContradiction;
@@ -2155,10 +2156,21 @@ class Reconciler
                 return false;
             }
 
+            // what is read then depends on the class of the object
+            if ($codebase->properties->property_type_provider->has($atomic->value)
+                || $codebase->properties->getPseudoTypeOfProperty(
+                    $codebase->classlike_storage_provider->get($atomic->value),
+                    $match[1],
+                    false,
+                ) !== null
+            ) {
+                return false;
+            }
+
             $declaring_class = $declaring;
         }
 
-        // narrowing a template of the class gives its property a more precise type
+        // narrowing a template of the class, or the class `static` is, gives its property a more precise type
         $property_type = $codebase->classlike_storage_provider->get($declaring_class)->properties[$match[1]]->type
             ?? null;
 
@@ -2166,7 +2178,7 @@ class Reconciler
             $template_collector = new TemplateTypeCollector(true);
             $template_collector->traverse($property_type);
 
-            if ($template_collector->getTemplateTypes() !== []) {
+            if ($template_collector->getTemplateTypes() !== [] || (new ContainsStaticVisitor())->isIn($property_type)) {
                 return false;
             }
         }
