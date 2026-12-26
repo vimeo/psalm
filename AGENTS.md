@@ -13,6 +13,8 @@ Domain skills (load them before touching the area):
 - `psalm-repro`: scratch-project repros, comparing against master/old releases, timing and memory
 - `merge-6x-into-master`: the 6.x → master merge procedure
 - `pr-description`: the PR description format, and reformatting existing descriptions
+- `pr-checklist`: before picking an issue, before each push and before posting claims; review lessons
+- `pr-upkeep`: conflicts, rebase requests, failing CI and review comments on your open PRs
 - `bugbot-review`: requesting Cursor Bugbot reviews and handling their findings
 - `plugin-api-bc`: a failing BC check, the roave XML, and the psalm-plugin-api PR
 - `non-blocking-io`: sockets, pipes, processes and event loops (language server, MCP server, worker pool)
