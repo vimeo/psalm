@@ -1150,12 +1150,18 @@ final class Populator
 
         // the sources the class declares first, which the inherited ones don't replace (inheritPropertiesFromParent())
         $storage->property_taint_sources = [];
+        $storage->plugin_property_taint_sources = [];
 
         if ($this->tracks_taint_sources) {
             foreach ($storage->properties as $property_name => $property_storage) {
                 if ($property_storage->taint_source_types !== null) {
                     $storage->property_taint_sources[$property_name] = $property_storage->taint_source_types;
                 }
+            }
+
+            if ($storage->declared_plugin_property_taint_sources !== []) {
+                $storage->plugin_property_taint_sources = $storage->declared_plugin_property_taint_sources;
+                $this->classlikes->has_plugin_property_taint_sources = true;
             }
         }
 
@@ -2210,6 +2216,18 @@ final class Populator
             }
         }
 
+        // so do the sources plugins gave them, unless plugins gave the class or one of its traits sources of its own
+        foreach ($interface_storage->plugin_property_taint_sources as $property_name => $taints) {
+            $sources = $storage->plugin_property_taint_sources[$property_name] ?? null;
+
+            if ($taints !== 0
+                && $sources !== 0
+                && !$this->declaresPluginTaintSource($storage, (string) $property_name)
+            ) {
+                $storage->plugin_property_taint_sources[$property_name] = ($sources ?? 0) | $taints;
+            }
+        }
+
         $new_parents = array_keys($interface_storage->parent_interfaces);
         $new_parents[] = $interface_storage->name;
         foreach ($new_parents as $new_parent) {
@@ -2986,7 +3004,30 @@ final class Populator
                     $storage->property_taint_sources[$property_name] ??= $taints;
                 }
             }
+
+            // the nearest class or trait plugins gave sources for the property wins
+            $storage->plugin_property_taint_sources += $parent_storage->plugin_property_taint_sources;
         }
+    }
+
+    /**
+     * Whether plugins gave the class or one of its traits sources for the property
+     *
+     * @psalm-capabilities read-props
+     */
+    private function declaresPluginTaintSource(ClassLikeStorage $storage, string $property_name): bool
+    {
+        if (isset($storage->declared_plugin_property_taint_sources[$property_name])) {
+            return true;
+        }
+
+        foreach ($storage->used_traits as $trait_lc => $_) {
+            if (isset($this->classlikes->getStorageFor($trait_lc)->plugin_property_taint_sources[$property_name])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

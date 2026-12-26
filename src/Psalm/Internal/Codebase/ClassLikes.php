@@ -138,6 +138,11 @@ use const T_WHITESPACE;
 final class ClassLikes
 {
     /**
+     * Whether a plugin made the property reads of a class sources (ClassLikeStorage::addPropertyReadTaintSource())
+     */
+    public bool $has_plugin_property_taint_sources = false;
+
+    /**
      * Magic methods PHP may call without a call Psalm can see; the others (`__get`, `__call`, ...)
      * are referenced where the access that triggers them is analysed.
      *
