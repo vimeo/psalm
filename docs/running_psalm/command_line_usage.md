@@ -164,12 +164,40 @@ assertType('int', $one); // AssertTypeMismatch: Expected int, actual 1
 - Call it by its name. Psalm may miss a call through a variable or a string without telling you.
 - `@psalm-type` aliases don't work in the expected type.
 
+### Some of the fixtures
+
+Paths limit a run to files and directories in `fixtures/` or `support/`:
+
+```bash
+./vendor/bin/psalm -c tests/psalm/psalm.xml --test tests/psalm/fixtures/Example.php
+```
+
+Psalm scans the whole project as without paths, and checks the selected files and all of `support/` with the same config. The other files are neither analyzed nor reported. A second selection uses the scan caches of the first.
+
+Such a run leaves out what needs the whole project, so it doesn't replace a run without paths:
+
+```php
+<?php // fixtures/Example.php
+
+final class A {}
+// no issue: whether A is used is unknown
+
+final class B {} // error: UnusedClass
+// UncheckedTest: Only a run of --test without paths can check this error: UnusedClass
+```
+
+- These are unused classes, methods, properties, return values and parameters of methods, `ClassMustBeFinal`, `MissingImmutableAnnotation`, `MissingInterfaceImmutableAnnotation`, `UnusedPsalmSuppress`, `UnusedIssueHandlerSuppression` and the [type coverage](#minimum-type-coverage).
+- The same goes for expectations in a trait if no class in the checked files uses it.
+- In a file of `support/` that you didn't select, such expectations are skipped without an `UncheckedTest`.
+- Taints and the calls that `MissingPureAnnotation` depends on are only followed through the checked files.
+- A path outside `fixtures/` and `support/`, or a file that isn't in `<projectFiles>`, is refused with exit status `1`.
+
 ### Files and options
 
 - Declarations the fixtures share go into `support/` next to `fixtures/`. Add it to `<projectFiles>` too.
 - Comments and `assertType()` calls count in every file of `<projectFiles>`. In `fixtures/` and `support/`, a file Psalm didn't analyze fails the run.
 - The baseline isn't used, the scan caches are. Add `--no-cache` if a hook that runs during the scan is outside the directory of the plugin class.
-- File paths, `--timeout`, `--init`, `--init-ci` and the options that write a baseline, or clear or consolidate the cache, are refused with exit status `1`.
+- `--timeout`, `--init`, `--init-ci` and the options that write a baseline, or clear or consolidate the cache, are refused with exit status `1`.
 - An `exit()` in your code or in a plugin doesn't hide a failure, also in a shutdown function. An `exit()` in a destructor can: it replaces the exit status of the run.
 
 ### JSON receipt
@@ -184,6 +212,7 @@ assertType('int', $one); // AssertTypeMismatch: Expected int, actual 1
 | `calls` | By file and byte offset, what each analysis of an `assertType()` call saw: `line`, `expected`, `actual`, `mismatch` (why they differ, or `null`) and `suggested_type` (the actual type as you can write it there, or `null`) |
 | `issues` | Every issue as in the JSON report, before the expectations are applied |
 | `failed_policy` | Why the run fails without an issue, such as the type coverage, or `null` |
+| `selection` | The absolute paths the run was [limited to](#some-of-the-fixtures), or `null` for all fixtures |
 
 ## Overlay analysis
 

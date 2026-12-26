@@ -997,7 +997,10 @@ final class CliUtils
         array $autoloaders,
         bool $create_if_non_existent = false,
     ): Config {
-        Config::setAddCommandLinePaths(true);
+        // a test run checks files as the config has them, and refuses those outside <projectFiles>
+        Config::setAddCommandLinePaths(
+            !class_exists(TestExitGuard::class, false) || !TestExitGuard::isArmed(),
+        );
 
         try {
             if ($path_to_config) {

@@ -12,13 +12,18 @@ use Psalm\CodeLocation\Raw;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Cli\TestExitGuard;
+use Psalm\Internal\CliUtils;
+use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Json\Json;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Issue\AssertTypeMismatch;
 use Psalm\Issue\ErrorCommentMismatch;
 use Psalm\Issue\UncheckedTest;
+use Psalm\Issue\UnusedPsalmSuppress;
 
 use function array_column;
+use function array_diff_key;
+use function array_filter;
 use function array_keys;
 use function array_reverse;
 use function array_unique;
@@ -27,13 +32,16 @@ use function dirname;
 use function fopen;
 use function fwrite;
 use function implode;
+use function in_array;
 use function is_dir;
 use function json_decode;
 use function ksort;
 use function levenshtein;
 use function preg_match;
 use function preg_match_all;
+use function realpath;
 use function str_contains;
+use function str_starts_with;
 use function strlen;
 use function strrchr;
 use function strtolower;
@@ -41,6 +49,7 @@ use function substr;
 use function trim;
 use function uasort;
 
+use const DIRECTORY_SEPARATOR;
 use const PHP_EOL;
 use const PREG_SET_ORDER;
 use const PSALM_VERSION;
@@ -86,9 +95,78 @@ final class TestRun
 
     private bool $is_complete = true;
 
-    public function __construct(private readonly Codebase $codebase, private readonly ?string $receipt_path)
-    {
+    /** @var array<string, string> the files of the selection */
+    private array $selected = [];
+
+    /** @var array<string, string> the project files that a run of a selection doesn't analyze */
+    private array $left_out = [];
+
+    /**
+     * @param ?list<string> $selection the real paths of the files and directories to check, null for all
+     */
+    public function __construct(
+        private readonly Codebase $codebase,
+        private readonly ?string $receipt_path,
+        private readonly ?array $selection,
+    ) {
         Witness::register($codebase);
+    }
+
+    /**
+     * Ends the process if the selection holds a file that a run without paths doesn't check
+     *
+     * @param array<string, string> $project_files
+     * @return ?array<string, string> the selected files and those in support/, null for all project files
+     */
+    public function selectFiles(array $project_files): ?array
+    {
+        if ($this->selection === null) {
+            return null;
+        }
+
+        $directory = dirname((string) $this->codebase->config->source_filename);
+        $fixtures = realpath($directory . '/fixtures');
+        $support = realpath($directory . '/support');
+
+        foreach ($this->selection as $path) {
+            if (!self::isInDirectory($path, $fixtures) && !self::isInDirectory($path, $support)) {
+                CliUtils::rejectUsage(
+                    '--test only takes paths in fixtures/ and support/ next to the config, not ' . $path,
+                );
+            }
+
+            $files = is_dir($path) ? $this->getFiles($path) : [$path];
+
+            if ($files === []) {
+                CliUtils::rejectUsage('There is no PHP file in ' . $path);
+            }
+
+            foreach ($files as $file) {
+                if (!isset($project_files[$file])) {
+                    CliUtils::rejectUsage('--test cannot check ' . $file . ': it is not in <projectFiles>');
+                }
+
+                $this->selected[$file] = $file;
+            }
+        }
+
+        $files = $this->selected + array_filter(
+            $project_files,
+            static fn(string $file): bool => self::isInDirectory($file, $support),
+        );
+        $this->left_out = array_diff_key($project_files, $files);
+        // the issues that a suppression is for may need the whole project
+        $this->codebase->track_unused_suppressions = false;
+
+        return $files;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isInDirectory(string $path, string|false $directory): bool
+    {
+        return $directory !== false && str_starts_with($path . DIRECTORY_SEPARATOR, $directory . DIRECTORY_SEPARATOR);
     }
 
     /**
@@ -99,7 +177,7 @@ final class TestRun
      */
     public function check(array $issues_data): array
     {
-        foreach ($issues_data as $path => $file_issues) {
+        foreach (array_diff_key($issues_data, $this->left_out) as $path => $file_issues) {
             foreach ($file_issues as $issue) {
                 if ($issue->group_key !== Witness::class) {
                     $this->issues[] = $issue->toReportArray();
@@ -115,7 +193,9 @@ final class TestRun
         }
 
         $config_path = (string) $this->codebase->config->source_filename;
-        $fixtures = $this->getFiles(dirname($config_path) . '/fixtures');
+        $fixtures = $this->selection === null
+            ? $this->getFiles(dirname($config_path) . '/fixtures')
+            : array_keys($this->selected);
         $files = [...$fixtures, ...$this->getFiles(dirname($config_path) . '/support'), ...array_keys($this->analyzed)];
 
         if ($fixtures === []) {
@@ -157,6 +237,7 @@ final class TestRun
                 'calls' => (object) $this->calls,
                 'issues' => $this->issues,
                 'failed_policy' => $failed_policy,
+                'selection' => $this->selection,
             ]);
 
             // not over a file that another option of this run has written
@@ -272,12 +353,63 @@ final class TestRun
         }
 
         foreach ($markers as ['type' => $type, 'text' => $text, 'line' => $line, 'comment' => $comment]) {
+            $end = $comment->pos + strlen($comment->text) - 1;
+
+            if ($line !== 0 && $this->needsAllFiles($path, $line, $type)) {
+                if (isset($this->selected[$path])) {
+                    $message = 'Only a run of --test without paths can check this error: ' . $type;
+                    $this->report(UncheckedTest::class, $message, $path, $comment->pos, $end);
+                }
+
+                continue;
+            }
+
             $message = $line === 0
                 ? 'Expected `error: IssueType "text"`, or a list of such items, on or before a line of code'
                 : 'Line ' . $line . ' has no (other) error: ' . $type . ($text === null ? '' : ' "' . $text . '"');
-            $end = $comment->pos + strlen($comment->text) - 1;
             $this->report(ErrorCommentMismatch::class, $message, $path, $comment->pos, $end);
         }
+    }
+
+    /**
+     * Whether what this run didn't find on a line may take the files that it left out: an issue of the whole project,
+     * or the class that uses a trait
+     */
+    private function needsAllFiles(string $path, int $line, ?string $issue_type = null): bool
+    {
+        if ($this->selection === null) {
+            return false;
+        }
+
+        if ($issue_type !== null
+            && in_array('Psalm\\Issue\\' . $issue_type, [
+                ...ClassLikes::CONSOLIDATED_DATA_ISSUES,
+                UnusedPsalmSuppress::class,
+            ], true)
+        ) {
+            return true;
+        }
+
+        if (!$this->codebase->file_storage_provider->has($path)) {
+            return false;
+        }
+
+        foreach ($this->codebase->file_storage_provider->get($path)->classlikes_in_file as $name) {
+            $storage = $this->codebase->classlikes->getStorageFor($name);
+            $location = $storage?->stmt_location;
+
+            if ($storage?->is_trait
+                && !isset($this->codebase->analyzer->used_traits[strtolower($name)])
+                && $location !== null
+                && $location->file_path === $path
+                && $location->getLineNumber() <= $line
+                && $location->getEndLineNumber() >= $line
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -348,6 +480,7 @@ final class TestRun
             $parse_errors,
         );
         $ends = [];
+        $is_support = $this->selection !== null && !isset($this->selected[$path]);
 
         foreach ($parse_errors as $error) {
             // the config or a plugin may hide the ParseError, and the parser drops what it can't read
@@ -361,7 +494,9 @@ final class TestRun
         foreach ((new NodeFinder())->findInstanceOf($stmts, FuncCall::class) as $call) {
             // an unqualified name in a namespace is only resolved if it is imported
             $name = $call->name->getAttribute('resolvedName') ?? $call->name->getAttribute('namespacedName');
-            if (strtolower((string) $name) === Witness::FUNCTION_ID) {
+            if (strtolower((string) $name) === Witness::FUNCTION_ID
+                && (!$is_support || !$this->needsAllFiles($path, $call->getStartLine()))
+            ) {
                 $ends[$call->getStartFilePos()] = $call->getEndFilePos();
             }
         }

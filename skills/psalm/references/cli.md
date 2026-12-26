@@ -24,7 +24,9 @@ Run Psalm on the PHP version CI uses: a Psalm installed in a tool directory (`to
 - `--test` checks a plugin, stubs or a config against the files in `fixtures/` next to the config:
   `// error: IssueType "text"` for an error of the line (alone on a line: of the next line of code and its
   docblock), `Psalm\Testing\assertType('T', $value)` for a type. Exit `0`: all hold, `2`: one does not, or another
-  error, `255`: something was not checked, `1`: an option or the config is wrong.
+  error, `255`: something was not checked, `1`: an option or the config is wrong. `--test fixtures/A.php` checks only
+  that file and `support/`, without the issues that need the whole project (unused code, `ClassMustBeFinal`,
+  `UnusedPsalmSuppress`): finish with a run without paths.
 - Every run checks all files: `--diff` has no effect. Threads: always one on Windows and without the `pcntl` and
   `posix` extensions.
 - `--init --error-level=N` creates `psalm.xml` with that level; without a level Psalm analyses the project to pick
