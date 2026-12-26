@@ -858,6 +858,8 @@ final class ClassTemplateTest extends TestCase
                     '$first_class_result' => 'string',
                     '$from_callable_result' => 'string',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'closureOfAMethodOfAnObjectThatIsNotGeneric' => [
                 'code' => '<?php
@@ -876,6 +878,8 @@ final class ClassTemplateTest extends TestCase
                     '$first_class' => 'Closure[impure](int):string',
                     '$from_callable' => 'Closure[impure](int):string',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'iteratorWrappersTakeTheKeyAndTheValueTypeOnly' => [
                 'code' => '<?php
@@ -9740,6 +9744,8 @@ final class ClassTemplateTest extends TestCase
                     $first_class = $iso->to(...);
                     $first_class("not an int");',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:30:34 - Argument 1 expects int, but \'not an int\' provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'anotherInstanceOfTheClassWithAKnownTypeInsideItsMethodStillChecksTheArgument' => [
                 'code' => '<?php

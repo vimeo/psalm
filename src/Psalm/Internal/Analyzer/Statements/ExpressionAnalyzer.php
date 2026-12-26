@@ -46,6 +46,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\MagicConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\MatchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\PrintAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\SyntaxVersionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\TernaryAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\UnaryPlusMinusAnalyzer;
@@ -449,6 +450,8 @@ final class ExpressionAnalyzer
         if ($stmt instanceof PhpParser\Node\Expr\AssignOp) {
             return AssignmentAnalyzer::analyzeAssignmentOperation($statements_analyzer, $stmt, $context);
         }
+
+        SyntaxVersionAnalyzer::analyzeExpression($statements_analyzer, $stmt, $context);
 
         if ($statements_analyzer->codebase->analysis_php_version_id >= 8_00_00
             && ($short_circuited = NullsafeAnalyzer::analyzeShortCircuitedLink($statements_analyzer, $stmt, $context))

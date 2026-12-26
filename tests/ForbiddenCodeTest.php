@@ -846,7 +846,7 @@ final class ForbiddenCodeTest extends TestCase
         $p->initExtraFiles();
         $p->initProjectFiles();
 
-        $p->setPhpVersion('7.4', 'tests');
+        $p->setPhpVersion('8.1', 'tests');
 
         return $p;
     }

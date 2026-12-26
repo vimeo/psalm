@@ -33,6 +33,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFet
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\DestructorAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\SyntaxVersionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter;
 use Psalm\Internal\Codebase\CliOutput;
@@ -2463,6 +2464,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         Context $context,
         FunctionLikeParameter $param,
     ): void {
+        SyntaxVersionAnalyzer::analyzeInitializer(
+            $statements_analyzer,
+            [$default],
+            $statements_analyzer->getSuppressedIssues(),
+        );
+
         $capabilities = $context->capabilities;
         $track_mutations = $this->track_mutations;
 
