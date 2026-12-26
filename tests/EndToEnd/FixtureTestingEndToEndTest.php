@@ -25,10 +25,12 @@ use function is_readable;
 use function json_decode;
 use function mkdir;
 use function realpath;
+use function str_contains;
 use function str_repeat;
 use function str_replace;
 use function strpos;
 use function strtr;
+use function substr_count;
 use function symlink;
 use function sys_get_temp_dir;
 use function tempnam;
@@ -498,6 +500,86 @@ final class FixtureTestingEndToEndTest extends TestCase
         // an ordinary taint analysis only reports the taints
         $process = $this->runTests(['--ignore-baseline'], $attributes);
         $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+    }
+
+    public function testSkippedCode(): void
+    {
+        $codes = [
+            '$x->go(); // error: NullReference',
+            '$x::go(); // error: NullReference',
+            'if ($x->go()) { // error: NullReference',
+            'if (rand()) { $x->go(); // error: NullReference',
+            'if (rand()) { $x->go(); /* the end of the block */ } else { // error: NullReference',
+            'while ($x->go()) { // error: NullReference',
+            'while (rand()) { $x->go(); // error: NullReference',
+            'for (; $x->go();) { // error: NullReference',
+            'foreach (null as $_) { // error: NullIterator',
+            'switch ($x->go()) { default: // error: NullReference',
+            'switch (rand()) { case $x->go(): break; default: // error: NullReference',
+            'try { $x->go(); } finally { // error: NullReference',
+            '$x->go(static function (): void { // error: NullReference',
+            '$this->go(); // error: InvalidScope',
+            'new Missing(); // error: UndefinedClass',
+            'Missing::go(); // error: UndefinedClass',
+            'Missing::$p; // error: UndefinedClass',
+            'function f(Missing $_): void { // error: UndefinedClass',
+            'final class A extends Missing { public function f(): void { // error: UndefinedClass',
+            'final class B implements Missing { public function f(): void { // error: UndefinedClass',
+            'final class C implements Countable { public function f(): void { // error: UnimplementedInterfaceMethod',
+        ];
+
+        foreach ($codes as $i => $code) {
+            $closing = str_repeat('}', substr_count($code, '{') - substr_count($code, '}'));
+            $closing .= str_contains($code, 'go(static') ? ');' : '';
+            $this->write(["fixtures/$i.php" => "<?php\n\$x = null;\n$code\nmissing(); $closing"]);
+        }
+
+        $process = $this->runTests(['--test', '--test-receipt=receipt.json', '--threads=4']);
+        $this->assertSame(255, $process->getExitCode(), $process->getErrorOutput());
+        $output = $this->getOutput($process);
+
+        foreach ($codes as $i => $code) {
+            $this->assertMatchesRegularExpression(
+                "~^fixtures/$i\\.php:[34]:\\d+:error - (UncheckedTest: Psalm did not analyze the code from|UndefinedFunction)~m",
+                $output,
+                $code,
+            );
+        }
+    }
+
+    public function testNoCodeAfterAnExpectedError(): void
+    {
+        $this->write([
+            'fixtures/A.php' => self::USE . <<<'PHP'
+                function branches(): void {
+                    $x = null;
+                    if (rand() > 1) { echo 1; } else { echo 2; $x->go(); } // error: NullReference
+                }
+                function loop(): void {
+                    $x = null;
+                    foreach ([1, 2] as $y) { echo $y; $x->go(); } // error: NullReference
+                    // the end
+                }
+                /** @param array{x?: int} $a */
+                function offset(array $a): void {
+                    $v = $a['x']; // error: PossiblyUndefinedArrayOffset
+                    assertType('int|null', $v);
+                }
+                final class A extends Missing { // error: UndefinedClass, UnusedClass
+                    // empty
+                }
+                /** @psalm-import-type Foo from Missing */ // error: UndefinedDocblockClass
+                final class B {}
+                branches();
+                loop();
+                offset([]);
+                new B();
+                $x = null;
+                $x->go(); // error: NullReference
+                PHP,
+        ]);
+
+        $this->assertRun(0, '', $this->runTests(['--test']));
     }
 
     public function testTaintAnalysisContinuesAfterAnExpectedError(): void

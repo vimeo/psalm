@@ -19,6 +19,8 @@ function example(): int
 
 It is also emitted when
 
+- Psalm skipped the code after an error, for example after a method call on `null` or in a class whose parent doesn't
+  exist. An expected error can hide others that way: put it at the end of its function, or in a fixture of its own;
 - Psalm didn't analyze a file to its end, because it is in `<ignoreFiles>` or a parse error stopped the analysis;
 - a file changed during the run;
 - a run of [some of the fixtures](../command_line_usage.md#some-of-the-fixtures) needs one that isn't selected, or

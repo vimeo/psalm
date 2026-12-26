@@ -263,6 +263,9 @@ final class TestRun
                     $this->result[$path][] = $issue;
                 } elseif ($issue->message === '') {
                     $this->analyzed[$path] = true;
+                } elseif ($issue->message === Witness::SKIPPED) {
+                    $message = 'Psalm did not analyze the code from here on, because of an error before it';
+                    $this->report(new UncheckedTest($message, $this->getLocation($path, $issue->from, $issue->to)));
                 } else {
                     /** @var Seen $seen */
                     $seen = json_decode($issue->message, true);
