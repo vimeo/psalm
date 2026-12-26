@@ -1001,7 +1001,7 @@ final class ReturnTypeTest extends TestCase
                         abstract public function getMarked(): static;
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['UnsafeStaticAccess'],
                 'php_version' => '8.0',
             ],
             'docblockReturnTypeIntersectsNativeStaticWithAnInterface' => [

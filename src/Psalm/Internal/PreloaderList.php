@@ -1700,6 +1700,7 @@ final class PreloaderList {
         \Psalm\Issue\UnresolvableInclude::class,
         \Psalm\Issue\UnsafeGenericInstantiation::class,
         \Psalm\Issue\UnsafeInstantiation::class,
+        \Psalm\Issue\UnsafeStaticAccess::class,
         \Psalm\Issue\UnsupportedPropertyReferenceUsage::class,
         \Psalm\Issue\UnsupportedReferenceUsage::class,
         \Psalm\Issue\UnusedBaselineEntry::class,
