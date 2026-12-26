@@ -464,12 +464,12 @@ final class PseudoMethodParser
      * alias. A name in the return type that is not imported is read as the
      * template it names, as the return type is parsed with them and prints a template by its name.
      *
-     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $tokens
-     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $template_tokens the same entry, tokenized with the
-     *                                                                   class's templates in scope
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $tokens
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $template_tokens the same entry,
+     *                                                                   tokenized with the class's templates in scope
      * @param array<string, mixed> $template_map the templates of the class
      * @param array<lowercase-string, string> $imports the classes the docblock imports, by their aliases
-     * @return list<array{0: string, 1: int, 2?: string, 3?: string}>
+     * @return list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}>
      * @psalm-pure
      */
     private static function keepTemplatesInParamTypes(
