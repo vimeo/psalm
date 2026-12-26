@@ -3734,6 +3734,63 @@ final class SwitchTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'aFallThroughGroupOfACoalescedValueNarrowsToItsLabels' => [
+                'code' => '<?php
+                    function f(?string $s): string {
+                        switch ($s ?? "") {
+                            case "a":
+                            case "b":
+                            case "c":
+                                /** @psalm-check-type-exact $s = "a"|"b"|"c" */
+                                return $s;
+                        }
+
+                        /** @psalm-check-type-exact $s = null|string */
+                        return "";
+                    }
+
+                    /** @param array{k?: string} $a */
+                    function g(array $a): void {
+                        switch ($a["k"] ?? "a") {
+                            case "a":
+                            case "b":
+                                /** @psalm-check-type-exact $a = array{k?: "a"|"b"} */
+                                break;
+                            default:
+                                /** @psalm-check-type-exact $a = array{k: string} */
+                        }
+                    }',
+            ],
+            'emptyCasesFallingIntoOneWithStatementsBeforeThem' => [
+                'code' => '<?php
+                    function f(?string $s): string {
+                        $r = "";
+                        switch ($s ?? "") {
+                            case "a":
+                                $r = $s;
+                            case "b":
+                            case "c":
+                                /** @psalm-check-type-exact $s = "a"|"b"|"c" */
+                                /** @psalm-check-type-exact $r = ""|"a" */
+                                return $r . $s;
+                        }
+
+                        return $r;
+                    }',
+            ],
+            'emptyDefaultFallingIntoALabel' => [
+                'code' => '<?php
+                    function f(?string $s): void {
+                        switch ($s ?? "") {
+                            case "a":
+                                break;
+                            default:
+                            case "b":
+                                /** @psalm-check-type-exact $s = null|string */
+                                echo 1;
+                        }
+                    }',
+            ],
             'switchManyGetClass' => [
                 'code' => '<?php
                     class A {}
