@@ -1148,6 +1148,22 @@ final class ArgTest extends TestCase
                         foo(...$test);
                     }',
             ],
+            'unpackIterableWhoseKeyTypeIsUnknown' => [
+                'code' => '<?php
+                    function joinAll(string ...$args): string {
+                        return implode(",", $args);
+                    }
+
+                    /** @param iterable<string> $strings */
+                    function a(iterable $strings): string {
+                        return joinAll(...$strings);
+                    }
+
+                    /** @param Generator<string> $strings */
+                    function b(Generator $strings): string {
+                        return joinAll(...$strings);
+                    }',
+            ],
             'unpackTemplateNarrowedToAnArray' => [
                 'code' => '<?php
                     /** @template T */
@@ -3608,6 +3624,18 @@ final class ArgTest extends TestCase
                         foo(...$test);
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32 - Tried to unpack non-iterable',
+            ],
+            'unpackIterableWhoseKeysCannotBeArrayKeys' => [
+                'code' => '<?php
+                    function joinAll(string ...$args): string {
+                        return implode(",", $args);
+                    }
+
+                    /** @param iterable<object, string> $strings */
+                    function a(iterable $strings): string {
+                        return joinAll(...$strings);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:43 - Method joinAll called with unpacked iterable iterable<object, string> with invalid key',
             ],
             'unpackTemplateBoundToAnArrayOfAnotherType' => [
                 'code' => '<?php
