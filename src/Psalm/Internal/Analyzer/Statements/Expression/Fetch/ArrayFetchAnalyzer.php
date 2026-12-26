@@ -3378,20 +3378,16 @@ final class ArrayFetchAnalyzer
      */
     public static function isIndexableObject(Codebase $codebase, TNamedObject $type, bool $is_read): bool
     {
-        foreach ([$type, ...$type->extra_types] as $part) {
-            if (!$part instanceof TNamedObject
+        return array_any(
+            [$type, ...$type->extra_types],
+            static fn(Atomic $part): bool => !$part instanceof TNamedObject
                 || !$codebase->classOrInterfaceOrEnumExists($part->value)
                 || in_array(strtolower($part->value), ['arrayaccess', 'simplexmlelement'], true)
                 || ($is_read && self::getDomCollectionOffsetMethod(strtolower($part->value), null) !== null)
                 || $codebase->classExtendsOrImplements($part->value, 'ArrayAccess')
                 || $codebase->classExtendsOrImplements($part->value, 'SimpleXMLElement')
-                || $codebase->interfaceExtends($part->value, 'ArrayAccess')
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                || $codebase->interfaceExtends($part->value, 'ArrayAccess'),
+        );
     }
 
     /**
