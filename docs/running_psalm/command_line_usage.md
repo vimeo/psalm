@@ -122,6 +122,7 @@ echo strlen($json);                // error: PossiblyFalseArgument
 | Exit status | Meaning |
 |---|---|
 | `0` | Psalm checked all fixtures and found what they expect, and nothing else |
+| `1` | Psalm can't start: an option or the config is wrong, or the Composer autoloader is missing |
 | `2` | An expectation isn't met, there is another error, or the [type coverage](#minimum-type-coverage) is too low |
 | `255` | Something wasn't checked ([UncheckedTest](issues/UncheckedTest.md)), or Psalm crashed or was ended by a plugin |
 
@@ -168,7 +169,8 @@ assertType('int', $one); // AssertTypeMismatch: Expected int, actual 1
 - Declarations the fixtures share go into `support/` next to `fixtures/`. Add it to `<projectFiles>` too.
 - Comments and `assertType()` calls count in every file of `<projectFiles>`. In `fixtures/` and `support/`, a file Psalm didn't analyze fails the run.
 - The baseline isn't used, the scan caches are. Add `--no-cache` if a hook that runs during the scan is outside the directory of the plugin class.
-- File paths, `--timeout` and the options that write a baseline, or clear or consolidate the cache, are refused with exit status `1`.
+- File paths, `--timeout`, `--init`, `--init-ci` and the options that write a baseline, or clear or consolidate the cache, are refused with exit status `1`.
+- An `exit()` in your code or in a plugin doesn't hide a failure, also in a shutdown function. An `exit()` in a destructor can: it replaces the exit status of the run.
 
 ### JSON receipt
 

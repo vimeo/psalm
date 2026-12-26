@@ -54,8 +54,6 @@ final class ErrorHandler
 
     private static bool $shutdown_function_registered = false;
 
-    private static ?int $unfinished_exit_status = null;
-
     /**
      * @param array<int,string> $argv
      */
@@ -93,7 +91,10 @@ final class ErrorHandler
      */
     public static function runProjectCode(string $description, callable $f)
     {
-        self::registerShutdownFunction();
+        if (!self::$shutdown_function_registered) {
+            self::$shutdown_function_registered = true;
+            register_shutdown_function(self::reportProjectCodeThatEndedTheProcess(...));
+        }
 
         $outer_project_code = self::$project_code;
         self::$project_code = ['description' => $description, 'included_files' => count(get_included_files())];
@@ -107,16 +108,6 @@ final class ErrorHandler
     }
 
     /**
-     * Until this is called with null, the process ends with this status, whatever ends it: a crash, or an exit() of a
-     * plugin, also in a shutdown function
-     */
-    public static function setUnfinishedExitStatus(?int $exit_status): void
-    {
-        self::$unfinished_exit_status = $exit_status;
-        self::registerShutdownFunction();
-    }
-
-    /**
      * For a process that ends with a message of its own while the project's code runs
      */
     public static function forgetProjectCode(): void
@@ -125,37 +116,15 @@ final class ErrorHandler
     }
 
     /**
-     * Done before the first code of the project runs: an exit() in a shutdown function skips those registered later
-     */
-    private static function registerShutdownFunction(): void
-    {
-        if (!self::$shutdown_function_registered) {
-            self::$shutdown_function_registered = true;
-            register_shutdown_function(self::onShutdown(...));
-        }
-    }
-
-    private static function onShutdown(): void
-    {
-        if (self::$project_code !== null) {
-            self::reportProjectCodeThatEndedTheProcess(self::$project_code);
-
-            exit(self::$unfinished_exit_status ?? 1);
-        }
-
-        if (self::$unfinished_exit_status !== null) {
-            exit(self::$unfinished_exit_status);
-        }
-    }
-
-    /**
      * Uses no class: loading one could run the autoloader that ended the process again
-     *
-     * @param array{description: string, included_files: int} $project_code
      */
-    private static function reportProjectCodeThatEndedTheProcess(array $project_code): void
+    private static function reportProjectCodeThatEndedTheProcess(): void
     {
-        $message = 'Psalm stopped while ' . $project_code['description'] . ': ';
+        if (self::$project_code === null) {
+            return;
+        }
+
+        $message = 'Psalm stopped while ' . self::$project_code['description'] . ': ';
 
         $error = error_get_last();
         if ($error !== null
@@ -165,13 +134,15 @@ final class ErrorHandler
         } else {
             $message .= 'the code it ran called exit() or die().';
 
-            $included_files = array_slice(get_included_files(), $project_code['included_files']);
+            $included_files = array_slice(get_included_files(), self::$project_code['included_files']);
             if ($included_files !== []) {
                 $message .= ' The last file it included is ' . end($included_files);
             }
         }
 
         fwrite(STDERR, PHP_EOL . $message . PHP_EOL);
+
+        exit(1);
     }
 
     /**
