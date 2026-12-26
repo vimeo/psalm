@@ -4429,6 +4429,155 @@ final class ArgTest extends TestCase
                 ',
                 'error_message' => 'ArgumentTypeCoercion',
             ],
+            'stdClassIsNotObjectWithProperties' => [
+                'code' => '<?php
+                    /** @param object{foo: string} $_o */
+                    function takesObject(object $_o): void {}
+
+                    takesObject(new stdClass());',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'stdClassSubclassIsNotObjectWithProperties' => [
+                'code' => '<?php
+                    class Bag extends stdClass {}
+
+                    /** @param object{foo: string} $_o */
+                    function takesObject(object $_o): void {}
+
+                    takesObject(new Bag());',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'stdClassParameterWithAnAssignedPropertyMayHoldOthers' => [
+                'code' => '<?php
+                    /** @param object{foo: string, bar: int} $_o */
+                    function takesObject(object $_o): void {}
+
+                    function fill(stdClass $o): void {
+                        $o->foo = "a";
+                        takesObject($o);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37',
+            ],
+            'stdClassWrittenByACalleeMayHoldOtherProperties' => [
+                'code' => '<?php
+                    /** @param object{foo: string, bar: int} $_o */
+                    function takesObject(object $_o): void {}
+
+                    function addBar(stdClass $o): void {
+                        $o->bar = 1;
+                    }
+
+                    $o = new stdClass();
+                    $o->foo = "a";
+                    addBar($o);
+                    takesObject($o);',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'stdClassWrittenUnderAnUnknownNameMayHoldOtherProperties' => [
+                'code' => '<?php
+                    /** @param object{foo: string, bar: int} $_o */
+                    function takesObject(object $_o): void {}
+
+                    /** @param array<string, int> $row */
+                    function build(array $row): void {
+                        $o = new stdClass();
+                        $o->foo = "a";
+                        foreach ($row as $name => $value) {
+                            $o->$name = $value;
+                        }
+                        takesObject($o);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'stdClassWrittenThroughAnAliasMayHoldOtherProperties' => [
+                'code' => '<?php
+                    /** @param object{foo: string, bar: int} $_o */
+                    function takesObject(object $_o): void {}
+
+                    $o = new stdClass();
+                    $alias = $o;
+                    $o->foo = "a";
+                    $alias->bar = 1;
+                    takesObject($o);',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'cloneOfAStdClassMayHoldOtherProperties' => [
+                'code' => '<?php
+                    /** @param object{foo: string, bar: int} $_o */
+                    function takesObject(object $_o): void {}
+
+                    function copyOf(stdClass $input): void {
+                        $copy = clone $input;
+                        $copy->foo = "a";
+                        takesObject($copy);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'castObjectWrittenByACalleeMayHoldOtherProperties' => [
+                'code' => '<?php
+                    /** @param object{foo: string, bar: int} $_o */
+                    function takesObject(object $_o): void {}
+
+                    function addBar(stdClass $o): void {
+                        $o->bar = 1;
+                    }
+
+                    $o = (object) ["foo" => "a"];
+                    addBar($o);
+                    takesObject($o);',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'castObjectsWithOtherPropertiesMayHoldEitherSet' => [
+                'code' => '<?php
+                    /** @param object{a: int, b: int} $_o */
+                    function takesObject(object $_o): void {}
+
+                    $o = rand(0, 1) ? (object) ["a" => 1] : (object) ["a" => 1, "b" => 2];
+                    takesObject($o);',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'castObjectMissingAPropertyIsNotObjectWithProperties' => [
+                'code' => '<?php
+                    /** @param object{foo: string, bar: int} $_o */
+                    function takesObject(object $_o): void {}
+
+                    $o = (object) ["foo" => "a"];
+                    takesObject($o);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'unsetPropertyOfAStdClassIsNotInItsShape' => [
+                'code' => '<?php
+                    /** @param object{foo: string} $_o */
+                    function takesObject(object $_o): void {}
+
+                    $o = new stdClass();
+                    $o->foo = "a";
+                    unset($o->foo);
+                    takesObject($o);',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'unsetPropertyOfAStdClassByAnUnknownNameMayBeAnyOfItsShape' => [
+                'code' => '<?php
+                    /** @param object{foo: string} $_o */
+                    function takesObject(object $_o): void {}
+
+                    function f(string $name): void {
+                        $o = (object) ["foo" => "a"];
+                        unset($o->{$name});
+                        takesObject($o);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:37 - Argument 1 of takesObject expects object{foo:string}, but object{foo?:\'a\'}&stdClass provided',
+            ],
+            'stdClassWithAnAssignedPropertyOfAnotherTypeIsNotObjectWithProperties' => [
+                'code' => '<?php
+                    /** @param object{foo: string} $_o */
+                    function takesObject(object $_o): void {}
+
+                    $o = new stdClass();
+                    $o->foo = 1;
+                    takesObject($o);',
+                'error_message' => 'InvalidArgument',
+            ],
             'objectRedundantCast' => [
                 'code' => '<?php
 

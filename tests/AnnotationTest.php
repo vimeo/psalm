@@ -3036,6 +3036,18 @@ final class AnnotationTest extends TestCase
 
                     foo(new A);',
             ],
+            'propertyAssignedToACastObjectIsAddedToItsShape' => [
+                'code' => '<?php
+                    /** @param object{foo: string, bar?: int} $_o */
+                    function takesObject(object $_o): void {}
+
+                    $cast = (object) ["bar" => 1];
+                    $cast->foo = "b";
+                    takesObject($cast);',
+                'assertions' => [
+                    '$cast===' => "object{bar:1, foo:'b'}&stdClass",
+                ],
+            ],
             'refineTypeInNestedCall' => [
                 'code' => '<?php
                     function foo(array $arr): \Generator {

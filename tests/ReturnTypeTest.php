@@ -6107,6 +6107,14 @@ final class ReturnTypeTest extends TestCase
                 ',
                 'error_message' => 'LessSpecificReturnStatement',
             ],
+            'stdClassWhereObjectWithPropertiesIsExpected' => [
+                'code' => '<?php
+                    /** @return object{hmm: float} */
+                    function f(): object {
+                        return new stdClass();
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
             'objectCastFromArrayWithMissingKey' => [
                 'code' => '<?php
                     /** @return object{status: string} */

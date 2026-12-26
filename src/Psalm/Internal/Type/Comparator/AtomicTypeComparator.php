@@ -1003,9 +1003,7 @@ final class AtomicTypeComparator
         if ($container_type_part instanceof TObject
             && $input_type_part instanceof TNamedObject
         ) {
-            if ($container_type_part instanceof TObjectWithProperties
-                && $input_type_part->value !== 'stdClass'
-            ) {
+            if ($container_type_part instanceof TObjectWithProperties) {
                 return KeyedArrayComparator::isContainedByObjectWithProperties(
                     $codebase,
                     $input_type_part,

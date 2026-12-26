@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\DestructorAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
@@ -221,6 +222,23 @@ final class UnsetAnalyzer
             $context->forgetMethodResultsDependingOn($var_id);
             $context->remove($var_id);
             $context->forgetFoundProperty($var_id);
+
+            if ($var instanceof PhpParser\Node\Expr\PropertyFetch && $var->name instanceof PhpParser\Node\Identifier) {
+                $object_id = ExpressionIdentifier::getExtendedVarId(
+                    $var->var,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                );
+
+                if ($object_id !== null && isset($context->vars_in_scope[$object_id])) {
+                    $context->vars_in_scope[$object_id] = CallAnalyzer::removePropertyFromCreationShape(
+                        $statements_analyzer->codebase,
+                        $context->vars_in_scope[$object_id],
+                        $var->name->name,
+                    );
+                    CallAnalyzer::updateEnclosingCreationShapes($statements_analyzer->codebase, $context, $object_id);
+                }
+            }
             // unsetting `$o->{$p}` unsets one of the properties `$p` names
             $context->forgetPropertiesAliasedBy($var_id);
             // "possibly assigned" also stands for "possibly unset": either way it differs from the outer scope
@@ -236,6 +254,15 @@ final class UnsetAnalyzer
             if ($object_var_id !== null) {
                 // a name that isn't known may be the name of any property of the object
                 $context->forgetFoundProperty($object_var_id . '->{}');
+
+                if (isset($context->vars_in_scope[$object_var_id])) {
+                    $codebase = $statements_analyzer->codebase;
+                    $context->vars_in_scope[$object_var_id] = CallAnalyzer::makeCreationShapePropertiesOptional(
+                        $codebase,
+                        $context->vars_in_scope[$object_var_id],
+                    );
+                    CallAnalyzer::updateEnclosingCreationShapes($codebase, $context, $object_var_id);
+                }
             }
         }
     }

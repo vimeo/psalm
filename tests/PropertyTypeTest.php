@@ -9236,8 +9236,53 @@ final class PropertyTypeTest extends TestCase
                     $a = new stdClass();
                     $a->b = "c";',
                 'assertions' => [
-                    '$a' => 'stdClass',
+                    '$a' => 'object{b:string}&stdClass',
                     '$a->b' => 'string',
+                ],
+            ],
+            'propertyAssignedToAStdClassParameterIsInItsShape' => [
+                'code' => '<?php
+                    /** @param object{foo: string} $_o */
+                    function takesObject(object $_o): void {}
+
+                    function fill(stdClass $o): void {
+                        $o->foo = "a";
+                        takesObject($o);
+                    }',
+            ],
+            'propertyOfANestedStdClassIsInTheShapeOfTheOuterOne' => [
+                'code' => '<?php
+                    /** @param object{child: object{foo: string}} $_o */
+                    function takesNested(object $_o): void {}
+
+                    $o = new stdClass();
+                    $o->child = new stdClass();
+                    $o->child->foo = "a";
+                    takesNested($o);',
+                'assertions' => [
+                    '$o===' => "object{child:object{foo:'a'}&stdClass}&stdClass",
+                ],
+            ],
+            'objectVarsOfAStdClassWithAnAssignedPropertyMayHoldOthers' => [
+                'code' => '<?php
+                    function getStdClass(): stdClass {
+                        return new stdClass();
+                    }
+
+                    $copy = clone getStdClass();
+                    $copy->foo = "a";
+                    $vars = get_object_vars($copy);',
+                'assertions' => [
+                    '$vars===' => "array{foo: 'a', ...<array-key, mixed>}",
+                ],
+            ],
+            'objectVarsOfACastObjectKeepTheIntKeysAfterAWrite' => [
+                'code' => '<?php
+                    $o = (object) [5 => "x"];
+                    $o->foo = "a";
+                    $vars = get_object_vars($o);',
+                'assertions' => [
+                    '$vars===' => "array{5: 'x', foo: 'a'}",
                 ],
             ],
             'getPropertiesOfSimpleXmlElement' => [

@@ -35,6 +35,7 @@ use Psalm\Type\Atomic\TTraitString;
 use Psalm\Type\Union;
 
 use function array_all;
+use function array_any;
 use function array_filter;
 use function array_values;
 use function count;
@@ -1005,17 +1006,17 @@ final class KeyedArrayComparator
         }
 
         $all_types_contain = true;
+        // whether every missing property is one a universal object crate (stdClass) may hold without declaring it
+        $only_missing_from_crates = true;
 
         foreach ($container_type_part->properties as $property_name => $container_property_type) {
             if (!isset($input_property_types[$property_name])) {
                 if (!$container_property_type->possibly_undefined) {
                     $all_types_contain = false;
+                    $only_missing_from_crates = $only_missing_from_crates
+                        && self::mayHaveAnyProperty($codebase, $input_members, (string) $property_name);
                 }
-
-                continue;
-            }
-
-            if (!self::isPropertyContainedBy(
+            } elseif (!self::isPropertyContainedBy(
                 $codebase,
                 $input_property_types[$property_name],
                 $container_property_type,
@@ -1024,6 +1025,7 @@ final class KeyedArrayComparator
                 $allow_float_int_equality,
             )) {
                 $all_types_contain = false;
+                $only_missing_from_crates = false;
             }
 
             if (!$all_types_contain && !$atomic_comparison_result) {
@@ -1031,7 +1033,30 @@ final class KeyedArrayComparator
             }
         }
 
+        if (!$all_types_contain && $only_missing_from_crates && $atomic_comparison_result) {
+            $atomic_comparison_result->type_coerced = true;
+        }
+
         return $all_types_contain;
+    }
+
+    /**
+     * Whether a member of the intersection is of a universal object crate, which may have the property although it
+     * doesn't declare it, and no sealed object shape lists all the properties it has
+     *
+     * @param list<Atomic> $input_members
+     * @psalm-capabilities read-props
+     */
+    private static function mayHaveAnyProperty(Codebase $codebase, array $input_members, string $property_name): bool
+    {
+        return !array_any(
+            $input_members,
+            static fn(Atomic $member): bool => $member instanceof TObjectWithProperties && $member->is_sealed,
+        ) && array_any(
+            $input_members,
+            static fn(Atomic $member): bool => $member instanceof TNamedObject
+                && $codebase->classlikes->isUniversalObjectCrate($member->value, $property_name),
+        );
     }
 
     /**
