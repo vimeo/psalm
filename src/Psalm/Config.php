@@ -45,6 +45,7 @@ use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Lz4Serializer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PluginFileReadSet;
+use Psalm\Internal\PluginInitConfigs;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Internal\Provider\FileStorageProvider;
@@ -68,6 +69,9 @@ use Psalm\Plugin\PluginFileExtensionsInterface;
 use Psalm\Plugin\PluginFileReads;
 use Psalm\Plugin\PluginFileReadsInterface;
 use Psalm\Plugin\PluginFixableIssuesInterface;
+use Psalm\Plugin\PluginInitConfig;
+use Psalm\Plugin\PluginInitContext;
+use Psalm\Plugin\PluginInitInterface;
 use Psalm\Plugin\PluginInterface;
 use Psalm\Plugin\Shepherd;
 use Psalm\Progress\Progress;
@@ -86,6 +90,7 @@ use UnexpectedValueException;
 use stdClass;
 
 use function array_any;
+use function array_column;
 use function array_fill_keys;
 use function array_filter;
 use function array_flip;
@@ -188,6 +193,8 @@ use const PHP_MINOR_VERSION;
 use const PHP_VERSION_ID;
 use const PSALM_VERSION;
 use const SCANDIR_SORT_NONE;
+use const SORT_FLAG_CASE;
+use const SORT_STRING;
 
 /**
  * @api
@@ -2754,7 +2761,7 @@ final class Config
 
             try {
                 foreach ($plugin->getFixableIssues($plugin_class_entry['config']) as $issue_class) {
-                    $issue_types[] = self::getFixableIssueType($issue_class);
+                    $issue_types[] = self::getDeclaredIssueType($issue_class);
                 }
             } catch (Throwable $t) {
                 throw new ConfigException(
@@ -2769,10 +2776,46 @@ final class Config
     }
 
     /**
+     * What the plugins add to the config `psalm --init` creates (see PluginInitInterface)
+     *
+     * @internal
+     * @throws ConfigException if a plugin cannot be loaded or fails to answer
+     */
+    public function getPluginInitConfig(PluginInitContext $context): PluginInitConfig
+    {
+        // the order of composer.json must not change the notes
+        $classes = array_column($this->plugin_classes, 'class');
+        sort($classes, SORT_STRING | SORT_FLAG_CASE);
+
+        $configs = new PluginInitConfigs();
+        foreach ($classes as $class) {
+            // the constructor of any other plugin isn't run
+            if (!is_a($this->loadPluginClass(null, $class), PluginInitInterface::class, true)) {
+                continue;
+            }
+
+            $plugin = $this->loadPlugin(null, $class);
+            assert($plugin instanceof PluginInitInterface);
+
+            try {
+                $configs->add($class, ErrorHandler::runProjectCode(
+                    'getting the init config of the plugin ' . $class,
+                    static fn(): PluginInitConfig => $plugin->getInitConfig($context),
+                ));
+            } catch (Throwable $t) {
+                throw new ConfigException('Failed to get the init config of plugin ' . $class, 1_635_800_585, $t);
+            }
+        }
+
+        return $configs->merge();
+    }
+
+    /**
+     * @internal
      * @param mixed $issue_class what a plugin declares, which Psalm may not have analysed
      * @psalm-pure
      */
-    private static function getFixableIssueType(mixed $issue_class): string
+    public static function getDeclaredIssueType(mixed $issue_class): string
     {
         if (!is_string($issue_class)
             || !is_a($issue_class, CodeIssue::class, true)
@@ -2886,6 +2929,24 @@ final class Config
         if (isset($this->plugins[$pluginClassName])) {
             return $this->plugins[$pluginClassName];
         }
+
+        $class = $this->loadPluginClass($projectAnalyzer, $pluginClassName);
+
+        try {
+            return $this->plugins[$class] = ErrorHandler::runProjectCode(
+                'loading the plugin ' . $pluginClassName,
+                static fn(): PluginInterface => new $class,
+            );
+        } catch (Throwable $e) {
+            throw new ConfigException('Failed to load plugin ' . $pluginClassName, 0, $e);
+        }
+    }
+
+    /**
+     * @return class-string<PluginInterface>
+     */
+    private function loadPluginClass(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): string
+    {
         try {
             // Below will attempt to load plugins from the project directory first.
             // Failing that, it will use registered autoload chain, which will load
@@ -2909,8 +2970,7 @@ final class Config
             if (!is_a($pluginClassName, PluginInterface::class, true)) {
                 throw new UnexpectedValueException($pluginClassName . ' is not a PluginInterface implementation');
             }
-            $this->plugins[$pluginClassName] = new $pluginClassName;
-            return $this->plugins[$pluginClassName];
+            return $pluginClassName;
         } catch (Throwable $e) {
             throw new ConfigException('Failed to load plugin ' . $pluginClassName, 0, $e);
         }

@@ -95,7 +95,6 @@
       <code><![CDATA[$issues_at_level[$issue_level][$issue_type] += 100 / $counted_types]]></code>
     </InvalidOperand>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$suggested_dir]]></code>
       <code><![CDATA[glob($current_dir . DIRECTORY_SEPARATOR . '**/**/*.php', GLOB_NOSORT)]]></code>
       <code><![CDATA[glob($current_dir . DIRECTORY_SEPARATOR . '**/*.php', GLOB_NOSORT)]]></code>
       <code><![CDATA[glob($current_dir . DIRECTORY_SEPARATOR . '*.php', GLOB_NOSORT)]]></code>

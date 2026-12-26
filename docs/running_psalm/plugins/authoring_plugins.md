@@ -323,6 +323,67 @@ Psalm calls `getFileReads()` on every start, before `__invoke()`. `psalm-mcp` al
 
 Only plugins enabled with `<pluginClass>` (or enabled automatically because the project requires their library) can declare the files they read. They require `psalm/psalm-plugin-api` `^0.5.9`.
 
+## Adding to the config `psalm --init` creates
+
+A plugin can add its paths and settings to the config file that `psalm --init` creates:
+
+```php
+final class Plugin implements PluginEntryPointInterface, PluginInitInterface
+{
+    // ...
+
+    #[Override]
+    public function getInitConfig(PluginInitContext $context): PluginInitConfig
+    {
+        return new PluginInitConfig(
+            projectFiles: ['app', 'routes', 'artisan'],
+            ignoreFiles: ['storage'],
+            findUnusedCode: false, // also: ensureOverrideAttribute
+            issueLevels: [ClassMustBeFinal::class => Config::REPORT_INFO], // or REPORT_ERROR, REPORT_SUPPRESS
+            forbiddenFunctions: ['dd'],
+            notes: is_dir($context->projectDir . '/packages')
+                ? ['packages/ is not analyzed: add its directories to <projectFiles>']
+                : [],
+        );
+    }
+}
+```
+
+In a project with `src`, `app`, `artisan` and `storage`, but no `routes`, `psalm --init --error-level=3` then writes:
+
+```xml
+    findUnusedCode="false"
+>
+    <projectFiles>
+        <directory name="app" />
+        <directory name="src" />
+        <file name="artisan" />
+        <ignoreFiles allowMissingFiles="true">
+            <directory name="storage" />
+            <directory name="vendor" />
+        </ignoreFiles>
+    </projectFiles>
+    <issueHandlers>
+        <ClassMustBeFinal errorLevel="info" />
+    </issueHandlers>
+    <forbiddenFunctions>
+        <function name="dd" />
+    </forbiddenFunctions>
+```
+
+It prints the notes after it creates the file. The command line wins over plugins, and plugins win over the defaults:
+
+```bash
+psalm --init app             # only app is analyzed, whatever projectFiles names
+psalm --init --error-level=3 # a plugin can't change the level
+```
+
+If several plugins add paths, functions or notes, Psalm keeps all of them. A path that one plugin adds and another ignores is ignored. If two plugins want different values for a setting or an issue, Psalm keeps its own default and prints a line that names both plugins. If a plugin throws or returns an invalid value, `psalm --init` fails and writes nothing.
+
+Psalm calls `getInitConfig()` before `__invoke()`, and possibly more than once. The project may be broken, so read its files but don't boot it. With `--error-level` Psalm never calls `__invoke()`. Without it, Psalm picks the level with a normal analysis, which does.
+
+Psalm asks only the plugins it enables automatically because the project requires their library. They require `psalm/psalm-plugin-api` `^0.5.11`.
+
 ## Reporting issues in files Psalm doesn't analyze
 
 A plugin that compiles templates to PHP analyzes the compiled file and reports its issues on the template. Psalm reports issues only in project files, so make the templates reportable from the plugin entry point. They are neither scanned nor analyzed:

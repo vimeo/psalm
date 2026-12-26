@@ -20,6 +20,8 @@ Psalm will scan your project and figure out an appropriate [error level](error_l
 ./vendor/bin/psalm --init --force              # replaces the existing config file
 ```
 
+The plugins that Psalm enables for the libraries of your project can add their own paths and settings to the file.
+
 Then run Psalm:
 
 ```bash
