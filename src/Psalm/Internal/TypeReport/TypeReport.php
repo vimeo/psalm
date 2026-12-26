@@ -245,7 +245,7 @@ final class TypeReport
         $file_paths = [];
 
         foreach (array_keys($this->sites) as $file_path) {
-            $file_paths[$codebase->config->shortenFileName($file_path)] = $file_path;
+            $file_paths[Text::withSlashes($codebase->config->shortenFileName($file_path))] = $file_path;
         }
 
         ksort($file_paths, SORT_STRING);
@@ -357,7 +357,7 @@ final class TypeReport
 
         // nothing but the file tells a class outside any named class or function from those of other files
         return preg_match('~^[^/:]+@~', $name) === 1
-            ? $codebase->config->shortenFileName($file_path) . ':' . $name
+            ? Text::withSlashes($codebase->config->shortenFileName($file_path)) . ':' . $name
             : $name;
     }
 

@@ -144,9 +144,10 @@ final class TypeReportEndToEndTest extends TestCase
         $process = $this->runInProject($this->project_dir, ['--no-cache', '--no-progress', ...$arguments]);
 
         $this->assertSame($exit_code, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        // a path that exists has the separator of the platform, another one has `/`
         $this->assertSame(
-            str_replace('{project}', $this->project_dir, $error) . PHP_EOL,
-            $process->getErrorOutput(),
+            str_replace(['{project}', DIRECTORY_SEPARATOR], [$this->project_dir, '/'], $error) . PHP_EOL,
+            str_replace(DIRECTORY_SEPARATOR, '/', $process->getErrorOutput()),
         );
         $this->assertSame('', $process->getOutput());
     }
@@ -169,12 +170,12 @@ final class TypeReportEndToEndTest extends TestCase
         ];
         yield 'no such directory' => [
             ['--type-report=none/types.jsonl'],
-            'Cannot write the type report: the directory {project}' . DIRECTORY_SEPARATOR . 'none does not exist',
+            'Cannot write the type report: the directory {project}/none does not exist',
             1,
         ];
         yield 'a directory' => [
             ['--type-report=src'],
-            'Cannot write the type report: {project}' . DIRECTORY_SEPARATOR . 'src is not a file',
+            'Cannot write the type report: {project}/src is not a file',
             1,
         ];
         yield 'given twice' => [

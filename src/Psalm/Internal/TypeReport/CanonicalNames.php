@@ -35,14 +35,12 @@ use function array_key_first;
 use function array_keys;
 use function dirname;
 use function explode;
-use function in_array;
 use function is_string;
 use function ksort;
 use function preg_match;
 use function rtrim;
 use function str_ends_with;
 use function str_ireplace;
-use function str_replace;
 use function str_starts_with;
 use function strlen;
 use function substr;
@@ -50,6 +48,7 @@ use function substr_compare;
 use function substr_count;
 use function uksort;
 
+use const DIRECTORY_SEPARATOR;
 use const SORT_STRING;
 
 /**
@@ -63,7 +62,10 @@ final class CanonicalNames extends MutableTypeVisitor
     /** The length Psalm cuts a literal string at too, without telling the strings with the same start apart */
     private const MAX_LITERAL_LENGTH = 80;
 
-    /** @var array<string, string> the root, and the directories above it but those of the top level, like `/tmp` */
+    /**
+     * @var array<string, string> the root, and the directories above it but those of the top level, like `/tmp` and
+     *     `C:/Users`
+     */
     private readonly array $directories;
 
     /** @var array<string, string>|null */
@@ -72,12 +74,14 @@ final class CanonicalNames extends MutableTypeVisitor
     /**
      * @psalm-mutation-free
      */
-    public function __construct(private readonly Codebase $codebase)
-    {
-        $directory = rtrim($codebase->config->base_dir, '/\\');
+    public function __construct(
+        private readonly Codebase $codebase,
+        private readonly string $separator = DIRECTORY_SEPARATOR,
+    ) {
+        $directory = rtrim(Text::withSlashes($codebase->config->base_dir, $separator), '/');
         $directories = [$directory => '{root}'];
 
-        while (substr_count(str_replace('\\', '/', $parent = dirname($directory)), '/') > 1) {
+        while (substr_count($parent = dirname($directory), '/') > 1) {
             $directories[$parent] = $directories[$directory] . '/..';
             $directory = $parent;
         }
@@ -228,14 +232,16 @@ final class CanonicalNames extends MutableTypeVisitor
 
         $start = preg_match('~^[a-z][a-z\d+.-]*://~i', $value, $match) === 1 ? strlen($match[0]) : 0;
 
+        $path = Text::withSlashes($value, $this->separator);
+
         foreach ($this->directories as $directory => $label) {
             $end = $start + strlen($directory);
 
             if ($directory !== ''
-                && substr_compare($value, $directory, $start, strlen($directory)) === 0
-                && in_array($value[$end] ?? '/', ['/', '\\'], true)
+                && substr_compare($path, $directory, $start, strlen($directory)) === 0
+                && ($path[$end] ?? '/') === '/'
             ) {
-                $value = substr($value, 0, $start) . $label . substr($value, $end);
+                $value = substr($value, 0, $start) . $label . substr($path, $end);
                 break;
             }
         }

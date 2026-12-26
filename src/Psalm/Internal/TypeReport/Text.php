@@ -10,8 +10,11 @@ use function intdiv;
 use function mb_check_encoding;
 use function mb_strcut;
 use function preg_replace_callback;
+use function str_replace;
 use function strlen;
 use function strtoupper;
+
+use const DIRECTORY_SEPARATOR;
 
 /**
  * Text as the type report has it: short, and valid UTF-8, without two texts becoming the same
@@ -44,6 +47,16 @@ final class Text
         }
 
         return $escaped . $hash;
+    }
+
+    /**
+     * The path with `/` between its directories, as on the other platforms if that of the platform is `\`
+     *
+     * @psalm-pure
+     */
+    public static function withSlashes(string $path, string $separator = DIRECTORY_SEPARATOR): string
+    {
+        return $separator === '\\' ? str_replace('\\', '/', $path) : $path;
     }
 
     /**

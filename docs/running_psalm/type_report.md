@@ -69,7 +69,7 @@ final class Order
 
 | Field | Content |
 |---|---|
-| `file` | The path, relative to the directory of the project |
+| `file` | The path, relative to the directory of the project, always with `/`, also on Windows |
 | `line` | The line, for a reader: it is not a part of the key |
 | `in` | The function, the method or the property hook the code is in, empty for code outside of these. Code in a closure is in the function around it. A method of an anonymous class is in `App\f/App\Base@anonymous::method` |
 | `kind` | See below |
@@ -99,7 +99,7 @@ The text of a type doesn't depend on where the project is, nor on where in a fil
 |---|---|
 | `App\Base@anonymous`, `class@anonymous` | An anonymous class, named after its parent class or its first interface. Its name in a string, as from `__METHOD__`, is the same |
 | `T:fn-{closure} as object` | A template of a closure |
-| `'{root}/src'`, `'{root}/..'` | A string that starts with the path of the project, or of a directory above it. A scheme can come before it: `'file://{root}/src'` |
+| `'{root}/src'`, `'{root}/..'` | A string that starts with the path of the project, or of a directory above it. A scheme can come before it: `'file://{root}/src'`. The rest of the string has `/` for `\` on Windows |
 | `'Lorem ipsum … est laborum ~1f2e3d4c'` | A string longer than 80 bytes: its start, its end and a hash of all of it |
 
 Bytes that aren't valid UTF-8 are written as in a URL, `%FF`. A string or an expression with such bytes also ends in its hash.

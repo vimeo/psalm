@@ -8,8 +8,11 @@ use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\TypeReport\CanonicalNames;
+use Psalm\Internal\TypeReport\Text;
 use Psalm\Internal\TypeReport\TypeReport;
 use Psalm\Type;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Union;
 
 use function array_diff_assoc;
 use function array_fill;
@@ -932,6 +935,43 @@ final class TypeReportTest extends TestCase
         foreach ($types as $type) {
             $this->assertSame($expected, $names->print(Type::parseString($type)));
         }
+    }
+
+    public function testPathsHaveSlashesOnWindows(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->base_dir = 'C:\srv\app\project';
+        $names = new CanonicalNames($codebase, '\\');
+
+        foreach ([
+            'C:\srv\app\project' => "'{root}'",
+            'C:\srv\app\project\src\a.php' => "'{root}/src/a.php'",
+            'C:\srv\app\project/src\a.php' => "'{root}/src/a.php'",
+            'file://C:\srv\app\project\src' => "'file://{root}/src'",
+            'C:\srv\app\autoload.php' => "'{root}/../autoload.php'",
+            'C:\srv\other' => "'C:\\\\srv\\\\other'",
+            'C:\srv\app\projects' => "'{root}/../projects'",
+            'App\Cart' => "'App\\\\Cart'",
+        ] as $value => $expected) {
+            $this->assertSame($expected, $names->print(Type::getString($value)));
+            $this->assertSame(
+                'array{' . $expected . ': 1}',
+                $names->print(new Union([TKeyedArray::make([$value => Type::getInt(false, 1)])])),
+            );
+        }
+
+        $this->assertSame('src/a.php', Text::withSlashes('src\a.php', '\\'));
+    }
+
+    public function testABackslashIsAnOrdinaryCharacterOnOtherSystems(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->base_dir = '/srv/app/project';
+        $names = new CanonicalNames($codebase, '/');
+
+        $this->assertSame("'{root}/src/a\\\\b'", $names->print(Type::getString('/srv/app/project/src/a\b')));
+        $this->assertSame("'{root}/../project\\\\b'", $names->print(Type::getString('/srv/app/project\b')));
+        $this->assertSame('src/a\b.php', Text::withSlashes('src/a\b.php', '/'));
     }
 
     /**
