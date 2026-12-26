@@ -740,9 +740,6 @@ final class MissingMethodCallHandler
     }
 
     /**
-     * @param TNamedObject|TTemplateParam $static_type
-     */
-    /**
      * What `__call()` says it returns
      *
      * @param TNamedObject|TTemplateParam $static_type
@@ -786,6 +783,9 @@ final class MissingMethodCallHandler
         );
     }
 
+    /**
+     * @param TNamedObject|TTemplateParam $static_type
+     */
     private static function getPseudoMethodReturnType(
         Codebase $codebase,
         PhpParser\Node\Expr\MethodCall $stmt,
