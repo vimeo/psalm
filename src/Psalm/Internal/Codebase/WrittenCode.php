@@ -483,7 +483,7 @@ final class WrittenCode
         foreach ($call->getRawArgs() as $i => $arg) {
             if ($arg instanceof Arg) {
                 $places[$file_path . ':' . $arg->value->getStartFilePos()] = true;
-                $given[$arg->name === null ? $i : $arg->name->name] = true;
+                $given[$arg->name->name ?? $i] = true;
                 $is_unpacked = $is_unpacked || $arg->unpack;
             }
         }
