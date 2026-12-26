@@ -6585,11 +6585,75 @@ final class MethodCallTest extends TestCase
             'mongoManagerCursorYieldsDocuments' => [
                 'code' => '<?php
                     $manager = new MongoDB\Driver\Manager("mongodb://localhost");
-                    $items = $manager->executeQuery("db.coll", new MongoDB\Driver\Query([]))->toArray();
+                    $cursor = $manager->executeQuery("db.coll", new MongoDB\Driver\Query([]));
+                    $items = $cursor->toArray();
+                    if ($cursor instanceof MongoDB\Driver\Cursor) {
+                        $key = $cursor->key();
+                    }
                     $docs = $manager->executeCommand("admin", new MongoDB\Driver\Command(["ping" => 1]))->toArray();',
                 'assertions' => [
+                    '$cursor' => 'MongoDB\Driver\Cursor<array<array-key, mixed>|object>|MongoDB\Driver\CursorInterface<int, array<array-key, mixed>|object>',
                     '$items' => 'array<array-key, array<array-key, mixed>|object>',
+                    '$key' => 'int|null',
                     '$docs' => 'array<array-key, array<array-key, mixed>|object>',
+                ],
+            ],
+            'mongoBulkWriteInsertReturnsMixed' => [
+                'code' => '<?php
+                    $bulk = new MongoDB\Driver\BulkWrite();
+                    $id = $bulk->insert(["username" => "bob"]);',
+                'assertions' => [
+                    '$id' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'mongoClientEncryptionStringAlgorithm' => [
+                'code' => '<?php
+                    $algorithm = MongoDB\Driver\ClientEncryption::ALGORITHM_STRING;
+                    $queryType = MongoDB\Driver\ClientEncryption::QUERY_TYPE_PREFIX;',
+                'assertions' => [
+                    '$algorithm===' => "'String'",
+                    '$queryType===' => "'prefix'",
+                ],
+            ],
+            'mongoBinaryGetters' => [
+                'code' => '<?php
+                    $binary = new MongoDB\BSON\Binary("data", MongoDB\BSON\Binary::TYPE_GENERIC);
+                    $data = $binary->getData();
+                    $type = $binary->getType();
+                    $vectorType = $binary->getVectorType();',
+                'assertions' => [
+                    '$binary' => 'MongoDB\BSON\Binary',
+                    '$data' => 'string',
+                    '$type' => 'int',
+                    '$vectorType' => 'MongoDB\BSON\VectorType',
+                ],
+                'php_version' => '8.1',
+            ],
+            'mongoServerTypeConstants' => [
+                'code' => '<?php
+                    $type = MongoDB\Driver\Server::TYPE_RS_PRIMARY;
+                    $standalone = MongoDB\Driver\Server::TYPE_STANDALONE;',
+                'assertions' => [
+                    '$type===' => '4',
+                    '$standalone===' => '1',
+                ],
+            ],
+            'mongoBulkWriteTakesNullableOptions' => [
+                'code' => '<?php
+                    $bulk = new MongoDB\Driver\BulkWrite();
+                    $bulk->update(["age" => 10], ["age" => 11], null);
+                    $bulk->delete(["age" => 10], null);',
+                'assertions' => [],
+            ],
+            'mongoManagerReturnsAReadPreference' => [
+                'code' => '<?php
+                    $manager = new MongoDB\Driver\Manager("mongodb://localhost:27017");
+                    $readPreference = $manager->getReadPreference();
+                    $mode = $readPreference->getModeString();',
+                'assertions' => [
+                    '$readPreference' => 'MongoDB\Driver\ReadPreference',
+                    '$mode' => 'string',
                 ],
             ],
             'parentStaticCall' => [
@@ -14116,6 +14180,12 @@ final class MethodCallTest extends TestCase
                     $m = 'a';
                     (new Foo())->$m();
                 PHP,
+                'error_message' => 'InaccessibleMethod',
+            ],
+            'newOfAMongoServerOrCursorWithAPrivateConstructor' => [
+                'code' => '<?php
+                    $server = new MongoDB\Driver\Server();
+                    $cursor = new MongoDB\Driver\Cursor();',
                 'error_message' => 'InaccessibleMethod',
             ],
             'privateMethodOfAParentOnAnObjectOfASubclassOutsideTheParent' => [

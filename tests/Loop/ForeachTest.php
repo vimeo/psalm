@@ -598,7 +598,7 @@ final class ForeachTest extends TestCase
                         $current = $cursor->current();
                         /** @psalm-check-type-exact $current = array<array-key, mixed> */;
                         $currentKey = $cursor->key();
-                        /** @psalm-check-type-exact $currentKey = int */;
+                        /** @psalm-check-type-exact $currentKey = int|null */;
                     }',
             ],
             'variableAssignedBeforeABreakTwoLevelsOutInsideALoopIsDefinedAfterTheLoopItLeaves' => [
