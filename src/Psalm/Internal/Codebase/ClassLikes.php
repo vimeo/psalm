@@ -1906,41 +1906,42 @@ final class ClassLikes
     }
 
     /**
-     * The class and the method whose code $source is: the code of an anonymous class moves with the code around it
+     * The class and the method whose code $source is: the code of an anonymous class, or of a closure bound to an
+     * object of one, moves with the code it is written in
      *
      * @param lowercase-string|null $calling_method_id
      * @return array{?string, ?lowercase-string}
      */
-    private function getCodeAroundAnonymousClasses(StatementsSource $source, ?string $calling_method_id): array
+    public function getCodeAroundAnonymousClasses(StatementsSource $source, ?string $calling_method_id): array
     {
         $fq_class_name = $source->getFQCLN();
 
-        while ($fq_class_name !== null
-            && $this->classlike_storage_provider->has($fq_class_name)
-            && $this->classlike_storage_provider->get($fq_class_name)->anonymous
-        ) {
-            while (!$source instanceof ClassLikeAnalyzer) {
-                $source = $source->getSource();
-            }
+        if ($fq_class_name === null || !$this->isAnonymous($fq_class_name)) {
+            return [$fq_class_name, $calling_method_id];
+        }
 
-            $source = $source->getSource();
-            $fq_class_name = $source->getFQCLN();
-            $calling_method_id = null;
+        for ($outer = $source; $outer->getSource() !== $outer; $outer = $outer->getSource()) {
+            if ($outer instanceof ClassLikeAnalyzer) {
+                $outer_fq_class_name = $outer->getFQCLN();
 
-            for ($outer = $source; !$outer instanceof ClassLikeAnalyzer; $outer = $outer->getSource()) {
-                if ($outer instanceof MethodAnalyzer) {
-                    $calling_method_id = strtolower((string) $outer->getMethodId());
-
-                    break;
+                if ($outer_fq_class_name !== null && !$this->isAnonymous($outer_fq_class_name)) {
+                    return [$outer_fq_class_name, $calling_method_id];
                 }
 
-                if ($outer->getSource() === $outer) {
-                    break;
-                }
+                // the method that counts is the one around the anonymous class
+                $calling_method_id = null;
+            } elseif ($outer instanceof MethodAnalyzer && $calling_method_id === null) {
+                $calling_method_id = strtolower((string) $outer->getMethodId());
             }
         }
 
-        return [$fq_class_name, $calling_method_id];
+        return [null, $calling_method_id];
+    }
+
+    private function isAnonymous(string $fq_class_name): bool
+    {
+        return $this->classlike_storage_provider->has($fq_class_name)
+            && $this->classlike_storage_provider->get($fq_class_name)->anonymous;
     }
 
     public function handleClassLikeReferenceInMigration(
