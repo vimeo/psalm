@@ -1924,7 +1924,7 @@ final class ClassLikes
             if ($outer instanceof ClassLikeAnalyzer) {
                 $outer_fq_class_name = $outer->getFQCLN();
 
-                if ($outer_fq_class_name !== null && !$this->isAnonymous($outer_fq_class_name)) {
+                if (!$this->isAnonymous($outer_fq_class_name)) {
                     return [$outer_fq_class_name, $calling_method_id];
                 }
 
@@ -1938,6 +1938,9 @@ final class ClassLikes
         return [null, $calling_method_id];
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private function isAnonymous(string $fq_class_name): bool
     {
         return $this->classlike_storage_provider->has($fq_class_name)
