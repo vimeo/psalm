@@ -30,6 +30,7 @@ use Psalm\Internal\Type\ParseTree\TemplateAsTree;
 use Psalm\Internal\Type\ParseTree\TemplateIsTree;
 use Psalm\Internal\Type\ParseTree\UnionTree;
 use Psalm\Internal\Type\ParseTree\Value;
+use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Internal\TypeVisitor\ContainsUnresolvedReferenceVisitor;
 use Psalm\Internal\TypeVisitor\IntersectedTemplateNarrower;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
@@ -1019,6 +1020,32 @@ final class TypeParser
                 $template_type_map,
                 $type_aliases,
                 $from_docblock,
+            );
+        }
+
+        // an imported `@psalm-type Name<T> = ...`
+        if ($purity_params === [] && ($type_aliases[$generic_type] ?? null) instanceof LinkableTypeAlias) {
+            $type_alias = $type_aliases[$generic_type];
+            $alias_type_params = [];
+
+            foreach ($parse_tree->children as $child_tree) {
+                $tree_type = self::getTypeFromTree(
+                    $child_tree,
+                    $codebase,
+                    $template_type_map,
+                    $type_aliases,
+                    $from_docblock,
+                );
+
+                $alias_type_params[] = $tree_type instanceof Union
+                    ? $tree_type
+                    : new Union([$tree_type], ['from_docblock' => $from_docblock]);
+            }
+
+            return new TTypeAlias(
+                $type_alias->declaring_fq_classlike_name,
+                $type_alias->alias_name,
+                $alias_type_params,
             );
         }
 
@@ -3807,9 +3834,16 @@ final class TypeParser
 
             $visited[$type->getId()] = true;
             $declaring_storage = $codebase->classlikes->getStorageFor($type->declaring_fq_classlike_name);
-            $atomic_types = $declaring_storage->type_aliases[$type->alias_name]->replacement_atomic_types ?? null;
+            $alias = $declaring_storage->type_aliases[$type->alias_name] ?? null;
 
-            if ($atomic_types === null || $atomic_types === []) {
+            // the types of an alias with templates depend on its arguments: TypeExpander puts them in
+            if ($alias === null || $alias->template_params !== []) {
+                return $type_alias;
+            }
+
+            $atomic_types = $alias->replacement_atomic_types;
+
+            if ($atomic_types === []) {
                 return $type_alias;
             }
 

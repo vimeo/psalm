@@ -21,6 +21,7 @@ use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
@@ -54,6 +55,7 @@ use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TShapeWithConstantKeys;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
+use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\MutableUnion;
 use Psalm\Type\TypeNode;
@@ -292,6 +294,8 @@ final class TypeChecker extends TypeVisitor
             $this->checkIndexedAccess($type);
         } elseif ($type instanceof TKeyOf || $type instanceof TValueOf) {
             $this->checkKeyOrValueOfAlias($type);
+        } elseif ($type instanceof TTypeAlias && $type->type_params !== []) {
+            $this->checkTypeAliasParams($type);
         }
 
         $this->markChecked($type);
@@ -529,6 +533,71 @@ final class TypeChecker extends TypeVisitor
         }
 
         return null;
+    }
+
+    /**
+     * Reports type arguments that a `@psalm-type Name<T of bound> = ...` has no template for, or that are not within
+     * the bound of their template, as for the templates of a class
+     */
+    private function checkTypeAliasParams(TTypeAlias $atomic): void
+    {
+        $codebase = $this->source->getCodebase();
+        $declaring_class = $codebase->classlikes->getUnAliasedName($atomic->declaring_fq_classlike_name);
+
+        if (!$codebase->classlike_storage_provider->has($declaring_class)) {
+            return;
+        }
+
+        $declaring_storage = $codebase->classlike_storage_provider->get($declaring_class);
+        $type_alias = $declaring_storage->type_aliases[$atomic->alias_name] ?? null;
+
+        if ($type_alias === null) {
+            return;
+        }
+
+        if (count($atomic->type_params) > count($type_alias->template_params)) {
+            IssueBuffer::maybeAdd(
+                new TooManyTemplateParams(
+                    'Type alias ' . $atomic->alias_name . ' has too many template params, expecting '
+                        . count($type_alias->template_params),
+                    $this->code_location,
+                ),
+                $this->getSuppressedIssues(),
+            );
+
+            return;
+        }
+
+        $defining_class = ClassTypeAlias::getTemplateDefiningClass($declaring_storage->name, $atomic->alias_name);
+        $given_types = [];
+        $i = 0;
+
+        // a bound may use the templates before it
+        foreach ($type_alias->template_params as $template_param => $bound) {
+            $type_param = $atomic->type_params[$i++] ?? null;
+
+            if ($type_param === null) {
+                break;
+            }
+
+            $bound = TemplateInferredTypeReplacer::replace($bound, new TemplateResult([], $given_types), $codebase);
+            $given_types[$template_param] = [$defining_class => $type_param];
+
+            if (!UnionTypeComparator::isContainedBy(
+                $codebase,
+                TypeExpander::expandUnion($codebase, $type_param, $declaring_storage->name, null, null),
+                TypeExpander::expandUnion($codebase, $bound, $declaring_storage->name, null, null),
+            )) {
+                IssueBuffer::maybeAdd(
+                    new InvalidTemplateParam(
+                        'Template param ' . $template_param . ' of type alias ' . $atomic->alias_name
+                            . ' expects type ' . $bound->getId() . ', type ' . $type_param->getId() . ' given',
+                        $this->code_location,
+                    ),
+                    $this->getSuppressedIssues(),
+                );
+            }
+        }
     }
 
     /**
@@ -1015,8 +1084,8 @@ final class TypeChecker extends TypeVisitor
 
     /**
      * Checks the intersections, offset accesses and class constant keys of shapes of a declared type that were
-     * deferred until the class constants and type aliases they refer to are known: expanding the type replaces them,
-     * so that checking the expanded type doesn't check them
+     * deferred until the class constants and type aliases they refer to are known, and the number of type arguments
+     * of its type aliases: expanding the type replaces them, so that checking the expanded type doesn't check them
      *
      * @param array<string> $suppressed_issues
      * @psalm-capabilities read-props

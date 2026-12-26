@@ -792,6 +792,35 @@ class Phone {
 }
 ```
 
+An alias can have templates, given in the same way as to a class. A template without an argument is its bound, or
+`mixed`:
+
+```php
+<?php
+/**
+ * @psalm-type Pair<T> = array{T, T}
+ * @psalm-type Dictionary<K of array-key, V> = array<K, V>
+ */
+class Types {
+    /** @return Pair<int> */
+    public static function point(): array {
+        return [1, "2"]; // InvalidReturnStatement: list{int, int} expected
+    }
+
+    /** @return Dictionary<string, Pair<float>> */
+    public static function points(): array {
+        return ["origin" => [0.0, 0.0]]; // no issue
+    }
+
+    /** @return Dictionary */
+    public static function anything(): array {
+        return [1 => true]; // no issue: array<array-key, mixed>
+    }
+}
+```
+
+An argument outside the bound of its template is an `InvalidTemplateParam`. Only an alias of a class can have templates, and an alias with templates can't refer to itself.
+
 ### `@psalm-import-type`
 
 You can use this annotation to import a type defined with [`@psalm-type`](#psalm-type) if it was defined somewhere else.
