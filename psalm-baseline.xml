@@ -1049,22 +1049,6 @@
       <code><![CDATA[ProtocolWriter]]></code>
     </MissingInterfaceImmutableAnnotation>
   </file>
-  <file src="src/Psalm/Internal/Lz4Serializer.php">
-    <MixedArgument>
-      <code><![CDATA[$data]]></code>
-    </MixedArgument>
-    <MixedAssignment>
-      <code><![CDATA[$data]]></code>
-      <code><![CDATA[$data]]></code>
-    </MixedAssignment>
-    <MixedReturnStatement>
-      <code><![CDATA[$data]]></code>
-    </MixedReturnStatement>
-    <UndefinedFunction>
-      <code><![CDATA[lz4_compress($data, 4)]]></code>
-      <code><![CDATA[lz4_uncompress($data)]]></code>
-    </UndefinedFunction>
-  </file>
   <file src="src/Psalm/Internal/MethodIdentifier.php">
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$method_id_parts[1]]]></code>
