@@ -34,7 +34,7 @@ use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 use const PHP_EOL;
 
-/** @psalm-type Receipt = array{plugins: list<string>, plugin_files: array<string, string>, analyzed: list<string>, calls: array<string, array<int, mixed>>, issues: list<mixed>, failed_policy: ?string, ...} */
+/** @psalm-type Receipt = array{plugins: list<string>, plugin_files: array<string, string>, file_plugins: array<string, string>, analyzed: list<string>, calls: array<string, array<int, mixed>>, issues: list<mixed>, failed_policy: ?string, ...} */
 final class FixtureTestingEndToEndTest extends TestCase
 {
     use PsalmRunnerTrait;
@@ -291,27 +291,76 @@ final class FixtureTestingEndToEndTest extends TestCase
             'other/autoload.php' => $autoload,
             'other/library.php' => $library,
             'plugins/FilePlugin.php' => "<?php\nfinal class FilePlugin {}",
-            'plugins/OptionPlugin.php' => "<?php\nfinal class OptionPlugin {}",
+            'SuitePlugin' => "<?php\nfinal class OptionPlugin {}",
         ]);
 
-        // another Composer installation has a class of the same name
+        // another Composer installation has a class of the same name, and a plugin file has that name too
         foreach (['vendor', 'other'] as $vendor_dir) {
             $receipt = $this->dir . '/' . $vendor_dir . '.json';
             $this->assertRun(0, '', $this->runTests(
-                ['--test', '--test-receipt=' . $receipt, '--plugin=plugins/OptionPlugin.php'],
+                ['--test', '--test-receipt=' . $receipt, '--plugin=SuitePlugin'],
                 env: ['COMPOSER_VENDOR_DIR' => $vendor_dir],
                 plugins: '<plugin filename="fixtures/../plugins/FilePlugin.php"/>',
             ));
 
             $receipt = $this->readReceipt($receipt);
             $this->assertSame(['SuitePlugin'], $receipt['plugins']);
+            $this->assertSame(
+                ['SuitePlugin' => (string) realpath($this->dir . '/' . $vendor_dir . '/library.php')],
+                $receipt['plugin_files'],
+            );
             $this->assertSame([
-                'SuitePlugin' => (string) realpath($this->dir . '/' . $vendor_dir . '/library.php'),
                 $this->dir . DIRECTORY_SEPARATOR . 'fixtures/../plugins/FilePlugin.php'
                     => (string) realpath($this->dir . '/plugins/FilePlugin.php'),
-                'plugins/OptionPlugin.php' => (string) realpath($this->dir . '/plugins/OptionPlugin.php'),
-            ], $receipt['plugin_files']);
+                'SuitePlugin' => (string) realpath($this->dir . '/SuitePlugin'),
+            ], $receipt['file_plugins']);
         }
+    }
+
+    /**
+     * @param array<string, string> $files
+     */
+    #[DataProvider('providePluginFilesThatMove')]
+    public function testTheReceiptNamesThePluginFileThatPhpLoaded(array $files, string $loaded): void
+    {
+        $this->write(['fixtures/A.php' => "<?php\n", 'OptionPlugin.php' => "<?php\nfinal class OptionPlugin {}", ...$files]);
+
+        // the cache directory is a relative path too
+        $this->assertRun(0, '', $this->runTests(
+            ['--no-cache', '--test', '--test-receipt=' . $this->dir . '/receipt.json', '--plugin=OptionPlugin.php'],
+            plugins: isset($files['FilePlugin.php']) ? '<plugin filename="FilePlugin.php"/>' : '',
+        ));
+        $this->assertSame(
+            (string) realpath($this->dir . '/' . $loaded),
+            $this->readReceipt($this->dir . '/receipt.json')['file_plugins']['OptionPlugin.php'] ?? null,
+        );
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>, string}>
+     * @psalm-pure
+     */
+    public static function providePluginFilesThatMove(): iterable
+    {
+        yield 'the include_path has another file of that name' => [
+            [
+                'FilePlugin.php' => "<?php\nfinal class FilePlugin {}\nset_include_path(__DIR__ . '/include');",
+                'include/OptionPlugin.php' => "<?php\nfinal class OptionPlugin {}",
+            ],
+            'include/OptionPlugin.php',
+        ];
+        yield 'a hook changes the working directory' => [
+            [
+                'OptionPlugin.php' => <<<'PHP'
+                    <?php
+                    final class OptionPlugin implements Psalm\Plugin\EventHandler\AfterAnalysisInterface {
+                        public static function afterAnalysis($event): void { chdir(__DIR__ . '/include'); }
+                    }
+                    PHP,
+                'include/OptionPlugin.php' => "<?php\nfinal class OptionPlugin {}",
+            ],
+            'OptionPlugin.php',
+        ];
     }
 
     public function testAMismatchAloneFailsTheRun(): void
