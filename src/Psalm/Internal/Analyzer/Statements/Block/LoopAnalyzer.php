@@ -2415,19 +2415,16 @@ final class LoopAnalyzer
             return false;
         }
 
-        foreach ($conditions as $condition) {
-            if (!self::isNegationRuledOut(
+        return array_all(
+            $conditions,
+            static fn(PhpParser\Node\Expr $condition): bool => self::isNegationRuledOut(
                 $statements_analyzer,
                 $context,
                 $condition,
                 $entry_vars_in_scope,
                 $entry_vars_possibly_in_scope,
-            )) {
-                return false;
-            }
-        }
-
-        return true;
+            ),
+        );
     }
 
     /**
