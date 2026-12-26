@@ -439,8 +439,8 @@ final class FixtureTestingEndToEndTest extends TestCase
             'fixtures/A.php' => self::USE . <<<'PHP'
                 $one = assertType('1', 1);
                 assertType('int', $one);
-                echo (string) $_GET['a']; // error: TaintedHtml, TaintedTextWithQuotes
-                Library::nope();
+                echo (string) $_GET['a']; // error: TaintedHtml, TaintedTextWithQuotes, PossiblyInvalidCast
+                Library::nope(); // error: UndefinedMethod
                 PHP,
             'fixtures/B.php' => self::USE . "assertType('int', 1;",
         ]);
@@ -462,11 +462,42 @@ final class FixtureTestingEndToEndTest extends TestCase
         $receipt = $this->readReceipt($this->dir . '/receipt.json');
         $this->assertCount(2, $receipt['calls'][$this->dir . strtr('/fixtures/A.php', '/', DIRECTORY_SEPARATOR)]);
         $this->assertSame(
-            ['TaintedHtml', 'TaintedTextWithQuotes', 'ParseError'],
+            ['TaintedHtml', 'TaintedTextWithQuotes', 'PossiblyInvalidCast', 'UndefinedMethod', 'ParseError'],
             array_column($receipt['issues'], 'type'),
         );
-        $this->assertSame([true, true, false], array_column($receipt['issues'], 'is_security'));
-        $this->assertSame([[79], [79], []], array_column($receipt['issues'], 'cwe_ids'));
+        $this->assertSame([true, true, false, false, false], array_column($receipt['issues'], 'is_security'));
+        $this->assertSame([[79], [79], [], [], []], array_column($receipt['issues'], 'cwe_ids'));
+    }
+
+    public function testTaintAnalysisReportsEveryIssue(): void
+    {
+        $attributes = self::ATTRIBUTES . ' runTaintAnalysis="true" findUnusedPsalmSuppress="true"';
+        $this->write([
+            'fixtures/A.php' => <<<'PHP'
+                <?php
+                /** @param list<int> $ids */
+                function sum(array $ids, int $start): int {
+                    /** @psalm-suppress UnusedVariable */
+                    $unused = 1;
+
+                    return array_reduce($ids, fn(int $sum, int $id): int => $sum + $id, $start);
+                }
+                echo sum([1], 2);
+                /** @psalm-suppress PossiblyInvalidCast */
+                echo (string) $_GET['a']; // error: TaintedHtml, TaintedTextWithQuotes
+                missing(); // error: UndefinedFunction
+                PHP,
+        ]);
+        $this->assertRun(0, '', $this->runTests(['--test'], $attributes));
+
+        $this->write(['fixtures/A.php' => "<?php\nmissing();"]);
+        $process = $this->runTests(['--test'], $attributes);
+        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertStringContainsString('fixtures/A.php:2:1:error - UndefinedFunction', $this->getOutput($process));
+
+        // an ordinary taint analysis only reports the taints
+        $process = $this->runTests(['--ignore-baseline'], $attributes);
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
     }
 
     public function testOnlyTestRunsKnowAssertType(): void

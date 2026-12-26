@@ -18,7 +18,6 @@ use Psalm\Internal\Testing\Witness;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\ConfigIssue;
 use Psalm\Issue\MixedIssue;
-use Psalm\Issue\ParseError;
 use Psalm\Issue\TaintedInput;
 use Psalm\Issue\UnusedBaselineEntry;
 use Psalm\Issue\UnusedIssueHandlerSuppression;
@@ -170,6 +169,13 @@ final class IssueBuffer
             return;
         }
 
+        // a taint analysis doesn't look for these
+        if (($issue_type === 'UnusedVariable' || $issue_type === 'UnusedForeachValue')
+            && ProjectAnalyzer::getInstance()->getCodebase()->taint_flow_graph !== null
+        ) {
+            return;
+        }
+
         if (isset(self::$used_suppressions[$file_path][$offset])) {
             return;
         }
@@ -287,8 +293,10 @@ final class IssueBuffer
 
         if ($codebase->taint_flow_graph
             && !$is_tainted
-            // the parser may have dropped an assertType() call
-            && !($e instanceof ParseError && $project_analyzer->test_run !== null)
+            // every issue counts in a test run, except those that need the graph of variable uses:
+            // the taint graph replaces it, so each parameter looks unused
+            && ($project_analyzer->test_run === null
+                || in_array($issue_type, ['PossiblyUnusedParam', 'UnusedClosureParam', 'UnusedParam'], true))
         ) {
             return false;
         }
