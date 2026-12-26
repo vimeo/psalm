@@ -393,6 +393,8 @@ final class ThrowsAnnotationTest extends TestCase
     {
         $this->assertSame(
             [
+                'UnusedThrowsDocblock 12: LogicException is declared as thrown, but nothing in the body throws it',
+                'UnusedThrowsDocblock 12: RangeException is declared as thrown, but nothing in the body throws it',
                 'MissingThrowsDocblock 24: LogicException is thrown but not caught - please either catch'
                     . ' or add a @throws annotation',
                 'MissingThrowsDocblock 24: RangeException is thrown but not caught - please either catch'
@@ -1144,7 +1146,11 @@ final class ThrowsAnnotationTest extends TestCase
             'somefile.php',
             '<?php
                 /** @throws Exception */
-                function documented(): void {}
+                function documented(): void {
+                    if (rand(0, 1)) {
+                        throw new Exception();
+                    }
+                }
 
                 function foo(): void {
                         foreach ([1, 2] as $value) {
@@ -1166,7 +1172,11 @@ final class ThrowsAnnotationTest extends TestCase
             'somefile.php',
             '<?php
                 /** @throws Exception */
-                function documented(): void {}
+                function documented(): void {
+                    if (rand(0, 1)) {
+                        throw new Exception();
+                    }
+                }
 
                 function foo(): void {
                         foreach ([1, 2] as $value) {
@@ -1188,7 +1198,11 @@ final class ThrowsAnnotationTest extends TestCase
             'somefile.php',
             '<?php
                 /** @throws Exception */
-                function documented(): void {}
+                function documented(): void {
+                    if (rand(0, 1)) {
+                        throw new Exception();
+                    }
+                }
 
                 function foo(): void {
                         for ($i = 0; $i < 3; $i++) {
@@ -1211,6 +1225,10 @@ final class ThrowsAnnotationTest extends TestCase
             '<?php
                 /** @throws Exception */
                 function documented(): bool {
+                    if (rand(0, 1)) {
+                        throw new Exception();
+                    }
+
                     return (bool) rand(0, 1);
                 }
 
@@ -1235,6 +1253,10 @@ final class ThrowsAnnotationTest extends TestCase
             '<?php
                 /** @throws Exception */
                 function documented(): bool {
+                    if (rand(0, 1)) {
+                        throw new Exception();
+                    }
+
                     return (bool) rand(0, 1);
                 }
 
@@ -1259,7 +1281,11 @@ final class ThrowsAnnotationTest extends TestCase
             'somefile.php',
             '<?php
                 /** @throws Exception */
-                function documented(): void {}
+                function documented(): void {
+                    if (rand(0, 1)) {
+                        throw new Exception();
+                    }
+                }
 
                 function foo(): void {
                         for ($i = 0; $i < 3; $i++) {
@@ -1281,7 +1307,11 @@ final class ThrowsAnnotationTest extends TestCase
             'somefile.php',
             '<?php
                 /** @throws Exception */
-                function documented(): void {}
+                function documented(): void {
+                    if (rand(0, 1)) {
+                        throw new Exception();
+                    }
+                }
 
                 function foo(): void {
                         while (rand(0, 1)) {
@@ -1303,7 +1333,11 @@ final class ThrowsAnnotationTest extends TestCase
             'somefile.php',
             '<?php
                 /** @throws Exception */
-                function documented(): void {}
+                function documented(): void {
+                    if (rand(0, 1)) {
+                        throw new Exception();
+                    }
+                }
 
                 function foo(): void {
                         while (rand(0, 1)) {
@@ -1323,7 +1357,11 @@ final class ThrowsAnnotationTest extends TestCase
             'somefile.php',
             '<?php
                 /** @throws Exception */
-                function documented(): void {}
+                function documented(): void {
+                    if (rand(0, 1)) {
+                        throw new Exception();
+                    }
+                }
 
                 function foo(): void {
                     foreach ([1, 2] as $value) {
@@ -2739,7 +2777,9 @@ final class ThrowsAnnotationTest extends TestCase
                      * @throws TestExceptionInterface
                      * @psalm-mutation-free
                      */
-                    private function methodTwo(): void {}
+                    private function methodTwo(): void {
+                        throw new TestException();
+                    }
                 }
             ',
         );
