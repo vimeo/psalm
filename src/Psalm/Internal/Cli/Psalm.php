@@ -192,6 +192,8 @@ final class Psalm
     private const TEST_CONFLICT = '--test cannot be combined with file paths, --set-baseline, --update-baseline,'
         . ' --clear-cache, --clear-global-cache or --consolidate-cache';
 
+    private const TEST_WITH_VALUE = '--test takes no value';
+
     private const RECEIPT_WITHOUT_PATH = '--test-receipt takes one path';
 
     /**
@@ -264,6 +266,11 @@ final class Psalm
         // capture environment before registering autoloader (it may destroy it)
         IssueBuffer::captureServer($_SERVER);
 
+        if (isset($options['test'])) {
+            // an autoloader that calls exit(0) must not pass for a run without mismatches
+            ErrorHandler::setUnfinishedExitStatus(1);
+        }
+
         $include_collector = new IncludeCollector();
         $first_autoloader = $include_collector->runAndCollect(
             // we ignore the FQN because of a hack in scoper.inc that needs full path
@@ -271,6 +278,10 @@ final class Psalm
             static fn(): ?\Composer\Autoload\ClassLoader =>
                 CliUtils::requireAutoloaders($current_dir, isset($options['r']), $vendor_dir),
         );
+
+        if (isset($options['test'])) {
+            ErrorHandler::setUnfinishedExitStatus(null);
+        }
 
         $run_taint_analysis = self::shouldRunTaintAnalysis($options);
 
@@ -490,7 +501,7 @@ final class Psalm
         $path = is_string($receipt) ? Path::makeAbsolute($receipt, $cwd) : null;
         $error = match (true) {
             $test === null => '--test-receipt needs --test',
-            $test !== false => '--test takes no value',
+            $test !== false => self::TEST_WITH_VALUE,
             $path === null && $receipt !== null => self::RECEIPT_WITHOUT_PATH,
             $path !== null && file_exists($path) => $path . ' already exists',
             $has_paths || isset($options['set-baseline']) || isset($options['update-baseline'])
@@ -508,6 +519,9 @@ final class Psalm
         // the baseline hides errors
         $options['ignore-baseline'] = false;
 
+        // a run that ends before TestRun::finish() checked nothing; the plugins are loaded after this
+        ErrorHandler::setUnfinishedExitStatus(255);
+
         return $path;
     }
 
@@ -520,27 +534,33 @@ final class Psalm
      */
     private static function refuseUnreadTestOptions(array $args, int $read_count, array $options_without_values): void
     {
+        $error = null;
         $last_option = $options_without_values[$read_count - 1] ?? null;
 
-        if ($last_option === '--test-receipt' || in_array('--test-receipt=', $options_without_values, true)) {
-            fwrite(STDERR, self::RECEIPT_WITHOUT_PATH . PHP_EOL);
+        if (in_array('--test=', $options_without_values, true)) {
+            $error = self::TEST_WITH_VALUE;
+        } elseif ($last_option === '--test-receipt' || in_array('--test-receipt=', $options_without_values, true)) {
+            $error = self::RECEIPT_WITHOUT_PATH;
+        }
+
+        foreach ($last_option === '--' ? array_slice($args, 0, $read_count) : $args as $i => $arg) {
+            if ($i >= $read_count && $arg === '--') {
+                break;
+            }
+
+            if (isset($options_without_values[$i]) || !preg_match('/^--test(-receipt)?(=|$)/', $arg)) {
+                continue;
+            }
+
+            // getopt() takes it for the value of the option before it, or stopped at a file path before it
+            $error ??= $i < $read_count
+                ? $arg . ' was read as the value of ' . $args[$i - 1] . ': give that value with ='
+                : self::TEST_CONFLICT;
+        }
+
+        if ($error !== null) {
+            fwrite(STDERR, $error . PHP_EOL);
             exit(1);
-        }
-
-        if ($last_option === '--') {
-            return;
-        }
-
-        // getopt() stopped at a file path
-        foreach (array_slice($args, $read_count) as $arg) {
-            if ($arg === '--') {
-                return;
-            }
-
-            if (preg_match('/^--test(-receipt)?(=|$)/', $arg)) {
-                fwrite(STDERR, self::TEST_CONFLICT . PHP_EOL);
-                exit(1);
-            }
         }
     }
 

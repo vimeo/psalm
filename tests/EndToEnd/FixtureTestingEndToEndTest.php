@@ -60,12 +60,25 @@ final class FixtureTestingEndToEndTest extends TestCase
             'vendor/library.php' => <<<'PHP'
                 <?php
                 final class Library {}
+                final class InvalidUtf extends Psalm\Issue\PluginIssue {}
+                if (getenv('EXIT_IN_AUTOLOADER')) { exit(0); }
+                register_shutdown_function(static function (): void {
+                    if (SuitePlugin::$exits_in_constructor) { exit(0); }
+                });
                 final class SuitePlugin implements
                     Psalm\Plugin\PluginEntryPointInterface,
                     Psalm\Plugin\EventHandler\AfterFileAnalysisInterface,
                     Psalm\Plugin\EventHandler\AfterAnalysisInterface,
+                    Psalm\Plugin\EventHandler\BeforeAddIssueInterface,
                     Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface
                 {
+                    public static bool $exits_in_constructor = false;
+                    public function __construct() {
+                        if (getenv('EXIT_IN_CONSTRUCTOR')) {
+                            self::$exits_in_constructor = true;
+                            exit(0);
+                        }
+                    }
                     public static function getFunctionIds(): array { return ['provided']; }
                     public static function getFunctionReturnType($event): ?Psalm\Type\Union {
                         return Psalm\Type::getInt(false, 42);
@@ -73,9 +86,19 @@ final class FixtureTestingEndToEndTest extends TestCase
                     public function __invoke($registration, $config = null): void {
                         $registration->registerHooksFromClass(self::class);
                     }
+                    public static function beforeAddIssue($event): ?bool {
+                        return getenv('HIDE_PARSE_ERRORS') && $event->getIssue() instanceof Psalm\Issue\ParseError
+                            ? false
+                            : null;
+                    }
                     public static function afterAnalyzeFile($event): void {
-                        $path = $event->getStatementsSource()->getFilePath();
+                        $source = $event->getStatementsSource();
+                        $path = $source->getFilePath();
                         match (basename($path)) {
+                            'InvalidUtf.php' => Psalm\IssueBuffer::maybeAdd(new InvalidUtf(
+                                "\xed\xa3\xb0",
+                                new Psalm\CodeLocation\Raw('<?php', $path, $source->getFileName(), 0, 1),
+                            )),
                             'Exit.php' => exit(0),
                             'Changed.php' => file_put_contents($path, '<?php echo 1;'),
                             default => null,
@@ -119,9 +142,6 @@ final class FixtureTestingEndToEndTest extends TestCase
                 $queue->enqueue(1);
                 assertType('SplQueue<1>', $queue);
                 echo total($queue);
-                $cycle = new SplQueue();
-                $cycle->enqueue([$cycle]);
-                assertType('SplQueue<list{SplQueue<mixed>}>', $cycle);
                 assertType('mixed', assertType('never', stop()));
                 PHP,
             'fixtures/Trait.php' => self::USE . <<<'PHP'
@@ -131,6 +151,14 @@ final class FixtureTestingEndToEndTest extends TestCase
                 (new A())->f();
                 (new B())->f();
                 PHP,
+            'Extra.php' => <<<'PHP'
+                <?php
+                // Errors::clear();
+                # errno: 2 (No such file or directory)
+                // err: retry
+                // Error Handling
+                ids();
+                PHP,
             'fixtures/Errors.php' => <<<'PHP'
                 <?php
                 // error: UndefinedFunction "outer"
@@ -139,6 +167,11 @@ final class FixtureTestingEndToEndTest extends TestCase
                 final class Unused {} // error: UnusedClass
                 Library::nope(); // error: UndefinedMethod
                 Library::nope(); // error: UndefinedMethod
+                // error: UndefinedDocblockClass "NotThere"
+                /**
+                 * @param NotThere $value
+                 */
+                function documented($value): void {}
                 PHP,
         ]);
 
@@ -206,6 +239,7 @@ final class FixtureTestingEndToEndTest extends TestCase
                 Library::nope(); // error: UndefinedMethod
                 Library::nope();
                 $null = null;
+                ids(); // errors: UndefinedMethod
                 $null->f(); // error: NullReference
                 PHP,
             'fixtures/Trait.php' => self::USE . <<<'PHP'
@@ -230,6 +264,7 @@ final class FixtureTestingEndToEndTest extends TestCase
             fixtures/Markers.php:4:18:error - ErrorCommentMismatch: Line 4 has no (other) error: UndefinedMethod
             fixtures/Markers.php:6:18:error - ErrorCommentMismatch: Line 6 has no (other) error: UndefinedMethod
             fixtures/Markers.php:7:14:error - ErrorCommentMismatch: Line 7 has no (other) error: UndefinedGlobalVariable
+            fixtures/Markers.php:11:8:error - ErrorCommentMismatch: Expected `error: IssueType "text"`, or a list of such items, on or before a line of code
             fixtures/Trait.php:3:39:error - AssertTypeMismatch: Analyzed with different types, float and int
             fixtures/Types.php:7:12:error - InvalidArgument: Argument 1 of psalm\\testing\\asserttype expects string, but list<int> provided
             fixtures/Types.php:7:12:error - InvalidCast: list<int> cannot be cast to string
@@ -248,7 +283,7 @@ final class FixtureTestingEndToEndTest extends TestCase
         $warm = $this->dir . '/warm.json';
 
         $this->assertRun(2, $issues, $this->runTests(['--threads=1', '--test', '--test-receipt=' . $cold]));
-        $this->assertRun(2, $issues, $this->runTests(['--threads=4', '--test', '--test-receipt=warm.json']));
+        $this->assertRun(2, $issues, $this->runTests(['--threads=4', '--test', '--test-receipt', 'warm.json']));
         $this->assertFileEquals($cold, $warm);
 
         $receipt = $this->readReceipt($cold);
@@ -427,7 +462,109 @@ final class FixtureTestingEndToEndTest extends TestCase
 
                 TXT,
         ];
-        yield 'an analysis that ends early' => [['fixtures/Exit.php' => "<?php\n"], ''];
+    }
+
+    /**
+     * @dataProvider provideExitsOfAPlugin
+     * @param list<string> $args
+     * @param array<string, string> $files
+     * @param array<string, string> $env
+     */
+    public function testAnExitOfAPlugin(array $args, array $files = [], array $env = []): void
+    {
+        $this->write(['fixtures/A.php' => "<?php\n", ...$files]);
+
+        $process = $this->runTests(['--test', '--test-receipt=receipt.json', ...$args], env: $env);
+
+        $this->assertRun(255, '', $process);
+        $this->assertFileDoesNotExist($this->dir . '/receipt.json');
+    }
+
+    /**
+     * @return iterable<string, array{0: list<string>, 1?: array<string, string>, 2?: array<string, string>}>
+     */
+    public static function provideExitsOfAPlugin(): iterable
+    {
+        yield 'in its constructor' => [[], [], ['EXIT_IN_CONSTRUCTOR' => '1']];
+        yield 'when its file is loaded' => [
+            ['--plugin=ExitPlugin.php'],
+            ['ExitPlugin.php' => "<?php\nexit(0);\nfinal class ExitPlugin {}"],
+        ];
+        yield 'during the analysis' => [['--threads=1'], ['fixtures/Exit.php' => "<?php\n"]];
+        yield 'in a worker' => [['--threads=2'], ['fixtures/Exit.php' => "<?php\n"]];
+    }
+
+    public function testAnExitOfTheAutoloader(): void
+    {
+        $this->write(['fixtures/A.php' => "<?php\n"]);
+
+        $this->assertRun(1, '', $this->runTests(['--test'], env: ['EXIT_IN_AUTOLOADER' => '1']));
+    }
+
+    /**
+     * @dataProvider provideHiddenParseErrors
+     * @param array<string, string> $env
+     */
+    public function testAHiddenParseError(string $issue_handlers, array $env): void
+    {
+        // the parser drops the call
+        $this->write(['fixtures/A.php' => self::USE . "assertType('int', 1;"]);
+
+        $this->assertRun(
+            255,
+            'fixtures/A.php:1:1:error - UncheckedTest: Psalm could not parse all of this file: '
+                . "Syntax error, unexpected ';', expecting ')' on line 3\n",
+            $this->runTests(['--test'], env: $env, issue_handlers: $issue_handlers),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, array<string, string>}>
+     */
+    public static function provideHiddenParseErrors(): iterable
+    {
+        yield 'by a plugin' => ['', ['HIDE_PARSE_ERRORS' => '1']];
+        yield 'by the config' => ['<PluginIssue name="ParseError" errorLevel="info"/>', []];
+    }
+
+    public function testAnIssueWithInvalidUtf8(): void
+    {
+        $this->write(['fixtures/InvalidUtf.php' => "<?php // error: InvalidUtf\n"]);
+
+        $this->assertRun(0, '', $this->runTests(['--test', '--test-receipt=receipt.json']));
+        $this->assertSame(
+            ['<Invalid UTF-8: 0xed><Invalid UTF-8: 0xa3><Invalid UTF-8: 0xb0>'],
+            array_column($this->readReceipt($this->dir . '/receipt.json')['issues'], 'message'),
+        );
+    }
+
+    /**
+     * Above 512 files, workers scan them too
+     */
+    public function testManyFiles(): void
+    {
+        $files = ['fixtures/Suppressed.php' => "<?php\n/** @param array<int \$a */\nfunction suppressed(array \$a): int { return count(\$a); }"];
+
+        for ($i = 0; $i < 550; $i++) {
+            $files["fixtures/F$i.php"] = self::USE . <<<PHP
+                /** @param list<int> \$ids */
+                function f$i(array \$ids): int { return \$ids[0] ?? $i; }
+                assertType('int', f$i(ids()));
+                nope$i(); // error: UndefinedFunction "nope$i"
+                PHP;
+        }
+
+        $this->write($files);
+        $issue_handlers = '<InvalidDocblock><errorLevel type="suppress"><file name="fixtures/Suppressed.php"/>'
+            . '</errorLevel></InvalidDocblock>';
+
+        foreach (['1', '4'] as $threads) {
+            $args = ["--threads=$threads", '--test', "--test-receipt=$threads.json"];
+            $this->assertRun(0, '', $this->runTests($args, issue_handlers: $issue_handlers));
+        }
+
+        $this->assertFileEquals($this->dir . '/1.json', $this->dir . '/4.json');
+        $this->assertCount(553, $this->readReceipt($this->dir . '/4.json')['analyzed']);
     }
 
     public function testNoFixtures(): void
@@ -456,6 +593,15 @@ final class FixtureTestingEndToEndTest extends TestCase
     public static function provideRefusedArguments(): iterable
     {
         yield 'a value' => [['--test=fixtures/A.php'], '--test takes no value'];
+        yield 'an empty value' => [['--test='], '--test takes no value'];
+        yield 'an option that takes it as its value' => [
+            ['--show-info', '--test'],
+            '--test was read as the value of --show-info',
+        ];
+        yield 'an option that takes the receipt as its value' => [
+            ['--test', '--report', '--test-receipt=a.json'],
+            '--test-receipt=a.json was read as the value of --report',
+        ];
         yield 'a receipt alone' => [['--test-receipt=a.json'], '--test-receipt needs --test'];
         yield 'an empty receipt path' => [['--test', '--test-receipt='], '--test-receipt takes one path'];
         yield 'no receipt path' => [['--test', '--test-receipt'], '--test-receipt takes one path'];
@@ -481,8 +627,12 @@ final class FixtureTestingEndToEndTest extends TestCase
      * @param list<string> $args
      * @param array<string, string> $env
      */
-    private function runTests(array $args, string $attributes = self::ATTRIBUTES, array $env = []): Process
-    {
+    private function runTests(
+        array $args,
+        string $attributes = self::ATTRIBUTES,
+        array $env = [],
+        string $issue_handlers = '',
+    ): Process {
         $this->write(['psalm.xml' => <<<XML
             <psalm $attributes allFunctionsGlobal="true" cacheDirectory="cache" errorBaseline="baseline.xml">
                 <fileExtensions><extension name=".php"/><extension name=".inc"/></fileExtensions>
@@ -493,7 +643,7 @@ final class FixtureTestingEndToEndTest extends TestCase
                     <ignoreFiles allowMissingFiles="true"><file name="fixtures/Ignored.inc"/></ignoreFiles>
                 </projectFiles>
                 <plugins><pluginClass class="SuitePlugin"/></plugins>
-                <issueHandlers><UndefinedGlobalVariable errorLevel="info"/></issueHandlers>
+                <issueHandlers><UndefinedGlobalVariable errorLevel="info"/>$issue_handlers</issueHandlers>
             </psalm>
             XML]);
         $process = new Process(

@@ -93,11 +93,11 @@ echo strlen($json);                // error: PossiblyFalseArgument
 |---|---|
 | `0` | Psalm checked all fixtures and found what they expect, and nothing else |
 | `2` | An expectation isn't met, or there is another error |
-| `255` | Something wasn't checked ([UncheckedTest](issues/UncheckedTest.md)), or Psalm crashed |
+| `255` | Something wasn't checked ([UncheckedTest](issues/UncheckedTest.md)), or Psalm crashed or was ended by a plugin |
 
 ### Expected errors
 
-An `// error:` or `# error:` comment lists the errors of its line. Alone on a line, it is about the next line of code:
+An `// error:` or `# error:` comment lists the errors of its line. Alone on a line, it is about the next line of code and the docblock between them:
 
 ```php
 nope();         // error: UndefinedFunction
@@ -108,6 +108,12 @@ outer(inner()); // error: UndefinedFunction "outer", UndefinedFunction "inner"
 nope(
     1,
 );
+
+// error: UndefinedDocblockClass
+/**
+ * @param Missing $value
+ */
+function f($value): void {}
 ```
 
 - Each item takes one error. The text in quotes is a part of its message, without escapes: quote a shorter part if it holds `",`.

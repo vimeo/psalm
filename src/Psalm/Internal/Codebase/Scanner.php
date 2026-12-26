@@ -83,6 +83,7 @@ use const PHP_EOL;
  *     },
  *     scanner_data: ThreadData,
  *     issues:array<string, list<IssueData>>,
+ *     issue_handlers: array{type: string, index: int, count: int}[],
  *     changed_members:array<string, array<string, bool>>,
  *     unchanged_signature_members:array<string, array<string, bool>>,
  *     diff_map:array<string, array<int, array{int, int, int, int}>>,
@@ -398,6 +399,7 @@ final class Scanner
                 Perf\Collector::addWorkerData($pool_data['perf'] ?? null);
 
                 IssueBuffer::addIssues($pool_data['issues']);
+                $this->config->combineIssueHandlerSuppressions($pool_data['issue_handlers']);
 
                 $this->codebase->statements_provider->addChangedMembers(
                     $pool_data['changed_members'],
