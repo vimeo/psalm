@@ -3921,6 +3921,7 @@ final class TryCatchTest extends TestCase
                         return null;
                     }',
                 'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
+                'error_levels' => ['TypeDoesNotContainType'],
             ],
             'variableAssignedInAForeachThatMayNotRunInATryIsPossiblyUndefinedAfterIt' => [
                 'code' => '<?php

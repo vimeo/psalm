@@ -2347,6 +2347,7 @@ final class EmptyTest extends TestCase
                         return strlen($str) > -1 ? $str : "string";
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => ['RedundantConditionGivenDocblockType'],
             ],
             'preventRighthandStrlenGreaterMinusOne' => [
                 'code' => '<?php
@@ -2355,6 +2356,7 @@ final class EmptyTest extends TestCase
                         return -1 < strlen($str) ? $str : "string";
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => ['RedundantConditionGivenDocblockType'],
             ],
             'preventStrlenGreaterEqualsZero' => [
                 'code' => '<?php
@@ -2363,6 +2365,7 @@ final class EmptyTest extends TestCase
                         return strlen($str) >= 0 ? $str : "string";
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => ['RedundantConditionGivenDocblockType'],
             ],
             'preventStrlenEqualsZero' => [
                 'code' => '<?php

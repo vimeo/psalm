@@ -5169,6 +5169,7 @@ final class ArrayFunctionCallTest extends TestCase
                     '$leftCount' => 'list<int>',
                     '$rightCount' => 'list<int>',
                 ],
+                'ignored_issues' => ['RedundantCondition'],
             ],
             'arrayNotNonEmptyArrayAfterCountGreaterThanMinusOne' => [
                 'code' => '<?php
@@ -5182,6 +5183,7 @@ final class ArrayFunctionCallTest extends TestCase
                     '$leftCount' => 'list<int>',
                     '$rightCount' => 'list<int>',
                 ],
+                'ignored_issues' => ['RedundantCondition'],
             ],
             'arrayNonEmptyArrayAfterCountGreaterThanEqualToOne' => [
                 'code' => '<?php

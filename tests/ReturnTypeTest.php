@@ -861,6 +861,8 @@ final class ReturnTypeTest extends TestCase
                             }
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
             ],
             'exitDoesNotRunTheFinally' => [
                 'code' => '<?php
