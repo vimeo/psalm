@@ -904,7 +904,7 @@ final class TKeyedArray extends Atomic
         // input would become its bound: such a shape is replaced once by each input shape it may be.
         $disjoint_shapes = [];
         foreach ($this->disjoint_shapes ?? $this->disjoint_shapes_beside_empty ?? [] as $shape) {
-            $input_shapes = $add_lower_bound ? $shape->getInputShapes($input_type) : [];
+            $input_shapes = $shape->getInputShapes($input_type);
 
             foreach ($input_shapes ?: [null] as $input_shape) {
                 $disjoint_shapes[] = $shape->replaceTemplateTypesWithStandins(
