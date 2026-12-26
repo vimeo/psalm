@@ -143,14 +143,9 @@ final class TemplateBound
     public bool $from_constraint_fallback = false;
 
     /**
-     * True for the constraint fallback that is the default of a template the call did not infer. Unlike another
-     * fallback, the template may take this type: a default contains the template's lower bound.
-     */
-    public bool $from_default = false;
-
-    /**
-     * The default as declared, for a default naming other templates (`@template U = T`): it is resolved again once
-     * the call joins their lower bounds
+     * The default as declared, for the constraint fallback that is the default of a template the call did not infer.
+     * Unlike another fallback, the template may take this type: a default contains the template's lower bound. One
+     * naming other templates (`@template U = T`) is resolved again once the call joins their lower bounds.
      */
     public ?Union $default = null;
 

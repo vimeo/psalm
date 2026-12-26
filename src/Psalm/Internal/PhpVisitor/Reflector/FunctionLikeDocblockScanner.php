@@ -25,13 +25,13 @@ use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowAnnotation;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
-use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\FunctionDocblockComment;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\PurityWildcard;
 use Psalm\Internal\Type\TemplateDefaults;
+use Psalm\Internal\Type\TemplateLowerBoundDeclaration;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeParser;
@@ -2420,6 +2420,15 @@ final class FunctionLikeDocblockScanner
         $storage->template_types = [];
 
         $defining_id = 'fn-' . strtolower($cased_function_id);
+
+        // several files may declare the function, each conditionally and with a lower bound of its own
+        if ($docblock_info->template_lower_bounds !== []
+            && $storage instanceof FunctionStorage
+            && !str_ends_with($cased_function_id, ':closure')
+        ) {
+            $defining_id .= '@' . $codebase->config->shortenFileName($file_storage->file_path);
+        }
+
         $template_names = array_column($docblock_info->templates, 0);
         // a bound may name a template declared after it
         $declared_template_types = array_fill_keys($template_names, [$defining_id => Type::getMixed()]);
@@ -2539,19 +2548,23 @@ final class FunctionLikeDocblockScanner
         $storage->docblock_issues = [...$storage->docblock_issues, ...$default_issues];
 
         // a stub declaring the templates of a function-like it overrides replaces their lower bounds too
-        [$storage->type_template_lower_bounds, $lower_bound_issues] = TypeTemplateLowerBounds::parse(
-            $docblock_info->template_lower_bounds,
-            $storage->template_types,
-            $storage->template_types + $template_types,
-            $aliases,
-            $type_aliases,
-            $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->name : null,
-            $classlike_storage?->parent_class,
-            $location,
-            $cased_function_id,
-            new TypeScanner($codebase->scanner, $file_storage, $storage->template_types),
-        );
-        $storage->docblock_issues = [...$storage->docblock_issues, ...$lower_bound_issues];
+        $storage->type_template_lower_bounds = [];
+
+        if ($docblock_info->template_lower_bounds !== []) {
+            [$storage->type_template_lower_bounds, $lower_bound_issues] = TemplateLowerBoundDeclaration::parse(
+                $docblock_info->template_lower_bounds,
+                $storage->template_types,
+                $storage->template_types + $template_types,
+                $aliases,
+                $type_aliases,
+                $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->name : null,
+                $classlike_storage?->parent_class,
+                $location,
+                $cased_function_id,
+                new TypeScanner($codebase->scanner, $file_storage, $storage->template_types),
+            );
+            $storage->docblock_issues = [...$storage->docblock_issues, ...$lower_bound_issues];
+        }
 
         return array_merge($template_types, $storage->template_types);
     }

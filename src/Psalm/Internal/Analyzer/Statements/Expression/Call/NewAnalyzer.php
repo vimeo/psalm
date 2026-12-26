@@ -31,13 +31,13 @@ use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
-use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateLowerBoundInference;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
@@ -118,7 +118,7 @@ final class NewAnalyzer extends CallAnalyzer
      * @return non-empty-list<array{string, string}>
      * @psalm-pure
      */
-    private static function getTemplatesGivenTo(
+    public static function getTemplatesGivenTo(
         string $fq_class_name,
         string $template_name,
         ?array $template_extended_params,
@@ -2504,7 +2504,7 @@ final class NewAnalyzer extends CallAnalyzer
             // what the object is created with, also through a parent template an inherited constructor takes
             // (`new Holder(1)` is a `Holder<1|Cat>`)
             if ($type_lower_bound !== null) {
-                $type = TypeTemplateLowerBounds::infer(
+                $type = TemplateLowerBoundInference::inferTemplate(
                     $statements_analyzer,
                     $type_lower_bound,
                     self::getArgumentBounds($templates, $lower_bounds, $method_storage),

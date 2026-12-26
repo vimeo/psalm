@@ -19,13 +19,15 @@ use function min;
 use function preg_match;
 use function preg_replace;
 use function rtrim;
+use function str_replace;
 use function str_starts_with;
 use function strcspn;
 use function strlen;
-use function strspn;
 use function strtolower;
 use function substr;
 use function trim;
+
+use const PREG_OFFSET_CAPTURE;
 
 /**
  * Parses the `@template`, `@template-covariant` and `@template-contravariant` tags of a docblock, with their
@@ -37,7 +39,8 @@ use function trim;
  */
 final class TemplateTagParser
 {
-    private const WHITESPACE = " \t\r\n";
+    /** The whitespace between the parts of a tag, with the margin of the docblock lines it goes on in */
+    private const GAP = '(?:[ \t\r]|\n[ \t]*+(?:\*(?!\/))?)';
 
     /**
      * The templates of the docblock in order of first declaration in any form, each from its preferred form
@@ -62,8 +65,8 @@ final class TemplateTagParser
         array $tags,
         array $templates,
     ): array {
-        $defaults = [];
-        $lower_bounds = [];
+        // the lower bound, the default and the offset of the tag of each declaration, by name and form
+        $clauses = [];
 
         foreach ($tags as $tag => $variance) {
             foreach ($parsed_docblock->combined_tags[$tag] ?? [] as $offset => $template_line) {
@@ -79,14 +82,7 @@ final class TemplateTagParser
                 $docblock_offset = $offset - $comment->getStartFilePos();
                 $templates[$name][$source_prefix]
                     = [$name, $bound === null ? null : 'of', $bound, $variance, $docblock_offset];
-                $line_number = DocblockParser::getTagLineNumber($comment, $offset);
-
-                $defaults[$name][$source_prefix] = $default === null
-                    ? null
-                    : ['type' => $default, 'line_number' => $line_number];
-                $lower_bounds[$name][$source_prefix] = $lower_bound === null
-                    ? null
-                    : ['type' => $lower_bound, 'line_number' => $line_number];
+                $clauses[$name][$source_prefix] = [$lower_bound, $default, $offset];
             }
         }
 
@@ -111,12 +107,18 @@ final class TemplateTagParser
                     [$template_name, $modifier, $bound, $variance] = $templates[$name][$source_prefix];
                     $chosen_templates[] = [$template_name, $modifier, $bound, $variance, $offset];
 
-                    if (isset($defaults[$name][$source_prefix])) {
-                        $chosen_defaults[$name] = $defaults[$name][$source_prefix];
-                    }
+                    [$lower_bound, $default, $tag_offset] = $clauses[$name][$source_prefix] ?? [null, null, 0];
 
-                    if (isset($lower_bounds[$name][$source_prefix])) {
-                        $chosen_lower_bounds[$name] = $lower_bounds[$name][$source_prefix];
+                    if ($lower_bound !== null || $default !== null) {
+                        $line_number = DocblockParser::getTagLineNumber($comment, $tag_offset);
+
+                        if ($lower_bound !== null) {
+                            $chosen_lower_bounds[$name] = ['type' => $lower_bound, 'line_number' => $line_number];
+                        }
+
+                        if ($default !== null) {
+                            $chosen_defaults[$name] = ['type' => $default, 'line_number' => $line_number];
+                        }
                     }
 
                     break;
@@ -168,11 +170,11 @@ final class TemplateTagParser
     private static function splitClauses(string $declaration): array
     {
         $clauses = [];
-        $offset = strcspn($declaration, self::WHITESPACE);
-        $offset += strspn($declaration, self::WHITESPACE, $offset);
+        $offset = strcspn($declaration, " \t\r\n");
+        $offset += self::getGapLength($declaration, $offset);
 
         while (preg_match(
-            $clauses === [] ? '/\G(as|of|super)(?:\s+|$)/i' : '/\G(as|of|super)(?:\s+|$)/',
+            '/\G(as|of|super)(?:' . self::GAP . '++|$)/' . ($clauses === [] ? 'i' : ''),
             $declaration,
             $matches,
             0,
@@ -199,28 +201,67 @@ final class TemplateTagParser
                 break;
             }
 
-            try {
-                $type = $rest === '' ? '' : CommentAnalyzer::splitDocLine($rest)[0];
-            } catch (DocblockParseException) {
-                $type = $rest;
-            }
-
-            if (!str_starts_with($rest, $type)) {
-                $type = $rest;
-            }
-
+            $type = self::getFirstType($rest);
             $clauses[$keyword] = [$offset, $type];
             $offset += strlen($type);
-            $offset += strspn($declaration, self::WHITESPACE, $offset);
+            $offset += self::getGapLength($declaration, $offset);
         }
 
         if (($declaration[$offset] ?? '') === '=') {
             $offset++;
-            $offset += strspn($declaration, self::WHITESPACE, $offset);
+            $offset += self::getGapLength($declaration, $offset);
             $clauses['default'] = [$offset, substr($declaration, $offset)];
         }
 
         return $clauses;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getGapLength(string $declaration, int $offset): int
+    {
+        preg_match('/\G' . self::GAP . '*+/', $declaration, $matches, 0, $offset);
+
+        return strlen($matches[0] ?? '');
+    }
+
+    /**
+     * The type a bound starts with, as written, or all of it if it is invalid
+     *
+     * @psalm-pure
+     */
+    private static function getFirstType(string $rest): string
+    {
+        if ($rest === '') {
+            return '';
+        }
+
+        try {
+            $type = CommentAnalyzer::splitDocLine($rest)[0];
+
+            // it gives tabs as spaces, and drops `//` comments
+            if (!str_starts_with(str_replace("\t", ' ', $rest), $type)) {
+                return $rest;
+            }
+
+            $length = strlen($type);
+
+            // what looks like a description after the type (`int []`) is part of it when another bound follows
+            $next_bound = '/' . self::GAP . '++(?:as|of|super)' . self::GAP . '/';
+
+            if (preg_match($next_bound, $rest, $matches, PREG_OFFSET_CAPTURE)
+                && isset($matches[0])
+                && $matches[0][1] > $length
+                && count(CommentAnalyzer::splitDocLine(substr($rest, 0, $matches[0][1]))) === 1
+            ) {
+                $length = $matches[0][1];
+            }
+        } catch (DocblockParseException) {
+            return $rest;
+        }
+
+        return substr($rest, 0, $length);
     }
 
     /**

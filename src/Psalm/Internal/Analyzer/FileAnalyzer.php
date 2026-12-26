@@ -143,7 +143,6 @@ class FileAnalyzer extends SourceAnalyzer
         $codebase = $this->project_analyzer->getCodebase();
 
         $file_storage = $codebase->file_storage_provider->get($this->file_path);
-        $this->selectTemplateLowerBounds();
 
         if (!$file_storage->deep_scan && !$codebase->server_mode) {
             throw new UnpreparedAnalysisException('File ' . $this->file_path . ' has not been properly scanned');
@@ -692,19 +691,6 @@ class FileAnalyzer extends SourceAnalyzer
     public function getRootFilePath(): string
     {
         return $this->root_file_path ?: $this->file_path;
-    }
-
-    /**
-     * Makes the lower bounds of a function declared in several files those of the declaration this file uses, when its
-     * analysis starts and when it goes on after an included file
-     */
-    public function selectTemplateLowerBounds(): void
-    {
-        $file_storage_provider = $this->codebase->file_storage_provider;
-        $this->codebase->type_template_lower_bounds->selectFile(
-            $file_storage_provider->get($this->file_path),
-            $file_storage_provider->get($this->getRootFilePath()),
-        );
     }
 
     /**

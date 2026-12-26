@@ -12,12 +12,12 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\CallableStringResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
-use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateLowerBoundInference;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
@@ -872,7 +872,7 @@ final class CallableTypeComparator
             $codebase,
             $callable,
             // a call of the method joins the lower bound of a template with what it infers
-            TypeTemplateLowerBounds::withLowerBounds($codebase, $template_result, $method_id, true),
+            TemplateLowerBoundInference::preview($codebase, $template_result, $method_id, true, of_callable: true),
         );
     }
 

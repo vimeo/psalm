@@ -8,6 +8,7 @@ use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
@@ -231,6 +232,26 @@ final class StubsGenerator
     }
 
     /**
+     * What follows the `@template` tag of a template: its name, its bounds and its default
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getTemplateDeclaration(
+        ClassLikeStorage|FunctionLikeStorage $storage,
+        string $template_name,
+        Union $bound,
+        string $namespace_name,
+    ): string {
+        $declaration = $template_name . ' as ' . $bound->toNamespacedString($namespace_name, [], null, false);
+        $lower_bound = $storage->type_template_lower_bounds[$template_name] ?? null;
+        $default = $storage->template_defaults[$template_name] ?? null;
+
+        return $declaration
+            . ($lower_bound ? ' super ' . $lower_bound->toNamespacedString($namespace_name, [], null, false) : '')
+            . ($default ? ' = ' . $default->toNamespacedString($namespace_name, [], null, false) : '');
+    }
+
+    /**
      * The docblock of a function or method stub: its templates, and the types its signature doesn't express
      *
      * @return list<PhpParser\Comment\Doc>
@@ -243,14 +264,8 @@ final class StubsGenerator
         foreach ($function_storage->template_types ?: [] as $template_name => $map) {
             $type = array_values($map)[0];
 
-            $lower_bound = $function_storage->type_template_lower_bounds[$template_name] ?? null;
-
-            $docblock->tags['template'][] = $template_name . ' as ' . $type->toNamespacedString(
-                $namespace_name,
-                [],
-                null,
-                false
-            ) . ($lower_bound ? ' super ' . $lower_bound->toNamespacedString($namespace_name, [], null, false) : '');
+            $docblock->tags['template'][]
+                = self::getTemplateDeclaration($function_storage, $template_name, $type, $namespace_name);
         }
 
         foreach ($function_storage->params as $param) {

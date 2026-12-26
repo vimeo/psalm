@@ -376,6 +376,24 @@ final class StubsGeneratorTest extends TestCase
         self::assertStringContainsString('@template T as mixed super Cat', $stub);
     }
 
+    public function testTheGeneratedStubKeepsTheBoundsOfANamespacedClassAndTheDefaults(): void
+    {
+        $stub = $this->getStub('<?php
+            namespace App;
+            final class Cat {}
+            /** @template T of object super \Exception = \Throwable */
+            interface C {}
+            /**
+             * @template T super Cat = object
+             * @param T $v
+             * @return T
+             */
+            function keep(mixed $v): mixed { return $v; }');
+
+        self::assertStringContainsString('@template T as object super \Exception = \Throwable', $stub);
+        self::assertStringContainsString('@template T as mixed super Cat = object', $stub);
+    }
+
     public function testAnIntIsAnIdentifier(): void
     {
         $type = StubsGenerator::getParserTypeFromPsalmType(Type::getInt());

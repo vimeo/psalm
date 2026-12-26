@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
-use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicParts;
@@ -158,9 +157,7 @@ final class AtomicTypeComparator
 
             if (LowerBoundProof::isRunning()) {
                 return $input_type_part instanceof TTemplateParam
-                    && $input_type_part->param_name === $container_type_part->param_name
-                    && $input_type_part->defining_class === $container_type_part->defining_class
-                    && array_diff_key($container_type_part->extra_types, $input_type_part->extra_types) === [];
+                    && self::isTemplateWithinTemplate($codebase, $input_type_part, $container_type_part);
             }
         } elseif ($container_type_part instanceof TTemplateParamClass && LowerBoundProof::isRunning()) {
             return $input_type_part instanceof TTemplateParamClass
@@ -2107,28 +2104,46 @@ final class AtomicTypeComparator
     }
 
     /**
+     * Whether a template is within another whatever they stand for: it is the same one, no less narrowed, or its upper
+     * bound is within the other (`B of A` is within `A`)
+     */
+    private static function isTemplateWithinTemplate(
+        Codebase $codebase,
+        TTemplateParam $input,
+        TTemplateParam $container,
+    ): bool {
+        if ($input->param_name === $container->param_name && $input->defining_class === $container->defining_class) {
+            return array_diff_key($container->extra_types, $input->extra_types) === []
+                && ($container->as->isMixed()
+                    || $container->as->getId() === $input->as->getId()
+                    || LowerBoundProof::isContainedBy($codebase, $input->as, $container->as));
+        }
+
+        return !$input->as->isMixed()
+            && LowerBoundProof::isContainedBy($codebase, $input->as, new Union([$container]));
+    }
+
+    /**
      * Whether every value of the input is a value of the template, whatever type the template stands for: the input
-     * is within the lower bound of the template (`@template T super Cat`), and within the types it is intersected with
+     * is within the lower bound of the template (`@template T super Cat`), within what the template is narrowed to
+     * (`T as string`), and within the types it is intersected with
      */
     private static function isContainedByLowerBound(
         Codebase $codebase,
         Atomic $input_type_part,
         TTemplateParam $template,
     ): bool {
-        $lower_bound = $codebase->type_template_lower_bounds->get($template->defining_class, $template->param_name);
+        $lower_bound = $template->super
+            ?? $codebase->type_template_lower_bounds->get($template->defining_class, $template->param_name);
 
-        // in the method, `static` (or `self` of a trait) in the lower bound is the class of `$this`
-        if ($lower_bound === null
-            || !LowerBoundProof::isContainedBy(
-                $codebase,
-                new Union([$input_type_part]),
-                TypeTemplateLowerBounds::resolveInBody(
-                    $codebase,
-                    $lower_bound,
-                    $template->defining_class,
-                    $input_type_part,
-                ),
-            )
+        if ($lower_bound === null) {
+            return false;
+        }
+
+        $input_type = new Union([$input_type_part]);
+
+        if (!LowerBoundProof::isContainedBy($codebase, $input_type, $lower_bound)
+            || (!$template->as->isMixed() && !LowerBoundProof::isContainedBy($codebase, $input_type, $template->as))
         ) {
             return false;
         }

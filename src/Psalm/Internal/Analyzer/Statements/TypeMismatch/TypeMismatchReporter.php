@@ -253,14 +253,14 @@ abstract class TypeMismatchReporter
     {
         return UnionTypeComparator::allowsNull($this->expected_type)
             || $this->expectsTypeVariable()
-            || $this->templateAccepts(new TNull());
+            || $this->templateAccepts(TNull::class);
     }
 
     protected function acceptsFalse(): bool
     {
         return self::typeAcceptsFalse($this->expected_type)
             || $this->expectsTypeVariable()
-            || $this->templateAccepts(new TFalse());
+            || $this->templateAccepts(TFalse::class);
     }
 
     /**
@@ -305,12 +305,22 @@ abstract class TypeMismatchReporter
     /**
      * Whether the expected type is a template whose lower bound contains the value, so it takes the value whatever
      * type it stands for
+     *
+     * @param class-string<TNull>|class-string<TFalse> $value_class
      */
-    private function templateAccepts(TNull|TFalse $value): bool
+    private function templateAccepts(string $value_class): bool
     {
+        if ($this->statements_analyzer->codebase->type_template_lower_bounds->isEmpty()) {
+            return false;
+        }
+
         foreach ($this->expected_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTemplateParam
-                && AtomicTypeComparator::isContainedBy($this->statements_analyzer->codebase, $value, $atomic_type)
+                && AtomicTypeComparator::isContainedBy(
+                    $this->statements_analyzer->codebase,
+                    new $value_class(),
+                    $atomic_type,
+                )
             ) {
                 return true;
             }

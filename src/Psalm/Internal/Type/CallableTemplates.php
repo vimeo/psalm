@@ -368,9 +368,13 @@ final class CallableTemplates
     {
         $owner = null;
         $templates = [];
-        $erased = new TemplateResult([], []);
+        [$closure, $template_types, $erased] = self::eraseLowerBounded(
+            $codebase,
+            $closure,
+            $storage->template_types ?? [],
+        );
 
-        foreach ($storage->template_types ?? [] as $name => $bounds) {
+        foreach ($template_types as $name => $bounds) {
             foreach ($bounds as $defining_class => $bound) {
                 // not the templates of its purity, nor those generated for a conditional return type, which the
                 // closure type has resolved
@@ -378,19 +382,15 @@ final class CallableTemplates
                     continue;
                 }
 
-                if ($codebase->type_template_lower_bounds->get($defining_class, $name) !== null) {
-                    $erased->lower_bounds[$name][$defining_class] = [new TemplateBound($bound)];
+                $default = $storage->template_defaults[$name] ?? null;
 
-                    continue;
+                if ($default !== null && $erased !== null) {
+                    $default = TemplateInferredTypeReplacer::replace($default, $erased, $codebase);
                 }
 
                 $owner = $defining_class;
-                $templates[] = new CallableTemplateParam($name, $bound, $storage->template_defaults[$name] ?? null);
+                $templates[] = new CallableTemplateParam($name, $bound, $default);
             }
-        }
-
-        if ($erased->lower_bounds) {
-            $closure = self::replace($codebase, $closure, $erased);
         }
 
         if ($owner === null || $templates === []) {
@@ -398,6 +398,47 @@ final class CallableTemplates
         }
 
         return self::rename($codebase, $closure->setTemplates($templates), [], self::OWNER, $owner)[0];
+    }
+
+    /**
+     * The closure of a function-like without the templates that have a lower bound: each stands for its upper bound, as
+     * a call of the closure doesn't infer it. The others stay, with it replaced in their bounds.
+     *
+     * @template TCallableType as TCallable|TClosure
+     * @param TCallableType $callable
+     * @param array<string, non-empty-array<string, Union>> $template_types
+     * @return array{TCallableType, array<string, non-empty-array<string, Union>>, ?TemplateResult} the closure, the
+     *     templates that stay, and what the others were replaced by
+     */
+    public static function eraseLowerBounded(
+        Codebase $codebase,
+        TCallable|TClosure $callable,
+        array $template_types,
+    ): array {
+        $erased = null;
+
+        foreach ($template_types as $name => $bounds) {
+            foreach ($bounds as $defining_class => $bound) {
+                if ($codebase->type_template_lower_bounds->get($defining_class, $name) !== null) {
+                    $erased ??= new TemplateResult([], []);
+                    $erased->lower_bounds[$name][$defining_class] = [new TemplateBound($bound)];
+                    unset($template_types[$name]);
+                }
+            }
+        }
+
+        if ($erased === null) {
+            return [$callable, $template_types, null];
+        }
+
+        foreach ($template_types as $name => $bounds) {
+            foreach ($bounds as $defining_class => $bound) {
+                $template_types[$name][$defining_class]
+                    = TemplateInferredTypeReplacer::replace($bound, $erased, $codebase);
+            }
+        }
+
+        return [self::replace($codebase, $callable, $erased), $template_types, $erased];
     }
 
     /**

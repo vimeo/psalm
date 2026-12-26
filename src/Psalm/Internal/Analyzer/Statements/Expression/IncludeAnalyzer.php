@@ -240,7 +240,6 @@ final class IncludeAnalyzer
             self::markScopeSeenByUnanalyzedFile($statements_analyzer, $stmt, $context);
         }
 
-        $file_analyzer->selectTemplateLowerBounds();
         $context->strict_types = $includer_strict_types;
 
         $included_return_type = $include_file_analyzer->getReturnType();

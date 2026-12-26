@@ -15,7 +15,6 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
-use Psalm\Internal\Type\Comparator\LowerBoundProof;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PurityArguments;
 use Psalm\Internal\Type\TemplateBound;
@@ -706,50 +705,21 @@ final class TypeChecker extends TypeVisitor
                         }
                     }
 
-                    $lower_bound = $class_storage->template_lower_bounds[$expected_template_name] ?? null;
-                    $type_lower_bound = $codebase->type_template_lower_bounds->getForClass(
-                        $defining_class,
-                        $expected_template_name,
+                    $problem = ClassLikeAnalyzer::getTemplateBoundProblem(
+                        $codebase,
                         $class_storage,
+                        $expected_template_name,
+                        $defining_class,
+                        $class_storage,
+                        $expected_type_param,
+                        $type_param,
                     );
 
-                    if (!UnionTypeComparator::isContainedBy($codebase, $type_param, $expected_type_param)) {
+                    if ($problem !== null) {
                         IssueBuffer::maybeAdd(
                             new InvalidTemplateParam(
-                                'Extended template param ' . $expected_template_name
-                                    . ' of ' . $atomic->getId()
-                                    . ' expects type '
-                                    . $expected_type_param->getId()
-                                    . ', type ' . $type_param->getId() . ' given',
-                                $this->code_location,
-                            ),
-                            $this->getSuppressedIssues(),
-                        );
-                    } elseif ($lower_bound !== null
-                        && Capabilities::isPurityType($type_param)
-                        && !Capabilities::allowsAnyOf(Capabilities::fromType($type_param), $lower_bound)
-                    ) {
-                        // a purity template with a lower bound: the value must require at least that
-                        IssueBuffer::maybeAdd(
-                            new InvalidTemplateParam(
-                                'Extended template param ' . $expected_template_name
-                                    . ' of ' . $atomic->getId()
-                                    . ' must include at least '
-                                    . Capabilities::toString($lower_bound)
-                                    . ', ' . $type_param->getId() . ' given',
-                                $this->code_location,
-                            ),
-                            $this->getSuppressedIssues(),
-                        );
-                    } elseif ($type_lower_bound !== null
-                        && !LowerBoundProof::isContainedBy($codebase, $type_lower_bound, $type_param)
-                    ) {
-                        IssueBuffer::maybeAdd(
-                            new InvalidTemplateParam(
-                                'Extended template param ' . $expected_template_name
-                                    . ' of ' . $atomic->getId()
-                                    . ' expects a supertype of ' . $type_lower_bound->getId()
-                                    . ', type ' . $type_param->getId() . ' given',
+                                'Extended template param ' . $expected_template_name . ' of ' . $atomic->getId()
+                                    . $problem . $type_param->getId() . ' given',
                                 $this->code_location,
                             ),
                             $this->getSuppressedIssues(),

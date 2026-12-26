@@ -1215,6 +1215,8 @@ final class TemplateInferredTypeReplacer
     }
 
     /**
+     * A template left in a type, with the others replaced in its bounds
+     *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private static function readBoundInPosition(
@@ -1222,6 +1224,11 @@ final class TemplateInferredTypeReplacer
         TemplateResult $template_result,
         ?Codebase $codebase,
     ): TTemplateParam {
+        // `super E` of a method is what the class gives `E`
+        if ($template->super !== null) {
+            $template = $template->replaceSuper(self::replace($template->super, $template_result, $codebase));
+        }
+
         return $template_result->star_marks_only && $template_result->star_input
             ? $template->replaceAs(self::replace($template->as, $template_result, $codebase))
             : $template;

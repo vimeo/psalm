@@ -316,6 +316,16 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     interface Bounded {}
 
                     /**
+                     * @template T of A|null
+                     *     super A
+                     *     = A
+                     */
+                    interface BoundedOnSeveralLines {}
+
+                    /** @template T of array{a:' . "\t" . 'A} super array{a: A} */
+                    interface BoundedWithATab {}
+
+                    /**
                      * @template T of A
                      * @template U of T
                      * @param T $t
@@ -356,6 +366,16 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
 
                     /** @template T of B|null super B = B */
                     interface Bounded {}
+
+                    /**
+                     * @template T of B|null
+                     *     super B
+                     *     = B
+                     */
+                    interface BoundedOnSeveralLines {}
+
+                    /** @template T of array{a: B} super array{a: B} */
+                    interface BoundedWithATab {}
 
                     /**
                      * @template T of B

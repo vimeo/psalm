@@ -69,6 +69,7 @@ final class ClassLikeStubGenerator
 
         // one line for each template in the declared order, which is the order of the type arguments
         $template_lines = [];
+        [$namespace_name] = StubsGenerator::splitName($storage->name);
 
         $template_offset = 0;
 
@@ -81,14 +82,8 @@ final class ClassLikeStubGenerator
                 TemplateVariance::Contravariant => 'template-contravariant',
             };
 
-            $lower_bound = $storage->type_template_lower_bounds[$template_name] ?? null;
-
-            $template_lines[] = ' * @' . $key . ' ' . $template_name . ' as ' . $type->toNamespacedString(
-                null,
-                [],
-                null,
-                false
-            ) . ($lower_bound ? ' super ' . $lower_bound->toNamespacedString(null, [], null, false) : '');
+            $template_lines[] = ' * @' . $key . ' '
+                . StubsGenerator::getTemplateDeclaration($storage, $template_name, $type, $namespace_name);
 
             $template_offset++;
         }

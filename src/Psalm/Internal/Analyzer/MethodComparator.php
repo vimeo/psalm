@@ -186,10 +186,13 @@ final class MethodComparator
             $suppressed_issues,
         );
 
-        if ($prevent_method_signature_mismatch && $implementer_method_storage->type_template_lower_bounds !== []) {
+        if ($prevent_method_signature_mismatch
+            && $implementer_method_storage->type_template_lower_bounds !== []
+            && ($guide_method_storage->template_types ?? []) !== []
+        ) {
             self::compareTemplateLowerBounds(
                 $codebase,
-                $implementer_classlike_storage->name,
+                $implementer_classlike_storage,
                 $codebase->classlike_storage_provider->get($implementer_called_class_name),
                 $guide_classlike_storage,
                 $guide_method_storage,
@@ -637,7 +640,7 @@ final class MethodComparator
      */
     private static function compareTemplateLowerBounds(
         Codebase $codebase,
-        string $implementer_class_name,
+        ClassLikeStorage $implementer_classlike_storage,
         ClassLikeStorage $called_class_storage,
         ClassLikeStorage $guide_classlike_storage,
         MethodStorage $guide_method_storage,
@@ -647,23 +650,43 @@ final class MethodComparator
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        $bind = static function (string $class_name, Union $type) use ($codebase, $called_class_storage): Union {
+        $method_id = new MethodIdentifier(
+            $called_class_storage->name,
+            strtolower((string) $implementer_method_storage->cased_name),
+        );
+        // `self` and `parent` of a trait are those of the class using it, `static<...>` has the type arguments of the
+        // class declaring it
+        $bind = static function (
+            ClassLikeStorage $class_storage,
+            Union $type,
+        ) use (
+            $codebase,
+            $called_class_storage,
+            $method_id,
+        ): Union {
             self::transformTemplates(
                 $codebase,
                 $called_class_storage,
-                $class_name,
+                $class_storage->name,
                 $type,
                 $called_class_storage->name,
                 $called_class_storage->name,
                 $called_class_storage->final,
             );
 
+            if ($class_storage->is_trait) {
+                $class_storage = $codebase->classlike_storage_provider->get(
+                    $codebase->methods->getAppearingMethodId($method_id)->fq_class_name
+                        ?? $called_class_storage->name,
+                );
+            }
+
             return TypeExpander::expandUnion(
                 $codebase,
                 $type,
+                $class_storage->name,
                 $called_class_storage->name,
-                $called_class_storage->name,
-                $called_class_storage->parent_class,
+                $class_storage->parent_class,
                 true,
                 false,
                 $called_class_storage->final,
@@ -672,9 +695,9 @@ final class MethodComparator
         // the templates written in the docblocks, not those a conditional return type generates, by position
         $guide_templates = [];
 
-        foreach ($guide_method_storage->template_types ?? [] as $template_name => $type_map) {
+        foreach ($guide_method_storage->template_types ?? [] as $template_name => $_) {
             if (!str_starts_with($template_name, 'TGeneratedFromParam')) {
-                $guide_templates[] = [$template_name, array_key_first($type_map)];
+                $guide_templates[] = $template_name;
             }
         }
 
@@ -692,11 +715,14 @@ final class MethodComparator
                 continue;
             }
 
-            $lower_bound = $bind($implementer_class_name, $lower_bound);
-            $guide_lower_bound = $codebase->type_template_lower_bounds->get($guide_template[1], $guide_template[0]);
+            $lower_bound = $bind($implementer_classlike_storage, $lower_bound);
+            $guide_lower_bound = $codebase->type_template_lower_bounds->get(
+                array_key_first($guide_method_storage->template_types[$guide_template] ?? []) ?? '',
+                $guide_template,
+            );
 
             if ($guide_lower_bound !== null) {
-                $guide_lower_bound = $bind($guide_classlike_storage->name, $guide_lower_bound);
+                $guide_lower_bound = $bind($guide_classlike_storage, $guide_lower_bound);
 
                 if (LowerBoundProof::isContainedBy($codebase, $lower_bound, $guide_lower_bound)) {
                     continue;

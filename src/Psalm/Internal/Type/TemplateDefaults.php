@@ -29,6 +29,7 @@ use function array_key_first;
 use function array_keys;
 use function count;
 use function reset;
+use function str_starts_with;
 use function strtolower;
 
 /**
@@ -274,21 +275,39 @@ final class TemplateDefaults
                 continue;
             }
 
-            // a template the call leaves unbound and without a default is `never` in the return type, so in the default
-            $resolving_result = clone $template_result;
-
-            foreach ($template_types as $name => $other_type_map) {
-                $resolving_result->lower_bounds[$name][array_key_first($other_type_map)]
-                    ??= [new TemplateBound(Type::getNever())];
-            }
-
-            $default_bound = new TemplateBound(self::resolve($default, $resolving_result, $codebase));
-            $default_bound->from_constraint_fallback = true;
-            $default_bound->from_default = true;
-            $default_bound->default = self::getUsedTemplates($default) === [] ? null : $default;
-
-            $template_result->lower_bounds[$template_name][$defining_id] = [$default_bound];
+            $template_result->lower_bounds[$template_name][$defining_id]
+                = [self::createBound($default, $template_result, $template_types, $codebase)];
         }
+    }
+
+    /**
+     * What a template left to its default is bound to: the default with the templates it uses replaced
+     *
+     * @param array<string, array<string, Union>> $template_types the templates of the call
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public static function createBound(
+        Union $default,
+        TemplateResult $template_result,
+        array $template_types,
+        Codebase $codebase,
+    ): TemplateBound {
+        // a template the call leaves unbound and without a default is `never` in the return type, so in the default
+        $resolving_result = clone $template_result;
+
+        foreach ($template_types as $name => $type_map) {
+            foreach ($type_map as $defining_id => $_) {
+                if (str_starts_with($defining_id, 'fn-')) {
+                    $resolving_result->lower_bounds[$name][$defining_id] ??= [new TemplateBound(Type::getNever())];
+                }
+            }
+        }
+
+        $bound = new TemplateBound(self::resolve($default, $resolving_result, $codebase));
+        $bound->from_constraint_fallback = true;
+        $bound->default = $default;
+
+        return $bound;
     }
 
     /**

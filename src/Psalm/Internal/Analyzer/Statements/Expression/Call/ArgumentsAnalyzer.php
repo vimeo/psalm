@@ -37,7 +37,6 @@ use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
-use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
@@ -53,6 +52,7 @@ use Psalm\Internal\Type\LeafTypes;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateLowerBoundInference;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
@@ -2212,7 +2212,7 @@ final class ArgumentsAnalyzer
         FunctionLikeParameter $param,
         array $carry_types = [],
     ): void {
-        $template_result = TypeTemplateLowerBounds::withLowerBounds(
+        $template_result = TemplateLowerBoundInference::preview(
             $statements_analyzer->codebase,
             $template_result,
             $method_id,
@@ -3689,7 +3689,7 @@ final class ArgumentsAnalyzer
         // checking the argument records. A template with a lower bound is replaced by its join with what the
         // arguments gave it, which is what the call infers
         $param_class_generic_params = [];
-        $joined_lower_bounds = TypeTemplateLowerBounds::withLowerBounds(
+        $joined_lower_bounds = TemplateLowerBoundInference::preview(
             $codebase,
             $template_result,
             $method_id === null ? null : (string) $method_id,
@@ -4492,6 +4492,7 @@ final class ArgumentsAnalyzer
         int $param_offset,
         ?TemplateResult $template_result,
         string $method_id,
+        ?FunctionLikeStorage $function_storage,
         ?string $self_fq_class_name,
         ?string $static_fq_class_name,
     ): array {
@@ -4519,6 +4520,7 @@ final class ArgumentsAnalyzer
             $param_offset,
             $template_result,
             $method_id,
+            $function_storage,
             $self_fq_class_name,
             $static_fq_class_name,
         ): Union {
@@ -4536,11 +4538,12 @@ final class ArgumentsAnalyzer
                     $context->calling_method_id ?: $context->calling_function_id,
                 );
 
-                $joined_template_result = TypeTemplateLowerBounds::withLowerBounds(
+                $joined_template_result = TemplateLowerBoundInference::preview(
                     $codebase,
                     $template_result,
                     $method_id,
                     true,
+                    $function_storage->template_defaults ?? [],
                 );
 
                 $type = $joined_template_result->lower_bounds
@@ -4738,6 +4741,7 @@ final class ArgumentsAnalyzer
                 $argument_offset,
                 $template_result,
                 $method_id,
+                $function_storage,
                 $self_fq_class_name,
                 $method_identifier?->fq_class_name,
             );
@@ -4759,6 +4763,7 @@ final class ArgumentsAnalyzer
                                 $param_offset,
                                 $template_result,
                                 $method_id,
+                                $function_storage,
                                 $self_fq_class_name,
                                 $method_identifier?->fq_class_name,
                             );

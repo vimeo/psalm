@@ -2,5 +2,6 @@
 
 final class PartialHolder
 {
+    /** @return positive-int */
     public function size(): int {}
 }

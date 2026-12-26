@@ -43,6 +43,14 @@ final class TemplateLowerBoundTest extends TestCase
         class Kitten extends Cat {}
         class Dog extends Animal {}';
 
+    private const ANIMAL_SINK = self::ANIMAL_HIERARCHY . '
+
+        /** @template T super Cat */
+        final class Sink {
+            /** @param T $v */
+            public function put(mixed $v): void {}
+        }';
+
     private const ANIMALS = '<?php
         class Animal {}
         class Cat extends Animal { public function meow(): void {} }
@@ -157,7 +165,7 @@ final class TemplateLowerBoundTest extends TestCase
 
                     /**
                      * @template A
-                     * @template T super Cat = Kitten
+                     * @template T of Animal super Cat = Kitten
                      */
                     final class Pair {}',
                 'issue_type' => 'InvalidDocblock',
@@ -212,13 +220,7 @@ final class TemplateLowerBoundTest extends TestCase
 
             // explicit type arguments
             'sinkOfInt' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /** @template T super Cat */
-                    final class Sink {
-                        /** @param T $v */
-                        public function put(mixed $v): void {}
-                    }
+                'code' => self::ANIMAL_SINK . '
 
                     /** @param Sink<int> $s */
                     function f(Sink $s): void {}',
@@ -226,13 +228,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'Extended template param T of Sink<int> expects a supertype of Cat, type int given',
             ],
             'sinkOfKitten' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /** @template T super Cat */
-                    final class Sink {
-                        /** @param T $v */
-                        public function put(mixed $v): void {}
-                    }
+                'code' => self::ANIMAL_SINK . '
 
                     /** @param Sink<Kitten> $s */
                     function f(Sink $s): void {}',
@@ -339,13 +335,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects a supertype of Cat',
             ],
             'propertyTypeArgument' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /** @template T super Cat */
-                    final class Sink {
-                        /** @param T $v */
-                        public function put(mixed $v): void {}
-                    }
+                'code' => self::ANIMAL_SINK . '
 
                     final class Holder {
                         /** @var Sink<int>|null */
@@ -355,13 +345,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects a supertype of Cat, type int given',
             ],
             'returnTypeArgument' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /** @template T super Cat */
-                    final class Sink {
-                        /** @param T $v */
-                        public function put(mixed $v): void {}
-                    }
+                'code' => self::ANIMAL_SINK . '
 
                     /** @return Sink<int> */
                     function f(): Sink {
@@ -371,13 +355,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects a supertype of Cat, type int given',
             ],
             'classStringArgument' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /** @template T super Cat */
-                    final class Sink {
-                        /** @param T $v */
-                        public function put(mixed $v): void {}
-                    }
+                'code' => self::ANIMAL_SINK . '
 
                     /** @param class-string<Sink<int>> $class */
                     function f(string $class): void {}',
@@ -385,13 +363,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects a supertype of Cat, type int given',
             ],
             'typeAliasArgument' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /** @template T super Cat */
-                    final class Sink {
-                        /** @param T $v */
-                        public function put(mixed $v): void {}
-                    }
+                'code' => self::ANIMAL_SINK . '
 
                     /** @psalm-type IntSink = Sink<int> */
                     final class Sinks {
@@ -402,13 +374,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects a supertype of Cat, type int given',
             ],
             'covariantProjectionOfInt' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /** @template T super Cat */
-                    final class Sink {
-                        /** @param T $v */
-                        public function put(mixed $v): void {}
-                    }
+                'code' => self::ANIMAL_SINK . '
 
                     /** @param Sink<covariant int> $s */
                     function f(Sink $s): void {}',
@@ -416,40 +382,12 @@ final class TemplateLowerBoundTest extends TestCase
                 'message' => 'expects a supertype of Cat',
             ],
             'contravariantProjectionOfInt' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /** @template T super Cat */
-                    final class Sink {
-                        /** @param T $v */
-                        public function put(mixed $v): void {}
-                    }
+                'code' => self::ANIMAL_SINK . '
 
                     /** @param Sink<contravariant int> $s */
                     function f(Sink $s): void {}',
                 'issue_type' => 'InvalidTemplateParam',
                 'message' => 'expects a supertype of Cat',
-            ],
-
-            // inference
-            'literalClassStringIsNoClassStringOfATemplate' => [
-                'code' => self::ANIMALS . '
-                    /**
-                     * @template U super Cat::class
-                     * @param U $v
-                     * @return U
-                     */
-                    function keepName(mixed $v): mixed { return $v; }
-                    /**
-                     * @template T of object
-                     * @param class-string<T> $name
-                     */
-                    function replaceName(string $name): void {
-                        $r = keepName($name);
-                        /** @psalm-trace $r */
-                        echo 1;
-                    }',
-                'issue_type' => 'Trace',
-                'message' => '$r: Cat::class|(class-string<T:fn-replacename as object>)',
             ],
         ];
     }
@@ -478,8 +416,12 @@ final class TemplateLowerBoundTest extends TestCase
      */
     public function testPartialStubKeepsTheLowerBoundOfTheClass(): void
     {
-        self::assertSame('Cat', $this->analyzeWithStub(
+        self::assertSame('list{Cat, int<1, max>}', $this->analyzeWithStub(
             'template_lower_bound_partial_override.phpstub',
+            '<?php
+                $holder = new PartialHolder(new Kitten());
+                $x = [$holder->get(), $holder->size()];',
+            // a stub doesn't override a class of the project
             '<?php
                 class Cat {}
                 final class Kitten extends Cat {}
@@ -490,8 +432,7 @@ final class TemplateLowerBoundTest extends TestCase
                     /** @return T */
                     public function get(): mixed { return $this->v; }
                     public function size(): int { return 1; }
-                }
-                $x = (new PartialHolder(new Kitten()))->get();',
+                }',
         ));
     }
 
@@ -505,40 +446,6 @@ final class TemplateLowerBoundTest extends TestCase
             '<?php
                 $x = keepsInvalidLowerBound(1);',
         ));
-    }
-
-    /**
-     * A function declared in two files, only one of them with a lower bound, keeps the inference of the other one
-     */
-    public function testConditionalDeclarationWithoutLowerBound(): void
-    {
-        $this->project_analyzer->setPhpVersion('8.1', 'tests');
-        $first_path = (string) getcwd() . '/src/first.php';
-        $second_path = (string) getcwd() . '/src/second.php';
-        $this->addFile($first_path, '<?php
-            if (!function_exists("dup")) {
-                /**
-                 * @template T super int
-                 * @param T $v
-                 * @return T
-                 */
-                function dup(mixed $v): mixed { return $v; }
-            }');
-        $this->addFile($second_path, '<?php
-            if (!function_exists("dup")) {
-                /**
-                 * @template T
-                 * @param T $v
-                 * @return T
-                 */
-                function dup(mixed $v): mixed { return $v; }
-            }
-            $x = dup("s");');
-
-        $context = new Context();
-        $this->analyzeFile($second_path, $context);
-
-        self::assertSame("'s'", $context->vars_in_scope['$x']->getId());
     }
 
     /**
@@ -575,84 +482,119 @@ final class TemplateLowerBoundTest extends TestCase
     }
 
     /**
-     * A function declared in two files, each conditionally, has the lower bounds of the declaration each file uses
+     * A function declared in several files, each conditionally, has the lower bound of the declaration each file uses
      */
     public function testConditionalDeclarationsKeepTheirOwnLowerBounds(): void
     {
-        $this->project_analyzer->setPhpVersion('8.1', 'tests');
-        $first_path = (string) getcwd() . '/src/first.php';
-        $second_path = (string) getcwd() . '/src/second.php';
-        $this->addFile($first_path, '<?php
-            final class Cat {}
-            if (!function_exists("dup")) {
-                /**
-                 * @template T super int
-                 * @param T $v
-                 * @return T
-                 */
-                function dup(mixed $v): mixed { return $v; }
-            }
-            $x = dup("s");');
-        $this->addFile($second_path, '<?php
-            if (!function_exists("dup")) {
-                /**
-                 * @template T super Cat
-                 * @param T $v
-                 * @return T
-                 */
-                function dup(mixed $v): mixed { return $v; }
-            }
-            $x = dup("s");');
+        $this->addSourceFiles([
+            'cat.php' => 'final class Cat {}',
+            'first.php' => self::declareKeep(' super int') . '$x = keep("s");',
+            'second.php' => self::declareKeep(' super Cat') . '$x = keep("s");',
+            'third.php' => self::declareKeep('') . '$x = keep("s");',
+        ]);
 
-        $first_context = new Context();
-        $this->analyzeFile($first_path, $first_context);
-        $second_context = new Context();
-        $this->analyzeFile($second_path, $second_context);
-
-        self::assertSame("'s'|int", $first_context->vars_in_scope['$x']->getId());
-        self::assertSame("'s'|Cat", $second_context->vars_in_scope['$x']->getId());
+        foreach (['first.php' => "'s'|int", 'second.php' => "'s'|Cat", 'third.php' => "'s'"] as $file => $type) {
+            $context = new Context();
+            $this->analyzeFile(self::getSourcePath($file), $context);
+            self::assertSame($type, $context->vars_in_scope['$x']->getId(), $file);
+        }
     }
 
     /**
-     * Analysing an included file leaves the including file the declarations it uses
+     * An included file has the lower bound of its own declaration, and leaves the including file the one of its own
      */
     public function testConditionalDeclarationKeepsItsLowerBoundAfterAnInclude(): void
     {
+        $this->addSourceFiles([
+            'inc.php' => self::declareKeep(' super int') . '$included = keep("s");',
+            'root.php' => 'final class Cat {}' . self::declareKeep(' super Cat', 'return new Cat();') . '
+                $before = keep("s");
+                include __DIR__ . "/inc.php";
+                $after = keep("s");',
+        ]);
+
+        $context = new Context();
+        $this->analyzeFile(self::getSourcePath('root.php'), $context);
+
+        self::assertSame("'s'|Cat", $context->vars_in_scope['$before']->getId());
+        self::assertSame("'s'|int", $context->vars_in_scope['$included']->getId());
+        self::assertSame("'s'|Cat", $context->vars_in_scope['$after']->getId());
+    }
+
+    /**
+     * A trait calls the function its own file declares, whatever the file of the class using it declares
+     */
+    public function testConditionalDeclarationOfTheFileOfATrait(): void
+    {
+        $this->addSourceFiles([
+            'Trait.php' => self::declareKeep(' super int') . '
+                trait Keeps { public function f(): string { return keep("s"); } }',
+            'other.php' => self::declareKeep(''),
+            'C.php' => 'final class C { use Keeps; }',
+        ]);
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage("'s'|int");
+        $this->analyzeFile(self::getSourcePath('C.php'), new Context());
+    }
+
+    /**
+     * An include in a trait leaves the file of the class using it the lower bound of its own declaration
+     */
+    public function testConditionalDeclarationAfterATraitWithAnInclude(): void
+    {
+        $this->addSourceFiles([
+            'empty.php' => 'echo 1;',
+            'Trait.php' => self::declareKeep('') . '
+                trait Includes { public function f(): void { include __DIR__ . "/empty.php"; } }',
+            'C.php' => self::declareKeep(' super int') . '
+                final class C { use Includes; }
+                final class D { public function g(): string { return keep("s"); } }',
+        ]);
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage("'s'|int");
+        $this->analyzeFile(self::getSourcePath('C.php'), new Context());
+    }
+
+    /**
+     * @param array<string, string> $files the code of each file, by name
+     */
+    private function addSourceFiles(array $files): void
+    {
         $this->project_analyzer->setPhpVersion('8.1', 'tests');
-        $directory = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
-        $declaration = static fn(string $name, string $bound, string $body): string => '
-            if (!function_exists("' . $name . '")) {
+
+        foreach ($files as $name => $code) {
+            $this->addFile(self::getSourcePath($name), '<?php ' . $code);
+        }
+    }
+
+    private static function getSourcePath(string $name): string
+    {
+        return (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . $name;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function declareKeep(string $bounds, string $body = 'return $v;'): string
+    {
+        return '
+            if (!function_exists("keep")) {
                 /**
-                 * @template T' . $bound . '
+                 * @template T' . $bounds . '
                  * @param T $v
                  * @return T
                  */
-                function ' . $name . '(mixed $v): mixed { ' . $body . ' }
-            }';
-        $this->addFile($directory . 'other.php', '<?php
-            ' . $declaration('keep', '', 'return $v;') . $declaration('fresh', '', 'return $v;'));
-        $this->addFile($directory . 'inc.php', '<?php
-            $included = keep(1);');
-        $this->addFile($directory . 'root.php', '<?php
-            final class Cat {}
-            ' . $declaration('keep', ' super Cat', 'return $v;') . '
-            $before = keep(1);
-            include __DIR__ . "/inc.php";
-            $after = keep(1);
-            ' . $declaration('fresh', ' super Cat', 'return new Cat();'));
-
-        $context = new Context();
-        $this->analyzeFile($directory . 'root.php', $context);
-
-        self::assertSame('1|Cat', $context->vars_in_scope['$before']->getId());
-        self::assertSame('1|Cat', $context->vars_in_scope['$included']->getId());
-        self::assertSame('1|Cat', $context->vars_in_scope['$after']->getId());
+                function keep(mixed $v): mixed { ' . $body . ' }
+            }
+            ';
     }
 
     /**
      * @return string the type of `$x` after the code
      */
-    private function analyzeWithStub(string $stub, string $code): string
+    private function analyzeWithStub(string $stub, string $code, ?string $vendor_code = null): string
     {
         $config = TestConfig::loadFromXML(
             dirname(__DIR__, 2),
@@ -673,6 +615,10 @@ final class TemplateLowerBoundTest extends TestCase
         $this->project_analyzer->setPhpVersion('8.1', 'tests');
         $config->setIncludeCollector(new IncludeCollector());
         $config->visitComposerAutoloadFiles($this->project_analyzer, null);
+
+        if ($vendor_code !== null) {
+            $this->addFile((string) getcwd() . '/vendor/library.php', $vendor_code);
+        }
 
         $file_path = (string) getcwd() . '/src/somefile.php';
         $this->addFile($file_path, $code);
@@ -785,26 +731,19 @@ final class TemplateLowerBoundTest extends TestCase
             ],
             'defaultWithinBothBounds' => [
                 'code' => self::ANIMAL_HIERARCHY . '
-
                     /**
                      * @template A
-                     * @template T super Cat = Animal
+                     * @template T of Animal super Kitten = Cat
                      */
                     final class Pair {
                         /** @return T */
-                        public function second(): mixed {
-                            throw new Exception();
-                        }
+                        public function second(): mixed { throw new Exception(); }
                     }
-
                     /** @return Pair<int> */
-                    function makePair(): Pair {
-                        throw new Exception();
-                    }
-
+                    function makePair(): Pair { throw new Exception(); }
                     $second = makePair()->second();',
                 'assertions' => [
-                    '$second===' => 'Animal',
+                    '$second===' => 'Cat',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -849,16 +788,20 @@ final class TemplateLowerBoundTest extends TestCase
                     /** @param Described<Cat> $d */
                     function described(Described $d): void {}',
             ],
+            'spacedArrayBeforeTheLowerBound' => [
+                'code' => self::ANIMALS . '
+                    /** @template T of int [] super int[] */
+                    final class Rows {}
+                    /** @param Rows<int[]> $r */
+                    function rows(Rows $r): void {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
 
             // explicit type arguments
             'sinkOfCatOrInt' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /** @template T super Cat */
-                    final class Sink {
-                        /** @param T $v */
-                        public function put(mixed $v): void {}
-                    }
+                'code' => self::ANIMAL_SINK . '
 
                     /** @param Sink<Cat|int> $s */
                     function f(Sink $s): void {}',
@@ -917,51 +860,6 @@ final class TemplateLowerBoundTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'covariantProjectionOfAnimal' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /** @template T super Cat */
-                    final class Sink {
-                        /** @param T $v */
-                        public function put(mixed $v): void {}
-                    }
-
-                    /** @param Sink<covariant Animal> $s */
-                    function f(Sink $s): void {}',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
-            ],
-            'contravariantProjectionOfAnimal' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /** @template T super Cat */
-                    final class Sink {
-                        /** @param T $v */
-                        public function put(mixed $v): void {}
-                    }
-
-                    /** @param Sink<contravariant Animal> $s */
-                    function f(Sink $s): void {}',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
-            ],
-            'starProjection' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /** @template T super Cat */
-                    final class Sink {
-                        /** @param T $v */
-                        public function put(mixed $v): void {}
-                    }
-
-                    /** @param Sink<*> $s */
-                    function f(Sink $s): void {}',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
-            ],
             'projectedTypeArgumentAboveGenericLowerBound' => [
                 'code' => self::ANIMALS . '
                     /** @template T */
@@ -997,13 +895,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'starPutsCat' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /** @template T super Cat */
-                    final class Sink {
-                        /** @param T $v */
-                        public function put(mixed $v): void {}
-                    }
+                'code' => self::ANIMAL_SINK . '
 
                     /** @param Sink<*> $s */
                     function f(Sink $s): void {
@@ -1013,14 +905,27 @@ final class TemplateLowerBoundTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'covariantAnimalPutsCat' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /** @template T super Cat */
-                    final class Sink {
-                        /** @param T $v */
-                        public function put(mixed $v): void {}
+            'starOfSiblingTakesTheLowerBoundInAReadBound' => [
+                'code' => self::ANIMALS . '
+                    /**
+                     * @template T of Animal super Cat
+                     * @template U of callable(T): void
+                     */
+                    interface Handler {
+                        /** @return U */
+                        public function handler(): callable;
                     }
+                    /** @param Handler<*, contravariant callable(Animal): void> $h */
+                    function f(Handler $h): void {
+                        $handler = $h->handler();
+                        $handler(new Cat());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'covariantAnimalPutsCat' => [
+                'code' => self::ANIMAL_SINK . '
 
                     /** @param Sink<covariant Animal> $s */
                     function f(Sink $s): void {
@@ -1031,34 +936,11 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'contravariantAnimalPutsAnimal' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /** @template T super Cat */
-                    final class Sink {
-                        /** @param T $v */
-                        public function put(mixed $v): void {}
-                    }
+                'code' => self::ANIMAL_SINK . '
 
                     /** @param Sink<contravariant Animal> $s */
                     function f(Sink $s): void {
                         $s->put(new Animal());
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
-            ],
-            'methodTemplateReturnsItsValue' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    final class Keeper {
-                        /**
-                         * @template U super Cat
-                         * @param U $u
-                         * @return U
-                         */
-                        public function m(mixed $u): mixed {
-                            return $u;
-                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -1167,6 +1049,50 @@ final class TemplateLowerBoundTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'traitLowerBoundNamesTheUsingClassAtAnyDepth' => [
+                'code' => '<?php
+                    class Base {}
+                    trait Makes {
+                        /**
+                         * @template T super list<self>
+                         * @param T $x
+                         * @return T
+                         */
+                        public function all(mixed $x): mixed { return [$this]; }
+                        /**
+                         * @template T super parent
+                         * @param T $x
+                         * @return T
+                         */
+                        public function up(mixed $x): mixed { return new Base(); }
+                    }
+                    final class Child extends Base { use Makes; }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'inheritedDocblockBindsTheLowerBound' => [
+                'code' => self::ANIMALS . '
+                    /** @template E */
+                    interface Source {
+                        /**
+                         * @template U super E
+                         * @param callable(U): void $cb
+                         * @return U
+                         */
+                        public function run(callable $cb): mixed;
+                    }
+                    /** @implements Source<Cat> */
+                    final class CatSource implements Source {
+                        public function run(callable $cb): mixed {
+                            $cb(new Cat());
+                            return new Cat();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'inheritedStaticLowerBoundIsTheCalledClass' => [
                 'code' => '<?php
                     class Base {
@@ -1184,78 +1110,25 @@ final class TemplateLowerBoundTest extends TestCase
             ],
 
             // inference
-            'keepCat' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
+            'argumentIsJoinedWithTheLowerBound' => [
+                'code' => self::ANIMALS . '
                     /**
                      * @template T super Cat
                      * @param T $v
                      * @return T
                      */
-                    function keep(mixed $v): mixed {
-                        return $v;
-                    }
-
-                    $x = keep(new Cat());',
+                    function keep(mixed $v): mixed { return $v; }
+                    $cat = keep(new Cat());
+                    $kitten = keep(new Kitten());
+                    $animal = keep(new Animal());
+                    $int = keep(1);
+                    $null = keep(null);',
                 'assertions' => [
-                    '$x===' => 'Cat',
-                ],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
-            ],
-            'keepKitten' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /**
-                     * @template T super Cat
-                     * @param T $v
-                     * @return T
-                     */
-                    function keep(mixed $v): mixed {
-                        return $v;
-                    }
-
-                    $x = keep(new Kitten());',
-                'assertions' => [
-                    '$x===' => 'Cat',
-                ],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
-            ],
-            'keepAnimal' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /**
-                     * @template T super Cat
-                     * @param T $v
-                     * @return T
-                     */
-                    function keep(mixed $v): mixed {
-                        return $v;
-                    }
-
-                    $x = keep(new Animal());',
-                'assertions' => [
-                    '$x===' => 'Animal',
-                ],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
-            ],
-            'keepInt' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /**
-                     * @template T super Cat
-                     * @param T $v
-                     * @return T
-                     */
-                    function keep(mixed $v): mixed {
-                        return $v;
-                    }
-
-                    $x = keep(1);',
-                'assertions' => [
-                    '$x===' => '1|Cat',
+                    '$cat===' => 'Cat',
+                    '$kitten===' => 'Cat',
+                    '$animal===' => 'Animal',
+                    '$int===' => '1|Cat',
+                    '$null===' => 'Cat|null',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -1298,6 +1171,27 @@ final class TemplateLowerBoundTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedArgumentTypeCoercion', 'MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'literalClassStringIsNoClassStringOfATemplate' => [
+                'code' => self::ANIMALS . '
+                    /**
+                     * @template U super Cat::class
+                     * @param U $v
+                     * @return U
+                     */
+                    function keepName(mixed $v): mixed { return $v; }
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $name
+                     */
+                    function replaceName(string $name): void {
+                        $r = keepName($name);
+                        /** @psalm-check-type-exact $r = Cat::class|class-string<T> */
+                        echo 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
             'resultOfACallGivenToAHigherOrderFunction' => [
@@ -1371,25 +1265,6 @@ final class TemplateLowerBoundTest extends TestCase
                     $x = mk();',
                 'assertions' => [
                     '$x===' => 'list<Cat>',
-                ],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
-            ],
-            'getOrElseNull' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /**
-                     * @template T super Cat
-                     * @param T $d
-                     * @return T
-                     */
-                    function getOrElse(mixed $d): mixed {
-                        return $d;
-                    }
-
-                    $x = getOrElse(null);',
-                'assertions' => [
-                    '$x===' => 'Cat|null',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -1471,44 +1346,27 @@ final class TemplateLowerBoundTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'instanceMethodTemplate' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
+            'methodTemplate' => [
+                'code' => self::ANIMALS . '
                     final class Keeper {
                         /**
                          * @template U super Cat
                          * @param U $u
                          * @return U
                          */
-                        public function m(mixed $u): mixed {
-                            return $u;
-                        }
-                    }
-
-                    $x = (new Keeper())->m(1);',
-                'assertions' => [
-                    '$x===' => '1|Cat',
-                ],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
-            ],
-            'staticMethodTemplate' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    final class Keeper {
+                        public function m(mixed $u): mixed { return $u; }
                         /**
                          * @template U super Cat
                          * @param U $u
                          * @return U
                          */
-                        public static function s(mixed $u): mixed {
-                            return $u;
-                        }
+                        public static function s(mixed $u): mixed { return $u; }
                     }
-
-                    $x = Keeper::s(1);',
+                    $x = (new Keeper())->m(1);
+                    $y = Keeper::s(1);',
                 'assertions' => [
                     '$x===' => '1|Cat',
+                    '$y===' => '1|Cat',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -1609,20 +1467,71 @@ final class TemplateLowerBoundTest extends TestCase
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.1',
             ],
+            'firstClassCallableKeepsTheOtherTemplates' => [
+                'code' => self::ANIMALS . '
+                    final class Pairs {
+                        /**
+                         * @template A super Cat
+                         * @template B
+                         * @param A $a
+                         * @param B $b
+                         * @return B
+                         */
+                        public static function second(mixed $a, mixed $b): mixed { return $b; }
+                    }
+                    /**
+                     * @template A super Cat
+                     * @template B
+                     * @param A $a
+                     * @param B $b
+                     * @return B
+                     */
+                    function second(mixed $a, mixed $b): mixed { return $b; }
+                    $f = Pairs::second(...);
+                    $x = $f(1, "ok");
+                    $g = second(...);
+                    $y = $g(1, "ok");',
+                'assertions' => [
+                    '$x===' => "'ok'",
+                    '$y===' => "'ok'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'closureLiteralOfLowerBoundIsErased' => [
                 'code' => self::ANIMALS . '
                     $f =
                         /**
                          * @template T super Cat
+                         * @template U
                          * @param T $v
-                         * @return T
+                         * @param U $u
+                         * @return array{T, U}
                          */
-                        function (mixed $v): mixed { return $v; };
-                    $x = $f(1);',
+                        function (mixed $v, mixed $u): array { return [$v, $u]; };
+                    $x = $f(1, 2);',
                 'assertions' => [
-                    '$x===' => 'mixed',
+                    '$x===' => 'list{mixed, 2}',
                 ],
-                'ignored_issues' => ['MixedAssignment'],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureLiteralTemplateBoundedByAnErasedOne' => [
+                'code' => self::ANIMALS . '
+                    $f =
+                        /**
+                         * @template T of Animal super Cat
+                         * @template U of T = T
+                         * @param T $a
+                         * @return list<U>
+                         */
+                        function (Animal $a): array { return []; };
+                    $x = $f(new Cat());',
+                'assertions' => [
+                    '$f===' => 'Closure[pure]<U of Animal = Animal>(Animal):list<U>',
+                    '$x===' => 'list<Animal>',
+                ],
+                'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
             // the closure of a method has its templates at their upper bounds, also when a lower bound names the class's
@@ -1638,35 +1547,17 @@ final class TemplateLowerBoundTest extends TestCase
                         public function orValue(mixed $v): mixed { return $v; }
                     }
                     /** @return Holder<Animal> */
-                    function holder(): Holder { return new Holder(); }
+                    function holder(): Holder { throw new Exception(); }
                     $g = holder()->orValue(...);
-                    $x = $g(1);',
+                    $x = $g(1);
+                    $holder = holder();
+                    $h = $holder->orValue(...);
+                    $y = $h(1);',
                 'assertions' => [
                     '$x===' => 'mixed',
+                    '$y===' => 'mixed',
                 ],
-                'ignored_issues' => ['MixedReturnTypeCoercion', 'MixedAssignment'],
-                'php_version' => '8.1',
-            ],
-            'firstClassCallableThroughTypedReceiver' => [
-                'code' => self::ANIMALS . '
-                    /** @template T */
-                    class Base {
-                        /**
-                         * @template U super T
-                         * @param U $v
-                         * @return U
-                         */
-                        public function pick(mixed $v): mixed { return $v; }
-                    }
-                    /** @return Base<Cat> */
-                    function base(): Base { return new Base(); }
-                    $base = base();
-                    $g = $base->pick(...);
-                    $x = $g(1);',
-                'assertions' => [
-                    '$x===' => 'mixed',
-                ],
-                'ignored_issues' => ['MixedReturnTypeCoercion', 'MixedAssignment'],
+                'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.1',
             ],
             'firstClassCallableOfStaticLowerBound' => [
@@ -1735,6 +1626,22 @@ final class TemplateLowerBoundTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'paramOutWithoutInputIsTheDefault' => [
+                'code' => self::ANIMALS . '
+                    /**
+                     * @template T super Cat = Animal
+                     * @param-out T $out
+                     * @return T
+                     */
+                    function get(mixed &$out = null): mixed { $out = new Cat(); return $out; }
+                    $r = get($o);',
+                'assertions' => [
+                    '$o===' => 'Animal',
+                    '$r===' => 'Animal',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             // `static` in a lower bound is the class of `$this`, final or not, at any depth
             'staticLowerBoundOfFinalClass' => [
                 'code' => '<?php
@@ -1757,6 +1664,23 @@ final class TemplateLowerBoundTest extends TestCase
                     }
                     /** @extends Sink<Good> */
                     final class Good extends Sink {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'lowerBoundWithinAnUpperBoundOfARelatedTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B of A
+                     */
+                    final class Pair {
+                        /**
+                         * @template V of A super B
+                         * @param V $v
+                         */
+                        public function put(mixed $v): void {}
+                    }',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -1799,6 +1723,24 @@ final class TemplateLowerBoundTest extends TestCase
                      */
                     function make(mixed $v): array { /** @var list<U> */ return [$v]; }
                     $x = make(1);',
+                'assertions' => [
+                    '$x===' => 'list<1|Cat>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'chainedDefaultsTakeTheJoin' => [
+                'code' => self::ANIMALS . '
+                    /**
+                     * @template T super Cat
+                     * @template U = T
+                     * @template V = U
+                     * @param T $x
+                     * @param (callable(): V)|null $cb
+                     * @return list<V>
+                     */
+                    function make(mixed $x, ?callable $cb): array { return []; }
+                    $x = make(1, null);',
                 'assertions' => [
                     '$x===' => 'list<1|Cat>',
                 ],
@@ -1869,12 +1811,12 @@ final class TemplateLowerBoundTest extends TestCase
                         public function map(callable $f): Lst { return new Lst(array_map($f, $this->items)); }
                     }
                     $l = new Lst([1, 2]);
-                    $a = $l->map("OrCat::orCat");
-                    $b = $l->map(OrCat::orCat(...));
+                    $a = $l->map("OrCat::orCat")->items;
+                    $b = $l->map(OrCat::orCat(...))->items;
                     $c = array_map(OrCat::orCat(...), [1, 2]);',
                 'assertions' => [
-                    '$a===' => 'Lst<`_1:1|2|Cat>',
-                    '$b===' => 'Lst<`_2:1|2|Cat>',
+                    '$a===' => 'list<1|2|Cat>',
+                    '$b===' => 'list<1|2|Cat>',
                     '$c===' => 'list{mixed, mixed}',
                 ],
                 'ignored_issues' => [],
@@ -1923,55 +1865,47 @@ final class TemplateLowerBoundTest extends TestCase
                     each(1, function ($v): void {
                         /** @psalm-check-type-exact $v = 1|Cat */
                         echo 1;
-                    });',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
-            ],
-            'callbackOfLowerBoundForSubtypeValue' => [
-                'code' => self::ANIMALS . '
-                    /**
-                     * @template T super Cat
-                     * @param T $v
-                     * @param callable(T): void $cb
-                     */
-                    function each(mixed $v, callable $cb): void { $cb(new Cat()); }
+                    });
                     each(new Kitten(), function (Cat $c): void {});
                     each(new Kitten(), function (mixed $c): void {});',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-
-            // construction
-            'holderOfInt' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
+            'closureParamOfAMethodTemplateAboveTheJoinedClassTemplate' => [
+                'code' => self::ANIMALS . '
                     /** @template T super Cat */
-                    final class Holder {
-                        /** @param T $v */
-                        public function __construct(public mixed $v) {}
+                    final class Runner {
+                        /**
+                         * @template U super T
+                         * @param T $x
+                         * @param U $y
+                         * @param callable(U): void $cb
+                         */
+                        public static function run(mixed $x, mixed $y, callable $cb): void { $cb($y); }
                     }
-
-                    $x = (new Holder(1))->v;',
-                'assertions' => [
-                    '$x===' => '1|Cat',
-                ],
+                    Runner::run(1, 2, function ($v): void {
+                        /** @psalm-check-type-exact $v = 1|2|Cat */
+                        echo 1;
+                    });',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'holderOfAnimal' => [
-                'code' => self::ANIMAL_HIERARCHY . '
 
+            // construction
+            'holderJoinsLowerBound' => [
+                'code' => self::ANIMALS . '
                     /** @template T super Cat */
                     final class Holder {
                         /** @param T $v */
                         public function __construct(public mixed $v) {}
                     }
-
-                    $x = (new Holder(new Animal()))->v;',
+                    $x = (new Holder(1))->v;
+                    $y = (new Holder(new Animal()))->v;',
                 'assertions' => [
-                    '$x===' => 'Animal',
+                    '$x===' => '1|Cat',
+                    '$y===' => 'Animal',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -2009,8 +1943,11 @@ final class TemplateLowerBoundTest extends TestCase
                          * @return U
                          */
                         public function make(Animal $a): Animal { return $a; }
-                    }',
-                'assertions' => [],
+                    }
+                    $x = (new CatFactory())->make(new Kitten());',
+                'assertions' => [
+                    '$x===' => 'Cat',
+                ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
@@ -2047,8 +1984,10 @@ final class TemplateLowerBoundTest extends TestCase
                          */
                         public function keep(mixed $u): mixed { return $u; }
                     }
+                    $parent = (new Keeper())->keep(1);
                     $x = (new AnyKeeper())->keep(1);',
                 'assertions' => [
+                    '$parent===' => '1|Cat',
                     '$x===' => '1',
                 ],
                 'ignored_issues' => [],
@@ -2455,13 +2394,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'starRejectsInt' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /** @template T super Cat */
-                    final class Sink {
-                        /** @param T $v */
-                        public function put(mixed $v): void {}
-                    }
+                'code' => self::ANIMAL_SINK . '
 
                     /** @param Sink<*> $s */
                     function f(Sink $s): void {
@@ -2472,13 +2405,7 @@ final class TemplateLowerBoundTest extends TestCase
                 'php_version' => '8.1',
             ],
             'covariantAnimalRejectsAnimal' => [
-                'code' => self::ANIMAL_HIERARCHY . '
-
-                    /** @template T super Cat */
-                    final class Sink {
-                        /** @param T $v */
-                        public function put(mixed $v): void {}
-                    }
+                'code' => self::ANIMAL_SINK . '
 
                     /** @param Sink<covariant Animal> $s */
                     function f(Sink $s): void {
@@ -2585,6 +2512,69 @@ final class TemplateLowerBoundTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'invariantParameterOfCallableArray' => [
+                'code' => self::ANIMALS . '
+                    /** @template E */
+                    final class Box {
+                        /** @param E $v */
+                        public function __construct(public mixed $v) {}
+                    }
+                    final class Filler {
+                        /**
+                         * @template T super Cat
+                         * @param Box<T> $b
+                         */
+                        public static function fill(Box $b): void { $b->v = new Cat(); }
+                    }
+                    /** @param callable(Box<int>): void $c */
+                    function run(callable $c): void { $c(new Box(1)); }
+                    run([Filler::class, "fill"]);',
+                'error_message' => 'expects callable[impure](Box<int>):void, but callable[impure](Box<Cat|int>):void provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'invariantParameterOfCallableString' => [
+                'code' => self::ANIMALS . '
+                    /** @template E */
+                    final class Box {
+                        /** @param E $v */
+                        public function __construct(public mixed $v) {}
+                    }
+                    final class Filler {
+                        /**
+                         * @template T super Cat
+                         * @param Box<T> $b
+                         */
+                        public static function fill(Box $b): void { $b->v = new Cat(); }
+                    }
+                    /** @param callable(Box<int>): void $c */
+                    function run(callable $c): void { $c(new Box(1)); }
+                    run("Filler::fill");',
+                'error_message' => 'expects callable[impure](Box<int>):void, but callable[impure](Box<Cat|int>):void provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'invariantParameterOfFirstClassCallable' => [
+                'code' => self::ANIMALS . '
+                    /** @template E */
+                    final class Box {
+                        /** @param E $v */
+                        public function __construct(public mixed $v) {}
+                    }
+                    final class Filler {
+                        /**
+                         * @template T super Cat
+                         * @param Box<T> $b
+                         */
+                        public static function fill(Box $b): void { $b->v = new Cat(); }
+                    }
+                    /** @param callable(Box<int>): void $c */
+                    function run(callable $c): void { $c(new Box(1)); }
+                    run(Filler::fill(...));',
+                'error_message' => 'expects callable[impure](Box<int>):void, but Closure[impure](Box<Cat|int>):void provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             // a literal argument of a template with a lower bound is checked as any other
             'literalArgumentOfFlooredTemplateIsNotTheTemplate' => [
                 'code' => '<?php
@@ -2631,6 +2621,27 @@ final class TemplateLowerBoundTest extends TestCase
                         }
                     }',
                 'error_message' => 'Argument 1 expects T:fn-sink::run as mixed, but Other&static provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'staticOfAnotherClassIsNotTheStaticLowerBoundOfATrait' => [
+                'code' => '<?php
+                    class Other {
+                        /** @param Closure(static): void $f */
+                        public function tap(Closure $f): void { $f($this); }
+                    }
+                    trait Runs {
+                        /**
+                         * @template T super static
+                         * @param callable(T): void $f
+                         */
+                        public function run(callable $f, Other $o): void {
+                            $f($this);
+                            $o->tap(function ($g) use ($f): void { $f($g); });
+                        }
+                    }
+                    class Sink { use Runs; }',
+                'error_message' => 'Argument 1 expects T:fn-runs::run as mixed, but Other&static provided',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -2750,6 +2761,25 @@ final class TemplateLowerBoundTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'narrowedTemplateDoesNotTakeItsLowerBound' => [
+                'code' => '<?php
+                    /**
+                     * @template V super int
+                     * @param V $x
+                     * @return V
+                     */
+                    function give(mixed $x): mixed { return 1; }
+                    /**
+                     * @template T super int
+                     * @param T $x
+                     */
+                    function f(mixed $x): void {
+                        if (is_string($x)) { echo strlen(give($x)); }
+                    }',
+                'error_message' => 'as string)|int provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
 
             // construction
             'constructorInvariantArgumentBelowLowerBound' => [
@@ -2781,6 +2811,43 @@ final class TemplateLowerBoundTest extends TestCase
                     }
                     new ContraHolder(function (int $i): void {});',
                 'error_message' => 'int does not contain its lower bound Cat',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'constructorTemplateAboveTheJoinedClassTemplate' => [
+                'code' => self::ANIMALS . '
+                    /** @template T super Cat */
+                    final class Runner {
+                        /**
+                         * @template U super T
+                         * @param T $x
+                         * @param callable(U): void $f
+                         */
+                        public function __construct(mixed $x, callable $f) { $f(new Cat()); }
+                    }
+                    new Runner(1, function (int $i): void {});',
+                'error_message' => 'int does not contain its lower bound 1|Cat',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'inheritedConstructorTemplateAboveTheJoinedClassTemplate' => [
+                'code' => self::ANIMALS . '
+                    /** @template V */
+                    class Base {
+                        /**
+                         * @template U super V
+                         * @param V $x
+                         * @param callable(U): void $f
+                         */
+                        public function __construct(mixed $x, callable $f) { $f($x); }
+                    }
+                    /**
+                     * @template W super Cat
+                     * @extends Base<W>
+                     */
+                    final class Child extends Base {}
+                    new Child(1, function (int $i): void {});',
+                'error_message' => 'int does not contain its lower bound 1|Cat',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -2861,22 +2928,77 @@ final class TemplateLowerBoundTest extends TestCase
                     /** @template T */
                     class Base {
                         /**
+                         * @template I
                          * @template U super T
+                         * @param I $i
                          * @param U $u
                          * @return U
                          */
-                        public function keep(mixed $u): mixed { return $u; }
+                        public function keep(mixed $i, mixed $u): mixed { return $u; }
                     }
                     /** @extends Base<Kitten> */
                     final class KittenBase extends Base {
                         /**
-                         * @template U super Cat
-                         * @param U $u
-                         * @return U
+                         * @template I
+                         * @template V super Cat
+                         * @param I $i
+                         * @param V $u
+                         * @return V
                          */
-                        public function keep(mixed $u): mixed { return $u; }
+                        public function keep(mixed $i, mixed $u): mixed { return $u; }
                     }',
-                'error_message' => 'is not within the lower bound Kitten of the corresponding template',
+                'error_message' => 'Template V of method KittenBase::keep has the lower bound Cat, which is not within the lower bound Kitten',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'overrideOfATraitBindsSelfToTheClassUsingIt' => [
+                'code' => '<?php
+                    interface Contract {
+                        /**
+                         * @template T super Child
+                         * @param callable(T): void $f
+                         */
+                        public function run(callable $f): void;
+                    }
+                    trait Runs {
+                        /**
+                         * @template T super self
+                         * @param callable(T): void $f
+                         */
+                        public function run(callable $f): void {}
+                    }
+                    class Base { use Runs; }
+                    final class Child extends Base implements Contract {}',
+                'error_message' => 'has the lower bound Base, which is not within the lower bound Child',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'overrideOfAGenericStaticBindsTheParentsArguments' => [
+                'code' => '<?php
+                    /**
+                     * @template X
+                     * @template Y
+                     */
+                    abstract class Base {
+                        /**
+                         * @template U super static<int, string>
+                         * @param callable(U): void $f
+                         */
+                        abstract public function run(callable $f): void;
+                    }
+                    /**
+                     * @template A
+                     * @template B
+                     * @extends Base<B, A>
+                     */
+                    final class Same extends Base {
+                        /**
+                         * @template U super static<int, string>
+                         * @param callable(U): void $f
+                         */
+                        public function run(callable $f): void {}
+                    }',
+                'error_message' => 'has the lower bound Same<int, string>, which is not within the lower bound Same<string, int> of',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
