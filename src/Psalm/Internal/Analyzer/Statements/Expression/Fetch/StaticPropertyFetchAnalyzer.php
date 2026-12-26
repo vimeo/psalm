@@ -361,6 +361,16 @@ final class StaticPropertyFetchAnalyzer
                     return false;
                 }
 
+                if ($property?->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+                    ClassLikeAnalyzer::checkPrivateMemberThroughStatic(
+                        $statements_analyzer,
+                        $context,
+                        $class,
+                        'property',
+                        '$' . $prop_name,
+                    );
+                }
+
                 if ($codebase->alter_code) {
                     self::handleMigration(
                         $statements_analyzer,

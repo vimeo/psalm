@@ -869,6 +869,16 @@ final class ClassConstAnalyzer
             $const_name,
         );
 
+        if ($const_storage?->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+            ClassLikeAnalyzer::checkPrivateMemberThroughStatic(
+                $statements_analyzer,
+                $context,
+                $stmt->class,
+                'constant',
+                $const_name,
+            );
+        }
+
         $codebase->addReferenceToClassConstant(
             $fq_class_name_lc,
             $const_name,
