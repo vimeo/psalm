@@ -2421,6 +2421,74 @@ final class MagicPropertyTest extends TestCase
                         }
                     }',
             ],
+            'undeclaredPropertyWrittenThroughSetIsReadThroughGet' => [
+                'code' => '<?php
+                    final class Prop {
+                        public function __construct(public string $value) {}
+                    }
+
+                    final class Event {
+                        /** @var array<string, Prop> */
+                        private array $props = [];
+
+                        public function __get(string $name): ?Prop {
+                            return $this->props[$name] ?? null;
+                        }
+
+                        public function __set(string $name, ?string $value): void {
+                            $this->props[$name] = new Prop((string) $value);
+                        }
+                    }
+
+                    final class Bag {
+                        /** @var array<string, int|string> */
+                        private array $items = [];
+
+                        public function __get(string $name): int|string|null {
+                            return $this->items[$name] ?? null;
+                        }
+
+                        public function __set(string $name, int|string $value): void {
+                            $this->items[$name] = $value;
+                        }
+                    }
+
+                    final class Transfer {
+                        private ?Prop $connection = null;
+
+                        /** @return string|bool */
+                        public function __get(string $name) {
+                            return $name;
+                        }
+
+                        public function __set(string $name, Prop|false $value): void {
+                            $this->connection = $value ?: null;
+                        }
+                    }
+
+                    $event = new Event();
+                    $written = $event->start = "2020-01-01";
+                    $read = $event->start;
+                    $event->end = rand(0, 1) ? "2020-01-02" : null;
+                    $end = $event->end;
+
+                    $transfer = new Transfer();
+                    $transfer->link = rand(0, 1) ? new Prop("a") : false;
+                    $link = $transfer->link;
+
+                    $bag = new Bag();
+                    $bag->item = "a";
+                    $item = $bag->item;',
+                'assertions' => [
+                    '$written===' => "'2020-01-01'",
+                    '$read===' => 'Prop|null',
+                    '$end===' => 'Prop|null',
+                    '$link' => 'Prop|false',
+                    '$item===' => "'a'",
+                ],
+                'ignored_issues' => ['UndefinedMagicPropertyAssignment', 'UndefinedMagicPropertyFetch'],
+                'php_version' => '8.0',
+            ],
             /**
              * With a magic getter and no annotations specifying properties or types, we can
              * get anything we want with any variable name. The magic getter is trusted to figure
