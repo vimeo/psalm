@@ -25,30 +25,34 @@ use Psalm\Issue\UncheckedTest;
 use Psalm\Issue\UnusedParam;
 use Psalm\Issue\UnusedPsalmSuppress;
 use Psalm\Storage\ClassLikeStorage;
+use UnexpectedValueException;
 
 use function array_column;
 use function array_diff_key;
-use function array_fill_keys;
 use function array_filter;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function array_reverse;
-use function array_unique;
+use function array_shift;
 use function array_values;
 use function count;
 use function dirname;
+use function file_exists;
 use function fopen;
 use function fwrite;
 use function implode;
 use function in_array;
 use function is_dir;
+use function is_file;
+use function is_link;
 use function json_decode;
 use function ksort;
 use function levenshtein;
 use function preg_match;
 use function preg_match_all;
 use function realpath;
+use function sort;
 use function str_contains;
 use function str_starts_with;
 use function strlen;
@@ -138,27 +142,28 @@ final class TestRun
             return null;
         }
 
-        $directory = dirname((string) $this->codebase->config->source_filename);
-        $fixtures = $this->getProjectFilesIn($directory . '/fixtures', $project_files);
-        $this->support = $this->getProjectFilesIn($directory . '/support', $project_files);
+        $directory = dirname((string) $this->codebase->config->source_filename) . DIRECTORY_SEPARATOR;
+        $directories = [];
+        $fixtures = $this->getProjectFilesIn($directory . 'fixtures', $project_files, $directories);
+        $this->support = $this->getProjectFilesIn($directory . 'support', $project_files, $directories);
 
         foreach ($this->selection as $path) {
-            if (!isset($fixtures[$path])
-                && !isset($this->support[$path])
-                && !self::isInDirectory($path, realpath($directory . '/fixtures'))
-                && !self::isInDirectory($path, realpath($directory . '/support'))
-            ) {
+            if (!isset($fixtures[$path]) && !isset($this->support[$path]) && !self::isInAny($path, $directories)) {
                 CliUtils::rejectUsage(
                     '--test only takes paths in fixtures/ and support/ next to the config, not ' . $path,
                 );
             }
 
-            $files = is_dir($path)
-                ? [...$this->getFiles($path), ...$this->getProjectFilesIn($path, $project_files)]
-                : [$path];
+            if (is_dir($path)) {
+                // check() reports the links that the config doesn't include
+                $files = $this->getProjectFilesIn($path, $project_files)
+                    + $this->getFiles($path, is_analyzed: false, follows_links: false);
 
-            if ($files === []) {
-                CliUtils::rejectUsage('There is no PHP file in ' . $path);
+                if ($files === [] && $this->getFiles($path, is_analyzed: false) === []) {
+                    CliUtils::rejectUsage('There is no PHP file in ' . $path);
+                }
+            } else {
+                $files = [$path => $path];
             }
 
             foreach ($files as $file) {
@@ -166,9 +171,9 @@ final class TestRun
                 if (!isset($project_files[$file]) || $this->codebase->config->mustBeIgnored($file)) {
                     CliUtils::rejectUsage('--test cannot check ' . $file . ': it is not in <projectFiles>');
                 }
-
-                $this->selected[$file] = $file;
             }
+
+            $this->selected += $files;
         }
 
         $this->left_out = array_diff_key($fixtures, $this->support, $this->selected);
@@ -180,22 +185,33 @@ final class TestRun
 
     /**
      * @param array<string, string> $project_files
-     * @return array<string, string> with those that a link in the directory points to
+     * @param array<string, true> $directories gets the real paths of the directory and of those its links lead to
+     * @return array<string, string> with those that a link in the directory leads to
      */
-    private function getProjectFilesIn(string $directory, array $project_files): array
+    private function getProjectFilesIn(string $directory, array $project_files, array &$directories = []): array
     {
-        $real_path = realpath($directory);
+        $real_paths = [];
+        $files = $this->getFiles($directory, is_analyzed: false, seen: $real_paths);
+        $directories += $real_paths;
 
-        return array_filter($project_files, static fn(string $file): bool => self::isInDirectory($file, $real_path))
-            + array_intersect_key($project_files, array_fill_keys($this->getFiles($directory), true));
+        // <projectFiles> may name a file with another extension
+        return array_intersect_key($project_files, $files)
+            + array_filter($project_files, static fn(string $file): bool => self::isInAny($file, $real_paths));
     }
 
     /**
+     * @param array<string, true> $directories
      * @psalm-pure
      */
-    private static function isInDirectory(string $path, string|false $directory): bool
+    private static function isInAny(string $path, array $directories): bool
     {
-        return $directory !== false && str_starts_with($path . DIRECTORY_SEPARATOR, $directory . DIRECTORY_SEPARATOR);
+        foreach ($directories as $directory => $_) {
+            if (str_starts_with($path . DIRECTORY_SEPARATOR, $directory . DIRECTORY_SEPARATOR)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -222,12 +238,16 @@ final class TestRun
         }
 
         $config_path = (string) $this->codebase->config->source_filename;
-        $fixtures = $this->selection === null
-            ? $this->getFiles(dirname($config_path) . '/fixtures')
-            : array_keys($this->selected);
-        $files = [...$fixtures, ...$this->getFiles(dirname($config_path) . '/support'), ...array_keys($this->analyzed)];
+        $directory = dirname($config_path) . DIRECTORY_SEPARATOR;
+        $fixtures = $this->selection === null ? $this->getFiles($directory . 'fixtures') : $this->selected;
 
-        if ($fixtures === []) {
+        // the links in a selected directory
+        foreach ($this->selection ?? [] as $path) {
+            $fixtures += is_dir($path) ? $this->getFiles($path) : [];
+        }
+
+        // unless a link that is reported may lead to one
+        if ($fixtures === [] && $this->is_complete) {
             $this->report(UncheckedTest::class, 'There is no PHP file in fixtures/ next to the config', $config_path);
         }
 
@@ -237,7 +257,9 @@ final class TestRun
             $this->report(UncheckedTest::class, $message, $path);
         }
 
-        foreach (array_unique([...$files, ...array_keys($this->calls)]) as $path) {
+        $files = $fixtures + $this->getFiles($directory . 'support') + $this->analyzed + $this->calls;
+
+        foreach (array_keys($files) as $path) {
             // a worker may have seen other contents than this process
             $this->codebase->file_provider->forgetContents($path);
             $contents = $this->codebase->file_provider->getContents($path);
@@ -300,13 +322,86 @@ final class TestRun
     }
 
     /**
-     * @return list<string>
+     * The files in the directory, and those the analysis reached behind its links to other directories: it only does if
+     * the config includes them. Reports each link that leads to a file it didn't reach, or nowhere.
+     *
+     * @param bool $is_analyzed false before the analysis: returns the files behind all links, and reports nothing
+     * @param array<string, true> $seen gets the real paths of the directory and of those its links lead to
+     * @return array<string, string>
      */
-    private function getFiles(string $directory): array
-    {
+    private function getFiles(
+        string $directory,
+        bool $is_analyzed = true,
+        bool $follows_links = true,
+        array &$seen = [],
+    ): array {
         $extensions = $this->codebase->config->getFileExtensions();
+        $files = [];
+        $directories = is_dir($directory) ? [$directory] : [];
 
-        return is_dir($directory) ? $this->codebase->file_provider->getFilesInDir($directory, $extensions) : [];
+        while ($directories !== []) {
+            // of several links to a directory, the first one is reported
+            sort($directories);
+            $path = array_shift($directories);
+            $real_path = (string) realpath($path);
+
+            if (isset($seen[$real_path])) {
+                continue;
+            }
+
+            $seen[$real_path] = true;
+            $links = [];
+
+            try {
+                $found = $this->codebase->file_provider->getFilesInDir(
+                    $path,
+                    $extensions,
+                    static function (string $entry) use (&$links): bool {
+                        $is_listed = !is_link($entry) || (file_exists($entry) && !is_dir($entry));
+
+                        if (!$is_listed) {
+                            $links[] = $entry;
+                        }
+
+                        return $is_listed;
+                    },
+                );
+            } catch (UnexpectedValueException) {
+                if ($is_analyzed) {
+                    $message = 'Psalm could not read all of this directory: check its permissions';
+                    $this->report(UncheckedTest::class, $message, $path);
+                }
+
+                continue;
+            }
+
+            sort($found);
+
+            foreach ($found as $file) {
+                if ($is_analyzed
+                    && $path !== $directory
+                    && !isset($files[$file])
+                    && !isset($this->analyzed[$file])
+                ) {
+                    $message = 'Psalm did not analyze ' . $this->codebase->config->shortenFileName($file)
+                        . ' behind this link. Include it in <projectFiles>';
+                    $this->report(UncheckedTest::class, $message, $path);
+                    continue 2;
+                }
+
+                $files[$file] = $file;
+            }
+
+            foreach ($links as $link) {
+                if (file_exists($link)) {
+                    $directories = $follows_links ? [...$directories, $link] : $directories;
+                } elseif ($is_analyzed) {
+                    $this->report(UncheckedTest::class, 'The target of this link does not exist', $link);
+                }
+            }
+        }
+
+        return $files;
     }
 
     /**
@@ -611,6 +706,11 @@ final class TestRun
      */
     private function report(string $issue, string $message, string $path, int $from = 0, int $to = 0): void
     {
+        if (!is_file($path)) {
+            // the location reads its file, and a link to a directory or to nothing has no contents
+            $this->codebase->file_provider->addTemporaryFileChanges($path, '');
+        }
+
         $contents = $this->codebase->file_provider->getContents($path);
         $location = new Raw($contents, $path, $this->codebase->config->shortenFileName($path), $from, $to);
         $this->result[$path][] = (new $issue($message, $location))->toIssueData(IssueData::SEVERITY_ERROR);
