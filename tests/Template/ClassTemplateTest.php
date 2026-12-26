@@ -4077,6 +4077,89 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => ['InvalidClass'],
                 'php_version' => '8.0',
             ],
+            'staticCallNamingTheClassInfersItsTemplateFromUnpackedAndByReferenceArguments' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /**
+                         * @param T $first
+                         * @param T ...$rest
+                         * @return self<T>
+                         */
+                        public static function of(mixed $first, mixed ...$rest): self {
+                            return new self([$first, ...array_values($rest)]);
+                        }
+
+                        /**
+                         * @param T $first
+                         * @param list<T> $rest
+                         * @return self<T>
+                         */
+                        public static function wrap(mixed $first, array &$rest): self {
+                            return new self([$first, ...$rest]);
+                        }
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    $unpacked = Collection::of(0, ...$ints);
+                    $by_ref = Collection::wrap("a", $ints);',
+                'assertions' => [
+                    '$unpacked===' => 'Collection<int>',
+                    '$by_ref===' => "Collection<'a'|int>",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'constructorTemplateIsBoundByUnpackedAndByReferenceArguments' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /**
+                         * @param list<T> $list
+                         * @param T $first
+                         * @param T ...$rest
+                         */
+                        public function __construct(array &$list, public mixed $first, mixed ...$rest) {
+                            $list = [$first, ...array_values($rest)];
+                        }
+                    }
+
+                    /** @var list<string> $strings */
+                    $strings = [];
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    $c = new Collection($strings, 1.5, ...$ints);',
+                'assertions' => [
+                    '$c' => 'Collection<float|int|string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAConstructorTakesWhatAnUnpackedArgumentBindsTheTemplateTo' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Each {
+                        /**
+                         * @param callable(T): void $callback
+                         * @param T $first
+                         * @param T ...$rest
+                         */
+                        public function __construct(callable $callback, mixed $first, mixed ...$rest) {
+                            array_map($callback, [$first, ...array_values($rest)]);
+                        }
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    new Each(function ($i): void { echo $i > 0 ? "positive" : ""; }, 0, ...$ints);',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType', 'UnusedNewInstance'],
+                'php_version' => '8.0',
+            ],
             'staticPropertyNamingAClassTemplateTakesTheBoundOfTheTemplate' => [
                 'code' => '<?php
                     class Model {}
