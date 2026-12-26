@@ -14,6 +14,7 @@ use function dirname;
 use function end;
 use function error_get_last;
 use function error_reporting;
+use function function_exists;
 use function fwrite;
 use function get_included_files;
 use function getmypid;
@@ -102,7 +103,7 @@ final class ErrorHandler
         self::$project_code = [
             'description' => $description,
             'included_files' => count(get_included_files()),
-            'pid' => getmypid(),
+            'pid' => self::getProcessId(),
         ];
 
         try {
@@ -127,7 +128,7 @@ final class ErrorHandler
     private static function reportProjectCodeThatEndedTheProcess(): void
     {
         // a process that the code forked, or a worker that it made Psalm fork, may end
-        if (self::$project_code === null || self::$project_code['pid'] !== getmypid()) {
+        if (self::$project_code === null || self::$project_code['pid'] !== self::getProcessId()) {
             return;
         }
 
@@ -150,6 +151,12 @@ final class ErrorHandler
         fwrite(STDERR, PHP_EOL . $message . PHP_EOL);
 
         exit(1);
+    }
+
+    private static function getProcessId(): int|false
+    {
+        // disable_functions may name it
+        return function_exists('getmypid') ? getmypid() : false;
     }
 
     /**

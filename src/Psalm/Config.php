@@ -2758,14 +2758,15 @@ final class Config
             }
 
             try {
-                $issue_classes = ErrorHandler::runProjectCode(
+                ErrorHandler::runProjectCode(
                     'getting the fixable issues of the plugin ' . $plugin_class_name,
-                    static fn(): array => $plugin->getFixableIssues($plugin_class_entry['config']),
+                    static function () use ($plugin, $plugin_class_entry, &$issue_types): void {
+                        foreach ($plugin->getFixableIssues($plugin_class_entry['config']) as $issue_class) {
+                            // loads the class, which is the plugin's too
+                            $issue_types[] = self::getFixableIssueType($issue_class);
+                        }
+                    },
                 );
-
-                foreach ($issue_classes as $issue_class) {
-                    $issue_types[] = self::getFixableIssueType($issue_class);
-                }
             } catch (Throwable $t) {
                 throw new ConfigException(
                     'Failed to get the fixable issues of plugin ' . $plugin_class_name,
@@ -2868,7 +2869,12 @@ final class Config
             try {
                 $perf_start = Perf\Collector::$enabled ? Perf\Collector::nowNs() : 0;
                 $plugin = new FileBasedPluginAdapter($path, $this, $codebase);
-                $plugin($socket);
+                ErrorHandler::runProjectCode(
+                    'initializing the plugin ' . $path,
+                    static function () use ($plugin, $socket): void {
+                        $plugin($socket);
+                    },
+                );
 
                 if ($perf_start !== 0) {
                     $declared = array_values(ClassLikeAnalyzer::getClassesForFile(

@@ -249,6 +249,26 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             'getting the fixable issues of the plugin Plugin: the code it ran called exit() or die().',
             ['--alter', '--issues=all', '--dry-run'],
         ];
+        yield 'exit in the class of an issue a plugin fixes' => [
+            $plugin(
+                'PluginFixableIssuesInterface',
+                'public function getFixableIssues($config = null): array { return [FixableIssue::class]; }',
+            ) + ['lib/FixableIssue.php' => $exit . "class FixableIssue extends Psalm\\Issue\\PluginIssue {}\n"],
+            'getting the fixable issues of the plugin Plugin: the code it ran called exit() or die().'
+                . ' The last file it included is %aFixableIssue.php',
+            ['--alter', '--issues=all', '--dry-run'],
+        ];
+        yield 'exit where Psalm registers the hooks of a plugin file' => [
+            [
+                'psalm.xml' => $config('<plugin filename="lib/Plugin.php"/>'),
+                'lib/Plugin.php' => "<?php\nfinal class Plugin"
+                    . " implements Psalm\\Plugin\\EventHandler\\FunctionReturnTypeProviderInterface {\n"
+                    . "public static function getFunctionIds(): array { exit(0); }\n"
+                    . "public static function getFunctionReturnType(\$event): ?Psalm\\Type\\Union { return null; }\n}\n",
+            ],
+            'initializing the plugin %aPlugin.php: the code it ran called exit() or die().'
+                . ' The last file it included is %aPlugin.php',
+        ];
         yield 'exit in a hook that runs before the analysis' => [
             $plugin(
                 'PluginEntryPointInterface, Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface',
@@ -370,6 +390,15 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             $analysis->getErrorOutput(),
             $analysis->getOutput(),
         );
+    }
+
+    public function testPsalmRunsWithoutTheFunctionThatGivesTheProcessId(): void
+    {
+        $process = self::newProcess([PHP_BINARY, '-d', 'disable_functions=getmypid', $this->psalm, '--version']);
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertStringStartsWith('Psalm ', $process->getOutput());
     }
 
     #[RequiresPhpExtension('pcntl')]
