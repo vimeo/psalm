@@ -1930,9 +1930,53 @@ final class TypeParseTest extends TestCase
     public function testCallableReturningIntersection(): void
     {
         $this->assertSame(
-            'callable[impure](int, string):I1&I2',
+            'callable[impure](int, string):(I1&I2)',
             (string)Type::parseString('callable(int, string) : (I1&I2)'),
         );
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function callableReturningIntersectionProvider(): iterable
+    {
+        yield 'callable' => ['callable(): (A&B)', 'callable[impure]():(A&B)'];
+        yield 'closure' => ['Closure(): (A&B)', 'Closure[impure]():(A&B)'];
+        yield 'callable-object' => ['callable-object(): (A&B)', 'callable-object():(A&B)'];
+        yield 'nested callable' => [
+            'callable(): callable(): (A&B)',
+            'callable[impure]():callable[impure]():(A&B)',
+        ];
+        yield 'intersected callable' => [
+            'callable(): ((callable(): A)&B)',
+            'callable[impure]():(B&(callable-object():A))',
+        ];
+        yield 'unresolved types' => [
+            'callable(): (value-of<Foo::BAR>&int)',
+            'callable[impure]():(value-of<Foo::BAR>&int)',
+        ];
+        yield 'template of the callable' => ['callable<T>(T): (T&B)', 'callable[impure]<T>(T):(T&B)'];
+    }
+
+    #[DataProvider('callableReturningIntersectionProvider')]
+    public function testCallableReturningIntersectionRoundTrip(string $string, string $expected): void
+    {
+        $type = Type::parseString($string);
+        self::assertSame($expected, $type->getId());
+        self::assertSame($expected, $type->toNamespacedString(null, [], null, false));
+        self::assertTrue($type->equals(Type::parseString($expected)));
+    }
+
+    public function testCallableReturningIntersectionWithATemplateParsesBack(): void
+    {
+        $templates = ['T' => ['fn-foo' => Type::getObject()]];
+        $type = Type::parseString('callable(): (T&B)', null, $templates);
+        self::assertSame('callable[impure]():((T:fn-foo as object)&B)', $type->getId());
+
+        $namespaced = $type->toNamespacedString(null, [], null, false);
+        self::assertSame('callable[impure]():(T&B)', $namespaced);
+        self::assertTrue($type->equals(Type::parseString($namespaced, null, $templates)));
     }
 
     public function testEmptyCallable(): void
@@ -1987,22 +2031,69 @@ final class TypeParseTest extends TestCase
      * @return iterable<string, array{string, string}>
      * @psalm-pure
      */
-    public static function callableReturnTypeEndingAtABarProvider(): iterable
+    public static function callableReturnTypeEndingAtAnOperatorProvider(): iterable
     {
         yield 'nullable return type' => ['callable(): ?A|B', 'B|callable[impure]():(A|null)'];
-        yield 'intersection return type' => ['callable(): A&B|C', 'C|callable[impure]():A&B'];
         yield 'callable return type' => ['callable(): callable(): A|B', 'B|callable[impure]():callable[impure]():A'];
         yield 'nullable return type of a param' => [
             'callable(callable(): ?A|B): void',
             'callable[impure](B|callable[impure]():(A|null)):void',
         ];
         yield 'parenthesised union return type' => ['callable(): (?A|B)', 'callable[impure]():(A|B|null)'];
+        yield 'ampersand' => ['callable(): A&B', 'B&(callable-object():A)'];
+        yield 'ampersand, then a bar' => ['callable(): A&B|C', 'B&(callable-object():A)|C'];
+        yield 'bar, then an ampersand' => ['callable(): C|A&B', 'A&B|callable[impure]():C'];
+        yield 'ampersand after a nullable return type' => ['callable(): ?A&B', 'B&(callable-object():(A|null))'];
+        yield 'ampersand after a callable return type' => [
+            'callable(): callable(): A&B',
+            'B&(callable-object():callable[impure]():A)',
+        ];
+        yield 'ampersand after a nullable callable return type' => [
+            'callable(): ?callable(): A&B',
+            'B&(callable-object():(callable[impure]():A|null))',
+        ];
+        yield 'ampersands around a callable' => ['A&callable(): B&C', 'A&C&(callable-object():B)'];
+        yield 'ampersand after a nullable callable' => ['?callable(): A&B', 'B&(callable-object():A)|null'];
+        yield 'ampersand after a callable in a union' => ['C|callable(): A&B', 'B&(callable-object():A)|C'];
+        yield 'ampersand after a callable-object' => ['callable-object(): A&B', 'B&(callable-object():A)'];
+        yield 'ampersand after a pure callable' => ['pure-callable(): A&B', 'B&(callable-object[pure]():A)'];
+        yield 'ampersand after a generic callable' => ['callable<T>(T): T&B', 'B&(callable-object<T>(T):T)'];
+        yield 'ampersand after a callable in a shape' => [
+            'array{f: callable(): A&B, b: int}',
+            'array{b: int, f: B&(callable-object():A)}',
+        ];
+        yield 'ampersand after a callable a template is compared with' => [
+            '(T is callable(): A&B ? A : B)',
+            '(T is B&(callable-object():A) ? A : B)',
+        ];
+        yield 'ampersand after a by-reference callable param' => [
+            'callable(callable(): A&B &$x): void',
+            'callable[impure](B&(callable-object():A) &$_):void',
+        ];
+        yield 'parenthesised intersection return type' => ['callable(): (A&B)', 'callable[impure]():(A&B)'];
+        yield 'nullable intersection' => ['?A&B', 'A&B|null'];
     }
 
-    #[DataProvider('callableReturnTypeEndingAtABarProvider')]
-    public function testCallableReturnTypeEndsAtABar(string $type, string $expected): void
+    #[DataProvider('callableReturnTypeEndingAtAnOperatorProvider')]
+    public function testCallableReturnTypeEndsAtAnOperator(string $type, string $expected): void
     {
-        $this->assertSame($expected, Type::parseString($type)->getId());
+        $this->assertSame(
+            $expected,
+            Type::parseString($type, null, ['T' => ['' => Type::getMixed()]])->getId(),
+        );
+    }
+
+    /**
+     * Compared by equals(): the id of a closure leaves out the types it is intersected with
+     */
+    public function testClosureReturnTypeEndsAtAnAmpersand(): void
+    {
+        foreach (['Closure', 'Closure[pure]'] as $closure) {
+            self::assertTrue(
+                Type::parseString($closure . '(): A&B')->equals(Type::parseString('(' . $closure . '(): A)&B')),
+                $closure,
+            );
+        }
     }
 
     public function testCallableWithGoodVariadic(): void
@@ -2676,6 +2767,10 @@ final class TypeParseTest extends TestCase
         ];
         yield 'by-reference without a name of a callable returning a class' => [
             'callable(callable(): A&): void',
+            'callable[impure](callable[impure]():A &$_):void',
+        ];
+        yield 'by-reference with a name of a callable returning a class' => [
+            'callable(callable(): A &$x): void',
             'callable[impure](callable[impure]():A &$_):void',
         ];
         yield 'variadic closure' => ['Closure(int...)', 'Closure[impure](int...)'];

@@ -7044,6 +7044,29 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'callableReturningAParenthesisedIntersection' => [
+                'code' => '<?php
+                    interface A {}
+
+                    interface B {
+                        public function b(): int;
+                    }
+
+                    /**
+                     * @param callable(): (A&B) $x
+                     */
+                    function run(callable $x): int {
+                        return $x()->b();
+                    }
+
+                    /**
+                     * @var callable(): (A&B) $x
+                     */
+                    $result = $x();',
+                'assertions' => [
+                    '$result===' => 'A&B',
+                ],
+            ],
             'varCallableParamReturnType' => [
                 'code' => '<?php
                     $add_one = function(int $a): int {
@@ -12286,6 +12309,23 @@ final class CallableTest extends TestCase
                     $bad_one = "hello";
                     $a = $bad_one(1);',
                 'error_message' => 'MixedAssignment',
+            ],
+            'ampersandEndsTheReturnTypeOfACallable' => [
+                'code' => '<?php
+                    interface A {}
+
+                    interface B {
+                        public function b(): int;
+                    }
+
+                    /**
+                     * @param callable(): A&B $x
+                     */
+                    function run(callable $x): int {
+                        return $x()->b();
+                    }',
+                'error_message' => 'UndefinedInterfaceMethod - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:12:38 - Method A::b does not exist',
             ],
             'wrongCallableReturnType' => [
                 'code' => '<?php
