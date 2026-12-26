@@ -24,6 +24,14 @@ final class FinallyScope
     public array $returns = [];
 
     /**
+     * The loops and switch cases that the `break` and `continue` statements running this finally land in, which get
+     * the variables the finally assigns once it has run
+     *
+     * @var list<LoopScope|CaseScope>
+     */
+    public array $jump_targets = [];
+
+    /**
      * @var array<string, Union>
      */
     public readonly array $vars_before_try;

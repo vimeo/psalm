@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Scope\FinallyScope;
+use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Scope\TryScope;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\InvalidCatch;
@@ -1075,6 +1076,7 @@ final class TryAnalyzer
 
         $try_scope->addChanges($context->parent_remove_vars);
         $finally_context->parent_remove_vars = $try_scope->parent_remove_vars;
+        $vars_possibly_in_scope_before_finally = $finally_context->vars_possibly_in_scope;
 
         $statements_analyzer->analyze($finally->stmts, $finally_context);
 
@@ -1143,6 +1145,26 @@ final class TryAnalyzer
                 $context->finally_scope->returns[] = $pending_return;
             } else {
                 $pending_return->record();
+            }
+        }
+
+        // a break or a continue lands with what the finally assigned, after the finally around it if it leaves it too
+        $vars_possibly_assigned_by_finally = array_diff_key(
+            $finally_context->vars_possibly_in_scope,
+            $vars_possibly_in_scope_before_finally,
+        );
+
+        foreach ($finally_context->has_returned ? [] : $finally_scope->jump_targets as $jump_target) {
+            if ($jump_target instanceof LoopScope) {
+                $jump_target->vars_possibly_in_scope += $vars_possibly_assigned_by_finally;
+                $finally_scope_of_target = $jump_target->loop_parent_context->finally_scope;
+            } else {
+                $jump_target->vars_possibly_in_scope_at_breaks += $vars_possibly_assigned_by_finally;
+                $finally_scope_of_target = $jump_target->finally_scope;
+            }
+
+            if ($context->finally_scope !== null && $context->finally_scope !== $finally_scope_of_target) {
+                $context->finally_scope->jump_targets[] = $jump_target;
             }
         }
 
