@@ -121,7 +121,7 @@ echo strlen($json);                // error: PossiblyFalseArgument
 
 | Exit status | Meaning |
 |---|---|
-| `0` | Psalm checked all fixtures and found what they expect, and nothing else |
+| `0` | Psalm checked all fixtures, or [those you selected](#some-of-the-fixtures), and found what they expect, and nothing else |
 | `1` | Psalm can't start: an option or the config is wrong, or the Composer autoloader is missing |
 | `2` | An expectation isn't met, there is another error, or the [type coverage](#minimum-type-coverage) is too low |
 | `255` | Something wasn't checked ([UncheckedTest](issues/UncheckedTest.md)), or Psalm crashed or was ended by a plugin |
@@ -164,13 +164,71 @@ assertType('int', $one); // AssertTypeMismatch: Expected int, actual 1
 - Call it by its name. Psalm may miss a call through a variable or a string without telling you.
 - `@psalm-type` aliases don't work in the expected type.
 
+### Some of the fixtures
+
+Paths select files and directories in `fixtures/` or `support/`:
+
+```bash
+./vendor/bin/psalm -c tests/psalm/psalm.xml --test tests/psalm/fixtures/Example.php
+```
+
+The run is as if the other files weren't in `fixtures/`: Psalm neither scans, analyzes nor reports them. `support/` and the rest of the project stay, with the same config and the same scan caches.
+
+So a fixture must not need another one, and none may change what Psalm finds in it. Shared declarations go into `support/`, and if a fixture has several files, select them all or their directory:
+
+```php
+<?php // fixtures/Page.php
+
+echo Input::name();
+// UndefinedClass: fixtures/Input.php declares Input and isn't selected
+```
+
+It is an [UncheckedTest](issues/UncheckedTest.md) if the autoloader leads Psalm to a fixture that isn't selected.
+
+Psalm analyzes a trait for each class that uses it, and some of them may be in the other fixtures. So `// error:` comments and `assertType()` calls in a trait are only checked in a run without paths, wherever the trait is:
+
+```php
+<?php // fixtures/Example.php
+
+trait HasId
+{
+    public function id(): int
+    {
+        return assertType('int', $this->id);
+        // UncheckedTest: Only a run of --test without paths checks what a trait expects
+    }
+}
+
+final class User { use HasId; public int $id = 1; }
+
+assertType('int', (new User())->id()); // checked
+```
+
+Psalm doesn't notice an error in a trait that only a class in another fixture causes, or a tainted value that another fixture passes to a function of a selected one.
+
+A run with paths doesn't replace one without, as it leaves out what needs the whole project:
+
+```php
+<?php // fixtures/Example.php
+
+final class A {}
+// no issue: whether A is used is unknown
+
+final class B {} // error: UnusedClass
+// UncheckedTest: Only a run of --test without paths can check this error: UnusedClass
+```
+
+- These are unused classes, methods, properties, return values and parameters of non-private methods, `ClassMustBeFinal`, `MissingImmutableAnnotation`, `MissingInterfaceImmutableAnnotation`, `UnusedPsalmSuppress`, `UnusedIssueHandlerSuppression` and the [type coverage](#minimum-type-coverage).
+- In a file of `support/` that you didn't select, Psalm skips such an expected error if it isn't met.
+- A path outside `fixtures/` and `support/`, or a file that isn't in `<projectFiles>` or is in `<ignoreFiles>`, is refused with exit status `1`.
+
 ### Files and options
 
 - Declarations the fixtures share go into `support/` next to `fixtures/`. Add it to `<projectFiles>` too.
 - Comments and `assertType()` calls count in every file of `<projectFiles>`. In `fixtures/` and `support/`, a file Psalm didn't analyze fails the run.
 - Psalm doesn't follow links to directories by itself. A link in `fixtures/` or `support/` to PHP files that `<projectFiles>` doesn't include fails the run. Include them with `<directory name="fixtures" resolveSymlinks="true"/>`, or name the directory it leads to.
 - The baseline isn't used, the scan caches are. Add `--no-cache` if a hook that runs during the scan is outside the directory of the plugin class.
-- File paths, `--timeout`, `--init`, `--init-ci` and the options that write a baseline, or clear or consolidate the cache, are refused with exit status `1`.
+- `--timeout`, `--init`, `--init-ci` and the options that write a baseline, or clear or consolidate the cache, are refused with exit status `1`.
 - An `exit()` in your code or in a plugin doesn't hide a failure, also in a shutdown function. An `exit()` in a destructor can: it replaces the exit status of the run.
 
 ### JSON receipt
@@ -187,6 +245,7 @@ assertType('int', $one); // AssertTypeMismatch: Expected int, actual 1
 | `calls` | By file and byte offset, what each analysis of an `assertType()` call saw: `line`, `expected`, `actual`, `mismatch` (why they differ, or `null`) and `suggested_type` (the actual type as you can write it there, or `null`) |
 | `issues` | Every issue as in the JSON report, before the expectations are applied |
 | `failed_policy` | Why the run fails without an issue, such as the type coverage, or `null` |
+| `selection` | The absolute paths the run was [limited to](#some-of-the-fixtures), or `null` for all fixtures |
 
 ## Overlay analysis
 

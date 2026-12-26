@@ -409,11 +409,10 @@ final class Psalm
             );
         }
 
-        $receipt_path = self::initTest($options, $paths_to_check !== null, $overlay_cwd);
+        $receipt_path = self::initTest($options, $overlay_cwd);
 
         if ($paths_to_check !== null && isset($options['min-type-coverage'])) {
-            fwrite(STDERR, 'Cannot check the minimum type coverage when checking specific files' . PHP_EOL);
-            exit(1);
+            CliUtils::rejectUsage('Cannot check the minimum type coverage when checking specific files');
         }
 
         if ($config->resolve_from_config_file) {
@@ -523,9 +522,13 @@ final class Psalm
 
         $project_analyzer->record_references = isset($options['record-references']);
 
-        $project_analyzer->test_run = isset($options['test'])
-            ? new TestRun($project_analyzer->getCodebase(), $receipt_path)
-            : null;
+        $files_to_test = null;
+
+        if (isset($options['test'])) {
+            $test_run = new TestRun($project_analyzer->getCodebase(), $receipt_path, $paths_to_check);
+            $files_to_test = $test_run->selectFiles($project_analyzer->initProjectFiles());
+            $project_analyzer->test_run = $test_run;
+        }
 
         $start_time = microtime(true);
 
@@ -600,8 +603,8 @@ final class Psalm
         // Prime cache
         InternalCallMapHandler::getCallMap();
 
-        if ($paths_to_check === null) {
-            $project_analyzer->check($current_dir, $is_diff);
+        if ($paths_to_check === null || $files_to_test !== null) {
+            $project_analyzer->check($current_dir, $is_diff, $files_to_test);
         } else {
             $project_analyzer->checkPaths($paths_to_check);
         }
@@ -855,7 +858,7 @@ final class Psalm
      * @param-out array<string, false|list<false|string>|string> $options
      * @return ?string the absolute path of the receipt that `--test-receipt=PATH` asks for
      */
-    private static function initTest(array &$options, bool $has_paths, string $cwd): ?string
+    private static function initTest(array &$options, string $cwd): ?string
     {
         $test = $options['test'] ?? null;
         $receipt = $options['test-receipt'] ?? null;
@@ -869,11 +872,14 @@ final class Psalm
             $test === null => '--test-receipt needs --test',
             $path === null && $receipt !== null => '--test-receipt takes one path',
             $path !== null && file_exists($path) => $path . ' already exists',
-            $has_paths || isset($options['set-baseline']) || isset($options['update-baseline'])
+            isset($options['set-baseline']) || isset($options['update-baseline'])
                 || isset($options['clear-cache']) || isset($options['clear-global-cache'])
                 || isset($options['consolidate-cache'])
-                => '--test cannot be combined with file paths, --set-baseline, --update-baseline, --clear-cache,'
+                => '--test cannot be combined with --set-baseline, --update-baseline, --clear-cache,'
                     . ' --clear-global-cache or --consolidate-cache',
+            // -f would replace the others
+            isset($options['f']) && CliUtils::getPathsToCheck(null, false) !== null
+                => '--test takes its paths with -f or as arguments, not both',
             default => null,
         };
 
@@ -1905,6 +1911,8 @@ final class Psalm
                 Test a plugin or stubs: check the `// error: IssueType "text"` comments and the
                 Psalm\Testing\assertType() calls in fixtures/ next to the config.
                 Exits with 0 if they hold, 2 if not, 255 if not all was analyzed.
+                With paths in fixtures/ or support/, leaves out the other files in fixtures/. Such a run
+                doesn't report issues that need the whole project, like unused classes.
 
             --test-receipt=PATH
                 With --test: write what Psalm found to the new file PATH, as JSON for test runners.
