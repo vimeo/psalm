@@ -8161,6 +8161,21 @@ final class ClosureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'untypedParamOfAClosureCalledInAnArrowFunctionStaysMixed' => [
+                'code' => '<?php
+                    function run(): int {
+                        $add_one = function ($x): int {
+                            return $x + 1;
+                        };
+                        $add_one(1);
+                        $add_two = fn(): int => $add_one(2);
+
+                        return $add_two();
+                    }',
+                'error_message' => 'MixedOperand',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'untypedParamOfAClosureCalledWithANamedArgumentStaysMixed' => [
                 'code' => '<?php
                     function run(): void {

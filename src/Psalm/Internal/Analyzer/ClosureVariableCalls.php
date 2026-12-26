@@ -42,6 +42,9 @@ final class ClosureVariableCalls extends NodeVisitorAbstract
 
     private bool $scope_is_dynamic = false;
 
+    /** an arrow function captures each variable of the enclosing scope it names, also those it calls */
+    private int $arrow_function_depth = 0;
+
     private readonly NodeTraverser $traverser;
 
     /**
@@ -169,8 +172,9 @@ final class ClosureVariableCalls extends NodeVisitorAbstract
         }
 
         if ($node instanceof PhpParser\Node\Expr\ArrowFunction) {
-            // it captures each variable of the enclosing scope it names
+            ++$this->arrow_function_depth;
             $this->traverser->traverse([$node->expr]);
+            --$this->arrow_function_depth;
 
             return NodeVisitor::DONT_TRAVERSE_CHILDREN;
         }
@@ -206,6 +210,7 @@ final class ClosureVariableCalls extends NodeVisitorAbstract
         if ($node instanceof PhpParser\Node\Expr\FuncCall
             && $node->name instanceof PhpParser\Node\Expr\Variable
             && is_string($node->name->name)
+            && $this->arrow_function_depth === 0
         ) {
             // a call of the closure
             $this->traverser->traverse($node->args);
