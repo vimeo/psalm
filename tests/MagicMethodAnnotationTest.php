@@ -955,7 +955,6 @@ final class MagicMethodAnnotationTest extends TestCase
                      */
                     abstract class MailBoundRepository extends EntityRepository {}
 
-                    /** @psalm-suppress MissingTypeArguments */
                     function raw(MailBoundRepository $raw): void {
                         $found = $raw->find(1);
                         /** @psalm-check-type-exact $found = Mail|null */;
