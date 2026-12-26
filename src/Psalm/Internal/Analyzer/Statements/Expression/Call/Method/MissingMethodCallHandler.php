@@ -291,6 +291,22 @@ final class MissingMethodCallHandler
             }
         } elseif ($all_intersection_return_type === null && $class_storage->hasSealedMethods($codebase->config)) {
             $result->non_existent_magic_method_ids[] = $method_id->__toString();
+            $magic_call_return_type = self::getMagicCallReturnType(
+                $codebase,
+                $stmt,
+                $method_id,
+                $class_storage,
+                $lhs_type_part,
+                $static_type,
+            );
+
+            if ($magic_call_return_type !== null) {
+                $result->undefined_magic_method_return_type = Type::combineUnionTypes(
+                    $result->undefined_magic_method_return_type,
+                    $magic_call_return_type,
+                    $codebase,
+                );
+            }
 
             return null;
         }
@@ -721,6 +737,50 @@ final class MissingMethodCallHandler
         }
 
         return [$pseudo_method_storage, $template_result, $found_generic_params ?? []];
+    }
+
+    /**
+     * What `__call()` says it returns
+     *
+     * @param TNamedObject|TTemplateParam $static_type
+     */
+    private static function getMagicCallReturnType(
+        Codebase $codebase,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        MethodIdentifier $method_id,
+        ClassLikeStorage $class_storage,
+        TNamedObject $lhs_type_part,
+        Atomic $static_type,
+    ): ?Union {
+        $call_method_id = new MethodIdentifier($method_id->fq_class_name, '__call');
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($call_method_id);
+        $self_class = null;
+        $return_type = $declaring_method_id !== null
+            ? $codebase->methods->getMethodReturnType($codebase, $call_method_id, $self_class)
+            : null;
+
+        if ($declaring_method_id === null || $return_type === null || $return_type->isMixed()) {
+            return null;
+        }
+
+        $declaring_class_storage = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name);
+
+        return self::getPseudoMethodReturnType(
+            $codebase,
+            $stmt,
+            $call_method_id,
+            $return_type,
+            new TemplateResult([], ClassTemplateParamCollector::collect(
+                $codebase,
+                $declaring_class_storage,
+                $class_storage,
+                '__call',
+                $lhs_type_part,
+            ) ?? []),
+            $declaring_class_storage,
+            $class_storage,
+            $static_type,
+        );
     }
 
     /**
