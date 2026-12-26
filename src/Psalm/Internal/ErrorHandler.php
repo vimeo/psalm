@@ -54,6 +54,8 @@ final class ErrorHandler
 
     private static bool $shutdown_function_registered = false;
 
+    private static int $project_code_exit_status = 1;
+
     /**
      * @param array<int,string> $argv
      */
@@ -108,6 +110,14 @@ final class ErrorHandler
     }
 
     /**
+     * What the process ends with when code of the project or of a plugin ends it
+     */
+    public static function setProjectCodeExitStatus(int $exit_status): void
+    {
+        self::$project_code_exit_status = $exit_status;
+    }
+
+    /**
      * For a process that ends with a message of its own while the project's code runs
      */
     public static function forgetProjectCode(): void
@@ -142,7 +152,7 @@ final class ErrorHandler
 
         fwrite(STDERR, PHP_EOL . $message . PHP_EOL);
 
-        exit(1);
+        exit(self::$project_code_exit_status);
     }
 
     /**

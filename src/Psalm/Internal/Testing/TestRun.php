@@ -10,6 +10,7 @@ use PhpToken;
 use Psalm\CodeLocation\Raw;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\Json\Json;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Issue\AssertTypeMismatch;
@@ -85,15 +86,24 @@ final class TestRun
 
     private bool $is_complete = true;
 
-    private ?int $exit_code = null;
+    private static bool $is_finished = false;
 
     public function __construct(private readonly Codebase $codebase, private readonly ?string $receipt_path)
     {
         Witness::register($codebase);
+    }
 
-        // a run that ends in another way than finish() (a crash, a lost worker) checked nothing
-        register_shutdown_function(function (): void {
-            if ($this->exit_code === null) {
+    /**
+     * Ends the process with 255 unless finish() ends it: a run that stops before (a crash, a lost worker, an exit() of
+     * a plugin) checked nothing. To be called before Psalm loads the plugins.
+     */
+    public static function guardExitStatus(): void
+    {
+        // its shutdown function runs first, and the exit() in it skips the one below
+        ErrorHandler::setProjectCodeExitStatus(255);
+
+        register_shutdown_function(static function (): void {
+            if (!self::$is_finished) {
                 exit(255);
             }
         });
@@ -176,8 +186,8 @@ final class TestRun
             }
         }
 
-        $this->exit_code = $exit_code;
-        exit($this->exit_code);
+        self::$is_finished = true;
+        exit($exit_code);
     }
 
     /**

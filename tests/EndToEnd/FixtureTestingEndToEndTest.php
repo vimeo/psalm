@@ -14,6 +14,7 @@ use Symfony\Component\Process\Process;
 
 use function array_slice;
 use function dirname;
+use function extension_loaded;
 use function file_get_contents;
 use function file_put_contents;
 use function glob;
@@ -60,6 +61,9 @@ final class FixtureTestingEndToEndTest extends TestCase
                     Psalm\Plugin\EventHandler\AfterAnalysisInterface,
                     Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface
                 {
+                    public function __construct() {
+                        if (getenv('EXIT_IN_CONSTRUCTOR')) { exit(0); }
+                    }
                     public static function getFunctionIds(): array { return ['provided']; }
                     public static function getFunctionReturnType($event): ?Psalm\Type\Union {
                         return Psalm\Type::getInt(false, 42);
@@ -331,7 +335,43 @@ final class FixtureTestingEndToEndTest extends TestCase
 
                 TXT,
         ];
-        yield 'an analysis that ends early' => [['fixtures/Exit.php' => "<?php\n"], ''];
+    }
+
+    /**
+     * @param list<string> $args
+     * @param array<string, string> $files
+     * @param array<string, string> $env
+     */
+    #[DataProvider('provideExitsOfAPlugin')]
+    public function testAnExitOfAPlugin(string $error, array $args, array $files = [], array $env = []): void
+    {
+        $this->write(['fixtures/A.php' => "<?php\n", ...$files]);
+
+        $process = $this->runTests(['--test', '--test-receipt=receipt.json', ...$args], env: $env);
+
+        $this->assertRun(255, '', $process);
+        $this->assertStringContainsString($error, $process->getErrorOutput());
+        $this->assertFileDoesNotExist($this->dir . '/receipt.json');
+    }
+
+    /**
+     * @return iterable<string, array{0: string, 1: list<string>, 2?: array<string, string>, 3?: array<string, string>}>
+     * @psalm-pure
+     */
+    public static function provideExitsOfAPlugin(): iterable
+    {
+        yield 'in its constructor' => ['', [], [], ['EXIT_IN_CONSTRUCTOR' => '1']];
+        yield 'when its file is loaded' => [
+            'Psalm stopped while loading the plugin file',
+            ['--plugin=ExitPlugin.php'],
+            ['ExitPlugin.php' => "<?php\nexit(0);\nfinal class ExitPlugin {}"],
+        ];
+        yield 'during the analysis' => ['', ['--threads=1'], ['fixtures/Exit.php' => "<?php\n"]];
+        yield 'in a worker' => [
+            extension_loaded('pcntl') && extension_loaded('posix') ? 'The worker process died' : '',
+            ['--threads=2'],
+            ['fixtures/Exit.php' => "<?php\n"],
+        ];
     }
 
     public function testNoFixtures(): void

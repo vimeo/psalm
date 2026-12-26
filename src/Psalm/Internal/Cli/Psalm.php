@@ -859,6 +859,8 @@ final class Psalm
         $options['ignore-baseline'] = false;
         $options['no-reference-cache'] = false;
 
+        TestRun::guardExitStatus();
+
         return $path;
     }
 
