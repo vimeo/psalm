@@ -2591,6 +2591,46 @@ final class TypeVariableTest extends TestCase
                         });
                     }',
             ],
+            'closureOfUnknownReturnTypeIsTheCallableNotAnItem' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param (callable(T): bool)|T $key */
+                        public function contains(mixed $key): bool { return $key === $this->items; }
+                    }
+
+                    /** @param list<DateTime> $models */
+                    function f(mixed $x, array $models): void {
+                        $collection = new Collection($models);
+                        $collection->contains(fn($model) => $x[$model->getTimestamp()]);
+                        $collection->contains(fn($model) => $x[$model->getTimestamp()]);
+                        /** @psalm-check-type-exact $collection = Collection<DateTime> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType', 'MixedArrayAccess'],
+                'php_version' => '8.1',
+            ],
+            'closureThatIsNotTheCallableIsAnItem' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param (callable(T): bool)|T $key */
+                        public function contains(mixed $key): bool { return $key === $this->items; }
+                    }
+
+                    $collection = new Collection([1]);
+                    $collection->contains(fn(): string => "a");
+                    /** @psalm-check-type-exact $collection = Collection<1|Closure[pure]():"a"> */;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'closureRet' => [
                 'code' => '<?php
 
