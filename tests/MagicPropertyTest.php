@@ -1776,6 +1776,248 @@ final class MagicPropertyTest extends TestCase
                 'ignored_issues' => ['RedundantConditionGivenDocblockType', 'UnevaluatedCode'],
                 'php_version' => '8.1',
             ],
+            'magicGetReturnsTheTypesItsPropertiesDeclareForTheirNames' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @property-read int $count
+                     * @property-write bool $flag
+                     */
+                    final class Magic {
+                        /** @var array<string, mixed> */
+                        private array $data = [];
+
+                        /**
+                         * @return mixed
+                         */
+                        public function __get(string $property) {
+                            if ($property === "name") {
+                                return "a";
+                            }
+
+                            if ($property === "count") {
+                                return 1;
+                            }
+
+                            if ($property === "flag") {
+                                return "written only";
+                            }
+
+                            if ($property === "undeclared") {
+                                return [];
+                            }
+
+                            return $this->data[$property] ?? null;
+                        }
+
+                        /** @param mixed $value */
+                        public function __set(string $property, $value): void {
+                            $this->data[$property] = $value;
+                        }
+                    }',
+            ],
+            'magicGetReturnForAPropertyOfAGenericParentIsCheckedAgainstItsTypeArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @property T $value
+                     */
+                    abstract class Base {}
+
+                    /** @extends Base<int> */
+                    final class IntBox extends Base {
+                        public function __get(string $name): mixed {
+                            if ($name === "value") {
+                                return 5;
+                            }
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetReturnForAPropertyNameAssignedToIsNotChecked' => [
+                'code' => '<?php
+                    /**
+                     * @property int $id
+                     */
+                    final class Magic {
+                        /**
+                         * @return mixed
+                         */
+                        public function __get(string $property) {
+                            if ($property === "id") {
+                                $property = "other";
+
+                                return $property;
+                            }
+
+                            return null;
+                        }
+                    }',
+            ],
+            'magicGetReturnOfAnIgnoredNullOrFalseIsNotReported' => [
+                'code' => '<?php
+                    final class Source {
+                        /** @psalm-ignore-nullable-return */
+                        public function get(): ?string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+
+                        /** @psalm-ignore-falsable-return */
+                        public function getOrFalse(): string|false {
+                            return rand(0, 1) ? "a" : false;
+                        }
+                    }
+
+                    /**
+                     * @property string $n
+                     * @property string $m
+                     */
+                    final class Magic {
+                        public function __construct(private Source $source) {}
+
+                        public function __get(string $name): mixed {
+                            if ($name === "n") {
+                                return $this->source->get();
+                            }
+
+                            if ($name === "m") {
+                                return $this->source->getOrFalse();
+                            }
+
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetReturnOfAValueOnlyItsMixedPartsMayNotMatchIsNotReported' => [
+                'code' => '<?php
+                    /**
+                     * @property string[] $list
+                     */
+                    final class Magic {
+                        /** @var array */
+                        private array $raw = [];
+
+                        public function __get(string $name): mixed {
+                            if ($name === "list") {
+                                return $this->raw;
+                            }
+
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetReturnForANameAssignedToInAnEnclosingBlockIsNotChecked' => [
+                'code' => '<?php
+                    /**
+                     * @property string $alias
+                     * @property int $id
+                     */
+                    final class Magic {
+                        private bool $flag = false;
+
+                        public function __get(string $name): mixed {
+                            if ($name === "alias") {
+                                $name = "id";
+
+                                if ($this->flag) {
+                                    return "text";
+                                }
+
+                                return "text";
+                            }
+
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetReturnForANameAssignedToBeforeAnIfOrASwitchIsNotChecked' => [
+                'code' => '<?php
+                    /**
+                     * @property int $id
+                     */
+                    final class WithIf {
+                        public function __get(string $name): mixed {
+                            $name = strtolower($name);
+
+                            if ($name === "id") {
+                                return "text";
+                            }
+
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @property int $id
+                     */
+                    final class WithSwitch {
+                        public function __get(string $name): mixed {
+                            $name = strtolower($name);
+
+                            switch ($name) {
+                                case "id":
+                                    return "text";
+                            }
+
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetReturnForANameWrittenIntoAnOffsetOrChangedByReferenceIsNotChecked' => [
+                'code' => '<?php
+                    /**
+                     * @property string $alias
+                     * @property int $id
+                     */
+                    final class Magic {
+                        private function normalise(string &$name): void {
+                            $name = $name === "alias" ? "id" : "alias";
+                        }
+
+                        public function __get(string $name): mixed {
+                            $this->normalise($name);
+
+                            if ($name === "id") {
+                                return "text";
+                            }
+
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @property int $id
+                     */
+                    final class Offset {
+                        public function __get(string $name): mixed {
+                            $name[0] = "i";
+
+                            if ($name === "id") {
+                                return "text";
+                            }
+
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'magicGetNameKeepsItsClassStringType' => [
                 'code' => '<?php
                     interface MakeMe {
@@ -1853,9 +2095,9 @@ final class MagicPropertyTest extends TestCase
                      */
                     class A {
                         /** @param string $name */
-                        public function __get($name): ?string {
+                        public function __get($name): ?PropertyType {
                             if ($name === "foo") {
-                                return "hello";
+                                return new PropertyType();
                             }
 
                             return null;
@@ -3096,6 +3338,89 @@ final class MagicPropertyTest extends TestCase
                 'error_message' => 'PossiblyInvalidPropertyAssignmentValue',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'magicGetReturningAnotherTypeForAPropertyIsReported' => [
+                'code' => '<?php
+                    /**
+                     * @property string $test
+                     */
+                    final class Test {
+                        /**
+                         * @return mixed
+                         */
+                        public function __get(string $name) {
+                            if ($name === "test") {
+                                return false;
+                            }
+
+                            return null;
+                        }
+                    }',
+                'error_message' => 'MagicReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:40 - The type \'false\' returned by Test::__get for $test does not match the type \'string\' its @property declares',
+            ],
+            'magicGetReturningAnotherTypeForAPropertyOfAGenericParentIsReported' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @property T $value
+                     */
+                    abstract class Base {}
+
+                    /** @extends Base<int> */
+                    final class IntBox extends Base {
+                        public function __get(string $name): mixed {
+                            if ($name === "value") {
+                                return "s";
+                            }
+                            return null;
+                        }
+                    }',
+                'error_message' => 'The type \'\'s\'\' returned by IntBox::__get for $value does not match the type \'int\' its @property declares',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetReturningAnotherTypeForANameUsedAsAnOffsetIsReported' => [
+                'code' => '<?php
+                    /**
+                     * @property int $id
+                     */
+                    final class Magic {
+                        /** @var array<string, int> */
+                        private array $reads = [];
+
+                        public function __get(string $name): mixed {
+                            $this->reads[$name] = 1;
+
+                            if ($name === "id") {
+                                return "text";
+                            }
+
+                            return null;
+                        }
+                    }',
+                'error_message' => 'MagicReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:40',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetReturningAnotherTypeForAReadOnlyPropertyInASwitchIsReported' => [
+                'code' => '<?php
+                    /**
+                     * @property-read int $count
+                     */
+                    final class Test {
+                        /**
+                         * @return mixed
+                         */
+                        public function __get(string $name) {
+                            switch ($name) {
+                                case "count":
+                                    return "many";
+                            }
+
+                            return null;
+                        }
+                    }',
+                'error_message' => 'MagicReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:44',
             ],
             'annotationWithoutGetter' => [
                 'code' => '<?php

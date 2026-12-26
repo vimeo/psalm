@@ -1482,6 +1482,7 @@ final class PreloaderList {
         \Psalm\Issue\LiteralKeyUnshapedArray::class,
         \Psalm\Issue\LoopInvalidation::class,
         \Psalm\Issue\LooseEqualityComparison::class,
+        \Psalm\Issue\MagicReturnTypeMismatch::class,
         \Psalm\Issue\MethodIssue::class,
         \Psalm\Issue\MethodSignatureMismatch::class,
         \Psalm\Issue\MethodSignatureMustOmitReturnType::class,
