@@ -1463,6 +1463,7 @@ final class TypeExpander
             || $type->is_static
             || $type->extra_types
             || $codebase->classOrInterfaceOrEnumExists($type->value)
+            || ConstFetchAnalyzer::getDocblockConstant($codebase, $type) !== null
         ) {
             return null;
         }

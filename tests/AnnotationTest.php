@@ -5324,6 +5324,22 @@ final class AnnotationTest extends TestCase
                     function f($a): void {}',
                 'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32 - Docblock-defined class, interface or enum named Foo\Integer does not exist',
             ],
+            'capitalizedScalarNameOfAnImportedConstantIsTheConstant' => [
+                'code' => '<?php
+                    namespace Foo {
+                        const Integer = "x";
+                    }
+
+                    namespace App {
+                        use const Foo\Integer;
+
+                        /** @param Integer $a */
+                        function f($a): int {
+                            return $a;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:36',
+            ],
             'globalDocblockUndefinedClass' => [
                 'code' => '<?php
                     /**
