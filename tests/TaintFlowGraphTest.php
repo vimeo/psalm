@@ -505,6 +505,30 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
+     * A hash is a secret if a file including the one computing it gives it a key.
+     */
+    public function testKeyedHashesOfIncludedFilesDoNotDependOnTheFilesOfAWorker(): void
+    {
+        $files = [
+            'plain.php' => '<?php
+                $key = "";
+                require __DIR__ . "/check.php";',
+            'keyed.php' => '<?php
+                $key = (string) getenv("APP_KEY");
+                require __DIR__ . "/check.php";',
+            'check.php' => '<?php
+                $hash = sodium_crypto_generichash("data", $key);
+                if ($hash === (string) phpversion()) { echo "ok"; }',
+        ];
+
+        $this->assertSameIssuesInAnyWorkers(
+            $files,
+            [['check.php', 'keyed.php', 'plain.php'], ['check.php', 'plain.php', 'keyed.php']],
+            'TaintedTimingComparison src' . DIRECTORY_SEPARATOR . 'check.php:3',
+        );
+    }
+
+    /**
      * The paths of an analysis of a file replace each other, as those of what a call escapes.
      */
     public function testIncludedFilesKeepWhatACallEscapes(): void
