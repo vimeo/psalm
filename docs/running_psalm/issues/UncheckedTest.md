@@ -21,6 +21,7 @@ It is also emitted when
 
 - Psalm didn't analyze a file to its end, because it is in `<ignoreFiles>` or a parse error stopped the analysis;
 - a file changed during the run;
+- a link in `fixtures/` or `support/` leads to a directory with a file Psalm didn't analyze, or its target doesn't exist;
 - there is no PHP file in `fixtures/`.
 
 This issue can't be suppressed or expected by an `// error:` comment.

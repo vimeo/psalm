@@ -21,6 +21,7 @@ use Psalm\Issue\UncheckedTest;
 use function array_column;
 use function array_keys;
 use function array_reverse;
+use function array_shift;
 use function array_unique;
 use function count;
 use function dirname;
@@ -28,11 +29,15 @@ use function fopen;
 use function fwrite;
 use function implode;
 use function is_dir;
+use function is_file;
+use function is_link;
 use function json_decode;
 use function ksort;
 use function levenshtein;
 use function preg_match;
 use function preg_match_all;
+use function realpath;
+use function sort;
 use function str_contains;
 use function strlen;
 use function strrchr;
@@ -177,7 +182,8 @@ final class TestRun
      */
     private function getFiles(string $directory): array
     {
-        $extensions = $this->codebase->config->getFileExtensions();
+        $files = [];
+        $seen = [];
 
         return is_dir($directory) ? $this->codebase->file_provider->getFilesInDir($directory, $extensions) : [];
     }
@@ -404,6 +410,11 @@ final class TestRun
      */
     private function report(string $issue, string $message, string $path, int $from = 0, int $to = 0): void
     {
+        if (!is_file($path)) {
+            // the location reads its file, and a link to a directory or to nothing has no contents
+            $this->codebase->file_provider->addTemporaryFileChanges($path, '');
+        }
+
         $contents = $this->codebase->file_provider->getContents($path);
         $location = new Raw($contents, $path, $this->codebase->config->shortenFileName($path), $from, $to);
         $this->result[$path][] = (new $issue($message, $location))->toIssueData(IssueData::SEVERITY_ERROR);
