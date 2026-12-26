@@ -5447,6 +5447,11 @@ final class AssertionFinder
             return $non_empty_haystack;
         }
 
+        if ($first_arg instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
+            return self::getCoalescedInArrayAssertions($first_arg, $second_arg_type, $source, $this_class_name)
+                ?: $non_empty_haystack;
+        }
+
         $if_types = [];
 
         if ($first_var_name !== null
@@ -5485,6 +5490,56 @@ final class AssertionFinder
         }
 
         return $if_types !== [] ? [$if_types] : $non_empty_haystack;
+    }
+
+    /**
+     * `in_array($a ?? D, [V, ...], true)` with literals, see getCoalescedLiteralComparisonAssertions()
+     *
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
+     */
+    private static function getCoalescedInArrayAssertions(
+        PhpParser\Node\Expr\BinaryOp\Coalesce $coalesce,
+        Union $haystack_type,
+        StatementsAnalyzer $source,
+        ?string $this_class_name,
+    ): array {
+        $var_id = ExpressionIdentifier::getExtendedVarId($coalesce->left, $this_class_name, $source);
+        $haystack = $haystack_type->isSingleAtomic() ? $haystack_type->getSingleAtomic() : null;
+
+        if ($var_id === null
+            || !$coalesce->right instanceof PhpParser\Node\Scalar
+            || !($default_type = $source->node_data->getType($coalesce->right))
+            || !self::isSingleScalarLiteral($default_type)
+            || !$haystack instanceof TKeyedArray
+            || $haystack->fallback_params !== null
+            || !array_all(
+                $haystack->properties,
+                static fn(Union $value): bool => !$value->possibly_undefined && self::isSingleScalarLiteral($value),
+            )
+        ) {
+            return [];
+        }
+
+        $assertions = self::getInArrayNeedleAssertions(
+            $source->node_data->getType($coalesce->left),
+            $haystack_type,
+            null,
+            $source->getCodebase(),
+        );
+
+        if ($assertions === []) {
+            return [];
+        }
+
+        $holds_default = array_any(
+            $haystack->properties,
+            static fn(Union $value): bool => $value->getId() === $default_type->getId(),
+        );
+
+        return [[$var_id => $holds_default
+            ? [[new IsNotIsset(), ...$assertions]]
+            : [[new IsEqualIsset()], $assertions],
+        ]];
     }
 
     /**
