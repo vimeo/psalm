@@ -14904,6 +14904,108 @@ final class CapabilitiesTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testWithoutRememberedPropertiesACallOfAMethodOfAnObjectForgetsItsPropertyRefinements(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        Config::getInstance()->setCustomErrorLevel('MixedMethodCall', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function unknown(object $db): void {
+                    if ($db->error) {
+                        return;
+                    }
+
+                    $db->query("SELECT 1");
+
+                    if ($db->error) {
+                        echo "error";
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWithoutRememberedPropertiesACallOfAMethodOfAnObjectForgetsPropertyRefinementsOfOthers(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement - somefile.php:9:28');
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        Config::getInstance()->setCustomErrorLevel('MixedMethodCall', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                function f(Owner $owner, object $service): Child {
+                    if ($owner->child === null) {
+                        return new Child();
+                    }
+                    $service->run();
+                    return $owner->child;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWithoutRememberedPropertiesTheArgumentsOfACallOfAMethodOfAnObjectSeePropertyRefinements(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                function name(Child $child): string {
+                    return "child";
+                }
+                function f(Owner $owner, object $o): void {
+                    /** @var Missing $service */
+                    $service = $o;
+                    if ($owner->child === null) {
+                        return;
+                    }
+                    $service->run(name($owner->child));
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            ['UndefinedDocblockClass', 'UndefinedDocblockClass'],
+            array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($file_path)),
+        );
+    }
+
+    public function testWithoutRememberedPropertiesACallableOfAMethodOfAnObjectKeepsPropertyRefinements(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        Config::getInstance()->setCustomErrorLevel('MixedMethodCall', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                function f(Owner $owner, object $service): Child {
+                    if ($owner->child === null) {
+                        return new Child();
+                    }
+                    $run = $service->run(...);
+                    return $owner->child;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testWithoutRememberedPropertiesAWriteToAnotherObjectForgetsDirectGetters(): void
     {
         $this->expectException(CodeException::class);

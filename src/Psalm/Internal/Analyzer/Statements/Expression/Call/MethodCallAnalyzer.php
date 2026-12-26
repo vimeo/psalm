@@ -41,6 +41,7 @@ use Psalm\Issue\UndefinedInterfaceMethod;
 use Psalm\Issue\UndefinedMagicMethod;
 use Psalm\Issue\UndefinedMethod;
 use Psalm\IssueBuffer;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -203,6 +204,23 @@ final class MethodCallAnalyzer extends CallAnalyzer
         );
 
         MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType($codebase, $context, $result);
+
+        // a method Psalm can't resolve may write anything, as a resolved one is taken to without the option
+        if (!$codebase->config->remember_property_assignments_after_call
+            && !$context->collect_initializations
+            && !$stmt->isFirstClassCallable()
+            && ($result->has_mixed_method_call
+                || $result->has_missing_class
+                || $result->non_existent_class_method_ids
+                || $result->non_existent_interface_method_ids)
+        ) {
+            // the arguments are evaluated before the method runs
+            if (!$result->existent_method_ids) {
+                AtomicMethodCallAnalyzer::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
+            }
+
+            $context->removeMutableObjectVars(false, Capabilities::ALL);
+        }
 
         AttributesAnalyzer::analyzeGetAttributesCall($statements_analyzer, $result, $stmt);
 
