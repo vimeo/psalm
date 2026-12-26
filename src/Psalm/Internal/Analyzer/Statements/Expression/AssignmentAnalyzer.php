@@ -2435,6 +2435,32 @@ final class AssignmentAnalyzer
             self::createBoundOffsetInShape($statements_analyzer, $stmt->expr, $context, $rhs_var_id);
         }
 
+        // the binding may have created it: what was known of it not being set holds no more
+        if ($rhs_possibly_undefined
+            || ($stmt->expr instanceof ArrayDimFetch && !$rhs_was_set && $rhs_offset_is_set !== true)
+        ) {
+            $context->removeVarFromConflictingClauses($rhs_var_id);
+        }
+
+        // bound to itself, it stays bound to what it was: the binding only creates it when it is not set
+        if ($lhs_var_id === $rhs_var_id) {
+            self::constrainReferenceToProperty(
+                $statements_analyzer,
+                $stmt,
+                $lhs_var_id,
+                $rhs_var_id,
+                $rhs_was_set,
+                $rhs_possibly_undefined,
+                $context,
+            );
+
+            if ($from_stmt === null) {
+                $statements_analyzer->node_data->setType($stmt, $context->vars_in_scope[$rhs_var_id]->setByRef(false));
+            }
+
+            return true;
+        }
+
         FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->codebase, $context, $lhs_var_id);
         $context->forgetReferencesPossiblyBound($lhs_var_id);
 
