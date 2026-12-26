@@ -9768,6 +9768,39 @@ final class ClassTemplateExtendsTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:49 - Argument 1 of Names::__construct expects array<int, string>|object, but list{1} provided',
             ],
+            'parentCallOfAMethodOfATraitChecksTheTypesTheChildGives' => [
+                'code' => '<?php
+                    final class Model {}
+
+                    /**
+                     * @template TValue
+                     */
+                    trait EnumeratesValues {
+                        /** @param TValue|string $key */
+                        public function partition($key): void {}
+                    }
+
+                    /**
+                     * @template TValue
+                     */
+                    class Coll {
+                        /** @use EnumeratesValues<TValue> */
+                        use EnumeratesValues;
+                    }
+
+                    /**
+                     * @extends Coll<Model>
+                     */
+                    final class Child extends Coll {
+                        #[\Override]
+                        public function partition($key): void {
+                            parent::partition(new \stdClass());
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:47 - Argument 1 of Coll::partition expects Model|string, but stdClass provided',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'newThroughAnInheritedConstructorKeepsTheClassStringBoundOfARenamedTemplateForAClassString' => [
                 'code' => '<?php
                     /** @template T of object */
