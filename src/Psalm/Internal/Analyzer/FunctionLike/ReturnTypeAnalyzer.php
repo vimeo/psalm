@@ -835,6 +835,11 @@ final class ReturnTypeAnalyzer
                         }
                     }
                 } elseif (($declared_return_type->explicit_never === false || !$declared_return_type->isNull())
+                    && !TypeMismatchReporter::fitsWithUnknownClasses(
+                        $codebase,
+                        $inferred_return_type,
+                        $declared_return_type,
+                    )
                     && (
                         !$declared_return_type->isNullable()
                         // a `return;` in a trait or a child class, whose nullable type may be inherited
