@@ -12897,7 +12897,34 @@ final class FunctionCallTest extends TestCase
                     function bar() : void {
                         foo($bar);
                     }',
-                'error_message' => 'NullReference',
+                'error_message' => 'NullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+            ],
+            'newVariableForAByRefParamWithOnlyADocblockTypeIsANullArgument' => [
+                'code' => '<?php
+                    /** @param string $error */
+                    function check(string $value, &$error): bool {
+                        $error = "bad " . $value;
+                        return false;
+                    }
+
+                    function f(): void {
+                        check("a", $error);
+                    }',
+                'error_message' => 'NullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36 - Not expecting null argument passed by reference',
+            ],
+            'newVariableForAByRefParamOfAMethodWithOnlyADocblockTypeIsANullArgument' => [
+                'code' => '<?php
+                    final class C {
+                        /** @param string $error */
+                        public static function check(&$error): void {
+                            $error = "bad";
+                        }
+                    }
+
+                    function f(): void {
+                        C::check($error);
+                    }',
+                'error_message' => 'NullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:34 - Not expecting null argument passed by reference',
             ],
             'intCastByRef' => [
                 'code' => '<?php
