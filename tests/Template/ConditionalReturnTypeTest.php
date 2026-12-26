@@ -787,6 +787,44 @@ final class ConditionalReturnTypeTest extends TestCase
                     '$b' => 'null|string',
                 ],
             ],
+            'conditionalOnATemplateBoundedByAnArrayOrNullKeepsAnArrayWhoseItemsAreNotOfTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T as array<int>|null
+                     * @param T $t
+                     * @return (T is null ? null : array<int>)
+                     */
+                    function keep(?array $t): ?array {
+                        return $t;
+                    }
+
+                    /**
+                     * @template T as array<int>|null
+                     * @param T $t
+                     * @param-out (T is null ? null : array<int>) $t
+                     */
+                    function out(?array &$t): void {}
+
+                    /** @param array<string>|null $strings */
+                    function f(mixed $m, bool $b, ?array $strings): void {
+                        $shape = $b ? [$m] : null;
+                        /** @psalm-suppress MixedArgumentTypeCoercion */
+                        $kept = keep($shape);
+                        /** @psalm-check-type-exact $kept = array<array-key, int>|null */;
+                        /** @psalm-suppress MixedArgumentTypeCoercion */
+                        out($shape);
+                        /** @psalm-check-type-exact $shape = array<array-key, int>|null */;
+                        /** @psalm-suppress InvalidScalarArgument */
+                        $fromStrings = keep($strings);
+                        /** @psalm-check-type-exact $fromStrings = array<array-key, int>|null */;
+                        /** @psalm-suppress InvalidArgument */
+                        $fromAnInt = keep(rand(0, 1) ? 1 : null);
+                        /** @psalm-check-type-exact $fromAnInt = null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'conditionalReturnTypeWithAMixedBranchTakesNull' => [
                 'code' => '<?php
                     /**

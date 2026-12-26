@@ -2027,6 +2027,21 @@ final class FunctionCallTest extends TestCase
                     $r = stream_select($read, $w = null, $e = null, 0);',
                 'assertions' => [],
             ],
+            'streamSelectKeepsAnArrayWhoseItemsAreNotKnownToBeResources' => [
+                'code' => '<?php
+                    function wait(mixed $socket, bool $writes): string {
+                        $read = $except = null;
+                        $write = $writes ? [$socket] : null;
+                        /** @psalm-suppress MixedArgumentTypeCoercion */
+                        stream_select($read, $write, $except, 0);
+                        /** @psalm-check-type-exact $write = array<array-key, resource>|null */;
+
+                        return $write !== null ? "write" : "none";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'socketSelectKeepsOnlyTheReadySockets' => [
                 'code' => '<?php
                     function isReadable(Socket $peer): bool {

@@ -3800,6 +3800,8 @@ final class TemplateStandinTypeReplacer
             }
 
             $input_type->removeType($atomic_key);
+            $bound_arrays = [];
+            $contains_a_bound_part = false;
 
             foreach ($bound->getAtomicTypes() as $bound_atomic_type) {
                 if (AtomicTypeComparator::isContainedBy(
@@ -3810,7 +3812,18 @@ final class TemplateStandinTypeReplacer
                     false,
                 )) {
                     $bounded_input_types[] = $bound_atomic_type;
+                    $contains_a_bound_part = true;
+                } elseif ($bound_atomic_type instanceof TArray || $bound_atomic_type instanceof TKeyedArray) {
+                    $bound_arrays[] = $bound_atomic_type;
                 }
+            }
+
+            // an array whose items are not of the bound is still an array, of the arrays of the bound
+            if (!$contains_a_bound_part
+                && ($input_atomic_type instanceof TKeyedArray
+                    || ($input_atomic_type instanceof TArray && !$input_atomic_type->isEmptyArray()))
+            ) {
+                $bounded_input_types = [...$bounded_input_types, ...$bound_arrays];
             }
         }
 
