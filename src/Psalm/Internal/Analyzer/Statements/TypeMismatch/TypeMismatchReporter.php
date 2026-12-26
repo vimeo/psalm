@@ -14,11 +14,13 @@ use Psalm\Issue\CodeIssue;
 use Psalm\IssueBuffer;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
+use function count;
 use function strlen;
 use function substr;
 
@@ -128,14 +130,44 @@ abstract class TypeMismatchReporter
      */
     final public function canFit(): bool
     {
-        return $this->can_fit && UnionTypeComparator::canBeContainedBy(
-            $this->statements_analyzer->getCodebase(),
+        if (!$this->can_fit) {
+            return false;
+        }
+
+        $codebase = $this->statements_analyzer->getCodebase();
+
+        if (UnionTypeComparator::canBeContainedBy(
+            $codebase,
             $this->value_type,
             $this->expected_type,
             true,
             true,
             coerced_parts_match: true,
-        );
+        )) {
+            return true;
+        }
+
+        // a union of shapes is held in one array type, of which one shape may fit
+        foreach ($this->value_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TKeyedArray || count($atomic_type->getDisjointMembers()) < 2) {
+                continue;
+            }
+
+            foreach ($atomic_type->getDisjointMembers() as $member) {
+                if (UnionTypeComparator::canBeContainedBy(
+                    $codebase,
+                    new Union([$member]),
+                    $this->expected_type,
+                    true,
+                    true,
+                    coerced_parts_match: true,
+                )) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     final protected function getValueTypeId(): string

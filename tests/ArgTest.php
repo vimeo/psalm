@@ -339,8 +339,9 @@ final class ArgTest extends TestCase
                     . ' but array{id: int, typo: string} provided'
                     . "\n  extra key 'typo'",
                 // the shape that fits has the key
+                // one shape of the union fits
                 'Argument 1 of tab expects array{a: int, b: int, t: string},'
-                    . ' but array{a: int, b: int, t: \'x\'}|array{a: int, t: \'y\'} provided'
+                    . ' but possibly different type array{a: int, b: int, t: \'x\'}|array{a: int, t: \'y\'} provided'
                     . "\n  key 'b' is possibly undefined",
                 // the key '5' is stored as 5
                 'Argument 1 of fiveKey expects array{5: int}, but array{x: int, ...<string, int>} provided'
@@ -2799,6 +2800,41 @@ final class ArgTest extends TestCase
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31 - Argument 1 of takes expects array{a: int, ...<string, string>}, but array{b: int, ...<string, string>} provided' . "\n  key 'a' is possibly undefined\n  offset 'b' expects string, int provided",
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'unionOfShapesOneOfWhichFitsIsAPossiblyInvalidArgument' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int} $point */
+                    function takes(array $point): void {}
+
+                    /** @param array{a: int, b: int}|array{z: int} $shape */
+                    function f(array $shape): void {
+                        takes($shape);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31',
+            ],
+            'unionOfShapesOneOfWhichFitsIsAPossiblyInvalidPropertyAssignmentValue' => [
+                'code' => '<?php
+                    final class P {
+                        /** @var array{a: int, b: int} */
+                        public array $point = ["a" => 1, "b" => 2];
+                    }
+
+                    /** @param array{a: int, b: int}|array{z: int} $shape */
+                    function f(P $p, array $shape): void {
+                        $p->point = $shape;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:37',
+            ],
+            'unionOfShapesNoneOfWhichFitsIsAnInvalidArgument' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int} $point */
+                    function takes(array $point): void {}
+
+                    /** @param array{x: int}|array{z: int} $shape */
+                    function f(array $shape): void {
+                        takes($shape);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31',
             ],
             'unsealedShapeReturnedAsAnUnsealedShapeWithAnOptionalKeyOfAnotherType' => [
                 'code' => '<?php
