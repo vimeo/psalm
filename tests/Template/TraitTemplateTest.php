@@ -568,6 +568,37 @@ final class TraitTemplateTest extends TestCase
                         public function take(DateTime $d): void {}
                     }',
             ],
+            'usingATraitWithoutArgumentsKeepsWhatItBindsForItsOwnTraits' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T */
+                    trait Holder {
+                        /** @var list<T> */
+                        public array $items = [];
+
+                        /** @return T|null */
+                        public function first(): mixed {
+                            return $this->items[0] ?? null;
+                        }
+                    }
+
+                    /** @template O = string */
+                    trait FooHolder {
+                        /** @use Holder<Foo> */
+                        use Holder;
+                    }
+
+                    final class C {
+                        use FooHolder;
+                    }
+
+                    $a = (new C())->first();
+                    /** @psalm-check-type-exact $a = Foo|null */',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'traitUsedWithDifferentTypesBindsEachOfThem' => [
                 'code' => '<?php
                     /** @template T of object */

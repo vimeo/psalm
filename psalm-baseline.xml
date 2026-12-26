@@ -884,7 +884,6 @@
       <code><![CDATA[!strpos($fq_classlike_name_lc, '\\')]]></code>
       <code><![CDATA[$parent_storage->template_extended_params]]></code>
       <code><![CDATA[$parent_storage->template_extended_params]]></code>
-      <code><![CDATA[$parent_storage->template_extended_params]]></code>
       <code><![CDATA[$parent_storage->template_types]]></code>
       <code><![CDATA[$storage->template_extended_params]]></code>
     </RiskyTruthyFalsyComparison>

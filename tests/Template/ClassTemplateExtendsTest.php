@@ -8903,6 +8903,365 @@ final class ClassTemplateExtendsTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'implementingWithoutArgumentsKeepsWhatTheInterfaceBinds' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /**
+                     * @template T = string
+                     * @extends IteratorAggregate<int, Foo>
+                     */
+                    interface Coll extends IteratorAggregate {}
+
+                    final class FooColl implements Coll {
+                        public function getIterator(): ArrayIterator {
+                            return new ArrayIterator([new Foo()]);
+                        }
+                    }
+
+                    foreach (new FooColl() as $key => $foo) {
+                        /** @psalm-check-type-exact $key = int */
+                        /** @psalm-check-type-exact $foo = Foo */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'implementingWithoutArgumentsKeepsWhatAnInterfaceTwoLevelsUpBinds' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T */
+                    interface Reader {
+                        /** @return T */
+                        public function read(): mixed;
+                    }
+
+                    /**
+                     * @template T = string
+                     * @extends Reader<Foo>
+                     */
+                    interface Pipe extends Reader {}
+
+                    /** @template T = string */
+                    interface LongPipe extends Pipe {}
+
+                    function f(LongPipe $pipe): void {
+                        $a = $pipe->read();
+                        /** @psalm-check-type-exact $a = Foo */
+                    }
+
+                    abstract class C implements LongPipe {}
+
+                    function g(C $c): void {
+                        $a = $c->read();
+                        /** @psalm-check-type-exact $a = Foo */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'implementingWithoutArgumentsBindsTheParentOfTheInterfaceToItsTemplateDefault' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T */
+                    interface Reader {
+                        /** @return T */
+                        public function read(): mixed;
+                    }
+
+                    /**
+                     * @template O = string
+                     * @extends Reader<O>
+                     */
+                    interface Pipe extends Reader {}
+
+                    /**
+                     * @template O = string
+                     * @extends Reader<list<O>>
+                     */
+                    interface ListPipe extends Reader {}
+
+                    abstract class C implements Pipe {}
+
+                    abstract class D implements ListPipe {}
+
+                    /**
+                     * @template O = string
+                     * @implements Reader<list<O>>
+                     */
+                    abstract class ListReader implements Reader {}
+
+                    abstract class E extends ListReader {}
+
+                    function f(C $c, D $d, E $e): void {
+                        $a = $c->read();
+                        /** @psalm-check-type-exact $a = string */
+                        $b = $d->read();
+                        /** @psalm-check-type-exact $b = list<string> */
+                        $c = $e->read();
+                        /** @psalm-check-type-exact $c = list<string> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'implementingWithoutArgumentsInAnAbstractClassBindsItsChildren' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T */
+                    interface Reader {
+                        /** @return T */
+                        public function read(): mixed;
+                    }
+
+                    /**
+                     * @template T = string
+                     * @extends Reader<Foo>
+                     */
+                    interface Pipe extends Reader {}
+
+                    abstract class Base implements Pipe {}
+
+                    final class Child extends Base {
+                        public function read(): mixed {
+                            return new Foo();
+                        }
+                    }
+
+                    $a = (new Child())->read();
+                    /** @psalm-check-type-exact $a = Foo */',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'implementingWithoutArgumentsKeepsWhatAnInterfaceWithoutTemplateDefaultBinds' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T */
+                    interface Reader {
+                        /** @return T */
+                        public function read(): mixed;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Reader<Foo>
+                     */
+                    interface Pipe extends Reader {}
+
+                    abstract class C implements Pipe {}
+
+                    function f(C $c): void {
+                        $a = $c->read();
+                        /** @psalm-check-type-exact $a = Foo */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+                'php_version' => '8.0',
+            ],
+            'implementingWithoutArgumentsKeepsWhatTheParentClassBinds' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T */
+                    interface Reader {
+                        /** @return T */
+                        public function read(): mixed;
+                    }
+
+                    final class SubFoo extends Foo {}
+
+                    /**
+                     * @template T = string
+                     * @extends Reader<Foo>
+                     */
+                    interface Pipe extends Reader {}
+
+                    /** @implements Reader<SubFoo> */
+                    abstract class Base implements Reader {}
+
+                    abstract class C extends Base implements Pipe {}
+
+                    function f(C $c): void {
+                        $a = $c->read();
+                        /** @psalm-check-type-exact $a = SubFoo */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'interfaceBindingAParentImplementedWithoutArgumentsBeforeItWins' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T */
+                    interface Reader {
+                        /** @return T */
+                        public function read(): mixed;
+                    }
+
+                    /**
+                     * @template T = string
+                     * @extends Reader<Foo>
+                     */
+                    interface Pipe extends Reader {}
+
+                    abstract class C implements Reader, Pipe {}
+
+                    function f(C $c): void {
+                        $a = $c->read();
+                        /** @psalm-check-type-exact $a = Foo */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+                'php_version' => '8.0',
+            ],
+            'interfaceBindingAParentWinsOverTheTemplateDefaultOfAnotherInterface' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T */
+                    interface Reader {
+                        /** @return T */
+                        public function read(): mixed;
+                    }
+
+                    /**
+                     * @template O = string
+                     * @extends Reader<O>
+                     */
+                    interface Pipe extends Reader {
+                        /** @return O */
+                        public function out(): mixed;
+                    }
+
+                    /**
+                     * @template K = string
+                     * @extends Pipe<Foo>
+                     */
+                    interface FooPipe extends Pipe {}
+
+                    abstract class Both implements Pipe, FooPipe {}
+
+                    abstract class PlainPipe implements Pipe {}
+
+                    abstract class Child extends PlainPipe implements FooPipe {}
+
+                    interface BothPipes extends Pipe, FooPipe {}
+
+                    function f(Both $both, Child $child, BothPipes $pipes): void {
+                        $a = [$both->read(), $both->out()];
+                        /** @psalm-check-type-exact $a = list{Foo, Foo} */
+                        $b = [$child->read(), $child->out()];
+                        /** @psalm-check-type-exact $b = list{Foo, Foo} */
+                        $c = [$pipes->read(), $pipes->out()];
+                        /** @psalm-check-type-exact $c = list{Foo, Foo} */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'interfaceBindingAParentWinsOverAnotherLeavingItsTemplateOut' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T */
+                    interface Reader {
+                        /** @return T */
+                        public function read(): mixed;
+                    }
+
+                    /**
+                     * @template K
+                     * @extends Reader<K>
+                     */
+                    interface Unbound extends Reader {}
+
+                    /**
+                     * @template K = string
+                     * @extends Reader<Foo>
+                     */
+                    interface FooReader extends Reader {}
+
+                    /**
+                     * @template K of array
+                     * @extends Reader<key-of<K>>
+                     */
+                    interface KeyReader extends Reader {}
+
+                    /**
+                     * @template K of array = array{a: int}
+                     * @extends Reader<key-of<K>>
+                     */
+                    interface DefaultKeyReader extends Reader {}
+
+                    abstract class Both implements Unbound, FooReader {}
+
+                    abstract class KeyBoth implements KeyReader, FooReader {}
+
+                    abstract class DefaultKeyBoth implements DefaultKeyReader, FooReader {}
+
+                    function f(Both $both, KeyBoth $key, DefaultKeyBoth $default_key): void {
+                        $a = $both->read();
+                        /** @psalm-check-type-exact $a = Foo */
+                        $b = $key->read();
+                        /** @psalm-check-type-exact $b = Foo */
+                        $c = $default_key->read();
+                        /** @psalm-check-type-exact $c = Foo */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+                'php_version' => '8.0',
+            ],
+            'extendingWithoutArgumentsInheritsMethodsReturningAGenericStatic' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @template-covariant V
+                     */
+                    interface Enumerable {
+                        /** @return static<int, V> */
+                        public function values(): static;
+                    }
+
+                    /**
+                     * @template K of array-key
+                     * @template-covariant V
+                     * @implements Enumerable<K, V>
+                     */
+                    class Collection implements Enumerable {
+                        /** @return static<int, V> */
+                        public function values(): static {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class Sorted extends Collection {}',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+                'php_version' => '8.0',
+            ],
+            'implementingIteratorAggregateWithoutArgumentsFitsATypedTraversable' => [
+                'code' => '<?php
+                    final class Agg implements IteratorAggregate {
+                        /** @return ArrayIterator<int, string> */
+                        public function getIterator(): ArrayIterator {
+                            return new ArrayIterator(["a"]);
+                        }
+                    }
+
+                    /** @param Traversable<int, string> $strings */
+                    function takesStrings(Traversable $strings): void {}
+
+                    takesStrings(new Agg());',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+                'php_version' => '8.0',
+            ],
             'templateDefaultSyntaxForms' => [
                 'code' => '<?php
                     /**
@@ -9802,6 +10161,31 @@ final class ClassTemplateExtendsTest extends TestCase
 
                     foo($maybe);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'implementingWithoutArgumentsChecksWhatTheInterfaceBinds' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T */
+                    interface Reader {
+                        /** @return T */
+                        public function read(): mixed;
+                    }
+
+                    /**
+                     * @template T = string
+                     * @extends Reader<Foo>
+                     */
+                    interface Pipe extends Reader {}
+
+                    abstract class C implements Pipe {}
+
+                    function f(C $c): int {
+                        return abs($c->read());
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'inheritedConstructorBindsATemplateGivenInsideAnExtendedTypeOfACallback' => [
                 'code' => '<?php
