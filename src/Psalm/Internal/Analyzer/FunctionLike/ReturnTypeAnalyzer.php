@@ -71,10 +71,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
-use function array_any;
 use function array_diff;
-use function array_filter;
-use function array_values;
 use function count;
 use function in_array;
 use function str_starts_with;
@@ -294,11 +291,10 @@ final class ReturnTypeAnalyzer
     }
 
     /**
-     * What the analysed body returns, whatever is declared
+     * The type the analysed body returns, whatever is declared
      *
      * @param FunctionLikeAnalyzer<*> $function_like_analyzer
      * @param array<PhpParser\Node\Stmt> $function_stmts
-     * @param bool $adds_implicit_null whether reaching the end returns null when a value is returned elsewhere
      */
     public static function inferReturnType(
         FunctionLikeAnalyzer $function_like_analyzer,
@@ -306,11 +302,42 @@ final class ReturnTypeAnalyzer
         SourceAnalyzer $source,
         NodeDataProvider $type_provider,
         bool $has_yield,
+        bool $did_explicitly_return,
+    ): Union {
+        $codebase = $source->getCodebase();
+        $inferred_return = self::collectReturns(
+            $function_like_analyzer,
+            $function_stmts,
+            $codebase,
+            $type_provider,
+            $has_yield,
+            true,
+            $did_explicitly_return,
+        );
+
+        return TypeExpander::expandUnion(
+            $codebase,
+            $inferred_return->getType($inferred_return->getPartsWithEnd(), $codebase),
+            $source->getFQCLN(),
+            $source->getFQCLN(),
+            $source->getParentFQCLN(),
+        );
+    }
+
+    /**
+     * @param FunctionLikeAnalyzer<*> $function_like_analyzer
+     * @param array<PhpParser\Node\Stmt> $function_stmts
+     * @param bool $adds_implicit_null whether reaching the end returns null when a value is returned elsewhere
+     */
+    private static function collectReturns(
+        FunctionLikeAnalyzer $function_like_analyzer,
+        array $function_stmts,
+        Codebase $codebase,
+        NodeDataProvider $type_provider,
+        bool $has_yield,
         bool $adds_implicit_null,
         bool $did_explicitly_return,
     ): InferredReturn {
-        $codebase = $source->getCodebase();
-
         $control_actions = ScopeAnalyzer::getControlActions(
             $function_stmts,
             $type_provider,
@@ -333,60 +360,16 @@ final class ReturnTypeAnalyzer
             $function_like_analyzer->has_unanalyzed_code,
         );
 
-        $has_return = $parts !== [];
-
-        $generator_type = $has_yield
-            ? ReturnTypeCollector::getGeneratorType($codebase, $parts, $yield_types, $end_is_reached)
-            : null;
-
-        if (!$has_yield && $adds_implicit_null) {
-            $parts = self::addImplicitNullReturn($parts, $did_explicitly_return, $end_is_reached);
-        }
-
-        $always_exits = $control_actions === [ScopeAnalyzer::ACTION_END];
-
-        $returns_implicitly = (bool) array_diff(
-            $control_actions,
-            [ScopeAnalyzer::ACTION_END, ScopeAnalyzer::ACTION_RETURN],
-        );
-
-        if ($returns_implicitly) {
-            $parts[] = Type::getVoid();
-        }
-
-        // void + never = null, so we need to check this separately
-        $may_not_return = $always_exits || array_any(
-            $parts,
-            static fn(Union $union_type): bool => $union_type->explicit_never,
-        );
-
-        // we filter TNever that have no bearing on the return type
-        if (count($parts) > 1) {
-            $parts = array_filter($parts, static fn(Union $union_type): bool => !$union_type->isNever());
-        }
-
-        $parts = array_values($parts);
-
-        $type = $generator_type ?? match (true) {
-            $always_exits => Type::getNever(),
-            $parts !== [] => Type::combineUnionTypeArray($parts, $codebase),
-            default => Type::getVoid(),
-        };
-
         return new InferredReturn(
-            TypeExpander::expandUnion(
-                $codebase,
-                $type,
-                $source->getFQCLN(),
-                $source->getFQCLN(),
-                $source->getParentFQCLN(),
-            ),
-            $parts,
-            $has_return,
-            $returns_implicitly,
-            $always_exits,
+            !$has_yield && $adds_implicit_null
+                ? self::addImplicitNullReturn($parts, $did_explicitly_return, $end_is_reached)
+                : $parts,
+            $has_yield
+                ? ReturnTypeCollector::getGeneratorType($codebase, $parts, $yield_types, $end_is_reached)
+                : null,
+            (bool) array_diff($control_actions, [ScopeAnalyzer::ACTION_END, ScopeAnalyzer::ACTION_RETURN]),
+            $control_actions === [ScopeAnalyzer::ACTION_END],
             in_array(ScopeAnalyzer::ACTION_END, $control_actions, true),
-            $may_not_return,
         );
     }
 
@@ -501,24 +484,22 @@ final class ReturnTypeAnalyzer
 
         $has_yield = $function_like_storage !== null && $function_like_storage->has_yield;
 
-        $inferred_return = self::inferReturnType(
+        $inferred_return = self::collectReturns(
             $function_like_analyzer,
             $function_stmts,
-            $source,
+            $codebase,
             $type_provider,
             $has_yield,
             !$return_type || $return_type->from_docblock,
             $did_explicitly_return,
         );
-        $inferred_return_type = $inferred_return->type;
-        $inferred_return_type_parts = $inferred_return->parts;
 
         $missing_return_message = $return_type
             ? self::getMissingReturnMessage(
                 $return_type,
                 $has_yield,
                 $cased_method_id,
-                $inferred_return->has_return,
+                $inferred_return->parts !== [],
                 $inferred_return->returns_implicitly,
                 $inferred_return->always_exits,
             )
@@ -532,6 +513,10 @@ final class ReturnTypeAnalyzer
 
             return;
         }
+
+        // only now after non-implicit things are checked
+        $inferred_return_type_parts = $inferred_return->getPartsWithEnd();
+        $inferred_return_type = $inferred_return->getType($inferred_return_type_parts, $codebase);
 
         $unsafe_return_type = false;
 
@@ -547,6 +532,14 @@ final class ReturnTypeAnalyzer
                 }
             }
         }
+
+        $inferred_return_type = TypeExpander::expandUnion(
+            $codebase,
+            $inferred_return_type,
+            $source->getFQCLN(),
+            $source->getFQCLN(),
+            $source->getParentFQCLN(),
+        );
 
         if ($is_to_string) {
             self::verifyToString(
@@ -615,7 +608,7 @@ final class ReturnTypeAnalyzer
 
                 if ($write_return_type(
                     $inferred_return_type,
-                    $compatible_method_ids !== [] || (!$did_explicitly_return && $inferred_return->has_return),
+                    $compatible_method_ids !== [] || (!$did_explicitly_return && $inferred_return->parts !== []),
                 )) {
                     return;
                 }
@@ -742,7 +735,7 @@ final class ReturnTypeAnalyzer
 
             $union_comparison_results = new TypeComparisonResult();
 
-            if ($declared_return_type->explicit_never && !$inferred_return->may_not_return) {
+            if ($declared_return_type->explicit_never && !$inferred_return->mayNotReturn()) {
                 if (IssueBuffer::accepts(
                     new MoreSpecificReturnType(
                         'The declared return type \'' . $declared_return_type->getId() . '|never\' for '
