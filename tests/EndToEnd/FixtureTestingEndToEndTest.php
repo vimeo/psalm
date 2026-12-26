@@ -14,8 +14,10 @@ use Symfony\Component\Process\Process;
 
 use function array_slice;
 use function dirname;
+use function extension_loaded;
 use function file_get_contents;
 use function file_put_contents;
+use function function_exists;
 use function glob;
 use function json_decode;
 use function mkdir;
@@ -54,12 +56,28 @@ final class FixtureTestingEndToEndTest extends TestCase
                     /** @return Missing */
                     public static function get() { return new Missing(); }
                 }
+                register_shutdown_function(static function (): void {
+                    if (SuitePlugin::$exits_in_constructor) { exit(0); }
+                });
                 final class SuitePlugin implements
                     Psalm\Plugin\PluginEntryPointInterface,
+                    Psalm\Plugin\EventHandler\BeforeAddIssueInterface,
                     Psalm\Plugin\EventHandler\AfterFileAnalysisInterface,
                     Psalm\Plugin\EventHandler\AfterAnalysisInterface,
                     Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface
                 {
+                    public static bool $exits_in_constructor = false;
+                    public function __construct() {
+                        if (getenv('EXIT_IN_CONSTRUCTOR')) {
+                            self::$exits_in_constructor = true;
+                            exit(0);
+                        }
+                    }
+                    public static function beforeAddIssue($event): ?bool {
+                        return getenv('HIDE_PARSE_ERRORS') && $event->getIssue() instanceof Psalm\Issue\ParseError
+                            ? false
+                            : null;
+                    }
                     public static function getFunctionIds(): array { return ['provided']; }
                     public static function getFunctionReturnType($event): ?Psalm\Type\Union {
                         return Psalm\Type::getInt(false, 42);
@@ -331,7 +349,81 @@ final class FixtureTestingEndToEndTest extends TestCase
 
                 TXT,
         ];
-        yield 'an analysis that ends early' => [['fixtures/Exit.php' => "<?php\n"], ''];
+    }
+
+    /**
+     * @param list<string> $args
+     * @param array<string, string> $files
+     * @param array<string, string> $env
+     */
+    #[DataProvider('provideExitsOfAPlugin')]
+    public function testAnExitOfAPlugin(string $error, array $args, array $files = [], array $env = []): void
+    {
+        $this->write(['fixtures/A.php' => "<?php\n", ...$files]);
+
+        $process = $this->runTests(['--test', '--test-receipt=receipt.json', ...$args], env: $env);
+
+        $this->assertRun(255, '', $process);
+        $this->assertStringContainsString($error, $process->getErrorOutput());
+        $this->assertFileDoesNotExist($this->dir . '/receipt.json');
+    }
+
+    /**
+     * @return iterable<string, array{0: string, 1: list<string>, 2?: array<string, string>, 3?: array<string, string>}>
+     * @psalm-pure
+     */
+    public static function provideExitsOfAPlugin(): iterable
+    {
+        yield 'in its constructor' => ['', [], [], ['EXIT_IN_CONSTRUCTOR' => '1']];
+        yield 'when its file is loaded' => [
+            'Psalm stopped while loading the plugin file',
+            ['--plugin=ExitPlugin.php'],
+            ['ExitPlugin.php' => "<?php\nexit(0);\nfinal class ExitPlugin {}"],
+        ];
+        yield 'during the analysis' => ['', ['--threads=1'], ['fixtures/Exit.php' => "<?php\n"]];
+        yield 'in a worker' => [
+            function_exists('pcntl_fork') && extension_loaded('posix') ? 'The worker process died' : '',
+            ['--threads=2'],
+            ['fixtures/Exit.php' => "<?php\n"],
+        ];
+    }
+
+    public function testAParseErrorThatIsReported(): void
+    {
+        $this->write(['fixtures/A.php' => "<?php\nfunction ( {"]);
+
+        $this->assertRun(
+            2,
+            "ERROR fixtures/A.php:2:12 ParseError: Syntax error, unexpected '{', expecting T_VARIABLE on line 2\n",
+            $this->runTests(['--test']),
+        );
+    }
+
+    /**
+     * @param array<string, string> $env
+     */
+    #[DataProvider('provideWhatHidesParseErrors')]
+    public function testAParseErrorThatIsNotReported(string $issue_handler, array $env): void
+    {
+        $this->write(['fixtures/A.php' => "<?php\nfunction ( {"]);
+
+        $this->assertRun(
+            255,
+            'ERROR fixtures/A.php:1:1 UncheckedTest: Psalm could not parse all of this file: '
+                . "Syntax error, unexpected '{', expecting T_VARIABLE on line 2\n",
+            $this->runTests(['--test'], env: $env, issue_handler: $issue_handler),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, array<string, string>}>
+     * @psalm-pure
+     */
+    public static function provideWhatHidesParseErrors(): iterable
+    {
+        yield 'a plugin' => ['', ['HIDE_PARSE_ERRORS' => '1']];
+        yield 'an issue handler' => ['<ParseError errorLevel="suppress"/>', []];
+        yield 'an issue handler that makes it an info issue' => ['<PluginIssue name="ParseError" errorLevel="info"/>', []];
     }
 
     public function testNoFixtures(): void
@@ -375,6 +467,7 @@ final class FixtureTestingEndToEndTest extends TestCase
     public static function provideRefusedArguments(): iterable
     {
         yield 'a value' => [['--test=fixtures/A.php'], '--test takes no value'];
+        yield 'an empty value' => [['--test='], '--test takes no value'];
         yield 'a receipt alone' => [['--test-receipt=a.json'], '--test-receipt needs --test'];
         yield 'files' => [['--test', __FILE__], '--test cannot be combined'];
         yield 'a time limit' => [['--test', '--timeout=5'], '--timeout cannot be used with --test'];
@@ -396,8 +489,12 @@ final class FixtureTestingEndToEndTest extends TestCase
      * @param list<string> $args
      * @param array<string, string> $env
      */
-    private function runTests(array $args, string $attributes = self::ATTRIBUTES, array $env = []): Process
-    {
+    private function runTests(
+        array $args,
+        string $attributes = self::ATTRIBUTES,
+        array $env = [],
+        string $issue_handler = '',
+    ): Process {
         $this->write(['psalm.xml' => <<<XML
             <psalm $attributes allFunctionsGlobal="true" cacheDirectory="cache" errorBaseline="baseline.xml">
                 <fileExtensions><extension name=".php"/><extension name=".inc"/></fileExtensions>
@@ -408,7 +505,7 @@ final class FixtureTestingEndToEndTest extends TestCase
                     <ignoreFiles allowMissingFiles="true"><file name="fixtures/Ignored.inc"/></ignoreFiles>
                 </projectFiles>
                 <plugins><pluginClass class="SuitePlugin"/></plugins>
-                <issueHandlers><UndefinedGlobalVariable errorLevel="info"/></issueHandlers>
+                <issueHandlers><UndefinedGlobalVariable errorLevel="info"/>$issue_handler</issueHandlers>
             </psalm>
             XML]);
         $process = self::newProcess(

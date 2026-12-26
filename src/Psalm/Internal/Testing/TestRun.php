@@ -10,6 +10,7 @@ use PhpToken;
 use Psalm\CodeLocation\Raw;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\Json\Json;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Issue\AssertTypeMismatch;
@@ -31,7 +32,6 @@ use function ksort;
 use function levenshtein;
 use function preg_match;
 use function preg_match_all;
-use function register_shutdown_function;
 use function str_contains;
 use function strlen;
 use function strrchr;
@@ -85,18 +85,9 @@ final class TestRun
 
     private bool $is_complete = true;
 
-    private ?int $exit_code = null;
-
     public function __construct(private readonly Codebase $codebase, private readonly ?string $receipt_path)
     {
         Witness::register($codebase);
-
-        // a run that ends in another way than finish() (a crash, a lost worker) checked nothing
-        register_shutdown_function(function (): void {
-            if ($this->exit_code === null) {
-                exit(255);
-            }
-        });
     }
 
     /**
@@ -176,8 +167,8 @@ final class TestRun
             }
         }
 
-        $this->exit_code = $exit_code;
-        exit($this->exit_code);
+        ErrorHandler::setUnfinishedExitStatus(null);
+        exit($exit_code);
     }
 
     /**
@@ -348,8 +339,18 @@ final class TestRun
     {
         $calls = $this->calls[$path] ?? [];
         // the calls in the source too: the analysis doesn't see those in dead code
-        $stmts = StatementsProvider::parseStatements($contents, $this->codebase->analysis_php_version_id);
+        $stmts = StatementsProvider::parseStatements(
+            $contents,
+            $this->codebase->analysis_php_version_id,
+            $parse_errors,
+        );
         $ends = [];
+
+        // the config or a plugin may hide the ParseError, and the parser drops what it can't read
+        if ($parse_errors !== [] && !$this->hasParseError($path)) {
+            $message = 'Psalm could not parse all of this file: ' . $parse_errors[0]->getMessage();
+            $this->report(UncheckedTest::class, $message, $path);
+        }
 
         foreach ((new NodeFinder())->findInstanceOf($stmts, FuncCall::class) as $call) {
             // an unqualified name in a namespace is only resolved if it is imported
@@ -372,6 +373,20 @@ final class TestRun
                 $this->report($issue, $message, $path, $from, $ends[$from] ?? $from);
             }
         }
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function hasParseError(string $path): bool
+    {
+        foreach ($this->result[$path] ?? [] as $issue) {
+            if ($issue->type === 'ParseError' && $issue->severity === IssueData::SEVERITY_ERROR) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

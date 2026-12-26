@@ -411,7 +411,7 @@ final class Psalm
             );
         }
 
-        $receipt_path = self::initTest($options, $paths_to_check !== null, $overlay_cwd);
+        $receipt_path = self::initTest($options, $args, $paths_to_check !== null, $overlay_cwd);
 
         if ($paths_to_check !== null && isset($options['min-type-coverage'])) {
             fwrite(STDERR, 'Cannot check the minimum type coverage when checking specific files' . PHP_EOL);
@@ -824,12 +824,14 @@ final class Psalm
 
     /**
      * @param array<string, false|list<false|string>|string> $options
+     * @param list<string> $args
      * @param-out array<string, false|list<false|string>|string> $options
      * @return ?string the absolute path of the receipt that `--test-receipt=PATH` asks for
      */
-    private static function initTest(array &$options, bool $has_paths, string $cwd): ?string
+    private static function initTest(array &$options, array $args, bool $has_paths, string $cwd): ?string
     {
-        $test = $options['test'] ?? null;
+        // getOptions() drops an empty value, as getopt() does
+        $test = in_array('--test=', $args, true) ? '' : $options['test'] ?? null;
         $receipt = $options['test-receipt'] ?? null;
 
         if ($test === null && $receipt === null) {
@@ -858,6 +860,9 @@ final class Psalm
         // the baseline hides errors, and a server must not reuse the issues of this run, which hold its witnesses
         $options['ignore-baseline'] = false;
         $options['no-reference-cache'] = false;
+
+        // a run that ends before TestRun::finish() checked nothing; the plugins are loaded after this
+        ErrorHandler::setUnfinishedExitStatus(255);
 
         return $path;
     }
