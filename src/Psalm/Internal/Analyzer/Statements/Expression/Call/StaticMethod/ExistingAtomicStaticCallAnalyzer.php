@@ -1260,7 +1260,13 @@ final class ExistingAtomicStaticCallAnalyzer
             foreach ($self_class_storage->template_extended_params as $template_fq_class_name => $extended_types) {
                 foreach ($extended_types as $type_key => $extended_type) {
                     if (isset($found_generic_params[$type_key][$template_fq_class_name])) {
-                        $found_generic_params[$type_key][$template_fq_class_name] = $extended_type;
+                        // through the classes in between, whose templates are not those of the calling class
+                        $found_generic_params[$type_key][$template_fq_class_name]
+                            = ClassTemplateParamCollector::getExtendedType(
+                                $self_class_storage,
+                                $template_fq_class_name,
+                                $type_key,
+                            ) ?? $extended_type;
                         continue;
                     }
 
