@@ -32,11 +32,24 @@ final class PartialApplicationVisitor extends NodeVisitorAbstract
 {
     public const PLACEHOLDER_IN_ATTRIBUTE = 'psalmPlaceholderInAttribute';
 
+    /**
+     * The arguments of an attribute, which may hold the placeholders of a partial application until they are removed
+     * here, though php-parser types them as arguments
+     *
+     * @param list<Node> $args
+     * @return list<Arg>
+     * @psalm-pure
+     */
+    private static function withoutPlaceholders(array $args): array
+    {
+        return array_values(array_filter($args, static fn(Node $arg): bool => $arg instanceof Arg));
+    }
+
     #[Override]
     public function leaveNode(Node $node): ?Node
     {
         if ($node instanceof Attribute) {
-            $args = array_values(array_filter($node->args, static fn(Node $arg): bool => $arg instanceof Arg));
+            $args = self::withoutPlaceholders($node->args);
 
             if (count($args) !== count($node->args)) {
                 $node->args = $args;

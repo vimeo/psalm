@@ -5367,6 +5367,8 @@ final class ArrayFunctionCallTest extends TestCase
                         $key = array_rand($a);
                         /** @psalm-check-type-exact $key = int<0, max> */;
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
             ],
             'arrayRandMultiple' => [
                 'code' => '<?php

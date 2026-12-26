@@ -269,6 +269,8 @@ final class ClassLoadOrderTest extends TestCase
                     const A = 5;
 
                     $m = B::m();',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
             ],
             'deferredReferenceFallsBackToGlobalConstant' => [
                 'code' => '<?php

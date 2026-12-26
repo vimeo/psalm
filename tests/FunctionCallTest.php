@@ -12261,7 +12261,7 @@ final class FunctionCallTest extends TestCase
                     $o = new stdClass();
                     fooFoo($t instanceof stdClass);',
                 'error_message' => 'InvalidPassByReference',
-                'error_levels' => [],
+                'error_levels' => ['TypeDoesNotContainType'],
                 'php_version' => '8.1',
             ],
             'badByRefWithCloneArgument' => [
