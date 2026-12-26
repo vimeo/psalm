@@ -6,7 +6,6 @@ namespace Psalm\Internal\Cli;
 
 use Composer\Autoload\ClassLoader;
 use Fidry\CpuCoreCounter\CpuCoreCounter;
-use InvalidArgumentException;
 use Psalm\Config;
 use Psalm\Config\CiCreator;
 use Psalm\Config\Creator;
@@ -437,7 +436,11 @@ final class Psalm
         foreach ($plugins as $plugin_path) {
             try {
                 $config->addPluginPath($plugin_path);
-            } catch (InvalidArgumentException $e) {
+            } catch (ConfigException $e) {
+                if ($overlay_mode) {
+                    OverlayExitGuard::fail('config', $e->getMessage());
+                }
+
                 fwrite(STDERR, $e->getMessage() . PHP_EOL);
                 exit(1);
             }
@@ -549,7 +552,11 @@ final class Psalm
                 // before the caches, which are keyed on the plugins
                 /** @var string $plugin_path */
                 foreach ($plugins as $plugin_path) {
-                    $config->addPluginPath($plugin_path);
+                    try {
+                        $config->addPluginPath($plugin_path);
+                    } catch (ConfigException $e) {
+                        OverlayExitGuard::fail('config', $e->getMessage());
+                    }
                 }
 
                 return ProjectBootstrap::createProjectAnalyzer(

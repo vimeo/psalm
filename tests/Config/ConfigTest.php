@@ -417,6 +417,25 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         }
     }
 
+    public function testAMissingPluginFileThrowsAConfigException(): void
+    {
+        $file_path = (string) tempnam(sys_get_temp_dir(), 'psalm-config-');
+        file_put_contents(
+            $file_path,
+            '<psalm><plugins><plugin filename="missing-plugin.php"/></plugins></psalm>',
+        );
+        ErrorHandler::install();
+
+        try {
+            Config::loadFromXMLFile($file_path, __DIR__);
+            $this->fail('Expected a ConfigException');
+        } catch (ConfigException $e) {
+            $this->assertStringContainsString('Cannot find plugin file', $e->getMessage());
+        } finally {
+            unlink($file_path);
+        }
+    }
+
     public function testIgnoreProjectDirectory(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(

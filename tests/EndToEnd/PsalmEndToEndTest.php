@@ -1282,6 +1282,39 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         yield 'psalter' => [true, ['--issues=all', '--dry-run']];
     }
 
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideCommandsTakingAPlugin')]
+    public function testAPluginFileOfTheConfigThatDoesNotExistIsReportedWithoutACrash(bool $psalter, array $args): void
+    {
+        $this->runPsalmInit(1);
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            '<?xml version="1.0"?><psalm><projectFiles><directory name="src"/></projectFiles>'
+            . '<plugins><plugin filename="missing-plugin.php"/></plugins></psalm>',
+        );
+
+        $process = self::newProcess(
+            [
+                PHP_BINARY,
+                $psalter ? $this->psalter : $this->psalm,
+                ...$args,
+                '-c=' . self::$tmpDir . '/psalm.xml',
+            ],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $output = $process->getOutput() . $process->getErrorOutput();
+        $this->assertSame(1, $process->getExitCode(), $output);
+        $this->assertStringContainsString('Problem parsing', $process->getErrorOutput());
+        $this->assertStringContainsString('Cannot find plugin file', $process->getErrorOutput());
+        $this->assertStringNotContainsString('Uncaught', $output);
+        $this->assertStringNotContainsString('crashed', $output);
+    }
+
     public function testPsalm(): void
     {
         $this->runPsalmInit(1);

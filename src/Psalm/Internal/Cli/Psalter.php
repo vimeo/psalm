@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Cli;
 
 use AssertionError;
-use InvalidArgumentException;
+use Psalm\Exception\ConfigException;
 use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\ErrorHandler;
@@ -274,7 +274,7 @@ final class Psalter
         foreach ($plugins as $plugin_path) {
             try {
                 $config->addPluginPath($plugin_path);
-            } catch (InvalidArgumentException $e) {
+            } catch (ConfigException $e) {
                 fwrite(STDERR, $e->getMessage() . PHP_EOL);
                 exit(1);
             }
