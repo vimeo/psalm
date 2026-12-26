@@ -12,10 +12,12 @@ use Psalm\Tests\TemporaryDirectory;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Process\Process;
 
+use function array_filter;
 use function array_map;
 use function array_slice;
 use function array_values;
 use function dirname;
+use function explode;
 use function extension_loaded;
 use function file_get_contents;
 use function file_put_contents;
@@ -24,10 +26,12 @@ use function glob;
 use function json_decode;
 use function mkdir;
 use function realpath;
+use function sort;
 use function str_repeat;
 use function str_replace;
 use function strpos;
 use function strtr;
+use function symlink;
 use function trim;
 use function var_export;
 
@@ -103,7 +107,7 @@ final class FixtureTestingEndToEndTest extends TestCase
                     // not called for a file that comes from the cache
                     public static function afterClassLikeVisit($event): void {
                         $path = $event->getStatementsSource()->getFilePath();
-                        if (getenv('SCAN_LOG') && str_contains($path, 'fixtures')) {
+                        if (getenv('SCAN_LOG') && preg_match('~[\\\\/](fixtures|support)[\\\\/]~', $path)) {
                             file_put_contents(getenv('SCAN_LOG'), basename($path) . "\n", FILE_APPEND);
                         }
                     }
@@ -295,41 +299,44 @@ final class FixtureTestingEndToEndTest extends TestCase
     public function testSelectedFiles(): void
     {
         $this->write([
-            'Extra.php' => "<?php\nmissing();",
+            'Extra.php' => "<?php\nfunction extra(): int { return 1; }",
             'fixtures/A.php' => self::USE . <<<'PHP'
-                assertType('int', (new DeclaredInB())->id());
+                assertType('int', extra());
                 assertType('list<int>', ids());
                 missing(); // error: UndefinedFunction
                 PHP,
             'fixtures/B.php' => self::USE . <<<'PHP'
-                final class DeclaredInB { public function id(): int { return 1; } }
                 assertType('string', 1);
                 missing();
                 ids(); // error: UndefinedFunction
                 PHP,
+            'fixtures/Exit.php' => "<?php\n",
             'fixtures/ParseError.php' => "<?php\nfunction ( {",
             'fixtures/nested/C.php' => "<?php\nmissing(); // error: UndefinedFunction",
             'fixtures/nested/D.php' => "<?php\nids();",
         ]);
+        $others = [$this->path('Extra.php'), $this->path('support/functions.php')];
 
-        $receipts = [];
         foreach ([
-            'one file' => ['fixtures/A.php'],
-            'a file and a directory' => ['fixtures/A.php', 'fixtures/nested'],
-            'support' => ['support'],
-        ] as $name => $paths) {
-            $receipt = $this->dir . '/' . $name . '.json';
-            $this->assertRun(0, '', $this->runTests(['--test', '--test-receipt=' . $receipt, ...$paths]));
-            $receipts[$name] = $this->readReceipt($receipt);
-            $this->assertSame(array_map($this->path(...), $paths), $receipts[$name]['selection']);
+            'one file' => [['fixtures/A.php'], ['fixtures/A.php'], 1],
+            'a file and a directory' => [
+                ['fixtures/A.php', 'fixtures/nested'],
+                ['fixtures/A.php', 'fixtures/nested/C.php', 'fixtures/nested/D.php'],
+                2,
+            ],
+            'support' => [['support'], [], 0],
+        ] as $name => [$paths, $fixtures, $issues]) {
+            $this->assertRun(0, '', $this->runTests(['--test', '--test-receipt=' . $name . '.json', ...$paths]));
+            $receipt = $this->readReceipt($this->dir . '/' . $name . '.json');
+            $this->assertSame(array_map($this->path(...), $paths), $receipt['selection']);
+            $this->assertEqualsCanonicalizing(
+                [...array_map($this->path(...), $fixtures), ...$others],
+                $receipt['analyzed'],
+            );
+            $this->assertCount($issues, $receipt['issues']);
         }
 
-        $support = $this->path('support/functions.php');
-        $this->assertEqualsCanonicalizing([$this->path('fixtures/A.php'), $support], $receipts['one file']['analyzed']);
-        $this->assertCount(1, $receipts['one file']['issues']);
-        $this->assertCount(4, $receipts['a file and a directory']['analyzed']);
-        $this->assertSame([$support], $receipts['support']['analyzed']);
-
+        (new Filesystem())->remove($this->dir . '/fixtures/Exit.php');
         $process = $this->runTests(['--test', '--test-receipt=all.json']);
         $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
         $this->assertNull($this->readReceipt($this->dir . '/all.json')['selection']);
@@ -353,6 +360,77 @@ final class FixtureTestingEndToEndTest extends TestCase
         );
     }
 
+    public function testASelectedFileThatUsesAnotherOne(): void
+    {
+        $this->write([
+            'fixtures/Input.php' => <<<'PHP'
+                <?php
+                final class Input {
+                    public static function name(): string { return is_string($_GET['a']) ? $_GET['a'] : ''; }
+                }
+                PHP,
+            'fixtures/Page.php' => "<?php\necho Input::name();",
+        ]);
+
+        $process = $this->runTests(['--test', 'fixtures/Page.php']);
+        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertStringContainsString('fixtures/Page.php:2:6 UndefinedClass', $process->getOutput());
+
+        // Psalm finds the class with the autoloader, as code outside the fixtures
+        $input = var_export($this->path('fixtures/Input.php'), true);
+        $autoload = (string) file_get_contents($this->dir . '/vendor/autoload.php');
+        $this->write([
+            'vendor/autoload.php' => str_replace(
+                'return $loader;',
+                "\$loader->addClassMap(['Input' => $input]);\nreturn \$loader;",
+                $autoload,
+            ),
+        ]);
+
+        $this->assertRun(
+            255,
+            'ERROR fixtures/Input.php:1:1 UncheckedTest: A checked file uses this one, which Psalm did not analyze:'
+                . " select it too\n",
+            $this->runTests(['--test', 'fixtures/Page.php']),
+        );
+
+        $process = $this->runTests(['--test', 'fixtures/Page.php', 'fixtures/Input.php']);
+        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertStringContainsString('fixtures/Page.php:2:1 TaintedHtml', $process->getOutput());
+    }
+
+    public function testATraitThatAFixtureThatIsNotSelectedUses(): void
+    {
+        $this->write([
+            'fixtures/Trait.php' => <<<'PHP'
+                <?php
+                namespace Tests;
+                use function Psalm\Testing\assertType;
+                trait T { public function f(): void { assertType('int', $this->p); } }
+                final class A { use T; public int $p = 1; }
+                (new A())->f();
+                PHP,
+            'fixtures/OtherTrait.php' => "<?php\ntrait T {}\nfinal class C { use T; }\necho C::class;",
+        ]);
+        $run = fn(): Process => $this->runTests(['--test', 'fixtures/Trait.php']);
+        $this->assertRun(0, '', $run());
+
+        $this->write([
+            'fixtures/B.php' => "<?php\nfinal class B { use Tests\\T; public float \$p = 2.0; }\n(new B())->f();",
+        ]);
+        $this->assertRun(
+            255,
+            'ERROR fixtures/Trait.php:4:7 UncheckedTest: Psalm did not analyze this trait for its use in'
+                . " fixtures/B.php: select it too\n",
+            $run(),
+        );
+        $this->assertRun(
+            2,
+            "ERROR fixtures/Trait.php:4:39 AssertTypeMismatch: Analyzed with different types, float and int\n",
+            $this->runTests(['--test', 'fixtures/Trait.php', 'fixtures/B.php']),
+        );
+    }
+
     public function testIssuesThatNeedAllFiles(): void
     {
         $this->write([
@@ -372,39 +450,25 @@ final class FixtureTestingEndToEndTest extends TestCase
                 function f(int $unused): void {} // error: UnusedParam
                 f(1);
                 PHP,
-            'fixtures/Trait.php' => self::USE . <<<'PHP'
-                trait UsedInUser {
-                    public function f(): void {
-                        assertType('int', $this->p);
-                        missing(); // error: UndefinedFunction
-                    }
-                }
-                trait UsedInBoth {
-                    public function h(): void {
-                        echo strlen($this->p); // error: InvalidArgument
-                    }
-                }
-                final class A { use UsedInBoth; public string $p = ''; }
-                (new A())->h();
-                PHP,
             'fixtures/User.php' => <<<'PHP'
                 <?php
-                final class User { use UsedInUser; use SupportTrait; public int $p = 1; }
-                (new User())->f();
+                final class User { use SupportTrait; public int $p = 1; }
                 (new User())->g();
-                final class B { use UsedInBoth; /** @var list<int> */ public array $p = []; }
-                (new B())->h();
+                (new WithParams())->f(1);
                 PHP,
             'support/functions.php' => self::USE . <<<'PHP'
                 /** @return list<int> */
                 function ids(): array { return [1]; }
                 final class UnusedInSupport {} // error: UnusedClass
-                trait SupportTrait { use NestedTrait; }
-                trait NestedTrait {
+                trait SupportTrait {
                     public function g(): void {
                         assertType('int', $this->p);
                         missing(); // error: UndefinedFunction
                     }
+                }
+                final class WithParams {
+                    final public function f(int $a): void { $this->g(1); } // error: UnusedParam
+                    private function g(int $a): void {} // error: UnusedParam
                 }
                 PHP,
         ]);
@@ -435,14 +499,74 @@ final class FixtureTestingEndToEndTest extends TestCase
         $this->assertRun(
             255,
             <<<'TXT'
-                ERROR fixtures/Trait.php:6:20 UncheckedTest: Only a run of --test without paths can check this error: UndefinedFunction
-                ERROR fixtures/Trait.php:11:32 UncheckedTest: Only a run of --test without paths can check this error: InvalidArgument
-                ERROR fixtures/Trait.php:5:9 UncheckedTest: Psalm did not analyze this assertType() call
+                ERROR support/functions.php:6:7 UncheckedTest: Psalm did not analyze this trait for its use in fixtures/User.php: select it too
+                ERROR support/functions.php:5:32 UncheckedTest: Only a run of --test without paths can check this error: UnusedClass
+                ERROR support/functions.php:9:20 ErrorCommentMismatch: Line 9 has no (other) error: UndefinedFunction
+                ERROR support/functions.php:13:60 UncheckedTest: Only a run of --test without paths can check this error: UnusedParam
+                ERROR support/functions.php:8:9 UncheckedTest: Psalm did not analyze this assertType() call
 
                 TXT,
-            $run('fixtures/Trait.php'),
+            $run('support'),
         );
-        $this->assertSame(255, $run('support')->getExitCode());
+    }
+
+    public function testAnUnusedParamThatIsNotInSupport(): void
+    {
+        $this->write([
+            'fixtures/A.php' => "<?php\n",
+            'support/functions.php' => <<<'PHP'
+                <?php
+                function f(int $used): int { return $used; } // error: UnusedParam
+                echo f(1);
+                final class A {
+                    public function f(): int { return $this->g(1); }
+                    private function g(int $used): int { return $used; } // error: UnusedParam
+                }
+                echo (new A())->f();
+                PHP,
+        ]);
+
+        $this->assertRun(
+            2,
+            <<<'TXT'
+                ERROR support/functions.php:2:46 ErrorCommentMismatch: Line 2 has no (other) error: UnusedParam
+                ERROR support/functions.php:6:58 ErrorCommentMismatch: Line 6 has no (other) error: UnusedParam
+
+                TXT,
+            $this->runTests(['--test', 'fixtures/A.php']),
+        );
+    }
+
+    public function testLinkedFiles(): void
+    {
+        $this->write([
+            'shared/A.php' => "<?php\necho shared();",
+            'shared/B.php' => "<?php\nfunction shared(): int { return 1; }",
+            'fixtures/C.php' => "<?php\nmissing();",
+        ]);
+
+        if (!@symlink('../shared/A.php', $this->dir . '/fixtures/A.php')
+            || !@symlink('../shared/B.php', $this->dir . '/support/B.php')
+        ) {
+            self::markTestSkipped('Cannot create links');
+        }
+
+        $this->assertRun(0, '', $this->runTests(
+            ['--test', 'fixtures/A.php'],
+            project_files: '<directory name="fixtures"/><directory name="support"/>',
+        ));
+    }
+
+    public function testAnIgnoredFileThatTheConfigNames(): void
+    {
+        $this->write(['fixtures/A.php' => "<?php\n", 'fixtures/Ignored.inc' => "<?php\nmissing();"]);
+        $process = $this->runTests(
+            ['--test', 'fixtures/Ignored.inc'],
+            project_files: '<directory name="fixtures"/><file name="fixtures/Ignored.inc"/>',
+        );
+
+        $this->assertStringContainsString('Ignored.inc: it is not in <projectFiles>', $process->getErrorOutput());
+        $this->assertSame(1, $process->getExitCode());
     }
 
     public function testADirectoryWithAFileOfAnotherExtension(): void
@@ -475,21 +599,28 @@ final class FixtureTestingEndToEndTest extends TestCase
         $this->assertSame($all, $a . $b);
     }
 
-    public function testASecondSelectionUsesTheScanCache(): void
+    public function testASelectionUsesTheScanCacheOfOtherRuns(): void
     {
         $this->write([
-            'fixtures/A.php' => "<?php\nfinal class A {}",
-            'fixtures/B.php' => "<?php\nfinal class B {}",
+            'fixtures/A.php' => "<?php\nfinal class A {}\necho A::class;",
+            'fixtures/B.php' => "<?php\nfinal class B {}\necho B::class;",
+            'support/functions.php' => "<?php\nfinal class S {}\necho S::class;",
         ]);
         $log = $this->dir . '/scan.log';
+        $scanned = function (string ...$paths) use ($log): array {
+            file_put_contents($log, '');
+            $this->assertRun(0, '', $this->runTests(['--test', ...array_values($paths)], env: ['SCAN_LOG' => $log]));
+            $files = array_filter(explode("\n", (string) file_get_contents($log)));
+            sort($files);
 
-        $this->assertRun(0, '', $this->runTests(['--test', 'fixtures/A.php'], env: ['SCAN_LOG' => $log]));
-        $this->assertStringContainsString("B.php\n", (string) file_get_contents($log));
+            return $files;
+        };
 
-        file_put_contents($log, '');
-        $this->assertRun(0, '', $this->runTests(['--test', 'fixtures/B.php'], env: ['SCAN_LOG' => $log]));
-        $this->runTests(['--test'], env: ['SCAN_LOG' => $log]);
-        $this->assertSame('', file_get_contents($log));
+        $this->assertSame(['A.php', 'functions.php'], $scanned('fixtures/A.php'));
+        $this->assertSame(['B.php'], $scanned('fixtures/B.php'));
+        $this->assertSame([], $scanned('fixtures/A.php'));
+        $this->assertSame([], $scanned());
+        $this->assertSame([], $scanned('fixtures'));
     }
 
     public function testTheReceiptNamesTheFilesOfThePlugins(): void

@@ -6,29 +6,35 @@ namespace Psalm\Internal\Testing;
 
 use PhpParser\Error;
 use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Stmt\TraitUse;
 use PhpParser\NodeFinder;
 use PhpToken;
 use Psalm\CodeLocation\Raw;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Cli\TestExitGuard;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Json\Json;
-use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Issue\AssertTypeMismatch;
 use Psalm\Issue\ErrorCommentMismatch;
 use Psalm\Issue\UncheckedTest;
+use Psalm\Issue\UnusedParam;
 use Psalm\Issue\UnusedPsalmSuppress;
+use Psalm\Storage\ClassLikeStorage;
 
 use function array_column;
 use function array_diff_key;
+use function array_fill_keys;
 use function array_filter;
+use function array_intersect_key;
 use function array_keys;
-use function array_pop;
+use function array_map;
 use function array_reverse;
 use function array_unique;
+use function array_values;
 use function count;
 use function dirname;
 use function fopen;
@@ -41,6 +47,8 @@ use function ksort;
 use function levenshtein;
 use function preg_match;
 use function preg_match_all;
+use function preg_quote;
+use function preg_replace;
 use function realpath;
 use function str_contains;
 use function str_starts_with;
@@ -100,11 +108,8 @@ final class TestRun
     /** @var array<string, string> the files of the selection */
     private array $selected = [];
 
-    /** @var array<string, string> the project files that a run of a selection doesn't analyze */
+    /** @var array<string, string> the project files in fixtures/ that are not selected */
     private array $left_out = [];
-
-    /** @var ?array<lowercase-string, true> the traits that classes in these files use */
-    private ?array $left_out_traits = null;
 
     /**
      * @param ?list<string> $selection the real paths of the files and directories to check, null for all
@@ -121,7 +126,7 @@ final class TestRun
      * Ends the process if the selection holds a file that a run without paths doesn't check
      *
      * @param array<string, string> $project_files
-     * @return ?array<string, string> the selected files and those in support/, null for all project files
+     * @return ?array<string, string> the project files without the fixtures that are not selected, null for all
      */
     public function selectFiles(array $project_files): ?array
     {
@@ -130,19 +135,22 @@ final class TestRun
         }
 
         $directory = dirname((string) $this->codebase->config->source_filename);
-        $fixtures = realpath($directory . '/fixtures');
-        $support = realpath($directory . '/support');
+        $fixtures = $this->getProjectFilesIn($directory . '/fixtures', $project_files);
+        $support = $this->getProjectFilesIn($directory . '/support', $project_files);
 
         foreach ($this->selection as $path) {
-            if (!self::isInDirectory($path, $fixtures) && !self::isInDirectory($path, $support)) {
+            if (!isset($fixtures[$path])
+                && !isset($support[$path])
+                && !self::isInDirectory($path, realpath($directory . '/fixtures'))
+                && !self::isInDirectory($path, realpath($directory . '/support'))
+            ) {
                 CliUtils::rejectUsage(
                     '--test only takes paths in fixtures/ and support/ next to the config, not ' . $path,
                 );
             }
 
-            // <projectFiles> may name a file with another extension
             $files = is_dir($path)
-                ? [...$this->getFiles($path), ...self::getFilesInDirectory($project_files, $path)]
+                ? [...$this->getFiles($path), ...$this->getProjectFilesIn($path, $project_files)]
                 : [$path];
 
             if ($files === []) {
@@ -150,7 +158,8 @@ final class TestRun
             }
 
             foreach ($files as $file) {
-                if (!isset($project_files[$file])) {
+                // Psalm hides the issues of a <file> that <ignoreFiles> names too
+                if (!isset($project_files[$file]) || $this->codebase->config->mustBeIgnored($file)) {
                     CliUtils::rejectUsage('--test cannot check ' . $file . ': it is not in <projectFiles>');
                 }
 
@@ -158,22 +167,23 @@ final class TestRun
             }
         }
 
-        $files = $this->selected + self::getFilesInDirectory($project_files, $support);
-        $this->left_out = array_diff_key($project_files, $files);
+        $this->left_out = array_diff_key($fixtures, $support, $this->selected);
         // the issues that a suppression is for may need the whole project
         $this->codebase->track_unused_suppressions = false;
 
-        return $files;
+        return array_diff_key($project_files, $this->left_out);
     }
 
     /**
-     * @param array<string, string> $files
-     * @return array<string, string>
-     * @psalm-pure
+     * @param array<string, string> $project_files
+     * @return array<string, string> with those that a link in the directory points to
      */
-    private static function getFilesInDirectory(array $files, string|false $directory): array
+    private function getProjectFilesIn(string $directory, array $project_files): array
     {
-        return array_filter($files, static fn(string $file): bool => self::isInDirectory($file, $directory));
+        $real_path = realpath($directory);
+
+        return array_filter($project_files, static fn(string $file): bool => self::isInDirectory($file, $real_path))
+            + array_intersect_key($project_files, array_fill_keys($this->getFiles($directory), true));
     }
 
     /**
@@ -216,6 +226,14 @@ final class TestRun
         if ($fixtures === []) {
             $this->report(UncheckedTest::class, 'There is no PHP file in fixtures/ next to the config', $config_path);
         }
+
+        // the autoloader or an include leads to them
+        foreach (array_intersect_key($this->left_out, $this->codebase->scanner->getScannedFiles()) as $path) {
+            $message = 'A checked file uses this one, which Psalm did not analyze: select it too';
+            $this->report(UncheckedTest::class, $message, $path);
+        }
+
+        $this->checkTraits();
 
         foreach (array_unique([...$files, ...array_keys($this->calls)]) as $path) {
             // a worker may have seen other contents than this process
@@ -359,6 +377,58 @@ final class TestRun
         return $typos <= 1 || ($typos === 2 && $lower !== 'errno' && ($lower[0] === 'e' || $lower[0] === 'r'));
     }
 
+    /**
+     * A trait is only analyzed for the classes that use it, some of which may be in a fixture that is not selected
+     */
+    private function checkTraits(): void
+    {
+        $traits = [];
+
+        foreach ($this->selected as $path) {
+            foreach ($this->getClassLikes($path) as $storage) {
+                if ($storage->is_trait && $storage->location?->file_path === $path) {
+                    $traits[strtolower($storage->name)] = $storage->location;
+                }
+            }
+        }
+
+        $short_names = array_map(
+            static fn(string $name): string => preg_quote((string) preg_replace('/^.*\\\\/', '', $name), '/'),
+            array_keys($traits),
+        );
+
+        foreach ($traits === [] ? [] : $this->left_out as $path) {
+            $contents = $this->codebase->file_provider->getContents($path);
+
+            // parsing them all takes long, and an alias needs the name too
+            if (!preg_match('/' . implode('|', $short_names) . '/i', $contents)) {
+                continue;
+            }
+
+            $errors = [];
+            $stmts = StatementsProvider::parseFile(
+                $contents,
+                $this->codebase->analysis_php_version_id,
+                $this->codebase->scanner->isStubFile($path),
+                $errors,
+            );
+
+            foreach ((new NodeFinder())->findInstanceOf($stmts, TraitUse::class) as $use) {
+                foreach ($use->traits as $name) {
+                    $name = strtolower((string) $name->getAttribute('resolvedName'));
+
+                    if (isset($traits[$name])) {
+                        $user = $this->codebase->config->shortenFileName($path);
+                        $message = 'Psalm did not analyze this trait for its use in ' . $user . ': select it too';
+                        [$from, $to] = $traits[$name]->getSelectionBounds();
+                        $this->report(UncheckedTest::class, $message, $traits[$name]->file_path, $from, $to);
+                        unset($traits[$name]);
+                    }
+                }
+            }
+        }
+    }
+
     private function checkMarkers(string $path, string $contents): void
     {
         $markers = self::getMarkers($contents);
@@ -369,15 +439,20 @@ final class TestRun
             unset($markers[$i]);
         }
 
-        foreach ($markers as ['type' => $type, 'text' => $text, 'line' => $line, 'comment' => $comment]) {
+        foreach ($markers as $marker) {
+            ['type' => $type, 'text' => $text, 'line' => $line, 'comment' => $comment] = $marker;
             $end = $comment->pos + strlen($comment->text) - 1;
 
-            if ($line !== 0 && $this->needsAllFiles($path, $line, $type)) {
+            if ($line !== 0 && $this->needsAllFiles($path, $type, $marker['first_line'], $line)) {
                 if (isset($this->selected[$path])) {
                     $message = 'Only a run of --test without paths can check this error: ' . $type;
                     $this->report(UncheckedTest::class, $message, $path, $comment->pos, $end);
                 }
 
+                continue;
+            }
+
+            if ($line !== 0 && $this->isInTraitOfSupport($path, $line)) {
                 continue;
             }
 
@@ -389,38 +464,55 @@ final class TestRun
     }
 
     /**
-     * Whether what this run didn't find on a line may take the files that it left out: an issue of the whole project,
-     * or a class that uses the trait on that line
+     * Whether this is an issue that Psalm only reports once it knows all files, which a run of a selection doesn't
      */
-    private function needsAllFiles(string $path, int $line, ?string $issue_type = null): bool
+    private function needsAllFiles(string $path, string $issue_type, int $first_line, int $line): bool
     {
-        if ($this->selection === null) {
+        $issue_class = 'Psalm\\Issue\\' . $issue_type;
+
+        if ($this->selection === null
+            || !in_array($issue_class, [...ClassLikes::CONSOLIDATED_DATA_ISSUES, UnusedPsalmSuppress::class], true)
+        ) {
             return false;
         }
 
-        if ($issue_type !== null
-            && in_array('Psalm\\Issue\\' . $issue_type, [
-                ...ClassLikes::CONSOLIDATED_DATA_ISSUES,
-                UnusedPsalmSuppress::class,
-            ], true)
-        ) {
+        if ($issue_class !== UnusedParam::class) {
             return true;
         }
 
-        if (!$this->codebase->file_storage_provider->has($path)) {
+        // the analysis of a function or a private method reports its own
+        foreach ($this->getClassLikes($path) as $storage) {
+            foreach ($storage->methods as $method) {
+                $is_private = $method->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
+
+                foreach ($is_private ? [] : $method->params as $param) {
+                    if ($param->location?->file_path === $path
+                        && $param->location->getLineNumber() >= $first_line
+                        && $param->location->getLineNumber() <= $line
+                    ) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether what a line expects may depend on a class in a fixture that is not selected: it uses the trait
+     */
+    private function isInTraitOfSupport(string $path, int $line): bool
+    {
+        if ($this->selection === null || isset($this->selected[$path])) {
             return false;
         }
 
-        foreach ($this->codebase->file_storage_provider->get($path)->classlikes_in_file as $name) {
-            $storage = $this->codebase->classlikes->getStorageFor($name);
-            $location = $storage?->stmt_location;
-
-            if ($storage?->is_trait
-                && isset($this->getLeftOutTraits()[strtolower($storage->name)])
-                && $location !== null
-                && $location->file_path === $path
-                && $location->getLineNumber() <= $line
-                && $location->getEndLineNumber() >= $line
+        foreach ($this->getClassLikes($path) as $storage) {
+            if ($storage->is_trait
+                && $storage->stmt_location?->file_path === $path
+                && $storage->stmt_location->getLineNumber() <= $line
+                && $storage->stmt_location->getEndLineNumber() >= $line
             ) {
                 return true;
             }
@@ -430,37 +522,14 @@ final class TestRun
     }
 
     /**
-     * @return array<lowercase-string, true>
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @return list<ClassLikeStorage>
      */
-    private function getLeftOutTraits(): array
+    private function getClassLikes(string $path): array
     {
-        if ($this->left_out_traits !== null) {
-            return $this->left_out_traits;
-        }
+        $provider = $this->codebase->file_storage_provider;
+        $names = $provider->has($path) ? $provider->get($path)->classlikes_in_file : [];
 
-        $this->left_out_traits = [];
-        $queue = [];
-
-        foreach (ClassLikeStorageProvider::getAll() as $storage) {
-            if (!$storage->is_trait && isset($this->left_out[$storage->location->file_path ?? ''])) {
-                $queue[] = $storage;
-            }
-        }
-
-        while ($storage = array_pop($queue)) {
-            foreach ($storage->used_traits as $name) {
-                $trait = $this->codebase->classlikes->getStorageFor($name);
-                $name_lc = strtolower($trait->name ?? $name);
-
-                if ($trait !== null && !isset($this->left_out_traits[$name_lc])) {
-                    $this->left_out_traits[$name_lc] = true;
-                    $queue[] = $trait;
-                }
-            }
-        }
-
-        return $this->left_out_traits;
+        return array_values(array_filter(array_map($this->codebase->classlikes->getStorageFor(...), $names)));
     }
 
     /**
@@ -531,7 +600,6 @@ final class TestRun
             $parse_errors,
         );
         $ends = [];
-        $is_support = $this->selection !== null && !isset($this->selected[$path]);
 
         foreach ($parse_errors as $error) {
             // the config or a plugin may hide the ParseError, and the parser drops what it can't read
@@ -546,7 +614,7 @@ final class TestRun
             // an unqualified name in a namespace is only resolved if it is imported
             $name = $call->name->getAttribute('resolvedName') ?? $call->name->getAttribute('namespacedName');
             if (strtolower((string) $name) === Witness::FUNCTION_ID
-                && (!$is_support || !$this->needsAllFiles($path, $call->getStartLine()))
+                && !$this->isInTraitOfSupport($path, $call->getStartLine())
             ) {
                 $ends[$call->getStartFilePos()] = $call->getEndFilePos();
             }

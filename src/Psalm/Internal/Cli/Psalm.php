@@ -1911,7 +1911,7 @@ final class Psalm
                 Test a plugin or stubs: check the `// error: IssueType "text"` comments and the
                 Psalm\Testing\assertType() calls in fixtures/ next to the config.
                 Exits with 0 if they hold, 2 if not, 255 if not all was analyzed.
-                With paths in fixtures/ or support/, only checks these files and support/. Such a run
+                With paths in fixtures/ or support/, leaves out the other files in fixtures/. Such a run
                 doesn't report issues that need the whole project, like unused classes.
 
             --test-receipt=PATH

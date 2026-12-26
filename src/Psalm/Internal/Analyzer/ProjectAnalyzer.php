@@ -553,19 +553,24 @@ final class ProjectAnalyzer
     }
 
     /**
-     * @param ?array<string, string> $files_to_analyze the project files to analyse if not all, against a codebase that
-     *                                                 still has every project file
+     * @param ?array<string, string> $selected_files the project files of this run if not all: the others are not
+     *                                               scanned either, unless a file of the run needs them
      */
-    public function check(string $base_dir, bool $is_diff = false, ?array $files_to_analyze = null): void
+    public function check(string $base_dir, bool $is_diff = false, ?array $selected_files = null): void
     {
         if (!$base_dir) {
             throw new InvalidArgumentException('Cannot work with empty base_dir');
         }
 
         // in diff mode, the files that didn't change keep their results instead of being analysed
-        $this->codebase->analyzer->analyzes_part_of_the_project = $is_diff || $files_to_analyze !== null;
+        $this->codebase->analyzer->analyzes_part_of_the_project = $is_diff || $selected_files !== null;
 
         $this->startScan();
+
+        if ($selected_files !== null) {
+            $this->project_files = $selected_files;
+            $this->project_files_initialized = true;
+        }
         $project_files = $this->initProjectFiles();
         $this->initExtraFiles();
 
@@ -613,13 +618,13 @@ final class ProjectAnalyzer
             || $deleted_files === null
             || count($diff_files) > 200
         ) {
-            $this->full_run = $files_to_analyze === null;
+            $this->full_run = $selected_files === null;
 
-            $this->preloadForAnalysisWorkers(count($files_to_analyze ?? $project_files));
+            $this->preloadForAnalysisWorkers(count($project_files));
 
             $this->loadSetup();
             $this->codebase->scanner->addFilesToDeepScan($project_files);
-            $this->codebase->analyzer->addFilesToAnalyze($files_to_analyze ?? $project_files);
+            $this->codebase->analyzer->addFilesToAnalyze($project_files);
 
             $this->codebase->scanFiles($this->scanThreads, 'scan.project');
 
@@ -718,7 +723,7 @@ final class ProjectAnalyzer
             $this,
             $this->threads,
             $this->codebase->alter_code,
-            $files_to_analyze === null,
+            $selected_files === null,
         );
     }
 
