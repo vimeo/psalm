@@ -128,6 +128,11 @@ final class InstancePropertyAssignmentAnalyzer
 
         $stmt->setAttribute(self::STORED_VALUE_TYPE, null);
 
+        // a value read from a property not initialised yet (`self::$default`) would have thrown: the property is set
+        if (!$assignment_value_type->initialized) {
+            $assignment_value_type = $assignment_value_type->setProperties(['initialized' => true]);
+        }
+
         $assigned_properties = self::analyzeRegularAssignment(
             $statements_analyzer,
             $stmt,
