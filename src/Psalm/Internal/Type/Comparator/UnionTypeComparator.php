@@ -21,6 +21,7 @@ use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TEmptyMixed;
@@ -543,6 +544,17 @@ final class UnionTypeComparator
             }
 
             if ($type_variable_container_parts) {
+                // a closure that only what it returns, which is unknown, keeps from the `callable(T): bool` of a
+                // `(callable(T): bool)|T` is that callable, not an item
+                if (($input_type_part instanceof TCallable || $input_type_part instanceof TClosure)
+                    && array_any(
+                        $failed_results,
+                        static fn(TypeComparisonResult $result): bool => $result->type_coerced_from_mixed === true,
+                    )
+                ) {
+                    continue;
+                }
+
                 // A type variable in container position is constrained from
                 // below by an input part no concrete container part accepted:
                 // record `name >: part` and treat it as a match. Where several
