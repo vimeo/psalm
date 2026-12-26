@@ -2110,6 +2110,64 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'objectBuiltEmptyBoundByAnArgumentForEveryVariableHoldingIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    /** @param Bag<string> $b */
+                    function fill(Bag $b): void { $b->push("x"); }
+
+                    /** @param list<Bag<string>> $bags */
+                    function fillAll(array $bags): void { foreach ($bags as $b) { $b->push("x"); } }
+
+                    function throughAnotherVariable(): void {
+                        $b = new Bag();
+                        $c = $b;
+                        fill($b);
+                        $first = $c->first();
+                        if ($first !== null) {
+                            echo strlen($first);
+                        }
+                        $c->push("y");
+                    }
+
+                    function inAnArray(): void {
+                        $b = new Bag();
+                        fillAll([$b]);
+                        $first = $b->first();
+                        if ($first !== null) {
+                            echo strlen($first);
+                        }
+                        $b->push("y");
+                    }
+
+                    $b = new Bag();
+                    $c = $b;
+                    fill($b);
+                    $first_of_b = $b->first();
+                    $first_of_c = $c->first();
+
+                    $d = new Bag();
+                    fillAll([$d]);
+                    $first_of_d = $d->first();',
+                'assertions' => [
+                    '$first_of_b' => 'null|string',
+                    '$first_of_c' => 'null|string',
+                    '$first_of_d' => 'null|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'possiblyEmptyArray' => [
                 'code' => '<?php
                     /**
@@ -7524,6 +7582,49 @@ final class TypeVariableTest extends TestCase
                     $same->push(1);',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:23:33 - Argument 1 of Bag::push expects string, but 1 provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anotherVariableOfAnObjectBuiltEmptyRejectsWhatTheArgumentDoesNotTake' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+                    }
+
+                    /** @param Bag<string> $b */
+                    function fill(Bag $b): void { $b->push("x"); }
+
+                    $b = new Bag();
+                    $same = $b;
+                    fill($b);
+                    $same->push(1);',
+                'error_message' => 'Argument 1 of Bag::push expects string, but 1 provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyPassedInAnArrayRejectsWhatTheArgumentDoesNotTake' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+                    }
+
+                    /** @param list<Bag<string>> $bags */
+                    function fillAll(array $bags): void { foreach ($bags as $b) { $b->push("x"); } }
+
+                    $b = new Bag();
+                    fillAll([$b]);
+                    $b->push(1);',
+                'error_message' => 'Argument 1 of Bag::push expects string, but 1 provided',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

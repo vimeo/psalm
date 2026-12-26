@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -1836,6 +1837,10 @@ final class ArgumentAnalyzer
                 $arg_location,
                 $statements_analyzer->getSuppressedIssues(),
             );
+        }
+
+        if ($type_match_found) {
+            InstancePropertyAssignmentAnalyzer::bindObjectsBuiltEmpty($codebase, $context, $union_comparison_results);
         }
 
         $replace_input_type = false;
