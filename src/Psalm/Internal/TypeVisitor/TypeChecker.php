@@ -63,11 +63,13 @@ use ReflectionProperty;
 
 use function array_any;
 use function array_diff_key;
+use function array_filter;
 use function array_flip;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_search;
+use function array_slice;
 use function array_values;
 use function count;
 use function explode;
@@ -546,13 +548,20 @@ final class TypeChecker extends TypeVisitor
 
         $expected_type_params = $class_storage->template_types ?: [];
 
-        $template_param_count = count($atomic->type_params);
+        // an argument left to its bound is not written: a class without any (`Foo`) gives none of them
+        $omitted_count = count(array_filter(
+            $atomic->getProjections(),
+            static fn(TypeArgumentProjection $projection): bool => $projection === TypeArgumentProjection::Omitted,
+        ));
+        $template_param_count = count($atomic->type_params) - $omitted_count;
         [$type_args, $purity_args] = PurityArguments::split($atomic->type_params);
         $type_template_count = PurityArguments::countTypeTemplates($class_storage);
         $purity_template_count = count($expected_type_params) - $type_template_count;
 
         // trailing templates with a default need not be given
-        if ($class_storage->getRequiredTemplateParamCount() > $template_param_count) {
+        if (count($type_args) > $omitted_count
+            && $class_storage->getRequiredTemplateParamCount() > $template_param_count
+        ) {
             IssueBuffer::maybeAdd(
                 new MissingTemplateParam(
                     $atomic->value . ' has missing template params, expecting '
@@ -578,6 +587,9 @@ final class TypeChecker extends TypeVisitor
                 $this->getSuppressedIssues(),
             );
         }
+
+        $written_atomic = $atomic;
+        $atomic = TemplateDefaults::readTheOnlyArgumentAsTheValue($atomic, $class_storage, $codebase);
 
         $template_names = PurityArguments::getTemplateNames($atomic->type_params, $class_storage);
         $template_offsets = array_flip(array_keys($expected_type_params));
@@ -743,7 +755,8 @@ final class TypeChecker extends TypeVisitor
             }
         }
 
-        return $param_variances;
+        // the key left to its bound is not written
+        return $atomic === $written_atomic ? $param_variances : array_slice($param_variances, 1);
     }
 
     private function checkScalarClassConstant(TClassConstant $atomic): void

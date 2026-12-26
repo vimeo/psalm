@@ -22,6 +22,7 @@ use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
@@ -45,6 +46,43 @@ final class TemplateDefaults
      * @var array<string, true>
      */
     private static array $filling = [];
+
+    /**
+     * A use of a class with a template for its keys and one for its values giving one argument that can't be a key
+     * (`Collection<Tag>`) gives the value, as `array<Tag>` does: the key is left to its bound
+     */
+    public static function readTheOnlyArgumentAsTheValue(
+        TGenericObject $type,
+        ClassLikeStorage $storage,
+        Codebase $codebase,
+    ): TGenericObject {
+        [$type_args, $purity_args] = PurityArguments::split($type->type_params);
+        $template_types = $storage->template_types ?? [];
+        $template_names = array_keys($template_types);
+
+        if (!$type->from_docblock
+            || $type->getProjections() !== []
+            || count($type_args) !== 1
+            || PurityArguments::countTypeTemplates($storage) !== 2
+            || !isset($template_names[0], $template_names[1])
+            || isset($storage->template_defaults[$template_names[1]])
+        ) {
+            return $type;
+        }
+
+        $key_bound = reset($template_types[$template_names[0]]);
+
+        if ($key_bound->isMixed()
+            || !UnionTypeComparator::isContainedBy($codebase, $key_bound, Type::getArrayKey())
+            || UnionTypeComparator::canBeContainedBy($codebase, $type_args[0], Type::getArrayKey())
+        ) {
+            return $type;
+        }
+
+        return $type
+            ->setTypeParams([PurityArguments::getOmittedArgument($key_bound), $type_args[0], ...$purity_args])
+            ->setProjections([0 => TypeArgumentProjection::Omitted]);
+    }
 
     /**
      * The type arguments of a use giving only some of them (`Foo<A>`), plus the defaults of the trailing type templates

@@ -2678,6 +2678,58 @@ final class ClassTemplateTest extends TestCase
                     $c = new C(5);
                     takesC($c);',
             ],
+            'onlyArgumentThatCannotBeAKeyIsTheValue' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Collection {
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @return array<TKey, TValue> */
+                        public function all(): array {
+                            return $this->items;
+                        }
+                    }
+
+                    /**
+                     * @template TFirst
+                     * @template TSecond
+                     */
+                    final class Pair {
+                        /**
+                         * @param TFirst $first
+                         * @param TSecond $second
+                         */
+                        public function __construct(public mixed $first, public mixed $second) {}
+                    }
+
+                    final class Tag {
+                        public string $name = "";
+                    }
+
+                    /**
+                     * @param Collection<Tag> $tags
+                     * @param Collection<list<int>> $lists
+                     * @param Collection<string> $keys
+                     * @param Pair<Tag> $pair
+                     */
+                    function f(Collection $tags, Collection $lists, Collection $keys, Pair $pair): void {
+                        $all = $tags->all();
+                        /** @psalm-check-type-exact $all = array<array-key, Tag> */;
+                        $allLists = $lists->all();
+                        /** @psalm-check-type-exact $allLists = array<array-key, list<int>> */;
+                        $allKeys = $keys->all();
+                        /** @psalm-check-type-exact $allKeys = array<string, mixed> */;
+                        $first = $pair->first;
+                        /** @psalm-check-type-exact $first = Tag */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'classTemplateUnionType' => [
                 'code' => '<?php
                     /**
@@ -10375,6 +10427,35 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:42',
+            ],
+            'onlyArgumentThatCannotBeAKeyIsStillAMissingTemplateParam' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Collection {}
+
+                    final class Tag {}
+
+                    /** @param Collection<Tag> $tags */
+                    function f(Collection $tags): void {}',
+                'error_message' => 'MissingTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32 - Collection has missing template params, expecting 2',
+            ],
+            'onlyArgumentThatMayBeAKeyIsStillTheKey' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Collection {}
+
+                    final class Tag {}
+
+                    /** @param Collection<Tag|string> $tags */
+                    function f(Collection $tags): void {}',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32 - Extended template param TKey of Collection<Tag|string> expects type array-key, type Tag|string given',
+                'error_levels' => ['MissingTemplateParam'],
             ],
             'narrowerObjectDoesNotFitAnArgumentWiderThanTheBound' => [
                 'code' => '<?php
