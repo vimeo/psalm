@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\FunctionDocblockComment;
 use Psalm\Internal\Scanner\ParsedDocblock;
+use Psalm\Internal\Scanner\TemplateTag;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\MissingDocblockType;
@@ -209,7 +210,7 @@ final readonly class FunctionLikeDocblockParser
 
         if (isset($parsed_docblock->tags['psalm-purity-template'])) {
             // a purity template is a template whose values are capability sets
-            foreach ($parsed_docblock->tags['psalm-purity-template'] as $purity_template_line) {
+            foreach ($parsed_docblock->tags['psalm-purity-template'] as $offset => $purity_template_line) {
                 foreach (PurityTemplateParser::parse($purity_template_line) as $purity_template) {
                     if ($purity_template['default'] !== null || $purity_template['lower'] !== null) {
                         throw new IncorrectDocblockException(
@@ -217,23 +218,27 @@ final readonly class FunctionLikeDocblockParser
                         );
                     }
 
-                    $templates[$purity_template['name']]['psalm']
-                        = [$purity_template['name'], 'of', $purity_template['bound'], TemplateVariance::Invariant, 0];
+                    $templates[$purity_template['name']]['psalm'] = new TemplateTag(
+                        $purity_template['name'],
+                        $purity_template['bound'],
+                        null,
+                        null,
+                        TemplateVariance::Invariant,
+                        // before the type templates, wherever it is declared
+                        0,
+                        DocblockParser::getTagLineNumber($this->comment, $offset),
+                    );
                     $info->purity_templates[] = $purity_template['name'];
                 }
             }
         }
 
-        [$templates, $info->template_defaults, $info->template_lower_bounds] = TemplateTagParser::parseTags(
+        $info->templates = TemplateTagParser::parseTags(
             $parsed_docblock,
             $this->comment,
             ['template' => TemplateVariance::Invariant],
             $templates,
         );
-
-        foreach ($templates as [$template_name, $modifier, $bound]) {
-            $info->templates[] = [$template_name, $modifier, $bound, false];
-        }
 
         $info->assertions = $this->readAssertions('psalm-assert', 'phpstan-assert');
         $info->if_true_assertions = $this->readAssertions('psalm-assert-if-true', 'phpstan-assert-if-true');

@@ -1174,6 +1174,7 @@ final class PreloaderList {
         \Psalm\Internal\Scanner\FunctionDocblockComment::class,
         \Psalm\Internal\Scanner\ParsedDocblock::class,
         \Psalm\Internal\Scanner\PhpStormMetaScanner::class,
+        \Psalm\Internal\Scanner\TemplateTag::class,
         \Psalm\Internal\Scanner\UnresolvedConstantComponent::class,
         \Psalm\Internal\Scanner\UnresolvedConstant\ArrayOffsetFetch::class,
         \Psalm\Internal\Scanner\UnresolvedConstant\ArraySpread::class,
