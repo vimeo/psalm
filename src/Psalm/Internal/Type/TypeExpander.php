@@ -1090,7 +1090,13 @@ final class TypeExpander
                 return [$bound];
             }
 
-            $return_type = $return_type->replaceAs($new_as_type);
+            $super = $return_type->super ?? $this->codebase->type_template_lower_bounds->get(
+                $return_type->defining_class,
+                $return_type->param_name,
+            );
+
+            $return_type = $return_type->replaceAs($new_as_type)
+                ->replaceSuper($super === null ? null : $this->expand($super));
         }
 
         if ($return_type instanceof TClassConstant) {

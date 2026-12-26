@@ -224,7 +224,7 @@ final readonly class FunctionLikeDocblockParser
             }
         }
 
-        [$templates, $info->template_defaults] = TemplateTagParser::parseTags(
+        [$templates, $info->template_defaults, $info->template_lower_bounds] = TemplateTagParser::parseTags(
             $parsed_docblock,
             $this->comment,
             ['template' => TemplateVariance::Invariant],

@@ -52,6 +52,7 @@ use Psalm\Internal\Type\LeafTypes;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateLowerBoundInference;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
@@ -2211,6 +2212,11 @@ final class ArgumentsAnalyzer
         FunctionLikeParameter $param,
         array $carry_types = [],
     ): void {
+        $template_result = TemplateLowerBoundInference::preview(
+            $statements_analyzer->codebase,
+            $template_result,
+            $method_id,
+        );
         $param = self::withConditionalsInCallableParamsDecided(
             $statements_analyzer,
             $context,
@@ -3680,10 +3686,16 @@ final class ArgumentsAnalyzer
         // what replaces the templates in the types of the parameters: a template of the function itself that an
         // argument outside its bound gave is not replaced, as the bound is compared with the argument then. Nor is
         // one that a type variable gave: the variable fits the bound only by taking it as an upper bound, which
-        // checking the argument records
+        // checking the argument records. A template with a lower bound is replaced by its join with what the
+        // arguments gave it, which is what the call infers
         $param_class_generic_params = [];
+        $joined_lower_bounds = TemplateLowerBoundInference::preview(
+            $codebase,
+            $template_result,
+            $method_id === null ? null : (string) $method_id,
+        )->lower_bounds;
 
-        foreach ($template_result->lower_bounds as $template_name => $type_map) {
+        foreach ($joined_lower_bounds as $template_name => $type_map) {
             foreach ($type_map as $class => $lower_bounds) {
                 if (count($lower_bounds) !== 1) {
                     continue;
@@ -4479,6 +4491,8 @@ final class ArgumentsAnalyzer
         PhpParser\Node\Arg $arg,
         int $param_offset,
         ?TemplateResult $template_result,
+        string $method_id,
+        ?FunctionLikeStorage $function_storage,
         ?string $self_fq_class_name,
         ?string $static_fq_class_name,
     ): array {
@@ -4505,6 +4519,8 @@ final class ArgumentsAnalyzer
             $context,
             $param_offset,
             $template_result,
+            $method_id,
+            $function_storage,
             $self_fq_class_name,
             $static_fq_class_name,
         ): Union {
@@ -4522,8 +4538,16 @@ final class ArgumentsAnalyzer
                     $context->calling_method_id ?: $context->calling_function_id,
                 );
 
-                $type = $template_result->lower_bounds
-                    ? TemplateInferredTypeReplacer::replace($type, $template_result, $codebase)
+                $joined_template_result = TemplateLowerBoundInference::preview(
+                    $codebase,
+                    $template_result,
+                    $method_id,
+                    true,
+                    $function_storage->template_defaults ?? [],
+                );
+
+                $type = $joined_template_result->lower_bounds
+                    ? TemplateInferredTypeReplacer::replace($type, $joined_template_result, $codebase)
                     : $standin_type;
             }
 
@@ -4716,6 +4740,8 @@ final class ArgumentsAnalyzer
                 $arg,
                 $argument_offset,
                 $template_result,
+                $method_id,
+                $function_storage,
                 $self_fq_class_name,
                 $method_identifier?->fq_class_name,
             );
@@ -4736,6 +4762,8 @@ final class ArgumentsAnalyzer
                                 $arg,
                                 $param_offset,
                                 $template_result,
+                                $method_id,
+                                $function_storage,
                                 $self_fq_class_name,
                                 $method_identifier?->fq_class_name,
                             );
