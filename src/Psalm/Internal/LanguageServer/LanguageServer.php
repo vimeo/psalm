@@ -471,20 +471,16 @@ final class LanguageServer extends Dispatcher
             $this->shared_session = $path === null ? null : SharedSession::listen($path, $session);
         }
 
-        if ($this->textDocument === null) {
-            $this->textDocument = new ServerTextDocument(
-                $this,
-                $this->codebase,
-            );
-        }
+        $this->textDocument ??= new ServerTextDocument(
+            $this,
+            $this->codebase,
+        );
 
-        if ($this->workspace === null) {
-            $this->workspace = new ServerWorkspace(
-                $this,
-                $this->codebase,
-                $this->project_analyzer,
-            );
-        }
+        $this->workspace ??= new ServerWorkspace(
+            $this,
+            $this->codebase,
+            $this->project_analyzer,
+        );
 
         $serverCapabilities = new ServerCapabilities();
 

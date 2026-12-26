@@ -587,10 +587,8 @@ final class LoopAnalyzer
                 }
 
                 foreach ($unset_in_loop_vars as $var_id => $_) {
-                    if (!isset($continue_context->vars_in_scope[$var_id])) {
-                        $continue_context->vars_in_scope[$var_id]
-                            = $original_parent_context->vars_in_scope[$var_id]->setPossiblyUndefined(true);
-                    }
+                    $continue_context->vars_in_scope[$var_id]
+                        ??= $original_parent_context->vars_in_scope[$var_id]->setPossiblyUndefined(true);
                 }
 
                 // the variables the loop defines are possibly defined where the next iteration starts, holding what
