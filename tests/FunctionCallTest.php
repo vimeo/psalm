@@ -5470,7 +5470,7 @@ final class FunctionCallTest extends TestCase
                         \SplPriorityQueue $queue,
                     ): void {
                         $queue->setExtractFlags(\SplPriorityQueue::EXTR_DATA | \SplPriorityQueue::EXTR_PRIORITY);
-                        syslog(LOG_WARNING | LOG_LOCAL0, $json);
+                        syslog(LOG_WARNING | LOG_USER, $json);
                         echo json_encode([
                             json_decode($json, true, 512, JSON_THROW_ON_ERROR),
                             json_decode($json, true, Limits::DEPTH, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING),
