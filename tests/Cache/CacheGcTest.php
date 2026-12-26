@@ -41,6 +41,7 @@ use function mkdir;
 use function posix_getuid;
 use function range;
 use function restore_error_handler;
+use function rmdir;
 use function scandir;
 use function set_error_handler;
 use function sort;
@@ -366,6 +367,10 @@ final class CacheGcTest extends TestCase
         self::assertSame([self::keyName(1), 'a', 'lock'], self::namesIn($target));
         foreach ($links as $link) {
             self::assertFileExists($link);
+            if (DIRECTORY_SEPARATOR === '\\') {
+                // Filesystem::remove() fails on a junction
+                rmdir($link);
+            }
         }
     }
 
