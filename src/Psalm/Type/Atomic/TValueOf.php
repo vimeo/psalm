@@ -25,7 +25,11 @@ use function strtolower;
 final class TValueOf extends Atomic
 {
     use UnserializeMemoryUsageSuppressionTrait;
-    public function __construct(public Union $type, bool $from_docblock = false)
+    /**
+     * @param Union|null $bound for the {@see TTemplatePropertiesOf} of a template: what it was narrowed to, null if it
+     *                          wasn't
+     */
+    public function __construct(public Union $type, bool $from_docblock = false, public ?Union $bound = null)
     {
         parent::__construct($from_docblock);
     }
@@ -69,7 +73,7 @@ final class TValueOf extends Atomic
     #[Override]
     public function getId(bool $exact = true): string
     {
-        return 'value-of<' . $this->type->getId() . '>';
+        return 'value-of<' . $this->type->getId() . ($this->bound !== null ? ' as ' . $this->bound->getId() : '') . '>';
     }
 
     /**
@@ -92,6 +96,7 @@ final class TValueOf extends Atomic
                 && !$type instanceof TKeyedArray
                 && !$type instanceof TShapeWithConstantKeys
                 && !$type instanceof TPropertiesOf
+                && !$type instanceof TTemplatePropertiesOf
                 && !$type instanceof TNamedObject
                 && !$type instanceof TTypeAlias
                 && !$type instanceof TIndexedAccess
@@ -117,6 +122,9 @@ final class TValueOf extends Atomic
                 $value_atomics = $atomic_type->type_params[1];
             } elseif ($atomic_type instanceof TKeyedArray) {
                 $value_atomics = $atomic_type->getGenericValueType();
+            } elseif ($atomic_type instanceof TTemplatePropertiesOf) {
+                // the class is not known yet
+                $value_atomics = new Union([new TMixed()]);
             } elseif ($atomic_type instanceof TTemplateParam) {
                 if ($keep_template_params) {
                     $value_atomics = new Union([$atomic_type]);

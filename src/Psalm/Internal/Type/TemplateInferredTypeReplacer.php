@@ -644,11 +644,11 @@ final class TemplateInferredTypeReplacer
                     $should_set = false;
                     $new_types = [...$new_types, ...$operator_types];
                 }
-            } elseif ($atomic_type instanceof TIntersection) {
-                $atomic_type = $atomic_type->setTypes(array_map(
-                    static fn(Union $type): Union => self::replace($type, $template_result, $codebase),
-                    $atomic_type->types,
-                ));
+            } elseif ($atomic_type instanceof TIntersection
+                || $atomic_type instanceof TKeyOf
+                || $atomic_type instanceof TValueOf
+            ) {
+                $atomic_type = self::replaceWrappedTypes($atomic_type, $template_result, $codebase);
             } elseif ($atomic_type instanceof TConditional
                 && $codebase
             ) {
@@ -1338,6 +1338,29 @@ final class TemplateInferredTypeReplacer
         $operator_type = self::getKeyOrValueOfType($atomic_type, $template_type);
 
         return $operator_type ? [$operator_type] : [];
+    }
+
+    /**
+     * An intersection with its parts replaced, or `key-of<properties-of<T>>` of what T is
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function replaceWrappedTypes(
+        TIntersection|TKeyOf|TValueOf $atomic_type,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): TIntersection|TKeyOf|TValueOf {
+        if ($atomic_type instanceof TIntersection) {
+            return $atomic_type->setTypes(array_map(
+                static fn(Union $type): Union => self::replace($type, $template_result, $codebase),
+                $atomic_type->types,
+            ));
+        }
+
+        return TemplateKeyOrValueOf::withType(
+            $atomic_type,
+            self::replace($atomic_type->type, $template_result, $codebase),
+        );
     }
 
     /**

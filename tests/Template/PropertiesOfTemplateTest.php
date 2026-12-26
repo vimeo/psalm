@@ -9,6 +9,8 @@ use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class PropertiesOfTemplateTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
@@ -88,6 +90,246 @@ final class PropertiesOfTemplateTest extends TestCase
                     function forward(object $object, array $properties): void {
                         set($object, $properties);
                         set($object, ["b" => 2]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertiesOfTemplateBoundByALaterArgument' => [
+                'code' => '<?php
+                    final class A { public string $a = ""; }
+
+                    /**
+                     * @template T of object
+                     * @param properties-of<T> $properties
+                     * @param T $object
+                     */
+                    function set(array $properties, object $object): void {}
+
+                    set(["a" => "x"], new A());',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'keyOfPropertiesOfTemplateParam' => [
+                'code' => '<?php
+                    final class A {
+                        public string $foo = "";
+                        public int $bar = 1;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param key-of<properties-of<T>> $name
+                     * @return key-of<properties-of<T>>
+                     */
+                    function check(object $object, string $name): string {
+                        return $name;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @return value-of<properties-of<T>>
+                     */
+                    function anyValue(object $object): mixed {
+                        /** @var value-of<properties-of<T>> */
+                        return null;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param key-of<properties-of<T>> $name
+                     * @param T $object
+                     */
+                    function checkFirst(string $name, object $object): void {}
+
+                    $name = check(new A(), "foo");
+                    $value = anyValue(new A());
+                    checkFirst("foo", new A());',
+                'assertions' => [
+                    '$name===' => "'bar'|'foo'",
+                    '$value===' => 'int|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'keyOfATemplateOfPropertiesOfTemplateParam' => [
+                'code' => '<?php
+                    final class A {
+                        public string $foo = "";
+                        public int $bar = 1;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @template P of properties-of<T>
+                     * @param T $object
+                     * @param key-of<P> $name
+                     */
+                    function check(object $object, string $name): void {}
+
+                    check(new A(), "foo");',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'keyOrValueOfPropertiesOfTemplateParamIsNarrowedInTheGenericFunction' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param key-of<properties-of<T>> $name
+                     * @param value-of<properties-of<T>> $value
+                     */
+                    function check(object $object, string $name, mixed $value): void {
+                        if ($name === "id") {}
+                        switch ($name) {
+                            case "a":
+                                break;
+                        }
+                        if (in_array($name, ["a", "b"], true)) {}
+                        if (is_int($value)) {}
+                        if ($value !== null) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'keyOfPropertiesOfTemplateParamNarrowedToAUnionIsAcceptedAsIt' => [
+                'code' => '<?php
+                    /** @param "a"|"b" $s */
+                    function aOrB(string $s): void {}
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param key-of<properties-of<T>> $name
+                     * @return "a"|"b"|null
+                     */
+                    function check(object $object, string $name): ?string {
+                        $map = ["a" => 1, "b" => 2];
+                        if (in_array($name, ["a", "b"], true)) {
+                            aOrB($name);
+                        }
+                        if ($name === "a" || $name === "b") {
+                            echo $map[$name];
+
+                            return $name;
+                        }
+
+                        return null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'valueOfPropertiesOfTemplateParamNarrowedToAUnionOrACallableIsAcceptedAsIt' => [
+                'code' => '<?php
+                    function intOrString(int|string $v): void {}
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param value-of<properties-of<T>> $value
+                     */
+                    function check(object $object, mixed $value): void {
+                        if (is_int($value) || is_string($value)) {
+                            intOrString($value);
+                        }
+                        if ($value instanceof Closure) {
+                            $value();
+                        }
+                        if (is_callable($value)) {
+                            $value();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'valueOfPropertiesOfTemplateParamReturnedByAGenericCallIsNarrowed' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @return value-of<properties-of<T>>
+                     */
+                    function get(object $object): mixed {
+                        /** @var value-of<properties-of<T>> */
+                        return $object;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     */
+                    function check(object $object): void {
+                        $v = get($object);
+                        if ($v === null) {}
+                        if (is_string($v)) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'keyOfPropertiesOfTemplateParamNarrowedInTheGenericFunctionIsStillOfTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param key-of<properties-of<T>> $name
+                     */
+                    function target(object $object, string $name): void {}
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param key-of<properties-of<T>> $name
+                     * @return key-of<properties-of<T>>
+                     */
+                    function check(object $object, string $name): string {
+                        if ($name === "id") {
+                            target($object, $name);
+                            return $name;
+                        }
+                        if (in_array($name, ["a", "b"], true)) {
+                            target($object, $name);
+                        }
+                        target($object, $name);
+                        return $name;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'valueOfPropertiesOfTemplateParamNarrowedInTheGenericFunctionIsStillOfTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param value-of<properties-of<T>> $value
+                     */
+                    function target(object $object, mixed $value): void {}
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param value-of<properties-of<T>> $value
+                     * @return value-of<properties-of<T>>
+                     */
+                    function check(object $object, mixed $value): mixed {
+                        if (is_int($value)) {
+                            target($object, $value);
+                            echo $value + 1;
+                            return $value;
+                        }
+                        if ($value) {
+                            target($object, $value);
+                        }
+                        target($object, $value);
+                        return $value;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -458,6 +700,124 @@ final class PropertiesOfTemplateTest extends TestCase
 
                     set(new B(), ["a" => "x"]);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'keyOfPropertiesOfTemplateAllowsOnlyDefinedProperties' => [
+                'code' => '<?php
+                    final class A {
+                        public string $foo = "";
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param key-of<properties-of<T>> $name
+                     */
+                    function check(object $object, string $name): void {}
+
+                    check(new A(), "bar");',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'keyOfPropertiesOfAClassTemplateBoundByAClassString' => [
+                'code' => '<?php
+                    final class User {
+                        private string $name = "test";
+                    }
+
+                    /** @template T of object */
+                    final class QueryBuilder {
+                        /** @param class-string<T> $entityClass */
+                        public function __construct(private string $entityClass) {}
+
+                        /** @param key-of<properties-of<T>> $property */
+                        public function where(string $property): void {}
+                    }
+
+                    $qb = new QueryBuilder(User::class);
+                    $qb->where("name");
+                    $qb->where("incorrectProperty");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'keyOfPropertiesOfATemplateOfTheCallerIsNoString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param key-of<properties-of<T>> $name
+                     */
+                    function check(object $object, string $name): void {}
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     */
+                    function forward(object $object, string $name): void {
+                        check($object, $name);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'keyOfPropertiesOfTemplateParamIsNoLongerNarrowedAfterTheCondition' => [
+                'code' => '<?php
+                    /**
+                     * @param "id" $name
+                     */
+                    function onlyId(string $name): void {}
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param key-of<properties-of<T>> $name
+                     */
+                    function check(object $object, string $name): void {
+                        if ($name === "id") {
+                            onlyId($name);
+                        }
+                        onlyId($name);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'keyOfPropertiesOfTemplateParamJoinedFromBothBranchesIsNoLongerNarrowed' => [
+                'code' => '<?php
+                    /**
+                     * @param "id" $name
+                     */
+                    function onlyId(string $name): void {}
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param key-of<properties-of<T>> $name
+                     */
+                    function check(object $object, string $name): void {
+                        if ($name !== "id") {
+                            $x = $name;
+                        } else {
+                            $x = $name;
+                        }
+                        onlyId($x);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'keyOfPropertiesOfTemplateIsNoInt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param key-of<properties-of<T>> $name
+                     */
+                    function check(object $object, int $name): void {}',
+                'error_message' => 'MismatchingDocblockParamType',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'privatePropertiesPicksNoPublic' => [
                 'code' => '<?php

@@ -645,8 +645,9 @@ final class TypeExpander
     }
 
     /**
-     * The type with key-of<T> and value-of<T> replaced by their bound, the keys or values of T's `as`, also in the
-     * `as` of a template param, for the operations that read a template param through its `as`
+     * The type with key-of<T> and value-of<T> replaced by their bound, the keys or values of T's `as` (or what
+     * key-of or value-of properties-of<T> stands for), also in the `as` of a template param, for the operations that
+     * read a template param through its `as`
      */
     public static function expandTemplateKeyOfAndValueOf(Codebase $codebase, Union $type): Union
     {
@@ -670,13 +671,7 @@ final class TypeExpander
                 $atomic = $atomic->getValueOf() ?? $atomic;
             }
 
-            if (!$atomic instanceof TTemplateKeyOf && !$atomic instanceof TTemplateValueOf) {
-                continue;
-            }
-
-            $bound = $atomic instanceof TTemplateKeyOf
-                ? TKeyOf::getArrayKeyType($atomic->as)
-                : TValueOf::getValueType($atomic->as, $codebase);
+            $bound = TemplateKeyOrValueOf::getBound($atomic, $codebase);
 
             if ($bound === null) {
                 continue;
@@ -2688,6 +2683,12 @@ final class TypeExpander
             );
         }
         $type = new Union(TypeCombiner::combineSharingKey($type_atomics, $this->codebase));
+
+        // the properties of a template are known once it is
+        if (TemplateKeyOrValueOf::holdsPropertiesOfATemplate($type)) {
+            return [$return_type];
+        }
+
         if ($return_type instanceof TKeyOf) {
             $new_return_types = TKeyOf::getArrayKeyType($type);
         } else {
