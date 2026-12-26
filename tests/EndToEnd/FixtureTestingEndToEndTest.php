@@ -121,6 +121,15 @@ final class FixtureTestingEndToEndTest extends TestCase
                 (new A())->f();
                 (new B())->f();
                 PHP,
+            'Extra.php' => <<<'PHP'
+                <?php
+                // Errors::clear();
+                # errno: 2 (No such file or directory)
+                // err: retry
+                // Error: invalid state
+                // Error Handling
+                ids();
+                PHP,
             'fixtures/Errors.php' => <<<'PHP'
                 <?php
                 // error: UndefinedFunction "outer"
@@ -129,6 +138,11 @@ final class FixtureTestingEndToEndTest extends TestCase
                 final class Unused {} // error: UnusedClass
                 Library::get(); // error: UndefinedDocblockClass
                 Library::get(); // error: UndefinedDocblockClass
+                // error: UndefinedDocblockClass "NotThere"
+                /**
+                 * @param NotThere $value
+                 */
+                function documented($value): void {}
                 PHP,
         ]);
 
@@ -176,6 +190,7 @@ final class FixtureTestingEndToEndTest extends TestCase
                 echo $_nope; // error: MixedArgument, UndefinedGlobalVariable
                 Library::get(); // error: UndefinedDocblockClass
                 Library::get();
+                ids(); // errors: UndefinedMethod
                 PHP,
             'fixtures/Trait.php' => self::USE . <<<'PHP'
                 trait T { public function f(): void { assertType('int', $this->p); } }
@@ -199,6 +214,7 @@ final class FixtureTestingEndToEndTest extends TestCase
             ERROR fixtures/Markers.php:4:18 ErrorCommentMismatch: Line 4 has no (other) error: UndefinedMethod
             ERROR fixtures/Markers.php:6:18 ErrorCommentMismatch: Line 6 has no (other) error: UndefinedMethod
             ERROR fixtures/Markers.php:7:14 ErrorCommentMismatch: Line 7 has no (other) error: UndefinedGlobalVariable
+            ERROR fixtures/Markers.php:10:8 ErrorCommentMismatch: Expected `error: IssueType "text"`, or a list of such items, on or before a line of code
             ERROR fixtures/Trait.php:3:39 AssertTypeMismatch: Analyzed with different types, float and int
             ERROR fixtures/Types.php:7:12 InvalidArgument: Argument 1 of psalm\\testing\\asserttype expects string, but list<int> provided
             ERROR fixtures/Types.php:9:23 ErrorCommentMismatch: Line 9 has no (other) error: AssertTypeMismatch

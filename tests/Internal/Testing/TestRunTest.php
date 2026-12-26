@@ -9,8 +9,11 @@ use PHPUnit\Framework\TestCase;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Testing\TestRun;
 
+use function array_filter;
 use function array_map;
+use function array_values;
 use function ksort;
+use function range;
 
 final class TestRunTest extends TestCase
 {
@@ -54,6 +57,167 @@ final class TestRunTest extends TestCase
         yield 'a comma at the end' => ['f(); // error: A,', [[0, '', null]]];
         yield 'a capital letter' => ['f(); // Error: A', [[0, '', null]]];
         yield 'block comments' => ["f(); /* error: A */\n/** error: A */", [[0, '', null], [0, '', null]]];
+    }
+
+    #[DataProvider('provideNearMisses')]
+    public function testNearMissesAreMalformed(string $comment): void
+    {
+        $markers = TestRun::getMarkers("<?php\nf(); " . $comment . "\nf();");
+
+        self::assertSame([['', 0]], array_map(static fn(array $m): array => [$m['type'], $m['line']], $markers));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideNearMisses(): iterable
+    {
+        yield 'a missing letter' => ['// eror: InvalidArgument'];
+        yield 'a missing first letter' => ['// rror: InvalidArgument'];
+        yield 'a doubled first letter' => ['// eerror: InvalidArgument'];
+        yield 'another first letter' => ['# wrror: InvalidArgument'];
+        yield 'swapped first letters' => ['// reror: InvalidArgument'];
+        yield 'an additional letter' => ['// errror: InvalidArgument'];
+        yield 'another letter' => ['// errot: InvalidArgument'];
+        yield 'swapped letters' => ['// erorr: InvalidArgument'];
+        yield 'an abbreviation' => ['# err: InvalidArgument'];
+        yield 'the plural' => ['// errors: InvalidArgument'];
+        yield 'capital letters' => ['// ERROR: InvalidArgument'];
+        yield 'a tag' => ['// @error: InvalidArgument'];
+        yield 'a space before the colon' => ['// error : InvalidArgument'];
+        yield 'an offset' => ['// error@-2: InvalidArgument'];
+        yield 'an offset without @' => ['// error+1: InvalidArgument'];
+        yield 'a line' => ['// error 12: InvalidArgument'];
+        yield 'a condition' => ['// error (PHP >= 8.4): InvalidArgument'];
+        yield 'a condition in brackets' => ['// error[8.4]: InvalidArgument'];
+        yield 'no colon' => ['// error InvalidArgument'];
+        yield 'no colon, a type of one word' => ['// error Trace'];
+        yield 'no colon, a type of one letter with a text' => ['# error X "message"'];
+        yield 'no colon, a capital letter' => ['// Error InvalidArgument'];
+        yield 'a text with a comma and quotes' => ['// errors: InvalidArgument "a, "b" c", Trace'];
+        yield 'a word that is no type in a marker' => ['// error: invalid state'];
+        yield 'a static call after the exact word' => ['// error::clear();'];
+        yield 'no colon, a text' => ['// error InvalidArgument "expects int"'];
+        yield 'no colon, a list' => ['// error InvalidArgument, MixedArgument'];
+        yield 'another separator' => ['// error; InvalidArgument'];
+        yield 'three slashes' => ['/// error: InvalidArgument'];
+        yield 'two hashes' => ['## error: InvalidArgument'];
+        yield 'a block comment without a colon' => ['/* error InvalidArgument */'];
+        yield 'a docblock of several lines' => ["/**\n * error: InvalidArgument\n */"];
+    }
+
+    #[DataProvider('provideOrdinaryComments')]
+    public function testOrdinaryCommentsAreNoMarkers(string $comment): void
+    {
+        self::assertSame([], TestRun::getMarkers("<?php\nf(); " . $comment . "\nf();"));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideOrdinaryComments(): iterable
+    {
+        yield 'the word alone' => ['// error'];
+        yield 'a sentence' => ['// errors are fine here'];
+        yield 'a sentence with a colon' => ['// error handling: the plugin has none'];
+        yield 'a compound with a colon' => ['// error-prone: the type is lost'];
+        yield 'a sentence after a capital letter' => ['// Error: invalid state'];
+        yield 'a sentence after an abbreviation' => ['// err: retry'];
+        yield 'a sentence after the plural' => ['// errors: what the plugin reports'];
+        yield 'a sentence after a typo in the first letter' => ['// eerror: retry'];
+        yield 'a number' => ['# errno: 2 (No such file or directory)'];
+        yield 'a static call' => ['// Errors::clear();'];
+        yield 'a class constant' => ['// Errors::Fatal'];
+        yield 'a label without items' => ['// Errors:'];
+        yield 'a heading' => ['// Error Handling'];
+        yield 'a heading in a block comment' => ['/* Error Codes */'];
+        yield 'a sentence with a type of one word' => ['// error Trace is not reported here'];
+        yield 'a sentence with an issue type' => ['// Error InvalidArgument is not reported here'];
+        yield 'a sentence with an issue type and a comma' => [
+            '// Error InvalidArgument, however, is not reported here',
+        ];
+        yield 'a sentence with a type and a quote' => ['// error InvalidArgument "expects int" is fine'];
+        yield 'a sentence that ends with an issue type' => ['// errors such as InvalidArgument'];
+        yield 'an issue type in brackets' => ['// error (see InvalidArgument, below)'];
+        yield 'an identifier' => ['// errorHandlerFactory'];
+        yield 'the word later in the comment' => ['// no error: InvalidArgument is for others'];
+        yield 'another word with a colon' => ['// mirror: InvalidArgument'];
+        yield 'another word with a colon and a sentence' => ['// mirror: see below'];
+        yield 'a word that is not close to it' => ['// result: InvalidArgument'];
+        yield 'a tag of Psalm' => ['/** @return InvalidArgument */'];
+        yield 'an attribute' => ['#[Error]'];
+    }
+
+    /**
+     * @param list<int> $lines that the marker covers
+     */
+    #[DataProvider('provideCoveredLines')]
+    public function testCoveredLines(string $code, array $lines): void
+    {
+        $markers = TestRun::getMarkers("<?php\n" . $code);
+        $covered = array_filter(
+            range(1, 9),
+            static fn(int $line): bool => TestRun::matchMarkers($markers, [self::issue('b', $line)]) !== [],
+        );
+
+        self::assertSame($lines, array_values($covered));
+    }
+
+    /**
+     * @return iterable<string, array{string, list<int>}>
+     * @psalm-pure
+     */
+    public static function provideCoveredLines(): iterable
+    {
+        yield 'above a docblock' => ["// error: A\n/**\n * f\n */\nf();\nf();", [3, 4, 5, 6]];
+        yield 'above a docblock, with a blank line and a comment' => [
+            "// error: A\n\n/** f */\n// f\nf();",
+            [4, 5, 6],
+        ];
+        yield 'above two docblocks' => ["// error: A\n/** f */\n/** f */\nf();", [3, 4, 5]];
+        yield 'above a docblock and an attribute' => ["// error: A\n/** f */\n#[B]\nfunction f() {}", [3, 4]];
+        yield 'above code with a docblock in it' => ["// error: A\nf(\n/** f */\n1);", [3]];
+        yield 'above code, a docblock follows' => ["// error: A\nf();\n/** f */\nf();", [3]];
+        yield 'between a docblock and code' => ["/** f */\n// error: A\nf();", [4]];
+        yield 'after code, above a docblock' => ["f(); // error: A\n/** f */\nf();", [2]];
+        yield 'after a docblock, on its line' => ["/** f */ // error: A\nf();", [2]];
+        yield 'after code with a docblock' => ["/** f */\nf(); // error: A", [3]];
+        yield 'above a docblock that no code follows' => ["f();\n// error: A\n/** f */", []];
+    }
+
+    public function testOneErrorForADocblockAndItsCode(): void
+    {
+        $markers = TestRun::getMarkers("<?php\n// error: A\n/** f */\nf(); // error: A");
+
+        self::assertSame([0 => 0], TestRun::matchMarkers([$markers[0]], [self::issue('b', 3), self::issue('b', 4)]));
+        self::assertCount(2, TestRun::matchMarkers($markers, [self::issue('b', 4), self::issue('b', 3)]));
+    }
+
+    /**
+     * @param list<int> $lines of the errors
+     */
+    #[DataProvider('provideErrorsOfTwoMarkers')]
+    public function testAMarkerAboveADocblockAndOneAfterIt(array $lines, int $matches): void
+    {
+        $markers = TestRun::getMarkers("<?php\n// error: A\n/** f */ // error: A\nf();");
+        $issues = array_map(static fn(int $line): IssueData => self::issue('b', $line), $lines);
+
+        self::assertCount($matches, TestRun::matchMarkers($markers, $issues));
+    }
+
+    /**
+     * @return iterable<string, array{list<int>, int}>
+     * @psalm-pure
+     */
+    public static function provideErrorsOfTwoMarkers(): iterable
+    {
+        yield 'the docblock, then the code' => [[3, 4], 2];
+        yield 'the code, then the docblock' => [[4, 3], 2];
+        yield 'two of the docblock' => [[3, 3], 2];
+        yield 'one of the docblock' => [[3], 1];
+        yield 'two of the code, which only the marker above covers' => [[4, 4], 1];
     }
 
     /**
