@@ -3912,6 +3912,36 @@ final class ClassTemplateExtendsTest extends TestCase
                     /** @psalm-suppress MixedAssignment */
                     foreach ((new Collection3([])) as $i) {}',
             ],
+            'parentConstructorInheritedFromAGenericClassOfPhpTakesTheExtendedTypes' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayIterator<int, string>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    class Names extends ArrayIterator {}
+
+                    /** @psalm-capabilities read-props|write-this-props */
+                    final class SortedNames extends Names {
+                        /** @param list<string> $names */
+                        public function __construct(array $names) {
+                            parent::__construct($names);
+                        }
+                    }
+
+                    /**
+                     * @extends ArrayObject<int, string>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    class Words extends ArrayObject {}
+
+                    /** @psalm-capabilities read-props|write-this-props */
+                    final class SortedWords extends Words {
+                        /** @param list<string> $words */
+                        public function __construct(array $words) {
+                            parent::__construct($words);
+                        }
+                    }',
+            ],
             'iterateOverExtendedArrayObjectWithoutParam' => [
                 'code' => '<?php
                     class O {}
@@ -9721,6 +9751,56 @@ final class ClassTemplateExtendsTest extends TestCase
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:29 - Type Foo should be a subtype of Sub',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'parentConstructorInheritedFromAGenericClassOfPhpChecksTheExtendedTypes' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayIterator<int, string>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    class Names extends ArrayIterator {}
+
+                    /** @psalm-capabilities read-props|write-this-props */
+                    final class SortedNames extends Names {
+                        public function __construct() {
+                            parent::__construct([1]);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:49 - Argument 1 of Names::__construct expects array<int, string>|object, but list{1} provided',
+            ],
+            'parentCallOfAMethodOfATraitChecksTheTypesTheChildGives' => [
+                'code' => '<?php
+                    final class Model {}
+
+                    /**
+                     * @template TValue
+                     */
+                    trait EnumeratesValues {
+                        /** @param TValue|string $key */
+                        public function partition($key): void {}
+                    }
+
+                    /**
+                     * @template TValue
+                     */
+                    class Coll {
+                        /** @use EnumeratesValues<TValue> */
+                        use EnumeratesValues;
+                    }
+
+                    /**
+                     * @template TModel of Model
+                     * @extends Coll<TModel>
+                     */
+                    final class Child extends Coll {
+                        #[\Override]
+                        public function partition($key): void {
+                            parent::partition(new \stdClass());
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:27:47 - Argument 1 of Coll::partition expects (TModel:Child as Model)|string, but stdClass provided',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
             'newThroughAnInheritedConstructorKeepsTheClassStringBoundOfARenamedTemplateForAClassString' => [
                 'code' => '<?php
