@@ -946,6 +946,19 @@ final class MagicMethodAnnotationTest extends TestCase
                         /** @psalm-check-type-exact $renamedMail = Mail|null */;
                         $genericMail = $generic->find(1);
                         /** @psalm-check-type-exact $genericMail = Mail|null */;
+                    }
+
+                    /**
+                     * @method T|null find(int $id)
+                     * @template T of Mail
+                     * @extends EntityRepository<T>
+                     */
+                    abstract class MailBoundRepository extends EntityRepository {}
+
+                    /** @psalm-suppress MissingTypeArguments */
+                    function raw(MailBoundRepository $raw): void {
+                        $found = $raw->find(1);
+                        /** @psalm-check-type-exact $found = Mail|null */;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],

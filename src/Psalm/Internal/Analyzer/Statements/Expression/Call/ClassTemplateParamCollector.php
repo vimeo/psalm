@@ -122,12 +122,6 @@ final class ClassTemplateParamCollector
                 if ($candidate_class_storage === $static_class_storage && $candidate_class_storage !== $class_storage) {
                     $own_type = $own_template_params[$template_name][$static_class_storage->name] ?? null;
 
-                    if ($own_type === null && !$self_call && $lhs_type_part instanceof TNamedObject) {
-                        $own_bound = $static_class_storage->template_types[$template_name][$static_class_storage->name]
-                            ?? null;
-                        $own_type = $own_bound !== null ? PurityArguments::getOmittedArgument($own_bound) : null;
-                    }
-
                     if ($own_type !== null) {
                         $class_template_params[$template_name][$static_class_storage->name] = $own_type;
                     }
