@@ -82,6 +82,7 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Reconciler;
+use Psalm\Type\Union;
 
 use function array_all;
 use function array_filter;
@@ -244,6 +245,15 @@ final class ExpressionAnalyzer
     }
 
     /**
+     * @psalm-mutation-free
+     */
+    private static function isBoolType(?Union $type): bool
+    {
+        return $type !== null
+            && array_all($type->getAtomicTypes(), static fn(Atomic $atomic): bool => $atomic instanceof TBool);
+    }
+
+    /**
      * Reports an `instanceof` or a call with assertions (`in_array()`) that always or never holds where it is not a
      * condition (`return $a instanceof A;`), as in an `if`. A comparison is reported where its assertions are found,
      * and an `is_*()` call where it is analysed.
@@ -260,8 +270,10 @@ final class ExpressionAnalyzer
             || $context->inside_assert
             || !($stmt instanceof PhpParser\Node\Expr\Instanceof_ || $stmt instanceof PhpParser\Node\Expr\FuncCall)
             || ($stmt instanceof PhpParser\Node\Expr\FuncCall
-                && $stmt->name instanceof PhpParser\Node\Name
-                && str_starts_with($stmt->name->toLowerString(), 'is_'))
+                && (($stmt->name instanceof PhpParser\Node\Name
+                        && str_starts_with($stmt->name->toLowerString(), 'is_'))
+                    // what a call that gives a value, such as `strlen($s)`, asserts holds only when it is a condition
+                    || !self::isBoolType($statements_analyzer->node_data->getType($stmt))))
         ) {
             return;
         }

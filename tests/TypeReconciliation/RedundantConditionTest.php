@@ -3573,6 +3573,15 @@ final class RedundantConditionTest extends TestCase
                     /** @param list<int> $ints */
                     function maybeIn(array $ints, int $i): bool {
                         return in_array($i, $ints, true);
+                    }
+
+                    /**
+                     * @param non-empty-string $s
+                     * @param non-empty-list<int> $ints
+                     */
+                    function values(string $s, array $ints): int {
+                        echo strtoupper($s);
+                        return strlen($s) + count($ints);
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
