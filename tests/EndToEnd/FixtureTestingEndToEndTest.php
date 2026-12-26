@@ -1,0 +1,496 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Tests\EndToEnd;
+
+use Override;
+use PHPUnit\Framework\TestCase;
+use Psalm\Internal\VersionUtils;
+use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Process\Process;
+
+use function array_column;
+use function array_keys;
+use function array_slice;
+use function assert;
+use function dirname;
+use function file_get_contents;
+use function file_put_contents;
+use function glob;
+use function json_decode;
+use function mkdir;
+use function realpath;
+use function str_repeat;
+use function str_replace;
+use function strpos;
+use function strtr;
+use function sys_get_temp_dir;
+use function tempnam;
+use function trim;
+use function unlink;
+use function var_export;
+
+use const DIRECTORY_SEPARATOR;
+use const JSON_THROW_ON_ERROR;
+use const PHP_BINARY;
+
+/** @psalm-type Receipt = array{analyzed: list<string>, calls: array<string, array<int, list<array<string, mixed>>>>, issues: list<array<string, mixed>>, failed_policy: null, ...} */
+final class FixtureTestingEndToEndTest extends TestCase
+{
+    use PsalmRunnerTrait;
+
+    private const ATTRIBUTES = 'errorLevel="1"';
+
+    private const USE = "<?php\nuse function Psalm\\Testing\\assertType;\n";
+
+    private string $dir;
+
+    #[Override]
+    public function setUp(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'PsalmTesting_');
+        assert($file !== false);
+        unlink($file);
+        mkdir($file);
+        $this->dir = (string) realpath($file);
+        $autoload = var_export(dirname(__DIR__, 2) . '/vendor/autoload.php', true);
+        $this->write([
+            'vendor/autoload.php' => "<?php\n\$loader = require $autoload;\nrequire_once 'library.php';\nreturn \$loader;",
+            'vendor/library.php' => <<<'PHP'
+                <?php
+                final class Library {}
+                final class SuitePlugin implements
+                    Psalm\Plugin\PluginEntryPointInterface,
+                    Psalm\Plugin\EventHandler\AfterFileAnalysisInterface,
+                    Psalm\Plugin\EventHandler\AfterAnalysisInterface,
+                    Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface
+                {
+                    public static function getFunctionIds(): array { return ['provided']; }
+                    public static function getFunctionReturnType($event): ?Psalm\Type\Union {
+                        return Psalm\Type::getInt(false, 42);
+                    }
+                    public function __invoke($registration, $config = null): void {
+                        $registration->registerHooksFromClass(self::class);
+                    }
+                    public static function afterAnalyzeFile($event): void {
+                        $path = $event->getStatementsSource()->getFilePath();
+                        match (basename($path)) {
+                            'Exit.php' => exit(0),
+                            'Changed.php' => file_put_contents($path, '<?php echo 1;'),
+                            default => null,
+                        };
+                    }
+                    public static function afterAnalysis($event): void {
+                        $files = [...array_values(Psalm\IssueBuffer::getIssuesData()), ...array_values($event->getIssues())];
+                        $types = array_column(array_merge(...$files), 'type');
+                        echo in_array(Psalm\Internal\Testing\Witness::class, $types, true) ? 'a witness is reported' : '';
+                    }
+                }
+                PHP,
+            'Extra.php' => "<?php\n",
+            'fixtures/README.md' => '',
+            'support/functions.php' => "<?php\n/** @return list<int> */\nfunction ids(): array { return [1]; }\n",
+        ]);
+    }
+
+    #[Override]
+    public function tearDown(): void
+    {
+        (new Filesystem())->remove($this->dir);
+    }
+
+    public function testExpectationsThatHold(): void
+    {
+        $this->write([
+            'fixtures/Types.php' => self::USE . <<<'PHP'
+                assertType('list<int>', ids());
+                assertType(value: 1, expected: '1');
+                $one = assertType('1', 1); assertType('1', $one);
+                $last = null;
+                foreach (ids() as $id) {
+                    assertType('int|null', $last);
+                    $last = $id;
+                }
+                function stop(): never { exit; }
+                /** @param SplQueue<int> $queue */
+                function total(SplQueue $queue): int { return count($queue); }
+                $queue = assertType('SplQueue<mixed>', new SplQueue());
+                $queue->enqueue(1);
+                assertType('SplQueue<1>', $queue);
+                echo total($queue);
+                $cycle = new SplQueue();
+                $cycle->enqueue([$cycle]);
+                assertType('SplQueue<list{SplQueue<mixed>}>', $cycle);
+                assertType('mixed', assertType('never', stop()));
+                PHP,
+            'fixtures/Trait.php' => self::USE . <<<'PHP'
+                trait T { public function f(): void { assertType('int', $this->p); } }
+                final class A { use T; public int $p = 1; }
+                final class B { use T; public int $p = 2; }
+                (new A())->f();
+                (new B())->f();
+                PHP,
+            'fixtures/Errors.php' => <<<'PHP'
+                <?php
+                // error: UndefinedFunction "outer"
+                outer(inner()); // error: UndefinedFunction "inner"
+                echo (string) $_GET['a']; // error: PossiblyInvalidCast
+                final class Unused {} // error: UnusedClass
+                Library::nope(); // error: UndefinedMethod
+                Library::nope(); // error: UndefinedMethod
+                PHP,
+        ]);
+
+        $this->assertRun(0, '', $this->runTests(['--test']));
+        $this->assertNotSame([], glob($this->dir . '/cache/*/file_cache'));
+        $this->assertSame([], glob($this->dir . '/cache/*/file_reference'), 'Servers reuse the issues in this cache');
+    }
+
+    public function testExpectationsThatDoNotHold(): void
+    {
+        // the id of a longer string shows its first 80 characters
+        $long = str_repeat('a', 80);
+        $types = self::USE . <<<PHP
+            assertType('1', 1); assertType('1', 2);
+            \$queue = new SplQueue();
+            \$queue->enqueue(1);
+            assertType('?', \$queue);
+            assertType(ids(), 1);
+            assertType('list{1}', ...[1]);
+            assertType('int', 1); // error: AssertTypeMismatch
+            assertType("'{$long}b'", '{$long}c');
+            /**
+             * @template T
+             * @param T \$value
+             */
+            function generic(\$value): void { assertType('mixed', \$value); }
+            generic(1);
+            PHP;
+        $this->write([
+            'Extra.php' => "<?php\nids(); // error: UndefinedMethod",
+            'fixtures/Loop.php' => self::USE . <<<'PHP'
+                $last = null;
+                foreach (ids() as $id) {
+                    assertType('null', $last);
+                    $last = $id;
+                }
+                PHP,
+            'fixtures/Markers.php' => <<<'PHP'
+                <?php
+                ids(); // error: UndefinedMethod
+                Library::nope(); // error: Undefined Method
+                Library::nope(); // error: UndefinedMethod, UndefinedMethod "nope"
+                /** @psalm-suppress UndefinedMethod */
+                Library::nope(); // error: UndefinedMethod
+                echo $_nope; // error: MixedArgument, UndefinedGlobalVariable
+                Library::nope(); // error: UndefinedMethod
+                Library::nope();
+                $null = null;
+                $null->f(); // error: NullReference
+                PHP,
+            'fixtures/Trait.php' => self::USE . <<<'PHP'
+                trait T { public function f(): void { assertType('int', $this->p); } }
+                final class A { use T; public int $p = 1; }
+                final class B { use T; public float $p = 2.0; }
+                (new A())->f();
+                (new B())->f();
+                PHP,
+            'fixtures/Types.php' => $types,
+            'support/functions.php' => "<?php\n/** @return list<int> */\nfunction ids(): array { return [1]; }\nLibrary::nope();",
+            'baseline.xml' => '<files><file src="support/functions.php"><UndefinedMethod><code>nope</code>'
+                . '</UndefinedMethod></file></files>',
+        ]);
+        $issues = <<<TXT
+            Extra.php:2:8:error - ErrorCommentMismatch: Line 2 has no (other) error: UndefinedMethod
+            fixtures/Loop.php:5:5:error - AssertTypeMismatch: Expected null, actual int|null
+            fixtures/Markers.php:3:1:error - UndefinedMethod: Method Library::nope does not exist
+            fixtures/Markers.php:9:1:error - UndefinedMethod: Method Library::nope does not exist
+            fixtures/Markers.php:2:8:error - ErrorCommentMismatch: Line 2 has no (other) error: UndefinedMethod
+            fixtures/Markers.php:3:18:error - ErrorCommentMismatch: Expected `error: IssueType "text"`, or a list of such items, on or before a line of code
+            fixtures/Markers.php:4:18:error - ErrorCommentMismatch: Line 4 has no (other) error: UndefinedMethod
+            fixtures/Markers.php:6:18:error - ErrorCommentMismatch: Line 6 has no (other) error: UndefinedMethod
+            fixtures/Markers.php:7:14:error - ErrorCommentMismatch: Line 7 has no (other) error: UndefinedGlobalVariable
+            fixtures/Trait.php:3:39:error - AssertTypeMismatch: Analyzed with different types, float and int
+            fixtures/Types.php:7:12:error - InvalidArgument: Argument 1 of psalm\\testing\\asserttype expects string, but list<int> provided
+            fixtures/Types.php:7:12:error - InvalidCast: list<int> cannot be cast to string
+            fixtures/Types.php:9:23:error - ErrorCommentMismatch: Line 9 has no (other) error: AssertTypeMismatch
+            fixtures/Types.php:3:21:error - AssertTypeMismatch: Expected 1, actual 2
+            fixtures/Types.php:6:1:error - AssertTypeMismatch: "?" is not a type (Unexpected token ?), actual SplQueue<1>
+            fixtures/Types.php:7:1:error - AssertTypeMismatch: assertType() takes a literal type string and a value Psalm infers a type for
+            fixtures/Types.php:8:1:error - AssertTypeMismatch: assertType() takes a literal type string and a value Psalm infers a type for
+            fixtures/Types.php:9:1:error - AssertTypeMismatch: Expected int, actual 1
+            fixtures/Types.php:10:1:error - AssertTypeMismatch: Expected '{$long}b', actual '{$long}...'
+            fixtures/Types.php:15:34:error - AssertTypeMismatch: Expected mixed, actual T:fn-generic as mixed
+            support/functions.php:4:1:error - UndefinedMethod: Method Library::nope does not exist
+
+            TXT;
+        $cold = $this->dir . '/cold.json';
+        $warm = $this->dir . '/warm.json';
+
+        $this->assertRun(2, $issues, $this->runTests(['--threads=1', '--test', '--test-receipt=' . $cold]));
+        $this->assertRun(2, $issues, $this->runTests(['--threads=4', '--test', '--test-receipt=warm.json']));
+        $this->assertFileEquals($cold, $warm);
+
+        $receipt = $this->readReceipt($cold);
+        $this->assertSame(
+            ['version' => 1, 'psalm' => VersionUtils::getPsalmVersion(), 'exit_code' => 2, 'plugins' => ['SuitePlugin']],
+            array_slice($receipt, 0, 4),
+        );
+        $this->assertSame(
+            ['version', 'psalm', 'exit_code', 'plugins', 'analyzed', 'calls', 'issues', 'failed_policy'],
+            array_keys($receipt),
+        );
+        $this->assertNull($receipt['failed_policy']);
+        $this->assertCount(6, $receipt['analyzed']);
+        $this->assertCount(10, $receipt['issues']);
+
+        foreach ($receipt['issues'] as $issue) {
+            $this->assertSame([
+                'link',
+                'severity',
+                'line_from',
+                'line_to',
+                'type',
+                'message',
+                'file_name',
+                'file_path',
+                'snippet',
+                'selected_text',
+                'from',
+                'to',
+                'snippet_from',
+                'snippet_to',
+                'column_from',
+                'column_to',
+                'shortcode',
+                'error_level',
+                'taint_trace',
+                'other_references',
+                'is_security',
+                'cwe_ids',
+            ], array_keys($issue));
+            $this->assertFalse($issue['is_security']);
+            $this->assertSame($issue['type'] === 'NullReference' ? [476] : [], $issue['cwe_ids']);
+        }
+
+        $this->assertContains('NullReference', array_column($receipt['issues'], 'type'));
+        $calls = $receipt['calls'][$this->dir . strtr('/fixtures/Types.php', '/', DIRECTORY_SEPARATOR)];
+        $this->assertSame([[
+            'line' => 6,
+            'expected' => '?',
+            'actual' => 'SplQueue<1>',
+            'mismatch' => '"?" is not a type (Unexpected token ?), actual SplQueue<1>',
+            'suggested_type' => 'SplQueue<1>',
+        ]], $calls[strpos($types, "assertType('?'")] ?? null);
+
+        $process = $this->runTests(['--test', '--test-receipt=' . $cold]);
+        $this->assertStringEndsWith('/cold.json already exists', trim($process->getErrorOutput()));
+        $this->assertSame(1, $process->getExitCode());
+    }
+
+    public function testTaintAnalysis(): void
+    {
+        $this->write([
+            'fixtures/A.php' => self::USE . <<<'PHP'
+                $one = assertType('1', 1);
+                assertType('int', $one);
+                echo (string) $_GET['a']; // error: TaintedHtml, TaintedTextWithQuotes
+                Library::nope();
+                PHP,
+        ]);
+        $attributes = self::ATTRIBUTES . ' runTaintAnalysis="true"';
+
+        // a SARIF report makes an ordinary taint analysis in GitHub Actions successful
+        $process = $this->runTests(
+            ['--test', '--test-receipt=receipt.json', '--report=report.sarif'],
+            $attributes,
+            ['GITHUB_WORKFLOW' => 'test'],
+        );
+
+        $this->assertRun(2, "fixtures/A.php:4:1:error - AssertTypeMismatch: Expected int, actual 1\n", $process);
+        $receipt = $this->readReceipt($this->dir . '/receipt.json');
+        $this->assertCount(2, $receipt['calls'][$this->dir . strtr('/fixtures/A.php', '/', DIRECTORY_SEPARATOR)]);
+        $this->assertSame(['TaintedHtml', 'TaintedTextWithQuotes'], array_column($receipt['issues'], 'type'));
+        $this->assertSame([true, true], array_column($receipt['issues'], 'is_security'));
+        $this->assertSame([[79], [79]], array_column($receipt['issues'], 'cwe_ids'));
+    }
+
+    public function testOnlyTestRunsKnowAssertType(): void
+    {
+        $this->write(['fixtures/A.php' => self::USE . "assertType('1', 1);\necho 1; // error: UndefinedFunction"]);
+
+        $this->assertRun(
+            2,
+            'fixtures/A.php:3:1:error - UndefinedFunction: Function Psalm\Testing\assertType does not exist,'
+                . " consider enabling the allFunctionsGlobal config option if scanning legacy codebases\n",
+            $this->runTests(['--ignore-baseline']),
+        );
+    }
+
+    public function testAMismatchAloneFailsTheRun(): void
+    {
+        $this->write([
+            'fixtures/A.php' => self::USE . "function provided(): int { return 1; }\nassertType('int', provided());",
+        ]);
+        $issues = "fixtures/A.php:4:1:error - AssertTypeMismatch: Expected int, actual 42\n";
+
+        $attributes = self::ATTRIBUTES . ' throwExceptionOnError="true"';
+        $this->assertRun(2, $issues, $this->runTests(['--test'], $attributes));
+        $this->assertRun(255, $issues, $this->runTests(['--test', '--test-receipt=a.json', '--report=a.json']));
+        $this->assertStringContainsString('"AssertTypeMismatch"', (string) file_get_contents($this->dir . '/a.json'));
+    }
+
+    /**
+     * @dataProvider provideIncompleteSuites
+     * @param array<string, string> $files
+     */
+    public function testWhatPsalmDoesNotAnalyze(array $files, string $issues): void
+    {
+        $this->write($files);
+
+        // with workers this process doesn't see that Changed.php changes
+        $this->assertRun(255, $issues, $this->runTests(['--threads=4', '--test']));
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>, string}>
+     */
+    public static function provideIncompleteSuites(): iterable
+    {
+        yield 'calls' => [
+            [
+                'fixtures/A.php' => self::USE . <<<'PHP'
+                    assertType('int', 1);
+                    echo gettype(assertType(...));
+                    exit;
+                    assertType('1', 1); // error: UnevaluatedCode
+                    PHP,
+                'fixtures/B.php' => "<?php\nnamespace Psalm\\Testing;\nexit;\nassertType('1', 1); // error: UnevaluatedCode",
+                'Extra.php' => self::USE . "exit;\nassertType('1', 1); // error: UnevaluatedCode",
+            ],
+            <<<'TXT'
+                Extra.php:4:1:error - UncheckedTest: Psalm did not analyze this assertType() call
+                fixtures/A.php:3:1:error - AssertTypeMismatch: Expected int, actual 1
+                fixtures/A.php:4:14:error - UncheckedTest: Psalm did not analyze this assertType() call
+                fixtures/A.php:6:1:error - UncheckedTest: Psalm did not analyze this assertType() call
+                fixtures/B.php:4:1:error - UncheckedTest: Psalm did not analyze this assertType() call
+
+                TXT,
+        ];
+        yield 'files' => [
+            [
+                'Included.php' => self::USE . "assertType('int', 1);",
+                'fixtures/A.php' => "<?php\nrequire __DIR__ . '/../support/Included.php';\nrequire __DIR__ . '/../Included.php';",
+                'fixtures/B.php' => "<?php\nuse A\\B;\nfinal class B {} // error: ParseError, UnusedClass",
+                'fixtures/Changed.php' => "<?php\n",
+                'fixtures/Ignored.inc' => "<?php\n",
+                'support/Included.php' => "<?php\n",
+            ],
+            <<<'TXT'
+                Included.php:3:1:error - AssertTypeMismatch: Expected int, actual 1
+                Included.php:1:1:error - UncheckedTest: Psalm did not analyze all of this file, or it changed since
+                fixtures/B.php:3:13:error - ParseError: Class name B clashes with a use statement alias
+                fixtures/B.php:3:18:error - ErrorCommentMismatch: Line 3 has no (other) error: ParseError
+                fixtures/B.php:1:1:error - UncheckedTest: Psalm did not analyze all of this file, or it changed since
+                fixtures/Changed.php:1:1:error - UncheckedTest: Psalm did not analyze all of this file, or it changed since
+                fixtures/Ignored.inc:1:1:error - UncheckedTest: Psalm did not analyze all of this file, or it changed since
+                support/Included.php:1:1:error - UncheckedTest: Psalm did not analyze all of this file, or it changed since
+
+                TXT,
+        ];
+        yield 'an analysis that ends early' => [['fixtures/Exit.php' => "<?php\n"], ''];
+    }
+
+    public function testNoFixtures(): void
+    {
+        $issues = "psalm.xml:1:1:error - UncheckedTest: There is no PHP file in fixtures/ next to the config\n";
+
+        $this->assertRun(255, $issues, $this->runTests(['--test', '--test-receipt=receipt.json']));
+        $this->assertStringContainsString('"calls":{}', (string) file_get_contents($this->dir . '/receipt.json'));
+    }
+
+    /**
+     * @dataProvider provideRefusedArguments
+     * @param list<string> $args
+     */
+    public function testRefusedArguments(array $args, string $error): void
+    {
+        $process = $this->runTests($args);
+
+        $this->assertStringContainsString($error, $process->getErrorOutput());
+        $this->assertSame(1, $process->getExitCode());
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string}>
+     */
+    public static function provideRefusedArguments(): iterable
+    {
+        yield 'a value' => [['--test=fixtures/A.php'], '--test takes no value'];
+        yield 'a receipt alone' => [['--test-receipt=a.json'], '--test-receipt needs --test'];
+        yield 'files' => [['--test', __FILE__], '--test cannot be combined'];
+        yield 'a run that only clears the cache' => [['--test', '--clear-cache'], '--test cannot be combined'];
+    }
+
+    /**
+     * @param array<string, string> $files
+     */
+    private function write(array $files): void
+    {
+        foreach ($files as $path => $contents) {
+            @mkdir(dirname($this->dir . '/' . $path));
+            file_put_contents($this->dir . '/' . $path, $contents);
+        }
+    }
+
+    /**
+     * @param list<string> $args
+     * @param array<string, string> $env
+     */
+    private function runTests(array $args, string $attributes = self::ATTRIBUTES, array $env = []): Process
+    {
+        $this->write(['psalm.xml' => <<<XML
+            <psalm $attributes allFunctionsGlobal="true" cacheDirectory="cache" errorBaseline="baseline.xml">
+                <fileExtensions><extension name=".php"/><extension name=".inc"/></fileExtensions>
+                <projectFiles>
+                    <directory name="fixtures"/>
+                    <file name="support/functions.php"/>
+                    <file name="Extra.php"/>
+                    <ignoreFiles allowMissingFiles="true"><file name="fixtures/Ignored.inc"/></ignoreFiles>
+                </projectFiles>
+                <plugins><pluginClass class="SuitePlugin"/></plugins>
+                <issueHandlers><UndefinedGlobalVariable errorLevel="info"/></issueHandlers>
+            </psalm>
+            XML]);
+        $process = new Process(
+            [PHP_BINARY, $this->psalm, '--output-format=text', '--no-progress', ...$args],
+            $this->dir,
+            $env + self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        return $process;
+    }
+
+    /**
+     * @return Receipt
+     */
+    private function readReceipt(string $path): array
+    {
+        /** @var Receipt */
+        return json_decode((string) file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    private function assertRun(int $exit_code, string $issues, Process $process): void
+    {
+        $output = str_replace(
+            [$this->dir . DIRECTORY_SEPARATOR, 'fixtures\\', 'support\\'],
+            ['', 'fixtures/', 'support/'],
+            $process->getOutput(),
+        );
+
+        $this->assertSame($issues, $output, $process->getErrorOutput());
+        $this->assertSame($exit_code, $process->getExitCode(), $process->getErrorOutput());
+    }
+}

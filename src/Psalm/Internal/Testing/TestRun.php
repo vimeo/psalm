@@ -1,0 +1,402 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Internal\Testing;
+
+use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Name;
+use PhpParser\NodeFinder;
+use PhpToken;
+use Psalm\CodeLocation\Raw;
+use Psalm\Codebase;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Json\Json;
+use Psalm\Internal\Provider\StatementsProvider;
+use Psalm\Issue\AssertTypeMismatch;
+use Psalm\Issue\ErrorCommentMismatch;
+use Psalm\Issue\TaintedInput;
+use Psalm\Issue\UncheckedTest;
+
+use function array_column;
+use function array_keys;
+use function array_reverse;
+use function array_unique;
+use function count;
+use function dirname;
+use function fopen;
+use function fwrite;
+use function implode;
+use function is_a;
+use function is_dir;
+use function json_decode;
+use function ksort;
+use function preg_match;
+use function preg_match_all;
+use function register_shutdown_function;
+use function str_contains;
+use function str_starts_with;
+use function strlen;
+use function strrchr;
+use function strtolower;
+use function substr;
+use function trim;
+use function uasort;
+
+use const PHP_EOL;
+use const PREG_SET_ORDER;
+use const PSALM_VERSION;
+use const STDERR;
+use const T_COMMENT;
+use const T_DOC_COMMENT;
+use const T_INLINE_HTML;
+
+/**
+ * A `--test` run: checks the `// error:` markers and the assertType() calls of the analyzed files, and of all files in
+ * fixtures/ and support/ next to the config, against the issues and the witnesses of the analysis
+ *
+ * @internal
+ * @psalm-type Marker = array{type: string, text: ?string, line: int, comment: PhpToken}
+ * @psalm-type Seen = array{line: int, expected: ?string, actual: ?string, mismatch: ?string, suggested_type: ?string}
+ */
+final class TestRun
+{
+    /** An item of a marker: its text ends at the quote that a comma or the end follows */
+    private const ITEM = '\s*([A-Za-z_]\w*)(?:\s+"((?:(?!"\s*(?:,|$)).)+)")?\s*';
+
+    /** The ids of the CWE weaknesses an issue type flags, the most specific first, as the receipts of Psalm 7 have them */
+    private const CWE_IDS = [
+        'NullArrayAccess' => [476],
+        'NullFunctionCall' => [476],
+        'NullPropertyAssignment' => [476],
+        'NullPropertyFetch' => [476],
+        'NullReference' => [476],
+        'PossiblyNullArrayAccess' => [476],
+        'PossiblyNullFunctionCall' => [476],
+        'PossiblyNullPropertyAssignment' => [476],
+        'PossiblyNullPropertyFetch' => [476],
+        'PossiblyNullReference' => [476],
+        'TaintedCallable' => [470],
+        'TaintedCookie' => [384],
+        'TaintedEval' => [95, 94],
+        'TaintedExtract' => [621],
+        'TaintedFile' => [22, 73],
+        'TaintedHeader' => [644],
+        'TaintedHtml' => [79],
+        'TaintedInclude' => [98],
+        'TaintedLdap' => [90],
+        'TaintedSSRF' => [918],
+        'TaintedShell' => [78],
+        'TaintedSleep' => [400],
+        'TaintedSql' => [89],
+        'TaintedSystemSecret' => [200],
+        'TaintedTextWithQuotes' => [79],
+        'TaintedUnserialize' => [502],
+        'TaintedUserSecret' => [200],
+        'TaintedXpath' => [643],
+    ];
+
+    /** @var list<array<array-key, mixed>> every issue of the run, for the receipt */
+    private array $issues = [];
+
+    /** @var array<string, true> the files analyzed to their end */
+    private array $analyzed = [];
+
+    /** @var array<string, array<int, non-empty-list<Seen>>> the analyzed calls, by file and offset */
+    private array $calls = [];
+
+    /** @var array<string, list<IssueData>> what the run reports */
+    private array $result = [];
+
+    private bool $is_complete = true;
+
+    private ?int $exit_code = null;
+
+    public function __construct(private readonly Codebase $codebase, private readonly ?string $receipt_path)
+    {
+        Witness::register($codebase);
+
+        // a run that ends in another way than finish() (a crash, a lost worker) checked nothing
+        register_shutdown_function(function (): void {
+            if ($this->exit_code === null) {
+                exit(255);
+            }
+        });
+    }
+
+    /**
+     * Makes the issues the markers expect info issues, and adds one for each expectation not met
+     *
+     * @param array<string, array<int, IssueData>> $issues_data IssueBuffer::getAllIssuesData(), sorted
+     * @return array<string, list<IssueData>>
+     */
+    public function check(array $issues_data): array
+    {
+        foreach ($issues_data as $path => $file_issues) {
+            foreach ($file_issues as $issue) {
+                if ($issue->type !== Witness::class) {
+                    $this->issues[] = self::toReceiptArray($issue);
+                    $this->result[$path][] = $issue;
+                } elseif ($issue->message === '') {
+                    $this->analyzed[$path] = true;
+                } else {
+                    /** @var Seen $seen */
+                    $seen = json_decode($issue->message, true);
+                    $this->calls[$path][$issue->from][] = $seen;
+                }
+            }
+        }
+
+        $config_path = (string) $this->codebase->config->source_filename;
+        $fixtures = $this->getFiles(dirname($config_path) . '/fixtures');
+        $files = [...$fixtures, ...$this->getFiles(dirname($config_path) . '/support'), ...array_keys($this->analyzed)];
+
+        if ($fixtures === []) {
+            $message = 'There is no PHP file in fixtures/ next to the config';
+            $this->report(new UncheckedTest($message, $this->getLocation($config_path)));
+        }
+
+        foreach (array_unique([...$files, ...array_keys($this->calls)]) as $path) {
+            // a worker may have seen other contents than this process
+            $this->codebase->file_provider->forgetContents($path);
+            $contents = $this->codebase->file_provider->getContents($path);
+            $this->checkMarkers($path, $contents);
+            $this->checkCalls($path, $contents);
+
+            if (!isset($this->analyzed[$path]) || $this->codebase->scanner->changedSinceScan($path)) {
+                $message = 'Psalm did not analyze all of this file, or it changed since';
+                $this->report(new UncheckedTest($message, $this->getLocation($path)));
+            }
+        }
+
+        ksort($this->result);
+
+        return $this->result;
+    }
+
+    /**
+     * The fields of the JSON report, and those that only the one of Psalm 7 has
+     *
+     * @return array<array-key, mixed>
+     */
+    private static function toReceiptArray(IssueData $issue): array
+    {
+        $fields = (array) $issue;
+        unset($fields['dupe_key']);
+        $fields['is_security'] = is_a('Psalm\\Issue\\' . $issue->type, TaintedInput::class, true);
+        $fields['cwe_ids'] = self::CWE_IDS[$issue->type] ?? [];
+
+        return $fields;
+    }
+
+    /**
+     * Ends the run. The receipt is written last: a run that doesn't get here leaves none.
+     */
+    public function finish(int $error_count): never
+    {
+        $exit_code = !$this->is_complete ? 255 : ($error_count > 0 ? 2 : 0);
+
+        if ($this->receipt_path !== null) {
+            $receipt = Json::encode([
+                'version' => 1,
+                'psalm' => PSALM_VERSION,
+                'exit_code' => $exit_code,
+                'plugins' => array_column($this->codebase->config->getPluginClasses(), 'class'),
+                'analyzed' => array_keys($this->analyzed),
+                'calls' => (object) $this->calls,
+                'issues' => $this->issues,
+                'failed_policy' => null, // only issues fail a run of Psalm 6
+            ]);
+
+            // not over a file that another option of this run has written
+            $file = @fopen($this->receipt_path, 'x');
+
+            if ($file === false || fwrite($file, $receipt) !== strlen($receipt)) {
+                fwrite(STDERR, 'Could not write ' . $this->receipt_path . PHP_EOL);
+                $exit_code = 255;
+            }
+        }
+
+        $this->exit_code = $exit_code;
+        exit($this->exit_code);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function getFiles(string $directory): array
+    {
+        $extensions = $this->codebase->config->getFileExtensions();
+
+        return is_dir($directory) ? $this->codebase->file_provider->getFilesInDir($directory, $extensions) : [];
+    }
+
+    /**
+     * @return list<Marker> on line 0 those that are malformed or that no code follows
+     */
+    public static function getMarkers(string $contents): array
+    {
+        $markers = [];
+        $next_line = 0;
+
+        foreach (array_reverse(PhpToken::tokenize($contents)) as $token) {
+            if ($token->is([T_COMMENT, T_DOC_COMMENT])
+                && preg_match('~^(//|#|/\*+)\s*(error):(.*)~si', $token->text, $comment)
+                && isset($comment[1], $comment[2], $comment[3])
+            ) {
+                // a comment alone on its line is about the next line of code
+                $before = (string) strrchr("\n" . substr($contents, 0, $token->pos), "\n");
+                $line = trim($before) === '' ? $next_line : $token->line;
+
+                if (str_starts_with($comment[1], '/*') || $comment[2] !== 'error'
+                    || !preg_match('/^' . self::ITEM . '(?:,' . self::ITEM . ')*$/s', $comment[3])
+                ) {
+                    $markers[] = ['type' => '', 'text' => null, 'line' => 0, 'comment' => $token];
+                    continue;
+                }
+
+                preg_match_all('/' . self::ITEM . '(?:,|$)/s', $comment[3], $items, PREG_SET_ORDER);
+
+                foreach (array_reverse($items) as $item) {
+                    $item = ['type' => $item[1] ?? '', 'text' => $item[2] ?? null];
+                    $markers[] = $item + ['line' => $line, 'comment' => $token];
+                }
+            } elseif (!$token->isIgnorable() && $token->id !== T_INLINE_HTML) {
+                $next_line = $token->line;
+            }
+        }
+
+        return array_reverse($markers);
+    }
+
+    private function checkMarkers(string $path, string $contents): void
+    {
+        $markers = self::getMarkers($contents);
+        $issues = $this->result[$path] ?? [];
+
+        foreach (self::matchMarkers($markers, $issues) as $j => $i) {
+            $issues[$j]->severity = IssueData::SEVERITY_INFO;
+            unset($markers[$i]);
+        }
+
+        foreach ($markers as ['type' => $type, 'text' => $text, 'line' => $line, 'comment' => $comment]) {
+            $message = $line === 0
+                ? 'Expected `error: IssueType "text"`, or a list of such items, on or before a line of code'
+                : 'Line ' . $line . ' has no (other) error: ' . $type . ($text === null ? '' : ' "' . $text . '"');
+            $location = $this->getLocation($path, $comment->pos, $comment->pos + strlen($comment->text) - 1);
+            $this->report(new ErrorCommentMismatch($message, $location));
+        }
+    }
+
+    /**
+     * Gives as many markers as possible an error of their own
+     *
+     * @param list<Marker> $markers
+     * @param list<IssueData> $issues
+     * @return array<int, int> the marker of each issue that has one
+     */
+    public static function matchMarkers(array $markers, array $issues): array
+    {
+        $matches = [];
+        // a marker with a text comes before one that takes any issue of its type
+        uasort(
+            $markers,
+            /**
+             * @param Marker $a
+             * @param Marker $b
+             */
+            static fn(array $a, array $b): int => ($a['text'] === null) <=> ($b['text'] === null),
+        );
+
+        foreach ($markers as $i => $_) {
+            $tried = [];
+            $matches = self::match($i, $markers, $issues, $matches, $tried) ?? $matches;
+        }
+
+        return $matches;
+    }
+
+    /**
+     * @param array<int, Marker> $markers
+     * @param list<IssueData> $issues
+     * @param array<int, int> $matches the marker that has each issue
+     * @param array<int, true> $tried
+     * @return ?array<int, int> the matches with one for the marker, if it can have an issue
+     */
+    private static function match(int $i, array $markers, array $issues, array $matches, array &$tried): ?array
+    {
+        ['type' => $type, 'text' => $text, 'line' => $line] = $markers[$i];
+
+        foreach ($issues as $j => $issue) {
+            if (!isset($tried[$j])
+                && $issue->severity === IssueData::SEVERITY_ERROR
+                && $issue->line_from === $line
+                && $issue->type === $type
+                && $type !== 'ParseError' // the parser may have dropped an assertType() call
+                && ($text === null || str_contains($issue->message, $text))
+            ) {
+                $tried[$j] = true;
+
+                // the marker that has the issue may take another one
+                $other_matches = isset($matches[$j])
+                    ? self::match($matches[$j], $markers, $issues, $matches, $tried)
+                    : $matches;
+
+                if ($other_matches !== null) {
+                    $other_matches[$j] = $i;
+
+                    return $other_matches;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private function checkCalls(string $path, string $contents): void
+    {
+        $calls = $this->calls[$path] ?? [];
+        // the calls in the source too: the analysis doesn't see those in dead code
+        $has_errors = false;
+        $php_version_id = $this->codebase->analysis_php_version_id;
+        $stmts = StatementsProvider::parseStatements($contents, $php_version_id, $has_errors);
+        $ends = [];
+
+        foreach ((new NodeFinder())->findInstanceOf($stmts, FuncCall::class) as $call) {
+            /** @var ?Name $name an unqualified name in a namespace is only resolved if it is imported */
+            $name = $call->name->getAttribute('resolvedName') ?? $call->name->getAttribute('namespacedName');
+            if (strtolower((string) $name) === Witness::FUNCTION_ID) {
+                $ends[$call->getStartFilePos()] = $call->getEndFilePos();
+            }
+        }
+
+        foreach ($calls + $ends as $from => $_) {
+            $seen = $calls[$from] ?? [];
+            $message = match (count($seen)) {
+                0 => 'Psalm did not analyze this assertType() call',
+                1 => $seen[0]['mismatch'],
+                default => 'Analyzed with different types, ' . implode(' and ', array_column($seen, 'actual')),
+            };
+
+            if ($message !== null) {
+                $location = $this->getLocation($path, $from, $ends[$from] ?? $from);
+                $this->report($seen === []
+                    ? new UncheckedTest($message, $location)
+                    : new AssertTypeMismatch($message, $location));
+            }
+        }
+    }
+
+    private function getLocation(string $path, int $from = 0, int $to = 0): Raw
+    {
+        $contents = $this->codebase->file_provider->getContents($path);
+
+        return new Raw($contents, $path, $this->codebase->config->shortenFileName($path), $from, $to);
+    }
+
+    private function report(AssertTypeMismatch|ErrorCommentMismatch|UncheckedTest $issue): void
+    {
+        $this->result[$issue->getFilePath()][] = $issue->toIssueData(IssueData::SEVERITY_ERROR);
+        $this->is_complete = $this->is_complete && !$issue instanceof UncheckedTest;
+    }
+}

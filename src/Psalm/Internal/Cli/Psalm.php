@@ -28,6 +28,7 @@ use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\ProjectCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Stubs\Generator\StubsGenerator;
+use Psalm\Internal\Testing\TestRun;
 use Psalm\IssueBuffer;
 use Psalm\Progress\DebugProgress;
 use Psalm\Progress\DefaultProgress;
@@ -164,6 +165,8 @@ final class Psalm
         'update-baseline',
         'use-baseline:',
         'use-ini-defaults',
+        'test::',
+        'test-receipt:',
         'version',
         'php-version:',
         'generate-json-map:',
@@ -318,6 +321,8 @@ final class Psalm
 
         $paths_to_check = CliUtils::getPathsToCheck($options['f'] ?? null);
 
+        $receipt_path = self::initTest($options, $paths_to_check !== null, (string) getcwd());
+
         if ($config->resolve_from_config_file) {
             $current_dir = $config->base_dir;
             chdir($current_dir);
@@ -390,6 +395,10 @@ final class Psalm
 
         CliUtils::initPhpVersion($options, $config, $project_analyzer);
 
+        $project_analyzer->test_run = isset($options['test'])
+            ? new TestRun($project_analyzer->getCodebase(), $receipt_path)
+            : null;
+
         $start_time = microtime(true);
 
         self::configureProjectAnalyzer(
@@ -447,6 +456,46 @@ final class Psalm
         } else {
             self::autoGenerateConfig($project_analyzer, $current_dir, $init_source_dir, $vendor_dir);
         }
+    }
+
+    /**
+     * @param array<string, bool|list<mixed>|string> $options
+     * @param-out array<string, bool|list<mixed>|string> $options
+     * @return ?string the absolute path of the receipt that `--test-receipt=PATH` asks for
+     */
+    private static function initTest(array &$options, bool $has_paths, string $cwd): ?string
+    {
+        $test = $options['test'] ?? null;
+        $receipt = $options['test-receipt'] ?? null;
+
+        if ($test === null && $receipt === null) {
+            return null;
+        }
+
+        $path = is_string($receipt) ? Path::makeAbsolute($receipt, $cwd) : null;
+        $error = match (true) {
+            $test === null => '--test-receipt needs --test',
+            $test !== false => '--test takes no value',
+            $path === null && $receipt !== null => '--test-receipt takes one path',
+            $path !== null && file_exists($path) => $path . ' already exists',
+            $has_paths || isset($options['set-baseline']) || isset($options['update-baseline'])
+                || isset($options['clear-cache']) || isset($options['clear-global-cache'])
+                || isset($options['consolidate-cache'])
+                => '--test cannot be combined with file paths, --set-baseline, --update-baseline, --clear-cache,'
+                    . ' --clear-global-cache or --consolidate-cache',
+            default => null,
+        };
+
+        if ($error !== null) {
+            fwrite(STDERR, $error . PHP_EOL);
+            exit(1);
+        }
+
+        // the baseline hides errors, and a server must not reuse the issues of this run, for which assertType() exists
+        $options['ignore-baseline'] = false;
+        $options['no-reference-cache'] = false;
+
+        return $path;
     }
 
     /**
@@ -1561,6 +1610,15 @@ final class Psalm
                 Update the baseline by removing fixed issues. This will not add new issues to the baseline
 
                 Add --include-php-versions to also include a list of PHP extension versions
+
+        Testing:
+            --test
+                Test a plugin or stubs: check the `// error: IssueType "text"` comments and the
+                Psalm\Testing\assertType() calls in fixtures/ next to the config.
+                Exits with 0 if they hold, 2 if not, 255 if not all was analyzed.
+
+            --test-receipt=PATH
+                With --test: write what Psalm found to the new file PATH, as JSON for test runners.
 
         Plugins:
             --plugin=PATH

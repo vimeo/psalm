@@ -128,6 +128,17 @@ class FileProvider
         $this->open_files_paths[$file_path] = $file_path;
     }
 
+    /**
+     * Drops the contents read from disk, so that the next read gets what the file holds now. A file open in the editor
+     * keeps the contents of the editor.
+     */
+    public function forgetContents(string $file_path): void
+    {
+        if (!isset($this->open_files_paths[$file_path])) {
+            unset(self::$open_files[$file_path]);
+        }
+    }
+
     public function isOpen(string $file_path): bool
     {
         return isset($this->temp_files[$file_path]) || isset(self::$open_files[$file_path]);

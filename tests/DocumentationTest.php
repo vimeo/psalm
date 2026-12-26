@@ -276,6 +276,9 @@ final class DocumentationTest extends TestCase
                 case 'RedundantIdentityWithTrue':
                 case 'TraitMethodSignatureMismatch':
                 case 'UncaughtThrowInGlobalScope':
+                case 'AssertTypeMismatch': // only reported by --test, as the next two: see FixtureTestingEndToEndTest
+                case 'ErrorCommentMismatch':
+                case 'UncheckedTest':
                 case UnusedBaselineEntry::getIssueType():
                 case UnusedIssueHandlerSuppression::getIssueType():
                     continue 2;
