@@ -1023,12 +1023,6 @@
       <code><![CDATA[__construct]]></code>
     </PossiblyUnusedMethod>
   </file>
-  <file src="src/Psalm/Internal/Fork/Snapshot.php">
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$input]]></code>
-      <code><![CDATA[$output]]></code>
-    </PossiblyUndefinedIntArrayOffset>
-  </file>
   <file src="src/Psalm/Internal/LanguageServer/EmitterInterface.php">
     <MissingInterfaceImmutableAnnotation>
       <code><![CDATA[EmitterInterface]]></code>

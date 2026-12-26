@@ -9998,6 +9998,17 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'streamSocketPairReturnsTwoStreams' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+                    if ($pair !== false) {
+                        fwrite($pair[0], 'a');
+                        echo fgets($pair[1]);
+                    }
+                    PHP,
+                'assertions' => ['$pair===' => 'false|list{resource, resource}'],
+            ],
             'splFileObjectFscanfOnlyWritesVars' => [
                 'code' => <<<'PHP'
                     <?php
