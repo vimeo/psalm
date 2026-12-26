@@ -4307,6 +4307,97 @@ final class ConditionalTest extends TestCase
                     'DocblockTypeContradiction',
                 ],
             ],
+            'instanceofOnTheLeftOfAnAndDoesNotNarrowTheTypeAfterTheIf' => [
+                'code' => '<?php
+                    interface Data {}
+                    interface A {}
+
+                    function data(): Data {
+                        throw new RuntimeException();
+                    }
+
+                    $x = (bool) rand(0, 1);
+                    $y = (bool) rand(0, 1);
+
+                    $d = data();
+                    if ($d instanceof A && $x) {
+                        echo "a";
+                    }
+
+                    $e = data();
+                    if ($x) {
+                        echo "x";
+                    } elseif ($e instanceof A && $y) {
+                        echo "a";
+                    }',
+                'assertions' => [
+                    '$d===' => 'Data',
+                    '$e===' => 'Data',
+                ],
+            ],
+            'instanceofOnTheLeftOfAnAndNarrowsTheTypeAfterAnIfWhoseElseLeaves' => [
+                'code' => '<?php
+                    interface Data {}
+                    interface A {}
+
+                    function f(Data $d, bool $x, bool $y): void {
+                        if ($d instanceof A && $x) {
+                            echo "a";
+                        } else {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $d = Data&A */;
+                    }
+
+                    function g(Data $d, bool $x, bool $y): void {
+                        if ($y) {
+                            return;
+                        } elseif ($d instanceof A && $x) {
+                            echo "a";
+                        } else {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $d = Data&A */;
+                    }',
+            ],
+            'selfOutOfACallInAConditionKeepsWhatIsKnownOfAProperty' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        public ?string $label = null;
+
+                        /**
+                         * @template U
+                         * @param U $v
+                         * @psalm-self-out Box<U>
+                         */
+                        public function fill($v): bool {
+                            return true;
+                        }
+                    }
+
+                    /** @param Box<int> $b */
+                    function onTheRightOfAnAnd(Box $b, bool $c): string {
+                        if ($b->label === null) {
+                            return "";
+                        }
+                        if ($c && $b->fill("s")) {
+                            return $b->label;
+                        }
+                        return "";
+                    }
+
+                    /** @param Box<int> $b */
+                    function alone(Box $b): string {
+                        if ($b->label === null) {
+                            return "";
+                        }
+                        if ($b->fill("s")) {
+                            return $b->label;
+                        }
+                        return "";
+                    }',
+            ],
             'redundantNotInArrayDoesNotDiscardTheBranchWhereItHolds' => [
                 'code' => '<?php
                     /** @return list<string> */

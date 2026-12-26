@@ -3109,6 +3109,7 @@ final class LoopAnalyzer
 
         if ($reconcilable_while_types !== []) {
             $changed_var_ids = [];
+            $types_before_condition = $loop_context->vars_in_scope;
 
             [$loop_context->vars_in_scope, $loop_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_while_types,
@@ -3123,6 +3124,17 @@ final class LoopAnalyzer
                 true,
                 new CodeLocation($statements_analyzer, $pre_condition),
             );
+
+            if ($changed_var_ids !== []) {
+                IfAnalyzer::readAgainWhatDependsOnReconciledVars(
+                    $statements_analyzer,
+                    $loop_context,
+                    $changed_var_ids,
+                    $types_before_condition,
+                    $new_referenced_var_ids,
+                    $reconcilable_while_types,
+                );
+            }
         }
 
         foreach ($new_or_updated_var_ids as $var_id) {
