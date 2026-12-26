@@ -14298,6 +14298,41 @@ final class FunctionCallTest extends TestCase
         );
     }
 
+    public function testBuiltinConstantsGivenForAParameterAnOlderPhpVersionNamesOtherwiseAreReported(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function mimeType(): string {
+                    return image_type_to_mime_type(LOCK_EX);
+                }
+
+                function warn(): void {
+                    trigger_error("warning", LOCK_EX);
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('7.4', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                '3: Parameter $imagetype of image_type_to_mime_type does not take the constant LOCK_EX',
+                '7: Parameter $error_type of trigger_error does not take the constant LOCK_EX',
+            ],
+            array_values(array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->message,
+                array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->type === 'InvalidConstantArgument',
+                ),
+            )),
+        );
+    }
+
     public function testParseUrlFollowsTheConfigOfEachAnalysis(): void
     {
         foreach ([true, false] as $ignored) {
