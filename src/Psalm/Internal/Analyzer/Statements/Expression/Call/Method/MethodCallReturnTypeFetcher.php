@@ -1727,6 +1727,10 @@ final class MethodCallReturnTypeFetcher
         $issue_group = IssueBuffer::setIssueGroup(
             $return_type_location->file_path . ':' . $return_type_location->raw_file_start,
         );
+        // the caller can't fix the return type, so the issues say where it is written
+        $issue_note = IssueBuffer::setIssueNote(
+            'the return type of ' . $method_id . '(), declared in ' . $return_type_location->getShortSummary(),
+        );
 
         try {
             /** @psalm-suppress UnusedMethodCall Actually generates issues */
@@ -1742,6 +1746,7 @@ final class MethodCallReturnTypeFetcher
             );
         } finally {
             IssueBuffer::setIssueGroup($issue_group);
+            IssueBuffer::setIssueNote($issue_note);
         }
     }
 
