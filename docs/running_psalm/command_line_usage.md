@@ -121,7 +121,7 @@ echo strlen($json);                // error: PossiblyFalseArgument
 
 | Exit status | Meaning |
 |---|---|
-| `0` | Psalm checked all fixtures and found what they expect, and nothing else |
+| `0` | Psalm checked all fixtures, or [those you selected](#some-of-the-fixtures), and found what they expect, and nothing else |
 | `1` | Psalm can't start: an option or the config is wrong, or the Composer autoloader is missing |
 | `2` | An expectation isn't met, there is another error, or the [type coverage](#minimum-type-coverage) is too low |
 | `255` | Something wasn't checked ([UncheckedTest](issues/UncheckedTest.md)), or Psalm crashed or was ended by a plugin |
@@ -186,9 +186,10 @@ final class B {} // error: UnusedClass
 // UncheckedTest: Only a run of --test without paths can check this error: UnusedClass
 ```
 
-- These are unused classes, methods, properties, return values and parameters of methods, `ClassMustBeFinal`, `MissingImmutableAnnotation`, `MissingInterfaceImmutableAnnotation`, `UnusedPsalmSuppress`, `UnusedIssueHandlerSuppression` and the [type coverage](#minimum-type-coverage).
-- The same goes for expectations in a trait if no class in the checked files uses it.
+- These are unused classes, methods, properties, return values and parameters of non-private methods, `ClassMustBeFinal`, `MissingImmutableAnnotation`, `MissingInterfaceImmutableAnnotation`, `UnusedPsalmSuppress`, `UnusedIssueHandlerSuppression` and the [type coverage](#minimum-type-coverage).
+- The same goes for an expectation in a trait that isn't met, if a class in another file uses the trait.
 - In a file of `support/` that you didn't select, such expectations are skipped without an `UncheckedTest`.
+- A trait and an included file are only analyzed for the checked files that use them.
 - Taints and the calls that `MissingPureAnnotation` depends on are only followed through the checked files.
 - A path outside `fixtures/` and `support/`, or a file that isn't in `<projectFiles>`, is refused with exit status `1`.
 

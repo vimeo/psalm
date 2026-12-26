@@ -378,18 +378,28 @@ final class FixtureTestingEndToEndTest extends TestCase
                         missing(); // error: UndefinedFunction
                     }
                 }
+                trait UsedInBoth {
+                    public function h(): void {
+                        echo strlen($this->p); // error: InvalidArgument
+                    }
+                }
+                final class A { use UsedInBoth; public string $p = ''; }
+                (new A())->h();
                 PHP,
             'fixtures/User.php' => <<<'PHP'
                 <?php
                 final class User { use UsedInUser; use SupportTrait; public int $p = 1; }
                 (new User())->f();
                 (new User())->g();
+                final class B { use UsedInBoth; /** @var list<int> */ public array $p = []; }
+                (new B())->h();
                 PHP,
             'support/functions.php' => self::USE . <<<'PHP'
                 /** @return list<int> */
                 function ids(): array { return [1]; }
                 final class UnusedInSupport {} // error: UnusedClass
-                trait SupportTrait {
+                trait SupportTrait { use NestedTrait; }
+                trait NestedTrait {
                     public function g(): void {
                         assertType('int', $this->p);
                         missing(); // error: UndefinedFunction
@@ -425,12 +435,25 @@ final class FixtureTestingEndToEndTest extends TestCase
             255,
             <<<'TXT'
                 ERROR fixtures/Trait.php:6:20 UncheckedTest: Only a run of --test without paths can check this error: UndefinedFunction
+                ERROR fixtures/Trait.php:11:32 UncheckedTest: Only a run of --test without paths can check this error: InvalidArgument
                 ERROR fixtures/Trait.php:5:9 UncheckedTest: Psalm did not analyze this assertType() call
 
                 TXT,
             $run('fixtures/Trait.php'),
         );
         $this->assertSame(255, $run('support')->getExitCode());
+    }
+
+    public function testADirectoryWithAFileOfAnotherExtension(): void
+    {
+        $this->write(['fixtures/A.php' => "<?php\n", 'fixtures/nested/B.phtml' => "<?php\nmissing();"]);
+        $process = $this->runTests(
+            ['--test', 'fixtures/nested'],
+            project_files: '<directory name="fixtures"/><file name="fixtures/nested/B.phtml"/>',
+        );
+
+        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertStringContainsString('fixtures/nested/B.phtml:2:1 UndefinedFunction', $process->getOutput());
     }
 
     public function testAttributesOfADirectoryApplyToASelectedFile(): void
@@ -740,6 +763,10 @@ final class FixtureTestingEndToEndTest extends TestCase
         yield 'a directory with an ignored file' => [['--test', 'fixtures'], 'Ignored.inc: it is not in <projectFiles>'];
         yield 'a file that is not PHP' => [['--test', 'fixtures/README.md'], 'README.md: it is not in <projectFiles>'];
         yield 'a directory without PHP files' => [['--test', 'fixtures/empty'], 'There is no PHP file in '];
+        yield 'paths in two ways' => [
+            ['--test', '-f', 'support/functions.php', 'fixtures/README.md'],
+            '--test takes its paths with -f or as arguments, not both',
+        ];
         yield 'a type coverage of some files' => [
             ['--test', '--min-type-coverage=50', 'support/functions.php'],
             'Cannot check the minimum type coverage',
