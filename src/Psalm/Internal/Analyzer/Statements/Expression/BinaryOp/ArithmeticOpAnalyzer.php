@@ -264,6 +264,8 @@ final class ArithmeticOpAnalyzer
     /**
      * Whether the expression reads an item of an array that is known: one that is never is that of a branch that can't
      * run, as a nested item of an empty array is
+     *
+     * @psalm-capabilities read-props
      */
     public static function isItemOfAnArray(NodeDataProvider $nodes, PhpParser\Node\Expr $expr): bool
     {
