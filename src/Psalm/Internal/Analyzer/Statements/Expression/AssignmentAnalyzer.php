@@ -683,7 +683,7 @@ final class AssignmentAnalyzer
      * first, whether it writes an item of `$x` through `$GLOBALS['x']` and whether it writes `$GLOBALS['x']` itself
      *
      * @return array{string, string, bool, bool}|null
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function getGlobalAlias(PhpParser\Node\Expr $assign_var): ?array
     {
