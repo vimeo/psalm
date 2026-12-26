@@ -32,7 +32,11 @@ Psalm keeps the old directories for a while. If you switch back to a branch with
 
 ## What Psalm deletes
 
-After the report, a run deletes what is no longer used:
+Psalm deletes outdated caches at the end of a run:
+
+1. It scans and analyses the files.
+2. It prints the report.
+3. It deletes the outdated directories, then exits.
 
 | Directory | Deleted when |
 |---|---|
@@ -47,6 +51,8 @@ vendor/bin/psalm --timeout=600      # deletes, unless the timeout stops the run
 vendor/bin/psalm --read-only-cache  # deletes nothing, and does not count as a use
 vendor/bin/psalm --no-cache         # deletes nothing
 ```
+
+Every run checks the `<key>` directories of its project. Only one run a day checks the other projects.
 
 Deleting takes at most one second, or a tenth of the run time if that is longer. Later runs delete the rest.
 
