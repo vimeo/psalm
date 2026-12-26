@@ -12689,6 +12689,198 @@ final class PropertyTypeTest extends TestCase
                         /** @psalm-check-type-exact $q = \'a\' */
                     }',
             ],
+            'unsetPropertyOfACastObjectIsMarkedUnsetInItsShape' => [
+                'code' => '<?php
+                    function f(): void {
+                        $s = (object) ["a" => "v", "b" => 1];
+                        unset($s->a);
+                        /** @psalm-check-type-exact $s = object{a?: never, b: 1}&stdClass */
+                        $a = $s->a;
+                        /** @psalm-check-type-exact $a = null */
+                        unset($s->b);
+                        /** @psalm-check-type-exact $s = object{a?: never, b?: never}&stdClass */
+                    }',
+            ],
+            'unsetPropertyOfAnObjectShapeParamIsMarkedUnsetInItsShape' => [
+                'code' => '<?php
+                    /**
+                     * @param object{a: int, b: string}|stdClass $o
+                     */
+                    function f(object $o): void {
+                        unset($o->a);
+                        /** @psalm-check-type-exact $o = object{a?: never, b: string}|stdClass */
+                    }
+
+                    /** @var stdClass&object{a: int, b: string} $p */
+                    $p = new stdClass();
+                    unset($p->a);
+                    $p_without_a = $p;
+                    unset($p->b);',
+                'assertions' => [
+                    '$p_without_a===' => 'stdClass&object{a?:never, b:string}',
+                    '$p===' => 'stdClass&object{a?:never, b?:never}',
+                ],
+            ],
+            'unsetPropertyNamedByALiteralIsMarkedUnsetInTheShape' => [
+                'code' => '<?php
+                    function f(): void {
+                        $s = (object) ["a" => 1, "b" => 2, "c" => 3];
+                        $name = "a";
+                        unset($s->{$name});
+                        unset($s->{"b"});
+                        /** @psalm-check-type-exact $s = object{a?: never, b?: never, c: 3}&stdClass */
+                    }',
+            ],
+            'propertyAssignedAgainAfterItsUnsetKeepsTheAssignedType' => [
+                'code' => '<?php
+                    /**
+                     * @param object{a: int, b: string} $o
+                     * @param object{a: int} $p
+                     */
+                    function f(object $o, object $p): void {
+                        unset($o->a);
+                        $o->a = 42;
+                        /** @psalm-check-type-exact $o->a = 42 */
+                        unset($p->a);
+                        $p->a = 43;
+                        /** @psalm-check-type-exact $p->a = 43 */
+                    }',
+            ],
+            'objectShapeOfAPropertyAssignedAgainAfterItsUnsetHoldsTheAssignedType' => [
+                'code' => '<?php
+                    /** @param object{a: int, b: string} $o */
+                    function f(object $o): void {
+                        unset($o->a);
+                        $o->a = 42;
+                        /** @psalm-check-type-exact $o = object{a: 42, b: string} */
+                        g($o);
+                        unset($o->a);
+                        /** @psalm-check-type-exact $o = object{a?: never, b: string} */
+                    }
+
+                    /** @param object{a: int, b: string} $o */
+                    function g(object $o): void {}',
+            ],
+            'objectShapeOfAPropertyACallWritesAfterItsUnsetHoldsAnyValue' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param object{a: int, b: string} $o */
+                    function f(object $o): void {
+                        unset($o->a);
+                        w($o);
+                        /** @psalm-check-type-exact $o = object{a: mixed, b: string} */
+                    }
+
+                    /** @param A&object{a: int, b: string} $o */
+                    function g(object $o): void {
+                        unset($o->a);
+                        w($o);
+                        /** @psalm-check-type-exact $o = A&object{a: mixed, b: string} */
+                    }
+
+                    function w(object $o): void {
+                        $o->a = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedPropertyFetch'],
+            ],
+            'objectShapeOfAPropertyWrittenAfterAConditionalUnsetHoldsTheWrittenType' => [
+                'code' => '<?php
+                    /** @param object{a: int, b: string} $o */
+                    function f(object $o, bool $c): void {
+                        if ($c) {
+                            unset($o->a);
+                        }
+                        $o->a = 42;
+                        /** @psalm-check-type-exact $o = object{a: 42, b: string} */
+                        takesShape($o);
+                    }
+
+                    /** @param object{a: int, b: string} $o */
+                    function inALoop(object $o, int $n): void {
+                        for ($i = 0; $i < $n; $i++) {
+                            unset($o->a);
+                        }
+                        $o->a = 42;
+                        takesShape($o);
+                    }
+
+                    /** @param object{a: int, b: string} $o */
+                    function writtenInABranchFirst(object $o, bool $c): void {
+                        unset($o->a);
+                        if ($c) {
+                            $o->a = 1;
+                        }
+                        $o->a = 42;
+                        takesShape($o);
+                    }
+
+                    /** @param object{a?: int, b: string} $o */
+                    function declaredOptional(object $o): void {
+                        $o->a = 42;
+                        takesShape($o);
+                    }
+
+                    /** @param object{a: int, b: string} $o */
+                    function byACall(object $o, bool $c): void {
+                        if ($c) {
+                            unset($o->a);
+                        }
+                        w($o);
+                        /** @psalm-check-type-exact $o = object{a: mixed, b: string} */
+                    }
+
+                    function w(object $o): void {
+                        $o->a = 1;
+                    }
+
+                    /** @param object{a: int, b: string} $o */
+                    function takesShape(object $o): void {}',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedPropertyFetch'],
+            ],
+            'shapeOfADeclaredPropertyAssignedAgainAfterItsUnsetHoldsTheAssignedType' => [
+                'code' => '<?php
+                    final class Foo {
+                        public int $a = 1;
+                        public ?string $b = null;
+                    }
+
+                    /** @param Foo&object{a: int, b: string} $f */
+                    function g(Foo $f): void {
+                        unset($f->b);
+                        $f->b = "again";
+                        /** @psalm-check-type-exact $f = Foo&object{a: int, b: \'again\'} */
+                        takesFooShape($f);
+                    }
+
+                    /** @param Foo&object{a: int, b: string} $f */
+                    function inABranch(Foo $f, bool $c): string {
+                        unset($f->b);
+                        if ($c) {
+                            $f->b = "again";
+                        }
+                        $b = $f->b;
+                        /** @psalm-check-type-exact $b = \'again\'|null */
+                        return $b ?? "";
+                    }
+
+                    /** @param Foo&object{a: int, b: string} $f */
+                    function takesFooShape(Foo $f): void {}',
+            ],
+            'unsetPropertyOfAnObjectShapeInABranchIsCombined' => [
+                'code' => '<?php
+                    /** @param object{a: int, b: string} $o */
+                    function f(object $o, bool $c): void {
+                        $o->b = "x";
+                        if ($c) {
+                            unset($o->a);
+                        }
+                        /** @psalm-check-type-exact $o = object{a?: int, b: string} */
+                        /** @psalm-check-type-exact $o->b = \'x\' */
+                    }',
+            ],
             'castObjectPropertyAssignedBeforeABranchWritingAnotherOfItsPropertiesKeepsItsType' => [
                 'code' => '<?php
                     function w(stdClass $o): void {

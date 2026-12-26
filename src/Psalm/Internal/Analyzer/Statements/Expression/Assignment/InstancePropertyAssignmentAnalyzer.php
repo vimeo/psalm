@@ -150,6 +150,18 @@ final class InstancePropertyAssignmentAnalyzer
             $context->forgetNarrowedShapeProperty($assigned_var_id);
             $context->forgetPropertiesAliasedBy($assigned_var_id);
 
+            // an object shape of the object records the property as written
+            $lhs_var_id = ExpressionIdentifier::getExtendedVarId($stmt->var, $context->self, $statements_analyzer);
+
+            if ($lhs_var_id !== null && isset($context->vars_in_scope[$lhs_var_id])) {
+                $context->vars_in_scope[$lhs_var_id] = CallAnalyzer::replacePropertyInCreationShape(
+                    $codebase,
+                    $context->vars_in_scope[$lhs_var_id],
+                    $prop_name,
+                    $context->vars_in_scope[$assigned_var_id] ?? $assignment_value_type,
+                );
+            }
+
             self::addAssignedTypeToPossibleAliases(
                 $statements_analyzer,
                 $context,
@@ -2726,15 +2738,6 @@ final class InstancePropertyAssignmentAnalyzer
                 $context->vars_in_scope[$var_id] = $assignment_value_type;
             } else {
                 $context->vars_in_scope[$var_id] = Type::getMixed();
-            }
-
-            if ($lhs_var_id !== null && isset($context->vars_in_scope[$lhs_var_id])) {
-                $context->vars_in_scope[$lhs_var_id] = CallAnalyzer::replacePropertyInCreationShape(
-                    $codebase,
-                    $context->vars_in_scope[$lhs_var_id],
-                    $prop_name,
-                    $context->vars_in_scope[$var_id],
-                );
             }
         }
 
