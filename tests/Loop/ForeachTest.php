@@ -2930,6 +2930,15 @@ final class ForeachTest extends TestCase
                         /** @psalm-check-type-exact $rows = array<string, list<string|1>> */;
                     }
 
+                    /** @param array{meta: string, ...<string, list<string>>} $rows */
+                    function literalKeyOfTheRestOfAShape(array $rows): void {
+                        foreach ($rows["a"] as &$row) {
+                            $row = 1;
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array{meta: string, ...<string, list<string|1>>} */;
+                    }
+
                     /** @param list<list<string>> $rows */
                     function computedKey(array $rows): void {
                         foreach ($rows[rand(0, 5)] as &$row) {
