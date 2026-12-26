@@ -482,6 +482,29 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
+     * What a call of an included file hashes is what each file including it gives it.
+     */
+    public function testHashesOfIncludedFilesDoNotDependOnTheFilesOfAWorker(): void
+    {
+        $files = [
+            'fixed.php' => '<?php
+                $data = "fixed" . (string) phpversion();
+                require __DIR__ . "/check.php";',
+            'page.php' => '<?php
+                $data = (string) $_GET["data"];
+                require __DIR__ . "/check.php";',
+            'check.php' => '<?php
+                if (md5($data) === (string) phpversion()) { echo "ok"; }',
+        ];
+
+        $this->assertSameIssuesInAnyWorkers(
+            $files,
+            [['check.php', 'page.php', 'fixed.php'], ['check.php', 'fixed.php', 'page.php']],
+            'TaintedTimingComparison src' . DIRECTORY_SEPARATOR . 'check.php:2',
+        );
+    }
+
+    /**
      * The paths of an analysis of a file replace each other, as those of what a call escapes.
      */
     public function testIncludedFilesKeepWhatACallEscapes(): void
@@ -536,6 +559,17 @@ final class TaintFlowGraphTest extends TestCase
             ['=' => TaintKind::INPUT_HTML, 'arg' => TaintKind::INPUT_FILE],
             $this->getRemovedTaints($graph, $a, $b),
         );
+
+        // the last step of a path removes its taints
+        $c = DataFlowNode::getForAssignment('$c', $location);
+        foreach ([TaintKind::INPUT_SQL, TaintKind::INPUT_SHELL] as $other_taint) {
+            $outer_paths = $graph->startFile('a.php');
+            $graph->addPath($a, $c, 'arraykey-fetch+arrayvalue-fetch', 0, TaintKind::INPUT_HTML | $other_taint);
+            $graph->endFile($outer_paths);
+        }
+        $step = DataFlowNode::getForPathVariant($a->id, $a, 'arraykey-fetch');
+        $step = DataFlowNode::getForPathVariant($step->id, $step, 'arrayvalue-fetch');
+        $this->assertSame(['=' => TaintKind::INPUT_HTML], $this->getRemovedTaints($graph, $step, $c));
     }
 
     /**
