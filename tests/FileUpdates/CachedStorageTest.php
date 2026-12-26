@@ -197,6 +197,31 @@ final class CachedStorageTest extends TestCase
         self::assertNotEmpty($codebase->file_storage_provider->get($base)->required_by_file_paths);
     }
 
+    public function testIncludeCyclePreservesLocalDeclarations(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $first = (string) getcwd() . DIRECTORY_SEPARATOR . 'first.php';
+        $second = (string) getcwd() . DIRECTORY_SEPARATOR . 'second.php';
+
+        foreach ([$first => $second, $second => $first] as $file => $other) {
+            $this->file_provider->registerFile(
+                $file,
+                '<?php require_once ' . var_export($other, true) . ';
+                function shared(): void {}
+                const LOCAL_VALUE = 1;',
+            );
+        }
+
+        $codebase->addFilesToAnalyze([$first => $first, $second => $second]);
+        $codebase->scanFiles();
+
+        foreach ([$first, $second] as $file) {
+            $storage = $codebase->file_storage_provider->get($file);
+            self::assertEqualsIgnoringCase($file, $storage->declaring_function_ids['shared']);
+            self::assertSame($file, $storage->declaring_constants['LOCAL_VALUE']);
+        }
+    }
+
     public function testReloadedIncluderDoesNotKeepTheOldFunctionsOfTheFileItIncludes(): void
     {
         $codebase = $this->project_analyzer->getCodebase();

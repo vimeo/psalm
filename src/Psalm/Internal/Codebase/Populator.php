@@ -59,6 +59,7 @@ use function array_keys;
 use function array_merge;
 use function array_pop;
 use function array_replace_recursive;
+use function array_reverse;
 use function array_search;
 use function count;
 use function explode;
@@ -192,6 +193,10 @@ final class Populator
         Perf\Collector::step('populate.files');
 
         $all_file_storage = $this->file_storage_provider->getNew();
+
+        // Compute the declaring tables before populateFileStorage() expands
+        // required_file_paths, so the graph uses the direct edges only.
+        $this->completeDeclaringTables($all_file_storage);
 
         foreach ($all_file_storage as $file_storage) {
             $this->populateFileStorage($file_storage);
@@ -2517,44 +2522,6 @@ final class Populator
             $all_required_file_paths = $all_required_file_paths + $included_file_storage->required_file_paths;
         }
 
-        foreach ($all_required_file_paths as $included_file_path => $_) {
-            try {
-                $included_file_storage = $this->file_storage_provider->get($included_file_path);
-            } catch (InvalidArgumentException) {
-                continue;
-            }
-
-            $storage->declaring_function_ids += $included_file_storage->declaring_function_ids;
-            $storage->declaring_constants += $included_file_storage->declaring_constants;
-        }
-
-        foreach ($storage->referenced_classlikes as $fq_class_name) {
-            try {
-                $classlike_storage = $this->classlike_storage_provider->get($fq_class_name);
-            } catch (InvalidArgumentException) {
-                continue;
-            }
-
-            $included_file_storage = $this->getFileStorageOf($classlike_storage);
-
-            if ($included_file_storage === null) {
-                continue;
-            }
-
-            foreach ($classlike_storage->used_traits as $used_trait) {
-                try {
-                    $trait_storage = $this->classlike_storage_provider->get($used_trait);
-                } catch (InvalidArgumentException) {
-                    continue;
-                }
-
-                $storage->declaring_function_ids
-                    += $this->getFileStorageOf($trait_storage)->declaring_function_ids ?? [];
-            }
-
-            $storage->declaring_function_ids += $included_file_storage->declaring_function_ids;
-        }
-
         $storage->required_file_paths = $all_required_file_paths;
 
         foreach ($all_required_file_paths as $required_file_path) {
@@ -2582,6 +2549,213 @@ final class Populator
         }
 
         $storage->populated = true;
+    }
+
+    /**
+     * Gives each file the functions and constants of every file it reaches, once.
+     *
+     * The graph uses the direct edges (unexpanded includes, and the files of the
+     * referenced class-likes and their traits). Strongly connected components are
+     * resolved in reverse topological order, so every table is complete before it
+     * is copied into another component, whatever the population order was.
+     *
+     * @param array<string, FileStorage> $file_storages
+     */
+    private function completeDeclaringTables(array $file_storages): void
+    {
+        $edges = [];
+        $reverse_edges = [];
+        $own_functions = [];
+        $own_constants = [];
+
+        $pending = [];
+        foreach ($file_storages as $storage) {
+            $pending[strtolower($storage->file_path)] = true;
+        }
+
+        while ($pending !== []) {
+            $batch = $pending;
+            $pending = [];
+
+            foreach (array_keys($batch) as $node) {
+                if (isset($edges[$node])) {
+                    continue;
+                }
+
+                $storage = $this->getFileStorageByPath($node);
+
+                if ($storage === null) {
+                    $edges[$node] = [];
+                    $own_functions[$node] = [];
+                    $own_constants[$node] = [];
+                    continue;
+                }
+
+                $own_functions[$node] = $storage->declaring_function_ids;
+                $own_constants[$node] = $storage->declaring_constants;
+
+                $successors = [];
+                foreach ($storage->required_file_paths as $included_file_path => $_) {
+                    $successors[$included_file_path] = true;
+                }
+
+                foreach ($this->getReferencedClassLikeFilePaths($storage) as $classlike_file_path => $_) {
+                    $successors[$classlike_file_path] = true;
+                }
+
+                $edges[$node] = $successors;
+
+                foreach (array_keys($successors) as $successor) {
+                    $reverse_edges[$successor][$node] = true;
+                    if (!isset($edges[$successor])) {
+                        $pending[$successor] = true;
+                    }
+                }
+            }
+        }
+
+        // Pass 1: finishing order of a DFS on the direct-edge graph
+        $visited = [];
+        $finish_order = [];
+        foreach (array_keys($edges) as $start) {
+            if (isset($visited[$start])) {
+                continue;
+            }
+
+            $stack = [[$start, false]];
+            while ($stack !== []) {
+                [$node, $expanded] = array_pop($stack);
+                if ($expanded) {
+                    $finish_order[] = $node;
+                    continue;
+                }
+
+                if (isset($visited[$node])) {
+                    continue;
+                }
+
+                $visited[$node] = true;
+                $stack[] = [$node, true];
+
+                foreach (array_keys($edges[$node]) as $successor) {
+                    if (!isset($visited[$successor])) {
+                        $stack[] = [$successor, false];
+                    }
+                }
+            }
+        }
+
+        // Pass 2: components in topological order of the condensation graph
+        $component_of = [];
+        $components = [];
+        foreach (array_reverse($finish_order) as $start) {
+            if (isset($component_of[$start])) {
+                continue;
+            }
+
+            $component = count($components);
+            $members = [];
+            $stack = [$start];
+            $component_of[$start] = $component;
+
+            while ($stack !== []) {
+                $node = array_pop($stack);
+                $members[] = $node;
+
+                foreach (array_keys($reverse_edges[$node] ?? []) as $predecessor) {
+                    if (!isset($component_of[$predecessor])) {
+                        $component_of[$predecessor] = $component;
+                        $stack[] = $predecessor;
+                    }
+                }
+            }
+
+            $components[$component] = $members;
+        }
+
+        // Pass 3: each component gets its own declarations plus the finished
+        // tables of the components it reaches
+        $completed_functions = [];
+        $completed_constants = [];
+        foreach (array_reverse($components, true) as $component => $members) {
+            $functions = [];
+            $constants = [];
+
+            foreach ($members as $node) {
+                $functions += $own_functions[$node];
+                $constants += $own_constants[$node];
+            }
+
+            foreach ($members as $node) {
+                foreach (array_keys($edges[$node]) as $successor) {
+                    $successor_component = $component_of[$successor];
+                    if ($successor_component === $component) {
+                        continue;
+                    }
+
+                    $functions += $completed_functions[$successor_component];
+                    $constants += $completed_constants[$successor_component];
+                }
+            }
+
+            $completed_functions[$component] = $functions;
+            $completed_constants[$component] = $constants;
+        }
+
+        foreach ($file_storages as $storage) {
+            $component = $component_of[strtolower($storage->file_path)];
+            $storage->declaring_function_ids += $completed_functions[$component];
+            $storage->declaring_constants += $completed_constants[$component];
+        }
+    }
+
+    /**
+     * The files of the class-likes the file references and of the traits they use
+     *
+     * @return array<lowercase-string, true>
+     */
+    private function getReferencedClassLikeFilePaths(FileStorage $storage): array
+    {
+        $file_paths = [];
+
+        foreach ($storage->referenced_classlikes as $fq_class_name) {
+            try {
+                $classlike_storage = $this->classlike_storage_provider->get($fq_class_name);
+            } catch (InvalidArgumentException) {
+                continue;
+            }
+
+            $included_file_storage = $this->getFileStorageOf($classlike_storage);
+
+            if ($included_file_storage !== null) {
+                $file_paths[strtolower($included_file_storage->file_path)] = true;
+            }
+
+            foreach ($classlike_storage->used_traits as $used_trait) {
+                try {
+                    $trait_storage = $this->classlike_storage_provider->get($used_trait);
+                } catch (InvalidArgumentException) {
+                    continue;
+                }
+
+                $trait_file_storage = $this->getFileStorageOf($trait_storage);
+
+                if ($trait_file_storage !== null) {
+                    $file_paths[strtolower($trait_file_storage->file_path)] = true;
+                }
+            }
+        }
+
+        return $file_paths;
+    }
+
+    private function getFileStorageByPath(string $file_path): ?FileStorage
+    {
+        try {
+            return $this->file_storage_provider->get($file_path);
+        } catch (InvalidArgumentException) {
+            return null;
+        }
     }
 
     /**
