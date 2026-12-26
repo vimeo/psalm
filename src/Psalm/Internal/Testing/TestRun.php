@@ -15,7 +15,6 @@ use Psalm\Internal\Json\Json;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Issue\AssertTypeMismatch;
 use Psalm\Issue\ErrorCommentMismatch;
-use Psalm\Issue\TaintedInput;
 use Psalm\Issue\UncheckedTest;
 
 use function array_column;
@@ -27,7 +26,6 @@ use function dirname;
 use function fopen;
 use function fwrite;
 use function implode;
-use function is_a;
 use function is_dir;
 use function json_decode;
 use function ksort;
@@ -115,6 +113,7 @@ final class TestRun
     public function __construct(private readonly Codebase $codebase, private readonly ?string $receipt_path)
     {
         Witness::register($codebase);
+        $codebase->scanner->record_file_hashes = true;
 
         // a run that ends in another way than finish() (a crash, a lost worker) checked nothing
         register_shutdown_function(function (): void {
@@ -183,7 +182,7 @@ final class TestRun
     {
         $fields = (array) $issue;
         unset($fields['dupe_key']);
-        $fields['is_security'] = is_a('Psalm\\Issue\\' . $issue->type, TaintedInput::class, true);
+        $fields['is_security'] = $issue->taint_trace !== null; // only a TaintedInput has one
         $fields['cwe_ids'] = self::CWE_IDS[$issue->type] ?? [];
 
         return $fields;

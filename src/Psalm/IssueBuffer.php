@@ -18,6 +18,7 @@ use Psalm\Internal\Testing\Witness;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\ConfigIssue;
 use Psalm\Issue\MixedIssue;
+use Psalm\Issue\ParseError;
 use Psalm\Issue\TaintedInput;
 use Psalm\Issue\UnusedBaselineEntry;
 use Psalm\Issue\UnusedIssueHandlerSuppression;
@@ -284,7 +285,11 @@ final class IssueBuffer
 
         $is_tainted = str_starts_with($issue_type, 'Tainted');
 
-        if ($codebase->taint_flow_graph && !$is_tainted) {
+        if ($codebase->taint_flow_graph
+            && !$is_tainted
+            // the parser may have dropped an assertType() call
+            && !($e instanceof ParseError && $project_analyzer->test_run !== null)
+        ) {
             return false;
         }
 

@@ -143,8 +143,27 @@ final class FixtureTestingEndToEndTest extends TestCase
         ]);
 
         $this->assertRun(0, '', $this->runTests(['--test']));
+        $this->assertDirectoryDoesNotExist($this->dir . '/cache');
+    }
+
+    public function testACacheDoesNotHideIssues(): void
+    {
+        $this->write([
+            // the parser drops the call
+            'fixtures/A.php' => self::USE . "assertType('1', 1);\nassertType('int', 1;",
+            'fixtures/B.php' => "<?php\nclass B { public const A = 1; } // error: ClassMustBeFinal, UnusedClass",
+        ]);
+        $issues = <<<'TXT'
+            fixtures/A.php:4:20:error - ParseError: Syntax error, unexpected ';', expecting ')' on line 4
+            fixtures/B.php:2:24:error - MissingClassConstType: Class constant "B::A" should have a declared type.
+
+            TXT;
+        $attributes = self::ATTRIBUTES . ' phpVersion="8.3"';
+
+        $this->assertSame(2, $this->runTests(['--ignore-baseline'], $attributes)->getExitCode());
         $this->assertNotSame([], glob($this->dir . '/cache/*/file_cache'));
-        $this->assertSame([], glob($this->dir . '/cache/*/file_reference'), 'Servers reuse the issues in this cache');
+        $this->assertRun(2, $issues, $this->runTests(['--test'], $attributes));
+        $this->assertRun(2, $issues, $this->runTests(['--test'], $attributes));
     }
 
     public function testExpectationsThatDoNotHold(): void
@@ -298,7 +317,13 @@ final class FixtureTestingEndToEndTest extends TestCase
                 echo (string) $_GET['a']; // error: TaintedHtml, TaintedTextWithQuotes
                 Library::nope();
                 PHP,
+            'fixtures/B.php' => self::USE . "assertType('int', 1;",
         ]);
+        $issues = <<<'TXT'
+            fixtures/A.php:4:1:error - AssertTypeMismatch: Expected int, actual 1
+            fixtures/B.php:3:20:error - ParseError: Syntax error, unexpected ';', expecting ')' on line 3
+
+            TXT;
         $attributes = self::ATTRIBUTES . ' runTaintAnalysis="true"';
 
         // a SARIF report makes an ordinary taint analysis in GitHub Actions successful
@@ -308,12 +333,15 @@ final class FixtureTestingEndToEndTest extends TestCase
             ['GITHUB_WORKFLOW' => 'test'],
         );
 
-        $this->assertRun(2, "fixtures/A.php:4:1:error - AssertTypeMismatch: Expected int, actual 1\n", $process);
+        $this->assertRun(2, $issues, $process);
         $receipt = $this->readReceipt($this->dir . '/receipt.json');
         $this->assertCount(2, $receipt['calls'][$this->dir . strtr('/fixtures/A.php', '/', DIRECTORY_SEPARATOR)]);
-        $this->assertSame(['TaintedHtml', 'TaintedTextWithQuotes'], array_column($receipt['issues'], 'type'));
-        $this->assertSame([true, true], array_column($receipt['issues'], 'is_security'));
-        $this->assertSame([[79], [79]], array_column($receipt['issues'], 'cwe_ids'));
+        $this->assertSame(
+            ['TaintedHtml', 'TaintedTextWithQuotes', 'ParseError'],
+            array_column($receipt['issues'], 'type'),
+        );
+        $this->assertSame([true, true, false], array_column($receipt['issues'], 'is_security'));
+        $this->assertSame([[79], [79], []], array_column($receipt['issues'], 'cwe_ids'));
     }
 
     public function testOnlyTestRunsKnowAssertType(): void
@@ -429,7 +457,12 @@ final class FixtureTestingEndToEndTest extends TestCase
     {
         yield 'a value' => [['--test=fixtures/A.php'], '--test takes no value'];
         yield 'a receipt alone' => [['--test-receipt=a.json'], '--test-receipt needs --test'];
+        yield 'an empty receipt path' => [['--test', '--test-receipt='], '--test-receipt takes one path'];
+        yield 'no receipt path' => [['--test', '--test-receipt'], '--test-receipt takes one path'];
         yield 'files' => [['--test', __FILE__], '--test cannot be combined'];
+        yield 'files first' => [[__FILE__, '--test'], '--test cannot be combined'];
+        yield 'files before a value' => [[__FILE__, '--test=1'], '--test cannot be combined'];
+        yield 'files before a receipt' => [[__FILE__, '--test-receipt=a.json'], '--test cannot be combined'];
         yield 'a run that only clears the cache' => [['--test', '--clear-cache'], '--test cannot be combined'];
     }
 

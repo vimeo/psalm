@@ -189,6 +189,11 @@ final class Psalm
         'error-level:',
     ];
 
+    private const TEST_CONFLICT = '--test cannot be combined with file paths, --set-baseline, --update-baseline,'
+        . ' --clear-cache, --clear-global-cache or --consolidate-cache';
+
+    private const RECEIPT_WITHOUT_PATH = '--test-receipt takes one path';
+
     /**
      * @param array<int,string> $argv
      * @psalm-suppress ComplexMethod Maybe some of the option handling could be moved to its own function...
@@ -224,7 +229,11 @@ final class Psalm
 
         self::validateCliArguments($args);
 
-        self::startPerformanceCollector($options, $given_option_names, $option_args);
+        $options_without_values = self::withoutOptionValues($option_args);
+
+        self::startPerformanceCollector($options, $given_option_names, $options_without_values);
+
+        self::refuseUnreadTestOptions($args, count($option_args), $options_without_values);
 
         CliUtils::setMemoryLimit($options);
 
@@ -322,6 +331,12 @@ final class Psalm
         $paths_to_check = CliUtils::getPathsToCheck($options['f'] ?? null);
 
         $receipt_path = self::initTest($options, $paths_to_check !== null, (string) getcwd());
+
+        if (isset($options['test'])) {
+            // the caches don't hold the issues raised while parsing and scanning, such as a ParseError, and a server
+            // must not reuse the issues of this run, for which assertType() exists
+            $config->cache_directory = null;
+        }
 
         if ($config->resolve_from_config_file) {
             $current_dir = $config->base_dir;
@@ -476,13 +491,12 @@ final class Psalm
         $error = match (true) {
             $test === null => '--test-receipt needs --test',
             $test !== false => '--test takes no value',
-            $path === null && $receipt !== null => '--test-receipt takes one path',
+            $path === null && $receipt !== null => self::RECEIPT_WITHOUT_PATH,
             $path !== null && file_exists($path) => $path . ' already exists',
             $has_paths || isset($options['set-baseline']) || isset($options['update-baseline'])
                 || isset($options['clear-cache']) || isset($options['clear-global-cache'])
                 || isset($options['consolidate-cache'])
-                => '--test cannot be combined with file paths, --set-baseline, --update-baseline, --clear-cache,'
-                    . ' --clear-global-cache or --consolidate-cache',
+                => self::TEST_CONFLICT,
             default => null,
         };
 
@@ -491,40 +505,85 @@ final class Psalm
             exit(1);
         }
 
-        // the baseline hides errors, and a server must not reuse the issues of this run, for which assertType() exists
+        // the baseline hides errors
         $options['ignore-baseline'] = false;
-        $options['no-reference-cache'] = false;
 
         return $path;
     }
 
     /**
-     * @param list<string> $given_option_names
-     * @param list<string> $option_args the arguments getopt() read
+     * Refuses the test options that getopt() drops without a word, as the run would not be a test then
+     *
+     * @param array<int, string> $args
+     * @param int $read_count how many arguments getopt() read
+     * @param array<int, string> $options_without_values
      */
-    private static function startPerformanceCollector(
-        array $options,
-        array $given_option_names,
-        array $option_args,
-    ): void {
-        // getopt() drops an option given with an empty value
-        $is_value = false;
-        foreach ($option_args as $arg) {
-            // the value of the option before it, like the path in `--config psalm.xml`
-            if ($is_value) {
-                $is_value = false;
-                continue;
+    private static function refuseUnreadTestOptions(array $args, int $read_count, array $options_without_values): void
+    {
+        $last_option = $options_without_values[$read_count - 1] ?? null;
+
+        if ($last_option === '--test-receipt' || in_array('--test-receipt=', $options_without_values, true)) {
+            fwrite(STDERR, self::RECEIPT_WITHOUT_PATH . PHP_EOL);
+            exit(1);
+        }
+
+        if ($last_option === '--') {
+            return;
+        }
+
+        // getopt() stopped at a file path
+        foreach (array_slice($args, $read_count) as $arg) {
+            if ($arg === '--') {
+                return;
             }
 
-            if ($arg === '--debug-performance=' || $arg === '--profile=') {
-                $name = substr($arg, 2, -1);
-                fwrite(STDERR, '--' . $name . '= needs a path: use --' . $name . '=PATH or no value' . PHP_EOL);
+            if (preg_match('/^--test(-receipt)?(=|$)/', $arg)) {
+                fwrite(STDERR, self::TEST_CONFLICT . PHP_EOL);
                 exit(1);
+            }
+        }
+    }
+
+    /**
+     * @param list<string> $option_args the arguments getopt() read
+     * @return array<int, string> those that are not the value of the option before them, like the path in
+     *     `--config psalm.xml`
+     */
+    private static function withoutOptionValues(array $option_args): array
+    {
+        $is_value = false;
+
+        foreach ($option_args as $i => $arg) {
+            if ($is_value) {
+                $is_value = false;
+                unset($option_args[$i]);
+                continue;
             }
 
             $is_value = str_starts_with($arg, '--')
                 ? in_array(substr($arg, 2) . ':', self::LONG_OPTIONS, true)
                 : strlen($arg) === 2 && in_array($arg[1] . ':', self::SHORT_OPTIONS, true);
+        }
+
+        return $option_args;
+    }
+
+    /**
+     * @param list<string> $given_option_names
+     * @param array<int, string> $options_without_values
+     */
+    private static function startPerformanceCollector(
+        array $options,
+        array $given_option_names,
+        array $options_without_values,
+    ): void {
+        // getopt() drops an option given with an empty value
+        foreach ($options_without_values as $arg) {
+            if ($arg === '--debug-performance=' || $arg === '--profile=') {
+                $name = substr($arg, 2, -1);
+                fwrite(STDERR, '--' . $name . '= needs a path: use --' . $name . '=PATH or no value' . PHP_EOL);
+                exit(1);
+            }
         }
 
         if (isset($options['debug-performance'])) {

@@ -7,7 +7,6 @@ namespace Psalm\Internal\Codebase;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
-use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\Fork\InitScannerTask;
 use Psalm\Internal\Fork\Pool;
@@ -147,11 +146,16 @@ final class Scanner
     private array $scanned_files = [];
 
     /**
-     * The xxh128 hash of the contents of each scanned file, as scanned: only a `--test` run records them
+     * The xxh128 hash of the contents of each scanned file, as scanned, if $record_file_hashes is set
      *
      * @var array<string, string>
      */
     private array $scanned_file_hashes = [];
+
+    /**
+     * Whether changedSinceScan() is needed: only a `--test` run sets it
+     */
+    public bool $record_file_hashes = false;
 
     /**
      * @var array<string, bool>
@@ -534,7 +538,7 @@ final class Scanner
 
         $this->scanned_files[$file_path] = $will_analyze;
 
-        if (ProjectAnalyzer::getInstance()->test_run !== null) {
+        if ($this->record_file_hashes) {
             $this->scanned_file_hashes[$file_path] = hash('xxh128', $file_contents);
         }
 

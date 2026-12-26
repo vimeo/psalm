@@ -131,8 +131,8 @@ assertType('int', $one); // AssertTypeMismatch: Expected int, actual 1
 
 - Declarations the fixtures share go into `support/` next to `fixtures/`. Add it to `<projectFiles>` too.
 - Comments and `assertType()` calls count in every file of `<projectFiles>`. In `fixtures/` and `support/`, a file Psalm didn't analyze fails the run.
-- The baseline isn't used, the scan caches are. They don't notice that the code of a plugin changes: add `--no-cache` if the plugin has a hook that runs during the scan.
-- With [taint analysis](../security_analysis/index.md), Psalm 6 only reports `Tainted*` issues. The types are checked, but an `// error:` comment for any other issue isn't met. Give the taint fixtures a directory and a config of their own.
+- The baseline and the caches aren't used, so `--no-cache` isn't needed.
+- With [taint analysis](../security_analysis/index.md), Psalm 6 only reports `Tainted*` issues and a `ParseError` in the code: an `// error:` comment for any other issue isn't met. What `--test` itself finds, such as an `AssertTypeMismatch`, and issues about the config, such as `UnusedIssueHandlerSuppression`, still count. Give the taint fixtures a directory and a config of their own.
 - File paths and the options that write a baseline, or clear or consolidate the cache, are refused with exit status `1`.
 
 ### JSON receipt
