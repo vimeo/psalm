@@ -1493,6 +1493,16 @@ final class OverlayCommandEndToEndTest extends OverlayEndToEndTestCase
         $this->assertSame([['InaccessibleMethod', 'src/B.php', 'error']], self::summarize($envelope));
     }
 
+    public function testAMissingPluginFileIsAConfigFailure(): void
+    {
+        $this->useRecordedProject();
+
+        $this->assertSame(
+            ['config', 'Cannot find plugin file missing.php'],
+            $this->failure(['--overlay=src/A.php=src/A.php', '--plugin=missing.php']),
+        );
+    }
+
     public function testAMissingBaselineIsAConfigFailure(): void
     {
         $this->useRecordedProject();
