@@ -1076,7 +1076,8 @@ class Reconciler
                         $is_surely_absent,
                         $has_inverted_isset || $has_inverted_key_exists,
                         $codebase,
-                        static fn(): bool => self::nullPassesAssertions(
+                        // a shape without the offset fails an assertion that it exists, though a null value passes it
+                        static fn(): bool => !$asserts_offset_exists && self::nullPassesAssertions(
                             $new_type_parts,
                             $key,
                             $statements_analyzer,
