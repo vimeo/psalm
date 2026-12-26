@@ -81,6 +81,7 @@ use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_pop;
 use function array_values;
 use function count;
 use function explode;
@@ -225,6 +226,70 @@ final class ClassLikes
     private array $trait_nodes = [];
 
     private ?UnshippedCode $unshipped_code = null;
+
+    /** @var array{used_traits: array<lowercase-string, true>, analysed_trait_methods: array<lowercase-string, true>}|null */
+    private ?array $trait_usage_for_migration = null;
+
+    /**
+     * The used traits and the trait methods analysed by the codebase, built once per codebase
+     * for the syntactic migration of references in unanalysed trait members.
+     *
+     * @return array{used_traits: array<lowercase-string, true>, analysed_trait_methods: array<lowercase-string, true>}
+     */
+    public function getTraitUsageForMigration(): array
+    {
+        if ($this->trait_usage_for_migration !== null) {
+            return $this->trait_usage_for_migration;
+        }
+
+        $storage_provider = $this->classlike_storage_provider;
+        /** @var list<lowercase-string> $queue */
+        $queue = [];
+        $analysed_trait_methods = [];
+
+        foreach ($storage_provider->getAll() as $storage) {
+            if ($storage->is_trait) {
+                continue;
+            }
+
+            foreach ($storage->used_traits as $used_trait) {
+                $queue[] = strtolower($used_trait);
+            }
+
+            foreach ($storage->declaring_method_ids as $declaring_method_id) {
+                $method_id = strtolower((string) $declaring_method_id);
+                $separator = strpos($method_id, '::');
+                if ($separator === false) {
+                    continue;
+                }
+                $declaring_class = substr($method_id, 0, $separator);
+                if ($storage_provider->has($declaring_class)
+                    && $storage_provider->get($declaring_class)->is_trait
+                ) {
+                    $analysed_trait_methods[$method_id] = true;
+                }
+            }
+        }
+
+        $used_traits = [];
+        while ($queue) {
+            $trait = array_pop($queue);
+            if (isset($used_traits[$trait])) {
+                continue;
+            }
+            $used_traits[$trait] = true;
+            if ($storage_provider->has($trait)) {
+                foreach ($storage_provider->get($trait)->used_traits as $nested_trait) {
+                    $queue[] = strtolower($nested_trait);
+                }
+            }
+        }
+
+        return $this->trait_usage_for_migration = [
+            'used_traits' => $used_traits,
+            'analysed_trait_methods' => $analysed_trait_methods,
+        ];
+    }
 
     public function __construct(
         private readonly Config $config,
@@ -2727,7 +2792,7 @@ final class ClassLikes
                             if ($parent_method_storage->location
                                 && !$project_analyzer->canReportIssues($parent_method_storage->location->file_path)
                             ) {
-                                // here we just don’t know
+                                // here we just donâ€™t know
                                 $has_parent_references = true;
                                 break;
                             }
