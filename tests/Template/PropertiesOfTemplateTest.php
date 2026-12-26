@@ -237,6 +237,32 @@ final class PropertiesOfTemplateTest extends TestCase
                     $b = $objAsArray["c"];
                 ',
             ],
+            'overrideOfAMethodWithThePropertiesOfATemplateTheClassBinds' => [
+                'code' => '<?php
+                    final class User {
+                        public string $name = "n";
+                        public int $age = 1;
+                    }
+
+                    /** @template T of object */
+                    abstract class Repo {
+                        /** @return list<properties-of<T>> */
+                        abstract public function rows(): array;
+
+                        /** @param properties-of<T> $row */
+                        public function save(array $row): void { print_r($row); }
+                    }
+
+                    /** @extends Repo<User> */
+                    final class UserRepo extends Repo {
+                        public function rows(): array { return [["name" => "n", "age" => 1]]; }
+
+                        public function save(array $row): void { print_r($row); }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertiesOfATemplateAreWithinTheNativeArrayReturnType' => [
                 'code' => '<?php
                     /**

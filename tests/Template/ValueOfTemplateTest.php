@@ -128,6 +128,62 @@ final class ValueOfTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'overrideReturnsAValueOfATemplateTheClassBinds' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    abstract class Repo {
+                        /** @return value-of<T> */
+                        abstract public function value(): mixed;
+
+                        /** @return array{repo: static, value: value-of<T>} */
+                        abstract public function pair(): array;
+                    }
+
+                    /** @extends Repo<array{name: string, age: int}> */
+                    class UserRepo extends Repo {
+                        public function value(): mixed { return "n"; }
+
+                        public function pair(): array { return ["repo" => $this, "value" => 1]; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'overrideReturnsAValueOfAnEnumTheClassBinds' => [
+                'code' => '<?php
+                    enum Suit: string { case Hearts = "h"; case Spades = "s"; }
+
+                    /** @template T of BackedEnum */
+                    abstract class Repo {
+                        /** @return value-of<T> */
+                        abstract public function value(): int|string;
+                    }
+
+                    /** @extends Repo<Suit> */
+                    final class SuitRepo extends Repo {
+                        public function value(): int|string { return "h"; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'overrideDeclaresTheValuesOfATemplateTheClassBinds' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    interface Repo {
+                        /** @return value-of<T> */
+                        public function value(): mixed;
+                    }
+
+                    /** @implements Repo<array{name: string, age: int}> */
+                    final class AgeRepo implements Repo {
+                        /** @return int */
+                        public function value(): mixed { return 1; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'valueOfATemplateOfBackedEnumKeysAnArray' => [
                 'code' => '<?php
                     /**
@@ -850,6 +906,40 @@ final class ValueOfTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'overrideReturnsNoValueOfAnEnumTheClassBinds' => [
+                'code' => '<?php
+                    enum Suit: string { case Hearts = "h"; case Spades = "s"; }
+
+                    /** @template T of BackedEnum */
+                    abstract class Repo {
+                        /** @return value-of<T> */
+                        abstract public function value(): int|string;
+                    }
+
+                    /** @extends Repo<Suit> */
+                    final class SuitRepo extends Repo {
+                        public function value(): int|string { return "zzz"; }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'overrideReturnsNoValueOfATemplateTheClassBinds' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    abstract class Repo {
+                        /** @return value-of<T> */
+                        abstract public function value(): mixed;
+                    }
+
+                    /** @extends Repo<array{name: string, age: int}> */
+                    class UserRepo extends Repo {
+                        public function value(): mixed { return 1.5; }
+                    }',
+                'error_message' => "The inferred type 'float(1.5)' does not match the declared return type 'int|string' for UserRepo::value",
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'valueOfATemplateOfUnitEnumIsNoArrayKey' => [
                 'code' => '<?php
                     /**

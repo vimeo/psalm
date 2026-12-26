@@ -42,7 +42,6 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
-use Psalm\Internal\TypeVisitor\ContainsConditionalVisitor;
 use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
 use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
 use Psalm\Internal\TypeVisitor\TypeChecker;
@@ -3644,15 +3643,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         string $original_fq_classlike_name,
         ?string $method_name,
     ): Union {
-        // the replacer below leaves the branches of a conditional type as they are
-        if ((new ContainsConditionalVisitor())->isIn($return_type)) {
-            $return_type = Methods::localizeType(
-                $codebase,
-                $return_type,
-                $original_fq_classlike_name,
-                $declaring_class_storage->name,
-            );
-        }
+        // the replacer below leaves the branches of a conditional type, and types computed from a template such as
+        // `value-of<T>`, as they are
+        $return_type = Methods::localizeType(
+            $codebase,
+            $return_type,
+            $original_fq_classlike_name,
+            $declaring_class_storage->name,
+        );
 
         $this_object_type = self::getThisObjectType(
             $declaring_class_storage,
