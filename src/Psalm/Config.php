@@ -2713,13 +2713,7 @@ final class Config
                 continue;
             }
             try {
-                ErrorHandler::runProjectCode(
-                    'getting the file extensions of the plugin ' . $pluginClassName,
-                    static function () use ($plugin, $socket, $pluginConfig): void {
-                        $plugin->processFileExtensions($socket, $pluginConfig);
-                    },
-                    may_fork: true,
-                );
+                $plugin->processFileExtensions($socket, $pluginConfig);
             } catch (Throwable $t) {
                 throw new ConfigException(
                     'Failed to process plugin file extensions ' . $pluginClassName,
@@ -2759,16 +2753,9 @@ final class Config
             }
 
             try {
-                ErrorHandler::runProjectCode(
-                    'getting the fixable issues of the plugin ' . $plugin_class_name,
-                    static function () use ($plugin, $plugin_class_entry, &$issue_types): void {
-                        foreach ($plugin->getFixableIssues($plugin_class_entry['config']) as $issue_class) {
-                            // loads the class, which is the plugin's too
-                            $issue_types[] = self::getFixableIssueType($issue_class);
-                        }
-                    },
-                    may_fork: true,
-                );
+                foreach ($plugin->getFixableIssues($plugin_class_entry['config']) as $issue_class) {
+                    $issue_types[] = self::getFixableIssueType($issue_class);
+                }
             } catch (Throwable $t) {
                 throw new ConfigException(
                     'Failed to get the fixable issues of plugin ' . $plugin_class_name,
@@ -2827,7 +2814,6 @@ final class Config
                     static function () use ($plugin, $socket, $plugin_config): void {
                         $plugin($socket, $plugin_config);
                     },
-                    may_fork: true,
                 );
 
                 if ($perf_start !== 0) {
@@ -2872,13 +2858,7 @@ final class Config
             try {
                 $perf_start = Perf\Collector::$enabled ? Perf\Collector::nowNs() : 0;
                 $plugin = new FileBasedPluginAdapter($path, $this, $codebase);
-                ErrorHandler::runProjectCode(
-                    'initializing the plugin ' . $path,
-                    static function () use ($plugin, $socket): void {
-                        $plugin($socket);
-                    },
-                    may_fork: true,
-                );
+                $plugin($socket);
 
                 if ($perf_start !== 0) {
                     $declared = array_values(ClassLikeAnalyzer::getClassesForFile(
@@ -2937,7 +2917,6 @@ final class Config
             $this->plugins[$pluginClassName] = ErrorHandler::runProjectCode(
                 'constructing the plugin ' . $pluginClassName,
                 static fn(): PluginInterface => new $pluginClassName,
-                may_fork: true,
             );
             return $this->plugins[$pluginClassName];
         } catch (Throwable $e) {

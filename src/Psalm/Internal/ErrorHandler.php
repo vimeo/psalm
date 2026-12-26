@@ -14,14 +14,11 @@ use function dirname;
 use function end;
 use function error_get_last;
 use function error_reporting;
-use function function_exists;
 use function fwrite;
 use function get_included_files;
-use function getmypid;
 use function implode;
 use function in_array;
 use function ini_set;
-use function posix_getpid;
 use function register_shutdown_function;
 use function set_error_handler;
 use function set_exception_handler;
@@ -49,10 +46,9 @@ final class ErrorHandler
     private static string $args = '';
 
     /**
-     * What the code of the project that is running does, how many files were included before it ran, the process it
-     * runs in, and whether it may fork others
+     * What the code of the project that is running does, and how many files were included before it ran
      *
-     * @var array{description: string, included_files: int, pid: int|null, may_fork: bool}|null
+     * @var array{description: string, included_files: int}|null
      */
     private static ?array $project_code = null;
 
@@ -91,11 +87,9 @@ final class ErrorHandler
      * @template T
      * @param string $description What the code does, as in "Psalm stopped while <description>"
      * @param callable():T $f
-     * @param bool $may_fork Whether an exit is ignored, rather than reported, if Psalm can't tell that it isn't the
-     *                       end of a process that the code forked: where disable_functions hides the process id
      * @return T
      */
-    public static function runProjectCode(string $description, callable $f, bool $may_fork = false)
+    public static function runProjectCode(string $description, callable $f)
     {
         if (!self::$shutdown_function_registered) {
             self::$shutdown_function_registered = true;
@@ -103,12 +97,7 @@ final class ErrorHandler
         }
 
         $outer_project_code = self::$project_code;
-        self::$project_code = [
-            'description' => $description,
-            'included_files' => count(get_included_files()),
-            'pid' => self::getProcessId(),
-            'may_fork' => $may_fork,
-        ];
+        self::$project_code = ['description' => $description, 'included_files' => count(get_included_files())];
 
         try {
             return $f();
@@ -131,13 +120,7 @@ final class ErrorHandler
      */
     private static function reportProjectCodeThatEndedTheProcess(): void
     {
-        $pid = self::getProcessId();
-
-        // a process that the code forked, or a worker that it made Psalm fork, may end
-        if (self::$project_code === null
-            || self::$project_code['pid'] !== $pid
-            || ($pid === null && self::$project_code['may_fork'] && function_exists('pcntl_fork'))
-        ) {
+        if (self::$project_code === null) {
             return;
         }
 
@@ -160,18 +143,6 @@ final class ErrorHandler
         fwrite(STDERR, PHP_EOL . $message . PHP_EOL);
 
         exit(1);
-    }
-
-    /**
-     * @return int|null null if disable_functions names the functions that give it
-     */
-    private static function getProcessId(): ?int
-    {
-        if (function_exists('getmypid')) {
-            return (int) getmypid();
-        }
-
-        return function_exists('posix_getpid') ? posix_getpid() : null;
     }
 
     /**
