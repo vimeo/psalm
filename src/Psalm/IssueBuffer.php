@@ -18,7 +18,6 @@ use Psalm\Internal\Testing\Witness;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\ConfigIssue;
 use Psalm\Issue\MixedIssue;
-use Psalm\Issue\ParseError;
 use Psalm\Issue\TaintedInput;
 use Psalm\Issue\UnusedBaselineEntry;
 use Psalm\Issue\UnusedIssueHandlerSuppression;
@@ -170,6 +169,13 @@ final class IssueBuffer
             return;
         }
 
+        // these need the graph of variable uses, which the taint graph replaces
+        if (in_array($issue_type, ['ComplexFunction', 'ComplexMethod', 'UnusedForeachValue', 'UnusedVariable'], true)
+            && ProjectAnalyzer::getInstance()->getCodebase()->taint_flow_graph !== null
+        ) {
+            return;
+        }
+
         if (isset(self::$used_suppressions[$file_path][$offset])) {
             return;
         }
@@ -287,8 +293,10 @@ final class IssueBuffer
 
         if ($codebase->taint_flow_graph
             && !$is_tainted
-            // the parser may have dropped an assertType() call
-            && !($e instanceof ParseError && $project_analyzer->test_run !== null)
+            // every issue counts in a test run, except those that need the graph of variable uses:
+            // the taint graph replaces it, so each parameter looks unused
+            && ($project_analyzer->test_run === null
+                || in_array($issue_type, ['PossiblyUnusedParam', 'UnusedClosureParam', 'UnusedParam'], true))
         ) {
             return false;
         }
@@ -355,7 +363,8 @@ final class IssueBuffer
             }
         }
 
-        return true;
+        // the caller may stop at the issue: a test run also needs the errors after an expected one
+        return $project_analyzer->test_run === null;
     }
 
     private static function removeRecordedIssue(string $issue_type, int $file_offset): void

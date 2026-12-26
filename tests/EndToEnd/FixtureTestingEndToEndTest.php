@@ -18,6 +18,7 @@ use function array_values;
 use function assert;
 use function chmod;
 use function dirname;
+use function explode;
 use function file_get_contents;
 use function file_put_contents;
 use function glob;
@@ -178,7 +179,7 @@ final class FixtureTestingEndToEndTest extends TestCase
                 /**
                  * @param NotThere $value
                  */
-                function documented($value): void {}
+                function documented($value): void { echo gettype($value); }
                 PHP,
         ]);
 
@@ -439,8 +440,8 @@ final class FixtureTestingEndToEndTest extends TestCase
             'fixtures/A.php' => self::USE . <<<'PHP'
                 $one = assertType('1', 1);
                 assertType('int', $one);
-                echo (string) $_GET['a']; // error: TaintedHtml, TaintedTextWithQuotes
-                Library::nope();
+                echo (string) $_GET['a']; // error: TaintedHtml, TaintedTextWithQuotes, PossiblyInvalidCast
+                Library::nope(); // error: UndefinedMethod
                 PHP,
             'fixtures/B.php' => self::USE . "assertType('int', 1;",
         ]);
@@ -462,11 +463,106 @@ final class FixtureTestingEndToEndTest extends TestCase
         $receipt = $this->readReceipt($this->dir . '/receipt.json');
         $this->assertCount(2, $receipt['calls'][$this->dir . strtr('/fixtures/A.php', '/', DIRECTORY_SEPARATOR)]);
         $this->assertSame(
-            ['TaintedHtml', 'TaintedTextWithQuotes', 'ParseError'],
+            ['TaintedHtml', 'TaintedTextWithQuotes', 'PossiblyInvalidCast', 'UndefinedMethod', 'ParseError'],
             array_column($receipt['issues'], 'type'),
         );
-        $this->assertSame([true, true, false], array_column($receipt['issues'], 'is_security'));
-        $this->assertSame([[79], [79], []], array_column($receipt['issues'], 'cwe_ids'));
+        $this->assertSame([true, true, false, false, false], array_column($receipt['issues'], 'is_security'));
+        $this->assertSame([[79], [79], [], [], []], array_column($receipt['issues'], 'cwe_ids'));
+    }
+
+    public function testTaintAnalysisReportsEveryIssue(): void
+    {
+        $attributes = self::ATTRIBUTES . ' runTaintAnalysis="true" findUnusedPsalmSuppress="true"';
+        $this->write([
+            'fixtures/A.php' => <<<'PHP'
+                <?php
+                /** @param list<int> $ids */
+                function sum(array $ids, int $start): int {
+                    /** @psalm-suppress UnusedVariable */
+                    $unused = 1;
+
+                    return array_reduce($ids, fn(int $sum, int $id): int => $sum + $id, $start);
+                }
+                echo sum([1], 2);
+                /** @psalm-suppress PossiblyInvalidCast */
+                echo (string) $_GET['a']; // error: TaintedHtml, TaintedTextWithQuotes
+                missing(); // error: UndefinedFunction
+                PHP,
+        ]);
+        $this->assertRun(0, '', $this->runTests(['--test'], $attributes));
+
+        $this->write(['fixtures/A.php' => "<?php\nmissing();"]);
+        $process = $this->runTests(['--test'], $attributes);
+        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertStringContainsString('fixtures/A.php:2:1:error - UndefinedFunction', $this->getOutput($process));
+
+        // an ordinary taint analysis only reports the taints
+        $process = $this->runTests(['--ignore-baseline'], $attributes);
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+    }
+
+    /**
+     * @dataProvider provideErrorsThatStopAnOrdinaryRun
+     */
+    public function testAnExpectedErrorDoesNotEndTheAnalysis(string $code, string $types): void
+    {
+        $this->write(['fixtures/A.php' => "<?php\n\$x = null;\n$code // error: $types\nmissing();"]);
+
+        $process = $this->runTests(['--test']);
+        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertStringStartsWith('fixtures/A.php:4:1:error - UndefinedFunction', $this->getOutput($process));
+
+        // an ordinary run stops at the error
+        $process = $this->runTests(['--ignore-baseline']);
+        $this->assertStringContainsString(explode(',', $types)[0], $process->getOutput());
+        $this->assertStringNotContainsString('UndefinedFunction', $process->getOutput());
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function provideErrorsThatStopAnOrdinaryRun(): iterable
+    {
+        yield 'a method call on null' => ['$x->go();', 'NullReference'];
+        yield 'a loop over null' => ['foreach ($x as $y) { echo gettype($y); }', 'NullIterator, MixedAssignment'];
+    }
+
+    public function testTaintAnalysisContinuesAfterAnExpectedError(): void
+    {
+        $this->write([
+            'fixtures/A.php' => <<<'PHP'
+                <?php
+                function show(): void {
+                    /** @psalm-suppress PossiblyInvalidArgument */
+                    echo $_GET['a']; // error: TaintedHtml, TaintedTextWithQuotes
+                    $x = null;
+                    $x->go(); // error: NullReference
+                    missing();
+                }
+                show();
+                PHP,
+        ]);
+
+        $process = $this->runTests(['--test'], self::ATTRIBUTES . ' runTaintAnalysis="true"');
+        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertStringStartsWith('fixtures/A.php:7:5:error - UndefinedFunction', $this->getOutput($process));
+        $this->assertStringNotContainsString('ErrorCommentMismatch', $process->getOutput());
+    }
+
+    public function testTaintAnalysisKeepsTheSuppressionOfAComplexFunction(): void
+    {
+        $complex = "<?php\n/** @psalm-suppress ComplexFunction */\nfunction complex(string \$a): string {\n    \$b = '';\n"
+            . str_repeat("    if (rand() > 1) {\n        \$b = \$a;\n    }\n    echo \$a . \$b;\n", 60)
+            . "    return \$b;\n}\necho complex('a');";
+        $this->write(['fixtures/A.php' => $complex]);
+        $attributes = self::ATTRIBUTES . ' limitMethodComplexity="true" findUnusedPsalmSuppress="true"';
+
+        $this->assertRun(0, '', $this->runTests(['--test'], $attributes));
+        $this->assertRun(0, '', $this->runTests(['--test'], $attributes . ' runTaintAnalysis="true"'));
+
+        $this->write(['fixtures/A.php' => str_replace('ComplexFunction', 'UndefinedFunction', $complex)]);
+        $process = $this->runTests(['--test'], $attributes);
+        $this->assertStringContainsString('ComplexFunction', $process->getOutput());
     }
 
     public function testOnlyTestRunsKnowAssertType(): void
