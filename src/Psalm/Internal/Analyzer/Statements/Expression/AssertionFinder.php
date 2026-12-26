@@ -2398,6 +2398,12 @@ final class AssertionFinder
                         $literal_class_strings[] = new IsIdentical(
                             $atomic_type->as_type ?: new TNamedObject($atomic_type->as),
                         );
+                    } elseif ($atomic_type instanceof TNamedObject) {
+                        // the class of the object, or one of its subclasses
+                        $literal_class_strings[] = new IsIdentical(new TNamedObject($atomic_type->value));
+                    } else {
+                        // a class name that isn't known: only objects are instances of a class
+                        $literal_class_strings[] = new IsIdentical(new TObject());
                     }
                 }
 
