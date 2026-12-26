@@ -25,6 +25,7 @@ use Psalm\Internal\Analyzer\Statements\TypeMismatch\ArgumentTypeMismatchReporter
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -2040,8 +2041,9 @@ final class ArgumentAnalyzer
         ?MethodIdentifier $method_id,
     ): bool {
         if ($method_id) {
-            return InternalCallMapHandler::inCallMap(
-                (string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id),
+            return Methods::isInCallMap(
+                $codebase->classlike_storage_provider,
+                $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id,
             );
         }
 

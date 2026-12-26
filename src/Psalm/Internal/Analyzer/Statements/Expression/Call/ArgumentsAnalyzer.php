@@ -33,6 +33,7 @@ use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -3600,7 +3601,9 @@ final class ArgumentsAnalyzer
         ?ClassLikeStorage $called_class_storage = null,
     ): void {
         $method_id_string = (string) $method_id;
-        $in_call_map = $method_id ? InternalCallMapHandler::inCallMap($method_id_string) : false;
+        $in_call_map = $method_id instanceof MethodIdentifier
+            ? Methods::isInCallMap($statements_analyzer->getCodebase()->classlike_storage_provider, $method_id)
+            : $method_id && InternalCallMapHandler::inCallMap($method_id_string);
 
         $variadic_collects_named_args = !$in_call_map
             || isset(self::NATIVE_VARIADICS_WITH_NAMED_ARGS[strtolower($method_id_string)]);

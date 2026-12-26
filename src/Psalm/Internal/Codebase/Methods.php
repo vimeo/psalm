@@ -272,7 +272,7 @@ final class Methods
             return true;
         }
 
-        if (!$class_storage->user_defined && InternalCallMapHandler::inCallMap((string) $method_id)) {
+        if (self::isInCallMap($this->classlike_storage_provider, $method_id)) {
             return true;
         }
 
@@ -389,7 +389,7 @@ final class Methods
         $callmap_id = $declaring_method_id ?? $method_id;
 
         // functions
-        if (InternalCallMapHandler::inCallMap((string) $callmap_id)) {
+        if (self::isInCallMap($this->classlike_storage_provider, $callmap_id)) {
             $class_storage = $this->classlike_storage_provider->get($callmap_id->fq_class_name);
 
             $declaring_method_name = $declaring_method_id->method_name ?? $method_name;
@@ -1147,6 +1147,21 @@ final class Methods
     }
 
     /**
+     * Whether the call map describes the method: a class of the project named like a builtin one (of an extension not
+     * loaded) declares its own methods
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public static function isInCallMap(
+        ClassLikeStorageProvider $classlike_storage_provider,
+        MethodIdentifier $method_id,
+    ): bool {
+        return InternalCallMapHandler::inCallMap((string) $method_id)
+            && !($classlike_storage_provider->has($method_id->fq_class_name)
+                && $classlike_storage_provider->get($method_id->fq_class_name)->user_defined);
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function getMethodReturnsByRef(MethodIdentifier $method_id): bool
@@ -1157,9 +1172,7 @@ final class Methods
             return false;
         }
 
-        $fq_class_storage = $this->classlike_storage_provider->get($method_id->fq_class_name);
-
-        if (!$fq_class_storage->user_defined && InternalCallMapHandler::inCallMap((string) $method_id)) {
+        if (self::isInCallMap($this->classlike_storage_provider, $method_id)) {
             return false;
         }
 
