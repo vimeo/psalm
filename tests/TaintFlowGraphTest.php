@@ -407,6 +407,160 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
+     * A file is analyzed again in each file including it, with the variables it has there.
+     */
+    public function testIncludedFilesDoNotDependOnTheFilesOfAWorker(): void
+    {
+        $files = [
+            'title.php' => '<?php
+                echo strtoupper($title);',
+            'page.php' => '<?php
+                $title = (string) $_GET["title"];
+                require __DIR__ . "/title.php";',
+            'counter.php' => '<?php
+                $title = (string) (int) $_GET["count"];
+                require __DIR__ . "/title.php";',
+        ];
+
+        $this->assertSameIssuesInAnyWorkers(
+            $files,
+            [
+                ['title.php', 'page.php', 'counter.php'],
+                ['title.php', 'counter.php', 'page.php'],
+                ['page.php', 'counter.php', 'title.php'],
+            ],
+            'TaintedHtml src' . DIRECTORY_SEPARATOR . 'title.php:2',
+        );
+    }
+
+    /**
+     * The bodies of an included file read the constants of the file including it.
+     */
+    public function testBodiesOfIncludedFilesDoNotDependOnTheFilesOfAWorker(): void
+    {
+        $files = [
+            'jobs.php' => '<?php
+                function readJob(string $id): string { return (string) file_get_contents(ROOT . $id); }
+                final class Jobs {
+                    public function read(string $id): string { return (string) file_get_contents(ROOT . $id); }
+                }
+                readJob((string) $_GET["id"]);
+                (new Jobs())->read((string) $_GET["id"]);',
+            'fixed.php' => '<?php
+                define("ROOT", "/var/www/");
+                require_once __DIR__ . "/jobs.php";',
+            'computed.php' => '<?php
+                define("ROOT", str_repeat("a", rand(0, 1)));
+                require_once __DIR__ . "/jobs.php";',
+        ];
+
+        foreach ([2, 4] as $line) {
+            $this->assertSameIssuesInAnyWorkers(
+                $files,
+                [['jobs.php', 'computed.php', 'fixed.php'], ['fixed.php', 'jobs.php', 'computed.php']],
+                'TaintedSSRF src' . DIRECTORY_SEPARATOR . 'jobs.php:' . $line,
+            );
+        }
+    }
+
+    public function testFileIncludedTwiceByAFileKeepsTheTaintsOfBothIncludes(): void
+    {
+        $files = [
+            'title.php' => '<?php
+                echo strtoupper($title);',
+            'page.php' => '<?php
+                $title = (string) $_GET["title"];
+                require __DIR__ . "/title.php";
+                $title = (string) (int) $_GET["count"];
+                require __DIR__ . "/title.php";',
+        ];
+
+        $this->assertContains(
+            'TaintedHtml src' . DIRECTORY_SEPARATOR . 'title.php:2',
+            $this->analyzeInWorkers($files, [['page.php']]),
+        );
+    }
+
+    /**
+     * The paths of an analysis of a file replace each other, as those of what a call escapes.
+     */
+    public function testIncludedFilesKeepWhatACallEscapes(): void
+    {
+        $files = [
+            'title.php' => '<?php
+                function showId(): void { echo filter_var($_GET["id"], FILTER_SANITIZE_NUMBER_INT); }
+                echo filter_var($_GET["title"], FILTER_SANITIZE_NUMBER_INT);',
+            'page.php' => '<?php
+                require __DIR__ . "/title.php";',
+            'counter.php' => '<?php
+                require __DIR__ . "/title.php";
+                require __DIR__ . "/title.php";',
+        ];
+
+        $this->assertSame([], $this->analyzeInWorkers($files, [['title.php', 'page.php', 'counter.php']]));
+    }
+
+    /**
+     * A path of a file replaces those the file has added, also around the analysis of a file it includes, but not one
+     * of an earlier analysis of the file, of the same type or not.
+     */
+    public function testPathsOfAnEarlierAnalysisOfAFileAreKept(): void
+    {
+        $location = new Raw('$a = 1;', self::$src_dir_path . 'somefile.php', 'somefile.php', 0, 4);
+        $a = DataFlowNode::getForAssignment('$a', $location);
+        $b = DataFlowNode::getForAssignment('$b', $location);
+        $graph = new TaintFlowGraph();
+        $graph->addNode($a);
+
+        $outer_paths = $graph->startFile('a.php');
+        $graph->addPath($a, $b, '=');
+        $graph->addPath($a, $b, '=', 0, TaintKind::INPUT_HTML | TaintKind::INPUT_SQL);
+        $graph->endFile($outer_paths);
+        $this->assertSame(
+            ['=' => TaintKind::INPUT_HTML | TaintKind::INPUT_SQL],
+            $this->getRemovedTaints($graph, $a, $b),
+        );
+
+        $outer_paths = $graph->startFile('a.php');
+        $graph->addPath($a, $b, '=');
+        $included_outer_paths = $graph->startFile('b.php');
+        $graph->endFile($included_outer_paths);
+        $graph->addPath($a, $b, '=', 0, TaintKind::INPUT_HTML | TaintKind::INPUT_SHELL);
+        $graph->endFile($outer_paths);
+        $this->assertSame(['=' => TaintKind::INPUT_HTML], $this->getRemovedTaints($graph, $a, $b));
+
+        $outer_paths = $graph->startFile('a.php');
+        $graph->addPath($a, $b, 'arg', 0, TaintKind::INPUT_FILE);
+        $graph->endFile($outer_paths);
+        $this->assertSame(
+            ['=' => TaintKind::INPUT_HTML, 'arg' => TaintKind::INPUT_FILE],
+            $this->getRemovedTaints($graph, $a, $b),
+        );
+    }
+
+    /**
+     * The taints that the paths from $from to $to remove, by type, without their shadows
+     *
+     * @return array<string, int>
+     */
+    private function getRemovedTaints(TaintFlowGraph $graph, DataFlowNode $from, DataFlowNode $to): array
+    {
+        /** @var array<string, array<string, Path>> $edges */
+        $edges = (new ReflectionProperty(DataFlowGraph::class, 'forward_edges'))->getValue($graph);
+        $removed_taints = [];
+
+        foreach ($edges[$from->id] as $to_id => $path) {
+            // the path to $to, or to a node of its own leading there
+            if ($to_id === $to->id || isset($edges[$to_id][$to->id])) {
+                $removed_taints[$path->type] = $path->removed_taints & TaintKind::ALL_INPUT;
+            }
+        }
+        ksort($removed_taints);
+
+        return $removed_taints;
+    }
+
+    /**
      * Asserts that the issues are the same, $expected_issue included, with a worker per file and with a worker for
      * all of them, in each of the $orders.
      *
