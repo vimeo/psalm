@@ -36,7 +36,7 @@ use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 use const PHP_EOL;
 
-/** @psalm-type Receipt = array{plugins: list<string>, plugin_files: array<string, string>, analyzed: list<string>, calls: array<string, array<int, list<array<string, mixed>>>>, issues: list<array<string, mixed>>, failed_policy: null, ...} */
+/** @psalm-type Receipt = array{plugins: list<string>, plugin_files: array<string, string>, file_plugins: array<string, string>, analyzed: list<string>, calls: array<string, array<int, list<array<string, mixed>>>>, issues: list<array<string, mixed>>, failed_policy: null, ...} */
 final class FixtureTestingEndToEndTest extends TestCase
 {
     use PsalmRunnerTrait;
@@ -294,7 +294,7 @@ final class FixtureTestingEndToEndTest extends TestCase
             array_slice($receipt, 0, 4),
         );
         $this->assertSame(
-            ['version', 'psalm', 'exit_code', 'plugins', 'plugin_files', 'analyzed', 'calls', 'issues', 'failed_policy'],
+            ['version', 'psalm', 'exit_code', 'plugins', 'plugin_files', 'file_plugins', 'analyzed', 'calls', 'issues', 'failed_policy'],
             array_keys($receipt),
         );
         $this->assertNull($receipt['failed_policy']);
@@ -353,28 +353,76 @@ final class FixtureTestingEndToEndTest extends TestCase
             'fixtures/A.php' => "<?php\n",
             'other/library.php' => $library,
             'plugins/FilePlugin.php' => "<?php\nfinal class FilePlugin {}",
-            'plugins/OptionPlugin.php' => "<?php\nfinal class OptionPlugin {}",
+            'SuitePlugin' => "<?php\nfinal class OptionPlugin {}",
         ]);
 
-        // the autoloader finds the class in another installation that has one of the same name
+        // the autoloader finds the class in another installation that has one of the same name, and a plugin file
+        // has that name too
         foreach (['vendor', 'other'] as $vendor_dir) {
             $library = var_export($this->dir . '/' . $vendor_dir . '/library.php', true);
             $this->write(['vendor/autoload.php' => str_replace("'library.php'", $library, $autoload)]);
             $receipt = $this->dir . '/' . $vendor_dir . '.json';
             $this->assertRun(0, '', $this->runTests(
-                ['--test', '--test-receipt=' . $receipt, '--plugin=plugins/OptionPlugin.php'],
+                ['--test', '--test-receipt=' . $receipt, '--plugin=SuitePlugin'],
                 plugins: '<plugin filename="fixtures/../plugins/FilePlugin.php"/>',
             ));
 
             $receipt = $this->readReceipt($receipt);
             $this->assertSame(['SuitePlugin'], $receipt['plugins']);
+            $this->assertSame(
+                ['SuitePlugin' => (string) realpath($this->dir . '/' . $vendor_dir . '/library.php')],
+                $receipt['plugin_files'],
+            );
             $this->assertSame([
-                'SuitePlugin' => (string) realpath($this->dir . '/' . $vendor_dir . '/library.php'),
                 $this->dir . DIRECTORY_SEPARATOR . 'fixtures/../plugins/FilePlugin.php'
                     => (string) realpath($this->dir . '/plugins/FilePlugin.php'),
-                'plugins/OptionPlugin.php' => (string) realpath($this->dir . '/plugins/OptionPlugin.php'),
-            ], $receipt['plugin_files']);
+                'SuitePlugin' => (string) realpath($this->dir . '/SuitePlugin'),
+            ], $receipt['file_plugins']);
         }
+    }
+
+    /**
+     * @dataProvider providePluginFilesThatMove
+     * @param array<string, string> $files
+     */
+    public function testTheReceiptNamesThePluginFileThatPhpLoaded(array $files, string $loaded): void
+    {
+        $this->write(['fixtures/A.php' => "<?php\n", 'OptionPlugin.php' => "<?php\nfinal class OptionPlugin {}", ...$files]);
+
+        $this->assertRun(0, '', $this->runTests(
+            ['--test', '--test-receipt=' . $this->dir . '/receipt.json', '--plugin=OptionPlugin.php'],
+            plugins: isset($files['FilePlugin.php']) ? '<plugin filename="FilePlugin.php"/>' : '',
+        ));
+        $this->assertSame(
+            (string) realpath($this->dir . '/' . $loaded),
+            $this->readReceipt($this->dir . '/receipt.json')['file_plugins']['OptionPlugin.php'] ?? null,
+        );
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>, string}>
+     */
+    public static function providePluginFilesThatMove(): iterable
+    {
+        yield 'the include_path has another file of that name' => [
+            [
+                'FilePlugin.php' => "<?php\nfinal class FilePlugin {}\nset_include_path(__DIR__ . '/include');",
+                'include/OptionPlugin.php' => "<?php\nfinal class OptionPlugin {}",
+            ],
+            'include/OptionPlugin.php',
+        ];
+        yield 'a hook changes the working directory' => [
+            [
+                'OptionPlugin.php' => <<<'PHP'
+                    <?php
+                    final class OptionPlugin implements Psalm\Plugin\EventHandler\AfterAnalysisInterface {
+                        public static function afterAnalysis($event): void { chdir(__DIR__ . '/include'); }
+                    }
+                    PHP,
+                'include/OptionPlugin.php' => "<?php\nfinal class OptionPlugin {}",
+            ],
+            'OptionPlugin.php',
+        ];
     }
 
     public function testTaintAnalysis(): void
