@@ -7,29 +7,43 @@ namespace Psalm\Internal\Testing;
 use PhpParser\Error;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Name;
+use PhpParser\Node\Stmt;
+use PhpParser\Node\Stmt\Trait_;
 use PhpParser\NodeFinder;
 use PhpToken;
 use Psalm\CodeLocation\Raw;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Cli\TestExitGuard;
+use Psalm\Internal\CliUtils;
+use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Json\Json;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Issue\AssertTypeMismatch;
 use Psalm\Issue\ErrorCommentMismatch;
 use Psalm\Issue\UncheckedTest;
+use Psalm\Issue\UnusedParam;
+use Psalm\Issue\UnusedPsalmSuppress;
+use Psalm\Storage\ClassLikeStorage;
 use UnexpectedValueException;
 
 use function array_column;
+use function array_diff_key;
+use function array_filter;
+use function array_intersect_key;
 use function array_keys;
+use function array_map;
 use function array_reverse;
 use function array_shift;
+use function array_values;
 use function count;
 use function dirname;
 use function file_exists;
 use function fopen;
 use function fwrite;
 use function implode;
+use function in_array;
 use function is_dir;
 use function is_file;
 use function is_link;
@@ -41,6 +55,7 @@ use function preg_match_all;
 use function realpath;
 use function sort;
 use function str_contains;
+use function str_starts_with;
 use function strlen;
 use function strrchr;
 use function strtolower;
@@ -79,6 +94,8 @@ final class TestRun
     private const ATTEMPT = '~^(?://+|#+|/\*[*\s]*)\s*@?(\w++)'
         . '\s*(?:[@+][^\s:]*|-?\d+|\([^)]*\)|\[[^]]*\])?'
         . '\s*([:;=]?)(' . self::LIKELY_ITEM . '(?:,' . self::LIKELY_ITEM . ')*)(?:\*/)?$~s';
+
+    private const IN_TRAIT = 'Only a run of --test without paths checks what a trait expects';
 
     /** The ids of the CWE weaknesses an issue type flags, the most specific first, as the receipts of Psalm 7 have them */
     private const CWE_IDS = [
@@ -126,10 +143,109 @@ final class TestRun
 
     private bool $is_complete = true;
 
-    public function __construct(private readonly Codebase $codebase, private readonly ?string $receipt_path)
-    {
+    /** @var array<string, string> the files of the selection */
+    private array $selected = [];
+
+    /** @var array<string, string> the project files in support/ */
+    private array $support = [];
+
+    /** @var array<string, string> the project files in fixtures/ that are not selected */
+    private array $left_out = [];
+
+    /**
+     * @param ?list<string> $selection the real paths of the files and directories to check, null for all
+     */
+    public function __construct(
+        private readonly Codebase $codebase,
+        private readonly ?string $receipt_path,
+        private readonly ?array $selection,
+    ) {
         Witness::register($codebase);
         $codebase->scanner->record_file_hashes = true;
+    }
+
+    /**
+     * Ends the process if the selection holds a file that a run without paths doesn't check
+     *
+     * @param array<string, string> $project_files
+     * @return ?array<string, string> the project files without the fixtures that are not selected, null for all
+     */
+    public function selectFiles(array $project_files): ?array
+    {
+        if ($this->selection === null) {
+            return null;
+        }
+
+        $directory = dirname((string) $this->codebase->config->source_filename) . DIRECTORY_SEPARATOR;
+        $directories = [];
+        $fixtures = $this->getProjectFilesIn($directory . 'fixtures', $project_files, $directories);
+        $this->support = $this->getProjectFilesIn($directory . 'support', $project_files, $directories);
+
+        foreach ($this->selection as $path) {
+            if (!isset($fixtures[$path]) && !isset($this->support[$path]) && !self::isInAny($path, $directories)) {
+                CliUtils::rejectUsage(
+                    '--test only takes paths in fixtures/ and support/ next to the config, not ' . $path,
+                );
+            }
+
+            if (is_dir($path)) {
+                // check() reports the links that the config doesn't include
+                $files = $this->getProjectFilesIn($path, $project_files)
+                    + $this->getFiles($path, is_analyzed: false, follows_links: false);
+
+                if ($files === [] && $this->getFiles($path, is_analyzed: false) === []) {
+                    CliUtils::rejectUsage('There is no PHP file in ' . $path);
+                }
+            } else {
+                $files = [$path => $path];
+            }
+
+            foreach ($files as $file) {
+                // Psalm hides the issues of a <file> that <ignoreFiles> names too
+                if (!isset($project_files[$file]) || $this->codebase->config->mustBeIgnored($file)) {
+                    CliUtils::rejectUsage('--test cannot check ' . $file . ': it is not in <projectFiles>');
+                }
+            }
+
+            $this->selected += $files;
+        }
+
+        $this->left_out = array_diff_key($fixtures, $this->support, $this->selected);
+        // the issues that a suppression is for may need the whole project
+        $this->codebase->track_unused_suppressions = false;
+
+        return array_diff_key($project_files, $this->left_out);
+    }
+
+    /**
+     * @param array<string, string> $project_files
+     * @param array<string, true> $directories gets the real paths of the directory and of those its links lead to
+     * @return array<string, string> with those that a link in the directory leads to
+     */
+    private function getProjectFilesIn(string $directory, array $project_files, array &$directories = []): array
+    {
+        $real_paths = [];
+        $files = $this->getFiles($directory, is_analyzed: false, seen: $real_paths);
+        $directories += $real_paths;
+
+        // <projectFiles> may name a file with another extension
+        return array_intersect_key($project_files, $files)
+            + array_filter($project_files, static fn(string $file): bool => self::isInAny($file, $real_paths));
+    }
+
+    /**
+     * @param array<string, true> $directories
+     * @psalm-pure
+     */
+    private static function isInAny(string $path, array $directories): bool
+    {
+        foreach ($directories as $directory => $_) {
+            if (str_starts_with($path . DIRECTORY_SEPARATOR, $directory . DIRECTORY_SEPARATOR)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -140,7 +256,7 @@ final class TestRun
      */
     public function check(array $issues_data): array
     {
-        foreach ($issues_data as $path => $file_issues) {
+        foreach (array_diff_key($issues_data, $this->left_out) as $path => $file_issues) {
             foreach ($file_issues as $issue) {
                 if ($issue->type !== Witness::class) {
                     $this->issues[] = self::toReceiptArray($issue);
@@ -157,12 +273,23 @@ final class TestRun
 
         $config_path = (string) $this->codebase->config->source_filename;
         $directory = dirname($config_path) . DIRECTORY_SEPARATOR;
-        $fixtures = $this->getFiles($directory . 'fixtures');
+        $fixtures = $this->selection === null ? $this->getFiles($directory . 'fixtures') : $this->selected;
+
+        // the links in a selected directory
+        foreach ($this->selection ?? [] as $path) {
+            $fixtures += is_dir($path) ? $this->getFiles($path) : [];
+        }
 
         // unless a link that is reported may lead to one
         if ($fixtures === [] && $this->is_complete) {
             $message = 'There is no PHP file in fixtures/ next to the config';
             $this->report(new UncheckedTest($message, $this->getLocation($config_path)));
+        }
+
+        // the autoloader or an include leads to them
+        foreach (array_intersect_key($this->left_out, $this->codebase->scanner->getScannedFiles()) as $path) {
+            $message = 'A checked file uses this one, which Psalm did not analyze: select it too';
+            $this->report(new UncheckedTest($message, $this->getLocation($path)));
         }
 
         $files = $fixtures + $this->getFiles($directory . 'support') + $this->analyzed + $this->calls;
@@ -171,8 +298,18 @@ final class TestRun
             // a worker may have seen other contents than this process
             $this->codebase->file_provider->forgetContents($path);
             $contents = $this->codebase->file_provider->getContents($path);
-            $this->checkMarkers($path, $contents);
-            $this->checkCalls($path, $contents);
+            $has_errors = false;
+            $parse_errors = [];
+            $stmts = StatementsProvider::parseStatements(
+                $contents,
+                $this->codebase->analysis_php_version_id,
+                $has_errors,
+                parse_errors: $parse_errors,
+            );
+            // a fixture that is not selected may use them too, for which they are not analyzed
+            $traits = $this->selection === null ? [] : (new NodeFinder())->findInstanceOf($stmts, Trait_::class);
+            $this->checkMarkers($path, $contents, $traits);
+            $this->checkCalls($path, $stmts, $parse_errors, $traits);
 
             if (!isset($this->analyzed[$path]) || $this->codebase->scanner->changedSinceScan($path)) {
                 $message = 'Psalm did not analyze all of this file, or it changed since';
@@ -219,6 +356,7 @@ final class TestRun
                 'calls' => (object) $this->calls,
                 'issues' => $this->issues,
                 'failed_policy' => null, // only issues fail a run of Psalm 6
+                'selection' => $this->selection,
             ]);
 
             // not over a file that another option of this run has written
@@ -238,13 +376,18 @@ final class TestRun
      * The files in the directory, and those the analysis reached behind its links to other directories: it only does if
      * the config includes them. Reports each link that leads to a file it didn't reach, or nowhere.
      *
+     * @param bool $is_analyzed false before the analysis: returns the files behind all links, and reports nothing
+     * @param array<string, true> $seen gets the real paths of the directory and of those its links lead to
      * @return array<string, string>
      */
-    private function getFiles(string $directory): array
-    {
+    private function getFiles(
+        string $directory,
+        bool $is_analyzed = true,
+        bool $follows_links = true,
+        array &$seen = [],
+    ): array {
         $extensions = $this->codebase->config->getFileExtensions();
         $files = [];
-        $seen = [];
         $directories = is_dir($directory) ? [$directory] : [];
 
         while ($directories !== []) {
@@ -275,15 +418,22 @@ final class TestRun
                     },
                 );
             } catch (UnexpectedValueException) {
-                $message = 'Psalm could not read all of this directory: check its permissions';
-                $this->report(new UncheckedTest($message, $this->getLocation($path)));
+                if ($is_analyzed) {
+                    $message = 'Psalm could not read all of this directory: check its permissions';
+                    $this->report(new UncheckedTest($message, $this->getLocation($path)));
+                }
+
                 continue;
             }
 
             sort($found);
 
             foreach ($found as $file) {
-                if ($path !== $directory && !isset($files[$file]) && !isset($this->analyzed[$file])) {
+                if ($is_analyzed
+                    && $path !== $directory
+                    && !isset($files[$file])
+                    && !isset($this->analyzed[$file])
+                ) {
                     $message = 'Psalm did not analyze ' . $this->codebase->config->shortenFileName($file)
                         . ' behind this link. Include it in <projectFiles>';
                     $this->report(new UncheckedTest($message, $this->getLocation($path)));
@@ -295,8 +445,8 @@ final class TestRun
 
             foreach ($links as $link) {
                 if (file_exists($link)) {
-                    $directories[] = $link;
-                } else {
+                    $directories = $follows_links ? [...$directories, $link] : $directories;
+                } elseif ($is_analyzed) {
                     $message = 'The target of this link does not exist';
                     $this->report(new UncheckedTest($message, $this->getLocation($link)));
                 }
@@ -385,23 +535,99 @@ final class TestRun
         return $typos <= 1 || ($typos === 2 && $lower !== 'errno' && ($lower[0] === 'e' || $lower[0] === 'r'));
     }
 
-    private function checkMarkers(string $path, string $contents): void
+    /**
+     * @param array<Trait_> $traits
+     */
+    private function checkMarkers(string $path, string $contents, array $traits): void
     {
         $markers = self::getMarkers($contents);
         $issues = $this->result[$path] ?? [];
+        $matches = self::matchMarkers($markers, $issues);
 
-        foreach (self::matchMarkers($markers, $issues) as $j => $i) {
+        foreach ($traits as $trait) {
+            foreach ($markers as $i => ['line' => $line, 'comment' => $comment]) {
+                if ($line >= $trait->getStartLine() && $line <= $trait->getEndLine()) {
+                    $end = $comment->pos + strlen($comment->text) - 1;
+                    $this->report(new UncheckedTest(self::IN_TRAIT, $this->getLocation($path, $comment->pos, $end)));
+                    unset($markers[$i]);
+                }
+            }
+        }
+
+        foreach ($matches as $j => $i) {
             $issues[$j]->severity = IssueData::SEVERITY_INFO;
             unset($markers[$i]);
         }
 
-        foreach ($markers as ['type' => $type, 'text' => $text, 'line' => $line, 'comment' => $comment]) {
+        foreach ($markers as $marker) {
+            ['type' => $type, 'text' => $text, 'line' => $line, 'comment' => $comment] = $marker;
+            $end = $comment->pos + strlen($comment->text) - 1;
+
+            if ($line !== 0 && $this->needsAllFiles($path, $type, $marker['first_line'], $line)) {
+                // or each run of one fixture would fail
+                if (isset($this->selected[$path]) || !isset($this->support[$path])) {
+                    $message = 'Only a run of --test without paths can check this error: ' . $type;
+                    $this->report(new UncheckedTest($message, $this->getLocation($path, $comment->pos, $end)));
+                }
+
+                continue;
+            }
+
             $message = $line === 0
                 ? 'Expected `error: IssueType "text"`, or a list of such items, on or before a line of code'
                 : 'Line ' . $line . ' has no (other) error: ' . $type . ($text === null ? '' : ' "' . $text . '"');
-            $location = $this->getLocation($path, $comment->pos, $comment->pos + strlen($comment->text) - 1);
-            $this->report(new ErrorCommentMismatch($message, $location));
+            $this->report(new ErrorCommentMismatch($message, $this->getLocation($path, $comment->pos, $end)));
         }
+    }
+
+    /**
+     * Whether this is an issue that Psalm only reports once it knows all files, which a run of a selection doesn't
+     */
+    private function needsAllFiles(string $path, string $issue_type, int $first_line, int $line): bool
+    {
+        $issue_class = 'Psalm\\Issue\\' . $issue_type;
+
+        if ($this->selection === null
+            || !in_array($issue_class, [...ClassLikes::CONSOLIDATED_DATA_ISSUES, UnusedPsalmSuppress::class], true)
+        ) {
+            return false;
+        }
+
+        if ($issue_class !== UnusedParam::class) {
+            return true;
+        }
+
+        // the analysis of a function or a private method reports its own
+        foreach ($this->getClassLikes($path) as $storage) {
+            foreach ($storage->methods as $method) {
+                $is_private = $method->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
+
+                foreach ($is_private ? [] : $method->params as $param) {
+                    $location = $param->location;
+
+                    if ($location !== null
+                        && $location->file_path === $path
+                        && $location->getLineNumber() >= $first_line
+                        && $location->getLineNumber() <= $line
+                    ) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return list<ClassLikeStorage>
+     */
+    private function getClassLikes(string $path): array
+    {
+        $provider = $this->codebase->file_storage_provider;
+        $names = $provider->has($path) ? $provider->get($path)->classlikes_in_file : [];
+
+        return array_values(array_filter(array_map($this->codebase->classlikes->getStorageFor(...), $names)));
     }
 
     /**
@@ -470,19 +696,15 @@ final class TestRun
         return null;
     }
 
-    private function checkCalls(string $path, string $contents): void
+    /**
+     * @param array<Stmt> $stmts
+     * @param array<Error> $parse_errors
+     * @param array<Trait_> $traits
+     */
+    private function checkCalls(string $path, array $stmts, array $parse_errors, array $traits): void
     {
         $calls = $this->calls[$path] ?? [];
         // the calls in the source too: the analysis doesn't see those in dead code
-        $has_errors = false;
-        $php_version_id = $this->codebase->analysis_php_version_id;
-        $parse_errors = [];
-        $stmts = StatementsProvider::parseStatements(
-            $contents,
-            $php_version_id,
-            $has_errors,
-            parse_errors: $parse_errors,
-        );
         $ends = [];
 
         foreach ($parse_errors as $error) {
@@ -509,6 +731,15 @@ final class TestRun
                 1 => $seen[0]['mismatch'],
                 default => 'Analyzed with different types, ' . implode(' and ', array_column($seen, 'actual')),
             };
+
+            if ($message === null || $seen === []) {
+                foreach ($traits as $trait) {
+                    if ($from >= $trait->getStartFilePos() && $from <= $trait->getEndFilePos()) {
+                        $message = self::IN_TRAIT;
+                        $seen = [];
+                    }
+                }
+            }
 
             if ($message !== null) {
                 $location = $this->getLocation($path, $from, $ends[$from] ?? $from);

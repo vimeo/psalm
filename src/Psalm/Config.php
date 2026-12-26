@@ -25,6 +25,7 @@ use Psalm\Exception\ConfigNotFoundException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Cli\TestExitGuard;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Composer;
 use Psalm\Internal\EventDispatcher;
@@ -1248,7 +1249,10 @@ final class Config
 
         // Hack for Symfonys own argv resolution.
         // @see https://github.com/vimeo/psalm/issues/10465
-        if (!isset($argv[0]) || basename($argv[0]) !== 'psalm-plugin') {
+        // A test run checks files as the config has them, and refuses those outside <projectFiles>.
+        if ((!isset($argv[0]) || basename($argv[0]) !== 'psalm-plugin')
+            && (!class_exists(TestExitGuard::class, false) || !TestExitGuard::isArmed())
+        ) {
             $paths_to_check = CliUtils::getPathsToCheck(null);
         }
 
