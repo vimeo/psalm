@@ -1995,14 +1995,20 @@ final class AssertionFinder
             return null;
         }
 
+        $if_true_assertions = $source->node_data->getIfTrueAssertions($expr) ?? [];
         $if_false_assertions = $source->node_data->getIfFalseAssertions($expr) ?? [];
         [$some_if_true_assertions, $some_if_false_assertions] = $source->node_data->getAssertionsOfSomeTargets($expr);
 
-        if ($if_false_assertions === [] && $some_if_true_assertions === [] && $some_if_false_assertions === []) {
+        if ($if_false_assertions === []
+            && $some_if_true_assertions === []
+            && $some_if_false_assertions === []
+            && !array_any(
+                $if_true_assertions,
+                static fn(Possibilities $possibilities): bool => self::isOfTaints($possibilities->rule),
+            )
+        ) {
             return null;
         }
-
-        $if_true_assertions = $source->node_data->getIfTrueAssertions($expr) ?? [];
 
         $if_true_types = self::getTypesOfRules($expr, $if_true_assertions, $this_class_name, $source);
         $if_false_types = self::getTypesOfRules($expr, $if_false_assertions, $this_class_name, $source);
@@ -2015,6 +2021,18 @@ final class AssertionFinder
             self::getTypesOfRules($expr, $some_if_true_assertions, $this_class_name, $source),
             self::getTypesOfRules($expr, $some_if_false_assertions, $this_class_name, $source),
         ];
+    }
+
+    /**
+     * Whether the assertions only say which taints the value can't carry (see MatchesPattern), as those of
+     * `@psalm-assert-untainted-if-true`
+     *
+     * @param array<array-key, Assertion> $assertions
+     * @psalm-pure
+     */
+    public static function isOfTaints(array $assertions): bool
+    {
+        return array_all($assertions, static fn(Assertion $assertion): bool => $assertion instanceof MatchesPattern);
     }
 
     /**

@@ -45,6 +45,61 @@ See [Your own escaping functions](index.md#your-own-escaping-functions).
 
 See [What Psalm can't see](index.md#what-psalm-cant-see).
 
+## `@psalm-assert-untainted [<taint-type>] $<param-name>`, `@psalm-assert-untainted-if-true <taint-type> $<param-name>` and `@psalm-assert-untainted-if-false <taint-type> $<param-name>`
+
+A validation function can say that its argument can't hold the taints of `<taint-type>` (any taint without it) once
+the call returns (`@psalm-assert-untainted`), or where it returns true (`-if-true`) or false (`-if-false`):
+
+```php
+<?php // --taint-analysis
+
+/**
+ * @psalm-assert-untainted $id
+ */
+function assertValidId(string $id): void {
+    if (!ctype_digit($id)) {
+        throw new InvalidArgumentException('Invalid id');
+    }
+}
+
+/**
+ * @psalm-assert-untainted sql $name
+ */
+function assertNoQuotes(string $name): void {
+    if (str_contains($name, "'")) {
+        throw new InvalidArgumentException('Quotes are not allowed');
+    }
+}
+
+/**
+ * @psalm-assert-untainted-if-true sql $id
+ */
+function isValidId(string $id): bool {
+    return ctype_digit($id);
+}
+
+function delete(PDO $pdo): void {
+    $id = (string) $_GET['id'];
+
+    if (!isValidId($id)) {
+        $pdo->exec('DELETE FROM events WHERE id = ' . $id); // TaintedSql
+        return;
+    }
+
+    $pdo->exec('DELETE FROM events WHERE id = ' . $id); // safe
+    echo $id; // TaintedHtml
+
+    $other = (string) $_GET['other'];
+    assertValidId($other);
+    echo $other; // safe
+
+    $name = (string) $_GET['name'];
+    assertNoQuotes($name);
+    $pdo->exec("DELETE FROM users WHERE name = '" . $name . "'"); // safe
+    echo $name; // TaintedHtml
+}
+```
+
 ## Taint type complements
 
 You can write `~(<taint-type>|<taint-type>)` (or `~<taint-type>` for one) for any `<taint-type>` in these annotations

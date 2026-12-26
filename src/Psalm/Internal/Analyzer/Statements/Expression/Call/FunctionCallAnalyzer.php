@@ -1003,7 +1003,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            if ($function_storage->if_true_assertions) {
+            if ($function_storage->if_true_assertions || $function_storage->if_true_taint_assertions) {
                 $statements_analyzer->node_data->setIfTrueAssertions(
                     $written_stmt,
                     self::getConditionalAssertions(
@@ -1011,13 +1011,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         $context,
                         $written_stmt,
                         $function_storage,
-                        $function_storage->if_true_assertions,
+                        [...$function_storage->if_true_assertions, ...$function_storage->if_true_taint_assertions],
                         $template_result,
                     ),
                 );
             }
 
-            if ($function_storage->if_false_assertions) {
+            if ($function_storage->if_false_assertions || $function_storage->if_false_taint_assertions) {
                 $statements_analyzer->node_data->setIfFalseAssertions(
                     $written_stmt,
                     self::getConditionalAssertions(
@@ -1025,7 +1025,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         $context,
                         $written_stmt,
                         $function_storage,
-                        $function_storage->if_false_assertions,
+                        [...$function_storage->if_false_assertions, ...$function_storage->if_false_taint_assertions],
                         $template_result,
                     ),
                 );

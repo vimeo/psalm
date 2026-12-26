@@ -85,7 +85,6 @@ final class DocumentationTest extends TestCase
      * These should be documented
      */
     private const WALL_OF_SHAME = [
-        '@psalm-assert-untainted',
         '@psalm-flow',
         '@psalm-generator-return',
         '@psalm-override-method-visibility',

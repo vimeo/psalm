@@ -51,6 +51,7 @@ use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
+use Psalm\Storage\Assertion\MatchesPattern;
 use Psalm\Storage\Assertion\NonEmpty;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Storage\Capabilities;
@@ -746,14 +747,67 @@ final class FunctionLikeDocblockScanner
             ...DatabaseTaints::addAnnotations($storage, $docblock_info->database_calls),
         ];
 
-        foreach ($docblock_info->assert_untainted_params as $untainted_assert_param) {
+        foreach ($docblock_info->assert_untainted_params as [$taint_type, $untainted_assert_param]) {
             $param_storage = $param_names[substr($untainted_assert_param, 1)] ?? null;
 
             if ($param_storage === null) {
                 $invalid_annotations[] = '@psalm-assert-untainted names ' . $untainted_assert_param
                     . ', which is not a parameter';
-            } else {
+            } elseif ($taint_type === null) {
                 $param_storage->assert_untainted = true;
+            } else {
+                $removed_taints = FunctionLikeDocblockParser::registerTaint(
+                    $codebase,
+                    $taint_type,
+                    $location,
+                    $file_storage->scan_issues,
+                    true,
+                );
+
+                if ($removed_taints !== null) {
+                    $param_storage->untainted_taints |= TaintFlowGraph::withSecretKeys($removed_taints);
+                }
+            }
+        }
+
+        foreach ([true, false] as $if_true) {
+            $untainted_assertions = $if_true
+                ? $docblock_info->assert_untainted_if_true_params
+                : $docblock_info->assert_untainted_if_false_params;
+
+            foreach ($untainted_assertions as [$taint_type, $param_name]) {
+                $param_offset = $storage->getParamOffset($param_name);
+
+                if ($param_offset === null) {
+                    $invalid_annotations[] = '@psalm-assert-untainted-if-' . ($if_true ? 'true' : 'false')
+                        . ' names $' . $param_name . ', which is not a parameter';
+
+                    continue;
+                }
+
+                $removed_taints = FunctionLikeDocblockParser::registerTaint(
+                    $codebase,
+                    $taint_type,
+                    $location,
+                    $file_storage->scan_issues,
+                    true,
+                );
+
+                if ($removed_taints === null) {
+                    continue;
+                }
+
+                // the argument can't carry the taints where the result says so, as after a validating preg_match()
+                $possibilities = new Possibilities(
+                    $param_offset,
+                    [new MatchesPattern(TaintFlowGraph::withSecretKeys($removed_taints))],
+                );
+
+                if ($if_true) {
+                    $storage->if_true_taint_assertions[] = $possibilities;
+                } else {
+                    $storage->if_false_taint_assertions[] = $possibilities;
+                }
             }
         }
 

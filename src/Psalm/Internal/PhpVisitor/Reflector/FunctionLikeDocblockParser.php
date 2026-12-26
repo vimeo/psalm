@@ -452,6 +452,24 @@ final readonly class FunctionLikeDocblockParser
     }
 
     /**
+     * The taint type and the parameter name of `@psalm-assert-untainted-if-true <taint-type> $<param-name>`
+     *
+     * @return array{string, string}
+     * @throws DocblockParseException
+     * @psalm-capabilities read-globals
+     */
+    private static function parseUntaintedAssertion(string $tag_name, string $assertion): array
+    {
+        $parts = self::splitWords($assertion);
+
+        if (!isset($parts[1]) || !str_starts_with($parts[1], '$') || $parts[1] === '$') {
+            throw new DocblockParseException($tag_name . ' expects a taint type and a parameter');
+        }
+
+        return [$parts[0], substr($parts[1], 1)];
+    }
+
+    /**
      * @return array{type: string, param_name: string}
      * @throws DocblockParseException
      * @psalm-pure
@@ -643,9 +661,24 @@ final readonly class FunctionLikeDocblockParser
             ClassLikeDocblockParser::getTagType(...),
         );
 
-        foreach ($tags['psalm-assert-untainted'] ?? [] as $param) {
-            $info->assert_untainted_params[] = DocblockParser::getFirstWord($param);
+        foreach ($tags['psalm-assert-untainted'] ?? [] as $assertion) {
+            $words = self::splitWords($assertion);
+
+            $info->assert_untainted_params[] = !str_starts_with($words[0], '$')
+                && isset($words[1])
+                && str_starts_with($words[1], '$')
+                ? [$words[0], $words[1]]
+                : [null, $words[0]];
         }
+
+        $info->assert_untainted_if_true_params = $this->readTags(
+            $tags['psalm-assert-untainted-if-true'] ?? [],
+            static fn(string $tag): array => self::parseUntaintedAssertion('@psalm-assert-untainted-if-true', $tag),
+        );
+        $info->assert_untainted_if_false_params = $this->readTags(
+            $tags['psalm-assert-untainted-if-false'] ?? [],
+            static fn(string $tag): array => self::parseUntaintedAssertion('@psalm-assert-untainted-if-false', $tag),
+        );
 
         if (isset($tags['psalm-taint-specialize'])) {
             $info->specialize_call = true;
