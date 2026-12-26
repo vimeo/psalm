@@ -97,7 +97,9 @@ final class PropertyDocblockManipulator extends DocblockManipulator
     ): void {
         $new_type = str_replace(['<mixed, mixed>', '<array-key, mixed>', '<never, never>'], '', $new_type);
 
-        $this->new_php_type = $php_type;
+        // `static` cannot be a native property type (see containsStatic);
+        // keep it in the docblock only
+        $this->new_php_type = $php_type !== null && self::containsStatic($php_type) ? null : $php_type;
         $this->new_phpdoc_type = $phpdoc_type;
         $this->new_psalm_type = $new_type;
         $this->type_is_php_compatible = $is_php_compatible;

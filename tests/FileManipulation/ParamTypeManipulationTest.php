@@ -1921,6 +1921,38 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
+            'NullableStaticParamForbidden' => [
+                'input' => '<?php
+                    class A {
+                        public function foo($a = null): void {
+                        }
+                        public function bar(): static {
+                            return $this;
+                        }
+                        public function baz(): void {
+                            $this->foo($this->bar());
+                        }
+                    }
+                ',
+                'output' => '<?php
+                    class A {
+                        /**
+                         * @param null|static $a
+                         */
+                        public function foo($a = null): void {
+                        }
+                        public function bar(): static {
+                            return $this;
+                        }
+                        public function baz(): void {
+                            $this->foo($this->bar());
+                        }
+                    }
+                ',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
             'noParamTypeOfADeclaredMixedWhenAnotherParamHasNoType' => [
                 'input' => '<?php
                     final class C {
