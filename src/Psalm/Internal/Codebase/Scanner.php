@@ -946,6 +946,16 @@ final class Scanner
             }
 
             $file_storage = $this->file_storage_provider->create($file_path);
+        } elseif ($from_cache && !$will_analyze && $file_storage->has_function_like_constants) {
+            // the constants of the file are those of a scan that visited its functions and methods, which a shallow
+            // one doesn't: scan it shallowly, for every reader of the storage to see what a fresh scan gives
+            $from_cache = false;
+
+            if (Perf\Collector::$enabled) {
+                Perf\Collector::setScan('rescanned_shallow', strlen($file_contents));
+            }
+
+            $file_storage = $this->file_storage_provider->create($file_path);
         }
 
         $file_scanner->scan(
@@ -1081,8 +1091,6 @@ final class Scanner
             // defined in this process (native, or by the autoloader)
             if ((!$all_constants_global && !str_contains($name, '\\'))
                 || ($type->isMixed() && defined($name))
-                // the storage of a deep scan has what the methods define, which a shallow scan doesn't visit
-                || (!$will_analyze && isset($file_storage->function_like_constants[$name]))
             ) {
                 continue;
             }
