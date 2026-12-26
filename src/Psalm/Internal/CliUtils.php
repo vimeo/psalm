@@ -7,6 +7,7 @@ namespace Psalm\Internal;
 use Composer\Autoload\ClassLoader;
 use JsonException;
 use Phar;
+use PhpToken;
 use Psalm\Config;
 use Psalm\Config\Creator;
 use Psalm\Exception\ConfigCreationException;
@@ -35,10 +36,16 @@ use Psalm\Report\ReportOptions;
 use RuntimeException;
 use UnexpectedValueException;
 
+use function array_diff_key;
 use function array_filter;
+use function array_intersect_key;
 use function array_key_exists;
 use function array_keys;
+use function array_map;
+use function array_merge;
+use function array_pad;
 use function array_slice;
+use function array_values;
 use function assert;
 use function basename;
 use function class_exists;
@@ -64,6 +71,7 @@ use function is_dir;
 use function is_scalar;
 use function is_string;
 use function json_decode;
+use function min;
 use function preg_last_error_msg;
 use function preg_match;
 use function preg_replace;
@@ -86,6 +94,7 @@ use function substr;
 use function substr_replace;
 use function trim;
 
+use const ARRAY_FILTER_USE_BOTH;
 use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
 use const PATH_SEPARATOR;
@@ -95,6 +104,14 @@ use const PHP_VERSION_ID;
 use const STDERR;
 use const STDIN;
 use const STDOUT;
+use const T_CONST;
+use const T_CURLY_OPEN;
+use const T_DOLLAR_OPEN_CURLY_BRACES;
+use const T_FUNCTION;
+use const T_INLINE_HTML;
+use const T_NAMESPACE;
+use const T_NAME_QUALIFIED;
+use const T_STRING;
 
 /**
  * @internal
@@ -116,6 +133,7 @@ final class CliUtils
         bool $has_explicit_root,
         string $vendor_dir,
         bool $project_autoloader_required = true,
+        ?IncludeCollector $include_collector = null,
     ): array {
         $autoload_roots = [$current_dir];
 
@@ -184,6 +202,13 @@ final class CliUtils
             }
         }
 
+        $skipped_files = count($autoload_files) === 2 ? self::getConflictingFiles(...$autoload_files) : [];
+        foreach ($skipped_files as $file_identifier => $file) {
+            // Composer doesn't require a file it takes for already required
+            self::markAutoloadFile($file_identifier, true);
+            $include_collector?->addFile($file);
+        }
+
         $autoloaders = [];
         foreach ($autoload_files as $file) {
             $autoloader = ErrorHandler::runProjectCode(
@@ -194,6 +219,12 @@ final class CliUtils
             if ($autoloader !== null) {
                 $autoloaders []= $autoloader;
             }
+
+            // the autoloader of Psalm, which comes next, has files of the same identifiers
+            foreach ($skipped_files as $file_identifier => $_) {
+                self::markAutoloadFile($file_identifier, false);
+            }
+            $skipped_files = [];
         }
 
         if (!$autoloaders && !$in_phar) {
@@ -217,6 +248,117 @@ final class CliUtils
         define('PHP_PARSER_VERSION', VersionUtils::getPhpParserVersion());
 
         return $autoloaders;
+    }
+
+    /**
+     * The files of the project's autoloader not to require, because Psalm's autoloader has another version of them:
+     * the project has another major version of a package Psalm requires, for example. PHP can't declare a function
+     * twice, and Psalm needs its own.
+     *
+     * Composer only requires one of two files of the same package and name, whatever they contain, and requires both
+     * if the name differs. A project is only concerned if that makes PHP declare a function twice.
+     *
+     * @return array<string, string> by identifier
+     */
+    private static function getConflictingFiles(string $project_autoloader, string $psalm_autoloader): array
+    {
+        $project_files = self::getComposerAutoloadFiles($project_autoloader);
+        $psalm_files = self::getComposerAutoloadFiles($psalm_autoloader);
+
+        $project_declarations = array_map(self::getUnconditionalDeclarations(...), $project_files);
+        $psalm_declarations = array_map(self::getUnconditionalDeclarations(...), $psalm_files);
+
+        $declared_twice = array_intersect_key(
+            array_merge(...array_values($project_declarations)),
+            array_merge(...array_values(array_diff_key($psalm_declarations, $project_files))),
+        );
+        if (!in_array('function', $declared_twice, true)) {
+            return [];
+        }
+
+        $all_psalm_declarations = array_merge(...array_values($psalm_declarations));
+
+        return array_filter(
+            $project_files,
+            static fn(string $file, string $file_identifier): bool => file_exists($file)
+                && (!isset($psalm_files[$file_identifier])
+                    || file_get_contents($file) !== file_get_contents($psalm_files[$file_identifier]))
+                && array_intersect_key(
+                    $project_declarations[$file_identifier] + ($psalm_declarations[$file_identifier] ?? []),
+                    $all_psalm_declarations,
+                ) !== [],
+            ARRAY_FILTER_USE_BOTH,
+        );
+    }
+
+    private static function markAutoloadFile(string $file_identifier, bool $required): void
+    {
+        /** @var array<string, bool> */
+        $required_files = $GLOBALS['__composer_autoload_files'] ?? [];
+        $required_files[$file_identifier] = $required;
+        $GLOBALS['__composer_autoload_files'] = $required_files;
+    }
+
+    /**
+     * @return array<string, string> the files a Composer autoloader requires, by identifier
+     */
+    private static function getComposerAutoloadFiles(string $autoloader): array
+    {
+        $autoload_files = dirname($autoloader) . DIRECTORY_SEPARATOR . 'composer' . DIRECTORY_SEPARATOR
+            . 'autoload_files.php';
+
+        /** @var array<string, string> */
+        return file_exists($autoload_files) ? require $autoload_files : [];
+    }
+
+    /**
+     * Runs before the autoloader is required, so PHP-Parser isn't available
+     *
+     * @return array<string, 'function'|'constant'> what a file declares outside any condition, by name
+     */
+    private static function getUnconditionalDeclarations(string $file): array
+    {
+        if (!file_exists($file)) {
+            return [];
+        }
+
+        $tokens = array_values(array_filter(
+            PhpToken::tokenize((string) file_get_contents($file)),
+            static fn(PhpToken $token): bool => !$token->isIgnorable(),
+        ));
+        $token_count = count($tokens);
+        // the file may be truncated
+        $tokens = array_pad($tokens, $token_count + 3, new PhpToken(T_INLINE_HTML, ''));
+
+        $declarations = [];
+        $namespace = '';
+        $depth = 0;
+        $namespace_depth = 0;
+        for ($i = 0; $i < $token_count; ++$i) {
+            $token = $tokens[$i];
+            if ($token->is(['{', T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES])) {
+                ++$depth;
+            } elseif ($token->is('}')) {
+                --$depth;
+                $namespace_depth = min($namespace_depth, $depth);
+            } elseif ($token->is(T_NAMESPACE)) {
+                $has_name = $tokens[$i + 1]->is([T_STRING, T_NAME_QUALIFIED]);
+                $namespace = $has_name ? $tokens[$i + 1]->text . '\\' : '';
+                $namespace_depth = $tokens[$has_name ? $i + 2 : $i + 1]->is('{') ? 1 : 0;
+            } elseif ($token->is(T_FUNCTION) && $depth === $namespace_depth) {
+                $name = $tokens[$i + 1]->text === '&' ? $i + 2 : $i + 1;
+                // not a closure or a `use function`
+                if ($tokens[$name]->is(T_STRING) && $tokens[$name + 1]->is('(')) {
+                    $declarations[strtolower($namespace . $tokens[$name]->text) . '()'] = 'function';
+                }
+            } elseif ($token->is([T_CONST, ',']) && $depth === $namespace_depth
+                && $tokens[$i + 1]->is(T_STRING) && $tokens[$i + 2]->is('=')
+            ) {
+                $declarations[strtolower($namespace) . $tokens[$i + 1]->text] = 'constant';
+            }
+        }
+
+        return $declarations;
     }
 
     /**
@@ -303,8 +445,7 @@ final class CliUtils
                 /** @var array<string, bool> */
                 $required_files = $GLOBALS['__composer_autoload_files'] ?? [];
                 if (empty($required_files[$file_identifier])) {
-                    $required_files[$file_identifier] = true;
-                    $GLOBALS['__composer_autoload_files'] = $required_files;
+                    self::markAutoloadFile($file_identifier, true);
                     require $file;
                 }
             }
@@ -409,6 +550,7 @@ final class CliUtils
                 $has_explicit_root,
                 $vendor_dir,
                 $project_autoloader_required,
+                $include_collector,
             ),
         );
 

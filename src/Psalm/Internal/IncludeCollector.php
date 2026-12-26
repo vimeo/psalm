@@ -74,6 +74,16 @@ final class IncludeCollector
         return $ret;
     }
 
+    /**
+     * For a file of the project's autoloader that isn't included, but has to be scanned as if it was
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function addFile(string $file): void
+    {
+        $this->included_files[] = $file;
+    }
+
     /** @return list<string> */
     public function getIncludedFiles(): array
     {

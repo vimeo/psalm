@@ -4175,8 +4175,8 @@ final class Config
 
     /**
      * The install paths of the Composer packages, in Psalm's process or in the project's vendor directory, that the
-     * project doesn't depend on, like the polyfills Psalm itself requires: their functions don't exist when the
-     * project runs.
+     * project doesn't depend on, like the polyfills Psalm itself requires, or that Psalm has in a version of its own:
+     * their functions don't exist when the project runs.
      *
      * @return array<string, true> canonical paths
      */
@@ -4195,17 +4195,23 @@ final class Config
             }
         }
 
+        $project_paths = [];
         $composer_dir = $this->getProjectVendorDir() . DIRECTORY_SEPARATOR . 'composer';
         foreach (self::readInstalledPackages($this->getProjectInstalledJsonPath()) as $package) {
             if ($package['install_path'] !== null) {
-                $install_paths[] = [$package['name'], Path::makeAbsolute($package['install_path'], $composer_dir)];
+                $path = Path::makeAbsolute($package['install_path'], $composer_dir);
+                $install_paths[] = [$package['name'], $path];
+                $project_paths[strtolower($package['name'])] = realpath($path);
             }
         }
 
         $project_packages = $this->project_packages ??= $this->readProjectPackageNames();
         $paths = [];
         foreach ($install_paths as [$name, $path]) {
-            if (!isset($project_packages[strtolower($name)])) {
+            $project_path = $project_paths[strtolower($name)] ?? false;
+            if (!isset($project_packages[strtolower($name)])
+                || ($project_path !== false && $project_path !== realpath($path))
+            ) {
                 $paths[Path::canonicalize($path)] = true;
             }
         }
