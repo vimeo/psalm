@@ -1686,7 +1686,7 @@ final class Config
 
         foreach ($booleanAttributes as $xmlName => $internalName) {
             if (isset($config_xml[$xmlName])) {
-                $config->$internalName = self::isTrue($config_xml[$xmlName]);
+                $config->{$internalName} = self::isTrue($config_xml[$xmlName]);
             }
         }
     }
