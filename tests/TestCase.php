@@ -259,7 +259,7 @@ abstract class TestCase extends BaseTestCase
             try {
                 $tokens = TypeTokenizer::tokenize($type);
                 $union = TypeParser::parseTokens($tokens);
-            } catch (Throwable $_e) {
+            } catch (Throwable) {
             }
             self::assertInstanceOf(Union::class, $union, $message);
         }
