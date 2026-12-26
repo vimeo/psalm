@@ -2691,19 +2691,24 @@ final class ConditionalTest extends TestCase
                         return 1;
                     }
 
+                    /** @param array{n: float|int, k: 1}|array{n: string, k: 2} $r */
+                    function number(array $r): void {
+                        if ($r["n"] === 0) {
+                            /** @psalm-check-type-exact $r = array{k: 1, n: 0} */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'falsyOffsetOfShapesKeepsTheShapeWithoutTheOffset' => [
+                'code' => '<?php
                     /** @param array{a: string, x: 1}|array{b: string, x: 2} $row */
                     function falsy(array $row): void {
                         if ($row["a"]) {
                             /** @psalm-check-type-exact $row = array{a: non-falsy-string, x: 1} */;
                         } else {
                             /** @psalm-check-type-exact $row = array{a: ""|"0", x: 1}|array{b: string, x: 2} */;
-                        }
-                    }
-
-                    /** @param array{n: float|int, k: 1}|array{n: string, k: 2} $r */
-                    function number(array $r): void {
-                        if ($r["n"] === 0) {
-                            /** @psalm-check-type-exact $r = array{k: 1, n: 0} */;
                         }
                     }',
                 'assertions' => [],
