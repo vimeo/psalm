@@ -19,18 +19,13 @@ use Psalm\Internal\CacheMode;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\ReferenceMapGenerator;
-use Psalm\Internal\Composer;
 use Psalm\Internal\Deadline;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\Fork\ThreadCount;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Mcp\ProcessGroup;
 use Psalm\Internal\Perf;
-use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
-use Psalm\Internal\Provider\FileReferenceCacheProvider;
-use Psalm\Internal\Provider\FileStorageCacheProvider;
-use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Stubs\Generator\StubsGenerator;
 use Psalm\Internal\Testing\TestRun;
@@ -117,6 +112,7 @@ require_once __DIR__ . '/../../IssueBuffer.php';
 require_once __DIR__ . '/../../Report.php';
 require_once __DIR__ . '/IdeDetector.php';
 require_once __DIR__ . '/OverlayExitGuard.php';
+require_once __DIR__ . '/TestExitGuard.php';
 require_once __DIR__ . '/../Perf/Collector.php';
 require_once __DIR__ . '/../Mcp/ProcessGroup.php';
 
@@ -301,6 +297,8 @@ final class Psalm
             self::explainIssue($options['explain']);
         }
 
+        self::rejectTestOptions($options, $args);
+
         $current_dir = CliUtils::getCurrentDir($options);
 
         if (array_key_exists('init-ci', $options)) {
@@ -311,6 +309,8 @@ final class Psalm
         $path_to_config = CliUtils::getPathToConfig($options);
 
         $vendor_dir = CliUtils::getVendorDir($current_dir);
+
+        self::armTestExitGuard($options);
 
         // capture environment before registering autoloader (it may destroy it)
         IssueBuffer::captureServer($_SERVER);
@@ -380,28 +380,21 @@ final class Psalm
 
         if (isset($options['set-baseline'])) {
             if (is_array($options['set-baseline'])) {
-                fwrite(STDERR, 'Only one baseline file can be created at a time' . PHP_EOL);
-                exit(1);
+                CliUtils::rejectUsage('Only one baseline file can be created at a time');
             }
 
             if (!$config->allow_add_baseline_entries) {
-                fwrite(
-                    STDERR,
+                CliUtils::rejectUsage(
                     'Cannot create the baseline: the config sets allowAddBaselineEntries="false". Fix the issues'
-                        . ' instead; --update-baseline removes the fixed ones from the baseline' . PHP_EOL,
+                        . ' instead; --update-baseline removes the fixed ones from the baseline',
                 );
-                exit(1);
             }
         }
 
         // creating or updating the baseline is maintenance, so it doesn't check the type coverage
         if (isset($options['set-baseline']) || isset($options['update-baseline'])) {
             if ($min_type_coverage !== null) {
-                fwrite(
-                    STDERR,
-                    'Cannot check the minimum type coverage when creating or updating the baseline' . PHP_EOL,
-                );
-                exit(1);
+                CliUtils::rejectUsage('Cannot check the minimum type coverage when creating or updating the baseline');
             }
 
             $config->min_type_coverage = null;
@@ -416,11 +409,10 @@ final class Psalm
             );
         }
 
-        $receipt_path = self::initTest($options, $paths_to_check !== null, $overlay_cwd);
+        $receipt_path = self::initTest($options, $overlay_cwd);
 
         if ($paths_to_check !== null && isset($options['min-type-coverage'])) {
-            fwrite(STDERR, 'Cannot check the minimum type coverage when checking specific files' . PHP_EOL);
-            exit(1);
+            CliUtils::rejectUsage('Cannot check the minimum type coverage when checking specific files');
         }
 
         if ($config->resolve_from_config_file) {
@@ -462,7 +454,7 @@ final class Psalm
         }
 
         if (isset($options['consolidate-cache'])) {
-            self::consolidateCache($config, $current_dir);
+            self::consolidateCache($options, $config, $current_dir);
         }
 
         if (isset($options['clear-global-cache'])) {
@@ -490,12 +482,10 @@ final class Psalm
         if (isset($options['record-references'])
             && ($paths_to_check !== null || !$providers->file_reference_provider->cache?->writesToDisk())
         ) {
-            fwrite(
-                STDERR,
+            CliUtils::rejectUsage(
                 '--record-references needs a full run that writes the cache: no paths, no --init, no --no-cache or'
-                    . ' --no-reference-cache, no noCache="true" in the config' . PHP_EOL,
+                    . ' --no-reference-cache, no noCache="true" in the config',
             );
-            exit(1);
         }
 
         if ($config->read_only_cache && $providers->file_storage_provider->cache?->isCold() === true) {
@@ -532,9 +522,13 @@ final class Psalm
 
         $project_analyzer->record_references = isset($options['record-references']);
 
-        $project_analyzer->test_run = isset($options['test'])
-            ? new TestRun($project_analyzer->getCodebase(), $receipt_path)
-            : null;
+        $files_to_test = null;
+
+        if (isset($options['test'])) {
+            $test_run = new TestRun($project_analyzer->getCodebase(), $receipt_path, $paths_to_check);
+            $files_to_test = $test_run->selectFiles($project_analyzer->initProjectFiles());
+            $project_analyzer->test_run = $test_run;
+        }
 
         $start_time = microtime(true);
 
@@ -609,8 +603,8 @@ final class Psalm
         // Prime cache
         InternalCallMapHandler::getCallMap();
 
-        if ($paths_to_check === null) {
-            $project_analyzer->check($current_dir, $is_diff);
+        if ($paths_to_check === null || $files_to_test !== null) {
+            $project_analyzer->check($current_dir, $is_diff, $files_to_test);
         } else {
             $project_analyzer->checkPaths($paths_to_check);
         }
@@ -757,12 +751,10 @@ final class Psalm
         $threads = is_string($options[$name]) ? ThreadCount::parse($options[$name]) : null;
 
         if ($threads === null) {
-            fwrite(
-                STDERR,
+            CliUtils::rejectUsage(
                 '--' . $name . ' must be ' . ThreadCount::VALUES . ', got '
-                    . (is_string($options[$name]) ? '"' . $options[$name] . '"' : 'several values') . PHP_EOL,
+                    . (is_string($options[$name]) ? '"' . $options[$name] . '"' : 'several values'),
             );
-            exit(1);
         }
 
         return $threads;
@@ -828,11 +820,45 @@ final class Psalm
     }
 
     /**
+     * What initTest() would refuse too late: --init-ci and --init write their files before
+     *
+     * @param list<string> $args
+     */
+    private static function rejectTestOptions(array $options, array $args): void
+    {
+        $is_empty = in_array(
+            '--test',
+            CliUtils::getDroppedOptions($args, self::SHORT_OPTIONS, self::LONG_OPTIONS),
+            true,
+        );
+
+        // --version comes before all but --init-ci
+        if ((!$is_empty && !isset($options['test'])) || (isset($options['v']) && !isset($options['init-ci']))) {
+            return;
+        }
+
+        if ($is_empty || self::hasValue($options['test'] ?? null)) {
+            CliUtils::rejectUsage('--test takes no value');
+        }
+
+        if (isset($options['i']) || isset($options['init-ci'])) {
+            CliUtils::rejectUsage('--test cannot be combined with --init or --init-ci');
+        }
+    }
+
+    private static function armTestExitGuard(array $options): void
+    {
+        if (isset($options['test']) && !isset($options['v'])) {
+            TestExitGuard::arm();
+        }
+    }
+
+    /**
      * @param array<string, false|list<false|string>|string> $options
      * @param-out array<string, false|list<false|string>|string> $options
      * @return ?string the absolute path of the receipt that `--test-receipt=PATH` asks for
      */
-    private static function initTest(array &$options, bool $has_paths, string $cwd): ?string
+    private static function initTest(array &$options, string $cwd): ?string
     {
         $test = $options['test'] ?? null;
         $receipt = $options['test-receipt'] ?? null;
@@ -844,20 +870,21 @@ final class Psalm
         $path = is_string($receipt) ? Path::makeAbsolute($receipt, $cwd) : null;
         $error = match (true) {
             $test === null => '--test-receipt needs --test',
-            $test !== false => '--test takes no value',
             $path === null && $receipt !== null => '--test-receipt takes one path',
             $path !== null && file_exists($path) => $path . ' already exists',
-            $has_paths || isset($options['set-baseline']) || isset($options['update-baseline'])
+            isset($options['set-baseline']) || isset($options['update-baseline'])
                 || isset($options['clear-cache']) || isset($options['clear-global-cache'])
                 || isset($options['consolidate-cache'])
-                => '--test cannot be combined with file paths, --set-baseline, --update-baseline, --clear-cache,'
+                => '--test cannot be combined with --set-baseline, --update-baseline, --clear-cache,'
                     . ' --clear-global-cache or --consolidate-cache',
+            // -f would replace the others
+            isset($options['f']) && CliUtils::getPathsToCheck(null, false) !== null
+                => '--test takes its paths with -f or as arguments, not both',
             default => null,
         };
 
         if ($error !== null) {
-            fwrite(STDERR, $error . PHP_EOL);
-            exit(1);
+            CliUtils::rejectUsage($error);
         }
 
         // the baseline hides errors, and a server must not reuse the issues of this run, which hold its witnesses
@@ -868,7 +895,7 @@ final class Psalm
     }
 
     /**
-     * @psalm-capabilities read-globals|io
+     * @psalm-capabilities read-globals|write-globals|io
      */
     private static function initOutputFormat(array $options): string
     {
@@ -879,12 +906,10 @@ final class Psalm
         $output_formats = self::getOutputFormats();
 
         if (!in_array($options['output-format'], $output_formats, true)) {
-            fwrite(
-                STDERR,
+            CliUtils::rejectUsage(
                 'Unknown --output-format ' . $options['output-format'] . '. Available formats: '
-                    . implode(', ', $output_formats) . PHP_EOL,
+                    . implode(', ', $output_formats),
             );
-            exit(1);
         }
 
         return $options['output-format'];
@@ -1393,16 +1418,15 @@ final class Psalm
     }
 
 
-    private static function consolidateCache(Config $config, string $current_dir): never
+    private static function consolidateCache(array $options, Config $config, string $current_dir): never
     {
-        $cache_directory = $config->getCacheDirectory();
-
-        if ($cache_directory !== null) {
-            $lock = Composer::getLockFile($current_dir);
-            (new ParserCacheProvider($config))->consolidate();
-            (new FileStorageCacheProvider($config, $lock))->consolidate();
-            (new ClassLikeStorageCacheProvider($config, $lock))->consolidate();
-            (new FileReferenceCacheProvider($config, $lock))->consolidate();
+        if ($config->getCacheDirectory() !== null) {
+            // the caches that a run with these options uses
+            $providers = ProjectBootstrap::initProviders($options, $config, $current_dir);
+            $providers->parser_cache_provider?->consolidate();
+            $providers->file_storage_provider->cache?->consolidate();
+            $providers->classlike_storage_provider->cache?->consolidate();
+            $providers->file_reference_provider->cache?->consolidate();
         }
         echo 'Cache consolidated' . PHP_EOL;
         exit;
@@ -1459,10 +1483,9 @@ final class Psalm
         $has_opcache = function_exists('opcache_get_status');
         $hasJit = $has_opcache && true === (opcache_get_status()['jit']['on'] ?? false);
         if ($force_jit && !$hasJit) {
-            fwrite(STDERR, 'JIT is not available, but --force-jit was set. ' . ($has_opcache
+            CliUtils::rejectUsage('JIT is not available, but --force-jit was set. ' . ($has_opcache
                 ? 'Please report this to https://github.com/vimeo/psalm with your OS and PHP configuration!'
-                : 'Install and enable the opcache extension to use JIT.') . PHP_EOL);
-            exit(1);
+                : 'Install and enable the opcache extension to use JIT.'));
         }
 
         $overcommit = null;
@@ -1490,6 +1513,7 @@ final class Psalm
             
             fwrite(STDERR, $err);
             if (getenv('PSALM_IGNORE_NO_OVERCOMMIT') !== '1') {
+                TestExitGuard::setExitStatus(1);
                 exit(1);
             }
         }
@@ -1569,12 +1593,10 @@ final class Psalm
     ): array {
         $skip_taint_analysis = isset($options['no-taint-analysis']);
         if ($skip_taint_analysis && ($run_taint_analysis || isset($options['dump-taint-graph']))) {
-            fwrite(
-                STDERR,
+            CliUtils::rejectUsage(
                 '--no-taint-analysis cannot be combined with --taint-analysis, --track-tainted-input,'
-                    . ' --security-analysis or --dump-taint-graph' . PHP_EOL,
+                    . ' --security-analysis or --dump-taint-graph',
             );
-            exit(1);
         }
 
         $init_source_dir = null;
@@ -1608,8 +1630,7 @@ final class Psalm
                     $options,
                 );
             } catch (ProjectBootstrapException $e) {
-                fwrite(STDERR, $e->getMessage() . PHP_EOL);
-                exit(1);
+                CliUtils::rejectUsage($e->getMessage());
             }
         }
 
@@ -1629,8 +1650,7 @@ final class Psalm
     {
         if (isset($options['use-baseline'])) {
             if (!is_string($options['use-baseline'])) {
-                fwrite(STDERR, '--use-baseline must be a string' . PHP_EOL);
-                exit(1);
+                CliUtils::rejectUsage('--use-baseline must be a string');
             }
 
             $config->error_baseline = $options['use-baseline'];
@@ -1891,6 +1911,8 @@ final class Psalm
                 Test a plugin or stubs: check the `// error: IssueType "text"` comments and the
                 Psalm\Testing\assertType() calls in fixtures/ next to the config.
                 Exits with 0 if they hold, 2 if not, 255 if not all was analyzed.
+                With paths in fixtures/ or support/, leaves out the other files in fixtures/. Such a run
+                doesn't report issues that need the whole project, like unused classes.
 
             --test-receipt=PATH
                 With --test: write what Psalm found to the new file PATH, as JSON for test runners.
