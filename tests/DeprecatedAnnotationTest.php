@@ -481,6 +481,20 @@ final class DeprecatedAnnotationTest extends TestCase
                         return $d->foo + $d->foo + $d->{"foo"};
                     }',
             ],
+            'suppressDeprecatedTraitOnTheTraitUsingIt' => [
+                'code' => '<?php
+                    /** @deprecated */
+                    trait OldT {}
+
+                    /** @psalm-suppress DeprecatedTrait */
+                    trait T {
+                        use OldT;
+                    }
+
+                    class C {
+                        use T;
+                    }',
+            ],
             'deprecatedPropertyUsedByItsOwnHooks' => [
                 'code' => '<?php
                     final class ShortSet {

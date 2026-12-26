@@ -225,7 +225,7 @@ final class InstancePropertyFetchAnalyzer
 
         if ($stmt_var_type->isNever()) {
             // a property of a value that can't exist is never fetched (a loop's first pass narrowing null away)
-            $statements_analyzer->node_data->setType($stmt, Type::getNever());
+            $statements_analyzer->node_data->setType($stmt, CastAnalyzer::getNeverFrom($stmt_var_type));
 
             IssueBuffer::maybeAdd(
                 new MixedPropertyFetch(
@@ -393,41 +393,15 @@ final class InstancePropertyFetchAnalyzer
             $statements_analyzer->node_data->setType($stmt, $stmt_type);
         }
 
-        // a member of the union (or a name) that has no such property gives null to isset(), whatever the others give,
-        // and so does an object that may be null or not set; a property none of them declares stays unknown
-        if ((($missing_in_isset && (!$stmt_var_type->isSingleAtomic() || count($prop_names) > 1))
-                || ($context->inside_isset
-                    && ($stmt_var_type->possibly_undefined
-                        || ($may_be_null && $receiver_state === NullsafeChainState::None))))
-            && $stmt_type
-            && !$stmt_type->isNullable()
-            && !$stmt_type->hasMixed()
-        ) {
-            $stmt_type = Type::combineUnionTypes($stmt_type, Type::getNull());
-            $statements_analyzer->node_data->setType($stmt, $stmt_type);
-        }
-
-        $short_circuit_null = $receiver_state !== NullsafeChainState::None && $stmt_var_type->isNullable();
-
-        if ($short_circuit_null) {
-            $receiver_state->afterLink($stmt_type)->markOn($stmt);
-        }
-
-        // isset()/empty()/`??` only skip the null of the fetch itself, the `?->` short-circuit stays in the result
-        // a static fetch on null throws, it has no null value
-        if ($stmt_var_type->isNullable()
-            && !$is_static_access
-            && ($short_circuit_null || !$context->inside_isset)
-            && $stmt_type
-        ) {
-            $stmt_type = $stmt_type->getBuilder()->addType(new TNull);
-
-            if ($stmt_var_type->ignore_nullable_issues) {
-                $stmt_type->ignore_nullable_issues = true;
-            }
-            $stmt_type = $stmt_type->freeze();
-            $statements_analyzer->node_data->setType($stmt, $stmt_type);
-        }
+        $stmt_type = self::addNulls(
+            $statements_analyzer,
+            $stmt,
+            $context,
+            $stmt_type,
+            $stmt_var_type,
+            $missing_in_isset && (!$stmt_var_type->isSingleAtomic() || count($prop_names) > 1),
+            $is_static_access,
+        );
 
         if ($stmt_type) {
             self::addNodeType($statements_analyzer, $stmt, $context, $stmt_type);
@@ -488,6 +462,9 @@ final class InstancePropertyFetchAnalyzer
         return true;
     }
 
+    /**
+     * @psalm-capabilities read-props|write-props
+     */
     private static function addNodeType(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\PropertyFetch $stmt,
@@ -809,7 +786,10 @@ final class InstancePropertyFetchAnalyzer
             $statements_analyzer->getSuppressedIssues(),
         );
 
-        return $stmt_type->getBuilder()->addType(new TNull)->freeze();
+        // reading a property with a native type throws, only one without starts as null
+        return $codebase->properties->findStorage($property_id)?->signature_type === null
+            ? $stmt_type->getBuilder()->addType(new TNull)->freeze()
+            : $stmt_type;
     }
 
     /**
@@ -1044,6 +1024,60 @@ final class InstancePropertyFetchAnalyzer
             $class_storage,
             false,
         );
+
+        return $stmt_type;
+    }
+
+    /**
+     * Adds to the type of the property the null that the fetch gives where the receiver is null or has no such property
+     */
+    private static function addNulls(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        Context $context,
+        ?Union $stmt_type,
+        Union $stmt_var_type,
+        bool $may_be_missing,
+        bool $is_static_access,
+    ): ?Union {
+        $receiver_state = NullsafeChainState::of($stmt->var);
+        $may_be_null = $stmt_var_type->isNullable() && !$stmt_var_type->ignore_nullable_issues;
+
+        // a member of the union (or a name) that has no such property gives null to isset(), whatever the others give,
+        // and so does an object that may be null or not set; a property none of them declares stays unknown
+        if (($may_be_missing
+                || ($context->inside_isset
+                    && ($stmt_var_type->possibly_undefined
+                        || ($may_be_null && $receiver_state === NullsafeChainState::None))))
+            && $stmt_type
+            && !$stmt_type->isNullable()
+            && !$stmt_type->hasMixed()
+        ) {
+            $stmt_type = Type::combineUnionTypes($stmt_type, Type::getNull());
+            $statements_analyzer->node_data->setType($stmt, $stmt_type);
+        }
+
+        $short_circuit_null = $receiver_state !== NullsafeChainState::None && $stmt_var_type->isNullable();
+
+        if ($short_circuit_null) {
+            $receiver_state->afterLink($stmt_type)->markOn($stmt);
+        }
+
+        // isset()/empty()/`??` only skip the null of the fetch itself, the `?->` short-circuit stays in the result
+        // a static fetch on null throws, it has no null value
+        if ($stmt_var_type->isNullable()
+            && !$is_static_access
+            && ($short_circuit_null || !$context->inside_isset)
+            && $stmt_type
+        ) {
+            // an ignored null of the receiver does not hide the null of the property itself
+            $ignore_null = $stmt_var_type->ignore_nullable_issues
+                && ($stmt_type->ignore_nullable_issues || !$stmt_type->isNullable());
+
+            $stmt_type = $stmt_type->getBuilder()->addType(new TNull)->freeze()
+                ->setProperties(['ignore_nullable_issues' => $ignore_null]);
+            $statements_analyzer->node_data->setType($stmt, $stmt_type);
+        }
 
         return $stmt_type;
     }

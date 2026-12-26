@@ -14,7 +14,7 @@ use Psalm\StatementsSource;
  * @psalm-immutable
  * @api
  */
-final class FunctionReturnTypeProviderEvent
+final readonly class FunctionReturnTypeProviderEvent
 {
     /**
      * @param non-empty-string $function_id
@@ -22,11 +22,11 @@ final class FunctionReturnTypeProviderEvent
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly StatementsSource $statements_source,
-        private readonly string $function_id,
-        private readonly FuncCall $stmt,
-        private readonly Context $context,
-        private readonly CodeLocation $code_location,
+        private StatementsSource $statements_source,
+        private string $function_id,
+        private FuncCall $stmt,
+        private Context $context,
+        private CodeLocation $code_location,
     ) {
     }
 

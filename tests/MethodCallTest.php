@@ -2140,6 +2140,41 @@ final class MethodCallTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedArrayOffset', 'MixedArrayTypeCoercion', 'MixedAssignment'],
             ],
+            'aByReferenceArgumentHoldsWhatAnyTypeOfATemplateBoundLeavesInIt' => [
+                'code' => '<?php
+                    interface Named {}
+
+                    final class A implements Named {
+                        /** @param-out int $out */
+                        public function fill(mixed &$out): void {
+                            $out = 1;
+                        }
+                    }
+
+                    final class B implements Named {
+                        /** @param-out string $out */
+                        public function fill(mixed &$out): void {
+                            $out = "";
+                        }
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param T $t
+                     * @param Named&T $u
+                     */
+                    function f($t, $u): void {
+                        $x = null;
+                        $t->fill($x);
+                        /** @psalm-check-type-exact $x = int|string */;
+                        $y = null;
+                        $u->fill($y);
+                        /** @psalm-check-type-exact $y = int|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'aReferenceStaysBoundAfterACallWithSeveralTargets' => [
                 'code' => '<?php
                     final class A {
@@ -4318,6 +4353,52 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => ['MixedMethodCall', 'MixedArrayAccess'],
                 'php_version' => '8.0',
             ],
+            'ignoredNullOfALinkInANullsafeChainStaysIgnored' => [
+                'code' => '<?php
+                    final class User {
+                        public string $name = "a";
+
+                        /** @psalm-ignore-nullable-return */
+                        public function next(): ?User {
+                            return rand(0, 1) ? new User() : null;
+                        }
+
+                        public function real(): ?User {
+                            return rand(0, 1) ? new User() : null;
+                        }
+
+                        /**
+                         * @return ?array<string, string>
+                         * @psalm-ignore-nullable-return
+                         */
+                        public function items() {
+                            return rand(0, 1) ? ["a" => "b"] : null;
+                        }
+
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    function property(?User $user): ?string {
+                        return $user?->next()->name;
+                    }
+
+                    function call(?User $user): ?string {
+                        return $user?->next()->next()->name();
+                    }
+
+                    function item(?User $user): ?string {
+                        return $user?->items()["a"];
+                    }
+
+                    function builtin(?DOMDocument $document): ?string {
+                        return $document?->documentElement->nodeName;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'memoizedGetterForgottenInAnElseifOrAnElseIsNotNarrowedAfterIt' => [
                 'code' => '<?php
                     final class A {
@@ -5225,6 +5306,67 @@ final class MethodCallTest extends TestCase
                         return $sheet->total();
                     }',
             ],
+            'methodOfEachClassInTheUnionBoundOfATemplateNextToOtherTypes' => [
+                'code' => '<?php
+                    interface Sheet {}
+
+                    interface A {
+                        public function total(): int;
+                        /** @return static */
+                        public function same(): static;
+                    }
+
+                    interface B {
+                        public function total(): string;
+                        /** @return static */
+                        public function same(): static;
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @template N of A|null
+                     * @param iterable<int>&T $iterable
+                     * @param callable-object&T $callable
+                     * @param object{a: int}&Sheet&T $shape
+                     * @param Sheet&N $nullable
+                     */
+                    function f($iterable, $callable, $shape, $nullable): void {
+                        $of_iterable = $iterable->total();
+                        /** @psalm-check-type-exact $of_iterable = int|string */;
+                        $of_callable = $callable->total();
+                        /** @psalm-check-type-exact $of_callable = int|string */;
+                        $of_shape = $shape->total();
+                        /** @psalm-check-type-exact $of_shape = int|string */;
+                        $of_nullable = $nullable->total();
+                        /** @psalm-check-type-exact $of_nullable = int */;
+                    }
+
+                    /**
+                     * @template U of A|null
+                     * @template T of U
+                     * @template V of A|int
+                     * @template W of V
+                     * @param Sheet&T $a
+                     * @param T&Sheet $b
+                     * @param Sheet&W $c
+                     * @param W&Sheet $d
+                     */
+                    function ofNestedTemplates($a, $b, $c, $d): int {
+                        return $a->total() + $b->total() + $c->total() + $d->total();
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param T $t
+                     * @return T
+                     */
+                    function same($t) {
+                        return $t->same()->same();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'methodOfAnInterfaceIntersectedWithAnIterable' => [
                 'code' => '<?php
                     interface Sheet {
@@ -5615,6 +5757,169 @@ final class MethodCallTest extends TestCase
                             echo "no bar";
                         }
                     }',
+            ],
+            'methodExistsAndIsCallableGuardTheMethodsTheyCheck' => [
+                'code' => '<?php
+                    class A {
+                        public function getA(): A {
+                            return $this;
+                        }
+                    }
+
+                    function run(callable $callable): void {
+                        $callable();
+                    }
+
+                    function of_a_call(A $a): void {
+                        if (method_exists($a->getA(), "guarded")) {
+                            $a->getA()->guarded();
+                        }
+                    }
+
+                    function of_a_call_with_an_early_return(A $a): void {
+                        if (!method_exists($a->getA(), "guarded")) {
+                            return;
+                        }
+
+                        $a->getA()->guarded();
+                    }
+
+                    /** @param "on"|"off" $method */
+                    function of_a_variable_name(A $a, string $method): void {
+                        if (method_exists($a, $method)) {
+                            $a->$method();
+                            run([$a, $method]);
+                        }
+                    }
+
+                    function of_a_pair(A $a): void {
+                        $callable = [$a, "guarded"];
+
+                        if (!is_callable($callable)) {
+                            return;
+                        }
+
+                        run($callable);
+                    }
+
+                    function of_static_methods(): void {
+                        if (is_callable("A::first")) {
+                            A::first();
+                        }
+
+                        if (is_callable([A::class, "second"]) && rand(0, 1)) {
+                            A::second();
+                        }
+
+                        if (!method_exists(A::class, "third")) {
+                            return;
+                        }
+
+                        A::third();
+                    }
+
+                    class B {
+                        public static function run(): void {
+                            if (is_callable([static::class, "guarded"])) {
+                                static::guarded();
+                            }
+
+                            if (is_callable("self::other")) {
+                                self::other();
+                            }
+                        }
+                    }
+
+                    /** @param mixed $value */
+                    function of_mixed($value): void {
+                        if (method_exists((object) $value, "guarded")) {
+                            ((object) $value)->guarded();
+                        }
+                    }',
+            ],
+            'methodExistsAndIsCallableGuardTheMethodOfARelatedClass' => [
+                'code' => '<?php
+                    interface I {}
+                    class A {}
+                    class Child extends A {}
+
+                    trait ParentCaller {
+                        public function get(): void {
+                            if (method_exists(get_parent_class(self::class) ?: "", __FUNCTION__)) {
+                                parent::get();
+                            }
+                        }
+                    }
+
+                    class UsesParentCaller extends A {
+                        use ParentCaller;
+
+                        public function run(): void {
+                            if (is_callable([$this, "parent::run"])) {
+                                parent::run();
+                            }
+
+                            if (is_callable([$this, "other"])) {
+                                self::other();
+                            }
+                        }
+                    }
+
+                    function of_a_subclass(A $a): void {
+                        if (method_exists(A::class, "guarded") && $a instanceof Child) {
+                            $a->guarded();
+                        }
+                    }
+
+                    function get_intersection(): I&A {
+                        throw new Exception();
+                    }
+
+                    function of_an_intersection(): void {
+                        if (method_exists(get_intersection(), "guarded")) {
+                            get_intersection()->guarded();
+                        }
+                    }
+
+                    function of_a_class_string(A $a): void {
+                        $class = get_class($a);
+
+                        if (is_callable([$class, "guarded"])) {
+                            $a::guarded();
+                        }
+                    }
+
+                    class Constraint {
+                        public string $method = "";
+                    }
+
+                    function of_an_unknown_name(object $service, Constraint $constraint, string $suffix): void {
+                        if (method_exists($service, $constraint->method)) {
+                            $service->{$constraint->method}();
+                        }
+
+                        if (is_callable([$service, "set" . $suffix])) {
+                            $service->{"set" . $suffix}();
+                        }
+                    }
+
+                    /** @param array{object, string}|callable $callable */
+                    function of_a_callable_that_may_be_an_array(array|callable $callable, object $o, string $m): void {
+                        if (is_callable($callable)) {
+                            $o->$m();
+                        }
+                    }
+
+                    class Other {}
+
+                    function of_the_same_name_on_another_object(A $a, Other $other): void {
+                        if (is_callable([$a, "guarded"])) {
+                            $other->guarded();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ArgumentTypeCoercion'],
+                'php_version' => '8.1',
             ],
             'staticReturnInheritedOrFromTheCallMapIsBoundToAPlainReceiver' => [
                 'code' => '<?php
@@ -6858,6 +7163,125 @@ final class MethodCallTest extends TestCase
                     '$l' => 'mixed',
                 ],
             ],
+            'pdoStatementSetFetchModeClassPropsLate' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param PDOStatement<mixed> $stmt */
+                    function set_mode(PDOStatement $stmt): void {
+                        $stmt->setFetchMode(PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE, Foo::class);
+                    }',
+            ],
+            'pdoStatementSetFetchModeClassPropsLateWithConstructorArgs' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param PDOStatement<mixed> $stmt */
+                    function set_mode(PDOStatement $stmt): void {
+                        $stmt->setFetchMode(PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE, Foo::class, [1]);
+                    }',
+            ],
+            'pdoStatementSetFetchModeClassSerialize' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param PDOStatement<mixed> $stmt */
+                    function set_mode(PDOStatement $stmt): void {
+                        $stmt->setFetchMode(PDO::FETCH_CLASS | PDO::FETCH_SERIALIZE, Foo::class);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedConstant'],
+            ],
+            'pdoStatementSetFetchModeClassNullConstructorArgs' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param PDOStatement<mixed> $stmt */
+                    function set_mode(PDOStatement $stmt): void {
+                        $stmt->setFetchMode(PDO::FETCH_CLASS, Foo::class, null);
+                    }',
+            ],
+            'pdoStatementSetFetchModeClassType' => [
+                'code' => '<?php
+                    /** @param PDOStatement<mixed> $stmt */
+                    function set_mode(PDOStatement $stmt): void {
+                        $stmt->setFetchMode(PDO::FETCH_CLASS | PDO::FETCH_CLASSTYPE);
+                    }',
+            ],
+            'pdoStatementSetFetchModeClassTypePropsLate' => [
+                'code' => '<?php
+                    /** @param PDOStatement<mixed> $stmt */
+                    function set_mode(PDOStatement $stmt): void {
+                        $stmt->setFetchMode(PDO::FETCH_CLASS | PDO::FETCH_CLASSTYPE | PDO::FETCH_PROPS_LATE);
+                    }',
+            ],
+            'pdoStatementSetFetchModeColumnGroup' => [
+                'code' => '<?php
+                    /** @param PDOStatement<mixed> $stmt */
+                    function set_mode(PDOStatement $stmt): void {
+                        $stmt->setFetchMode(PDO::FETCH_COLUMN | PDO::FETCH_GROUP, 1);
+                    }',
+            ],
+            'pdoStatementSetFetchModeColumnUnique' => [
+                'code' => '<?php
+                    /** @param PDOStatement<mixed> $stmt */
+                    function set_mode(PDOStatement $stmt): void {
+                        $stmt->setFetchMode(PDO::FETCH_COLUMN | PDO::FETCH_UNIQUE, 1);
+                    }',
+            ],
+            'pdoStatementSetFetchModeIntoGroup' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param PDOStatement<mixed> $stmt */
+                    function set_mode(PDOStatement $stmt): void {
+                        $stmt->setFetchMode(PDO::FETCH_INTO | PDO::FETCH_GROUP, new Foo());
+                    }',
+            ],
+            'pdoStatementSetFetchModePhp85FlagValues' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param PDOStatement<mixed> $stmt */
+                    function set_mode(PDOStatement $stmt): void {
+                        $stmt->setFetchMode(8 | 256, Foo::class); // FETCH_CLASS | FETCH_PROPS_LATE
+                        $stmt->setFetchMode(8 | 128); // FETCH_CLASS | FETCH_CLASSTYPE
+                        $stmt->setFetchMode(7 | 64, 1); // FETCH_COLUMN | FETCH_UNIQUE
+                    }',
+            ],
+            'pdoStatementSetFetchModeSimpleModes' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param PDOStatement<mixed> $stmt */
+                    function set_mode(PDOStatement $stmt): void {
+                        $stmt->setFetchMode(PDO::FETCH_NUM);
+                        $stmt->setFetchMode(PDO::FETCH_COLUMN, 1);
+                        $stmt->setFetchMode(PDO::FETCH_CLASS, Foo::class);
+                        $stmt->setFetchMode(PDO::FETCH_CLASS, Foo::class, [1]);
+                        $stmt->setFetchMode(PDO::FETCH_INTO, new Foo());
+                    }',
+            ],
+            'pdoStatementFetchPropsLate' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @var PDOStatement<mixed> $stmt */
+                    $row = $stmt->fetch(PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE);
+                    $row_php85 = $stmt->fetch(8 | 256);
+                    $objects = $stmt->fetchAll(PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE);
+                    $foos = $stmt->fetchAll(PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE, Foo::class, [1]);
+                    $groups = $stmt->fetchAll(PDO::FETCH_CLASS | PDO::FETCH_GROUP, Foo::class);',
+                'assertions' => [
+                    '$row===' => 'false|object',
+                    '$row_php85===' => 'false|object',
+                    '$objects===' => 'list<object>',
+                    '$foos===' => 'list<Foo>',
+                    '$groups===' => 'array<array-key, mixed>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'datePeriodConstructor' => [
                 'code' => '<?php
                     function foo(DateTime $d1, DateTime $d2) : void {
@@ -7390,6 +7814,78 @@ final class MethodCallTest extends TestCase
                         return get_class($a)::bar();
                     }',
             ],
+            'staticCallOnGetClassOfAMissingClass' => [
+                'code' => '<?php
+                    function ofVariable(Missing $e): void {
+                        $class = get_class($e);
+                        $class::boot(strlen("a"));
+                        $class::boot(...);
+                    }
+
+                    function ofCall(Missing $e): void {
+                        get_class($e)::boot();
+                    }
+
+                    function ofInstanceof(object $e): void {
+                        if ($e instanceof Missing) {
+                            get_class($e)::boot();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass'],
+            ],
+            'staticCallOnGetClassOfAMissingClassOrAKnownClassString' => [
+                'code' => '<?php
+                    class A {
+                        public static function boot(): void {}
+                    }
+
+                    function f(Missing $e, bool $b): void {
+                        $class = $b ? get_class($e) : A::class;
+                        $class::boot();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass'],
+            ],
+            'staticCallOnGetClassOfAMissingClassGuardedByClassExists' => [
+                'code' => '<?php
+                    function f(object $e): void {
+                        if (class_exists(Missing::class) && $e instanceof Missing) {
+                            $class = get_class($e);
+                            $class::boot();
+                        }
+                    }',
+            ],
+            'staticCallOnGetClassOfAnIntersectionWithAMissingClass' => [
+                'code' => '<?php
+                    class A {
+                        public static function bar(): int { return 1; }
+                    }
+
+                    function declared(Missing&A $a): int {
+                        return get_class($a)::bar();
+                    }
+
+                    function unknown(Missing&A $a): void {
+                        get_class($a)::boot();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass'],
+                'php_version' => '8.1',
+            ],
+            'staticCallOnGetClassOfATraitType' => [
+                'code' => '<?php
+                    trait T {
+                        public static function bar(): int { return 1; }
+                    }
+
+                    /** @param T $t */
+                    function f(object $t): int {
+                        return get_class($t)::bar();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedDocblockClass'],
+            ],
             'preserveMethodExistsType' => [
                 'code' => '<?php
                     /**
@@ -7864,6 +8360,127 @@ final class MethodCallTest extends TestCase
                         {
                             return $this->type;
                         }
+                    }',
+            ],
+            'ignoredNullsOfSeveralBranchesStayIgnored' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function branches(bool $c): int {
+                        if ($c) {
+                            $name = maybeName();
+                        } else {
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }
+
+                    function branchWithoutNull(bool $c): int {
+                        $name = "b";
+                        if ($c) {
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }
+
+                    function ternary(bool $c): int {
+                        return strlen($c ? maybeName() : "b") + strlen($c ? maybeName() : maybeName());
+                    }
+
+                    function loop(): int {
+                        $name = maybeName();
+                        while (rand(0, 1)) {
+                            echo strlen($name);
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }
+
+                    function checked(): int {
+                        $name = maybeName();
+                        if ($name === null) {
+                            echo "none";
+                        }
+                        return strlen($name);
+                    }',
+            ],
+            'ignoredFalsesOfSeveralBranchesStayIgnored' => [
+                'code' => '<?php
+                    /** @psalm-ignore-falsable-return */
+                    function maybeName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function branches(bool $c): int {
+                        $name = maybeName();
+                        if ($c) {
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }
+
+                    function branchWithoutFalse(bool $c): int {
+                        $name = "b";
+                        if ($c) {
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }
+
+                    function checked(): int {
+                        $name = maybeName();
+                        if ($name === false) {
+                            echo "none";
+                        }
+                        return strlen($name);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredNullOfAYieldedPromiseStaysIgnored' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-yield T
+                     */
+                    interface Promise {}
+
+                    /**
+                     * @return ?Promise<string>
+                     * @psalm-ignore-nullable-return
+                     */
+                    function maybePromise() {
+                        return null;
+                    }
+
+                    function f(): Generator {
+                        $name = yield maybePromise();
+                        echo strlen($name);
+                    }',
+            ],
+            'ignoredNullReplacingANullStaysIgnored' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function replaced(?string $name): int {
+                        if ($name === null) {
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }
+
+                    function replacedInACondition(?string $name): int {
+                        if ($name === null || strlen($name) > 5) {
+                            $name = maybeName();
+                        }
+                        return strlen($name);
                     }',
             ],
             'abstractMethodExistsOnChild' => [
@@ -9739,6 +10356,29 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'instanceCallOfAMethodNamedForEachTypeOfATemplateBound' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Validator {
+                        public function validate(): int { return 0; }
+                    }
+                    final class Runner {
+                        public function run(): string { return ""; }
+                    }
+
+                    /**
+                     * @template T of Validator|Runner
+                     * @param T $o
+                     */
+                    function f(object $o): int|string {
+                        $m = $o instanceof Validator ? 'validate' : 'run';
+                        return $o->$m();
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'instanceCallOfAMethodNamedForEachReceiver' => [
                 'code' => <<<'PHP'
                     <?php
@@ -9910,6 +10550,354 @@ final class MethodCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredNullInABranchDoesNotHideTheNullBeforeIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(bool $c): int {
+                        $name = null;
+                        if ($c) {
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ignoredNullDoesNotHideTheNullOfABranchAfterIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(bool $c): int {
+                        $name = maybeName();
+                        if ($c) {
+                            $name = null;
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ignoredNullDoesNotHideTheNullableReturnOfABranchAfterIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function realName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(bool $c): int {
+                        $name = maybeName();
+                        if ($c) {
+                            $name = realName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ignoredNullDoesNotHideTheNullOfTheOtherBranchOfATernary' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(bool $c): int {
+                        return strlen($c ? maybeName() : null);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ignoredNullInALoopDoesNotHideTheNullBeforeIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(): int {
+                        $name = null;
+                        while (rand(0, 1)) {
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ignoredNullBeforeALoopDoesNotHideTheNullOfAnIteration' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(): void {
+                        $name = maybeName();
+                        while (rand(0, 1)) {
+                            echo strlen($name);
+                            $name = null;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ignoredNullBeforeALoopDoesNotHideTheNullableReturnOfAnIteration' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function realName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(): void {
+                        $name = maybeName();
+                        while (rand(0, 1)) {
+                            echo strlen($name);
+                            $name = realName();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ignoredFalseInABranchDoesNotHideTheFalseBeforeIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-falsable-return */
+                    function maybeName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function f(bool $c): int {
+                        $name = false;
+                        if ($c) {
+                            $name = maybeName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredFalseDoesNotHideTheFalseOfABranchAfterIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-falsable-return */
+                    function maybeName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function f(bool $c): int {
+                        $name = maybeName();
+                        if ($c) {
+                            $name = false;
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredNullDoesNotHideTheNullableReturnReplacingACheckedValue' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function realName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(): int {
+                        $name = maybeName();
+                        if ($name === "a") {
+                            $name = realName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ignoredFalseDoesNotHideTheFalsableReturnReplacingACheckedValue' => [
+                'code' => '<?php
+                    /** @psalm-ignore-falsable-return */
+                    function maybeName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function realName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function f(): int {
+                        $name = maybeName();
+                        if ($name === "a") {
+                            $name = realName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredFalseDoesNotHideTheFalsableReturnOfABranchAfterIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-falsable-return */
+                    function maybeName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function realName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function f(bool $c): int {
+                        $name = maybeName();
+                        if ($c) {
+                            $name = realName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredNullBeforeALoopDoesNotHideTheNullableReturnReadAfterIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-nullable-return */
+                    function maybeName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function realName(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    function f(): int {
+                        $name = maybeName();
+                        while (rand(0, 1)) {
+                            $name = realName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'ignoredFalseBeforeALoopDoesNotHideTheFalsableReturnReadAfterIt' => [
+                'code' => '<?php
+                    /** @psalm-ignore-falsable-return */
+                    function maybeName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function realName(): string|false {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    function f(): int {
+                        $name = maybeName();
+                        while (rand(0, 1)) {
+                            $name = realName();
+                        }
+                        return strlen($name);
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredNullOfACallDoesNotHideTheShortCircuitOfItsNullsafeChain' => [
+                'code' => '<?php
+                    final class User {
+                        public function self(): User {
+                            return $this;
+                        }
+
+                        /** @psalm-ignore-nullable-return */
+                        public function name(): ?string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+                    }
+
+                    function f(?User $user): int {
+                        return strlen($user?->self()->name());
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredNullOfAStaticCallDoesNotHideTheShortCircuitOfItsNullsafeChain' => [
+                'code' => '<?php
+                    final class User {
+                        public function self(): User {
+                            return $this;
+                        }
+
+                        /** @psalm-ignore-nullable-return */
+                        public static function name(): ?string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+                    }
+
+                    function f(?User $user): int {
+                        return strlen($user?->self()::name());
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredNullOfAReceiverDoesNotHideTheNullOfItsProperty' => [
+                'code' => '<?php
+                    final class User {
+                        public ?string $name = null;
+
+                        /** @psalm-ignore-nullable-return */
+                        public static function find(): ?User {
+                            return rand(0, 1) ? new User() : null;
+                        }
+                    }
+
+                    function f(): int {
+                        return strlen(User::find()->name);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'realNullOfALinkAfterAnIgnoredNullInANullsafeChainIsReported' => [
+                'code' => '<?php
+                    final class User {
+                        public string $name = "a";
+
+                        /** @psalm-ignore-nullable-return */
+                        public function next(): ?User {
+                            return rand(0, 1) ? new User() : null;
+                        }
+
+                        public function real(): ?User {
+                            return rand(0, 1) ? new User() : null;
+                        }
+
+                        /**
+                         * @return ?array<string, string>
+                         * @psalm-ignore-nullable-return
+                         */
+                        public function items() {
+                            return rand(0, 1) ? ["a" => "b"] : null;
+                        }
+
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    function f(?User $user): ?string {
+                        return $user?->next()->real()->name();
+                    }',
+                'error_message' => 'PossiblyNullReference',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -11431,6 +12419,110 @@ final class MethodCallTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType',
             ],
+            'methodExistsOfAVariableNameDoesNotGuardAnotherMethodInItsBody' => [
+                'code' => '<?php
+                    class A {}
+
+                    function run(A $a, string $method): void {
+                        if (method_exists($a, $method)) {
+                            $a->unknown();
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33 - Method A::unknown does not exist',
+            ],
+            'methodExistsOfAVariableNameDoesNotGuardTheCodeAfterTheIf' => [
+                'code' => '<?php
+                    class A {}
+
+                    function run(A $a, string $method): void {
+                        if (method_exists($a, $method)) {
+                            $a->$method();
+                        }
+
+                        $a->unknown();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Method A::unknown does not exist',
+            ],
+            'methodExistsOfAVariableNameDoesNotGuardTheCodeAfterAnEarlyReturn' => [
+                'code' => '<?php
+                    class A {}
+
+                    function run(A $a, string $method): void {
+                        if (!method_exists($a, $method)) {
+                            return;
+                        }
+
+                        $a->unknown();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Method A::unknown does not exist',
+            ],
+            'methodExistsOfACallDoesNotGuardTheMethodAfterTheIf' => [
+                'code' => '<?php
+                    class A {
+                        public function getA(): A {
+                            return $this;
+                        }
+                    }
+
+                    function run(A $a): void {
+                        if (method_exists($a->getA(), "guarded")) {
+                            $a->getA()->guarded();
+                        }
+
+                        $a->getA()->guarded();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:37 - Method A::guarded does not exist',
+            ],
+            'isCallableDoesNotGuardAnotherMethodInItsBody' => [
+                'code' => '<?php
+                    class A {}
+
+                    function run(A $a, string $value): void {
+                        if (is_callable($value)) {
+                            $a->unknown();
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33 - Method A::unknown does not exist',
+            ],
+            'isCallableDoesNotGuardAnotherMethodAfterTheIf' => [
+                'code' => '<?php
+                    class A {}
+
+                    function run(A $a, string $value): void {
+                        if (is_callable($value)) {
+                            $value();
+                        }
+
+                        $a->unknown();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Method A::unknown does not exist',
+            ],
+            'isCallableDoesNotGuardAnotherMethodAfterAnEarlyReturn' => [
+                'code' => '<?php
+                    class A {}
+
+                    function run(A $a, string $value): void {
+                        if (!is_callable($value)) {
+                            return;
+                        }
+
+                        $a->unknown();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Method A::unknown does not exist',
+            ],
+            'isCallableDoesNotGuardAStaticMethodAfterTheIf' => [
+                'code' => '<?php
+                    class A {}
+
+                    function run(): void {
+                        if (is_callable("A::guarded")) {
+                            A::guarded();
+                        }
+
+                        A::guarded();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25 - Method A::guarded does not exist',
+            ],
             'methodExistsOfAFalsyScalarIsImpossible' => [
                 'code' => '<?php
                     /** @param scalar $x */
@@ -11476,6 +12568,29 @@ final class MethodCallTest extends TestCase
                         return $document->reason();
                     }',
                 'error_message' => 'PossiblyUndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:43 - Method Invoice::reason does not exist',
+            ],
+            'methodMissingFromATypeOfTheBoundOfATemplateNextToAnInterface' => [
+                'code' => '<?php
+                    interface Sheet {}
+
+                    final class Invoice implements Sheet {
+                        public function total(): int { return 1; }
+                    }
+
+                    final class CreditNote implements Sheet {
+                        public function total(): int { return -1; }
+                        public function reason(): string { return ""; }
+                    }
+
+                    /**
+                     * @template T of CreditNote|Invoice
+                     * @param Sheet&T $document
+                     * @return mixed
+                     */
+                    function reason($document) {
+                        return $document->reason();
+                    }',
+                'error_message' => 'PossiblyUndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:43',
             ],
             'mysqliBindResultRequiresOutputVariable' => [
                 'code' => '<?php
@@ -11785,6 +12900,34 @@ final class MethodCallTest extends TestCase
                     $a::bar();',
                 'error_message' => 'UndefinedClass',
             ],
+            'staticCallOnGetClassOfAMissingClass' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedClass */
+                    function make(): Missing {
+                        throw new Exception();
+                    }
+
+                    $e = make();
+                    $class = get_class($e);
+                    $class::boot();',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:21',
+            ],
+            'staticCallOnGetClassOfAMissingClassOrAKnownClassString' => [
+                'code' => '<?php
+                    class A {
+                        public static function boot(): void {}
+                    }
+
+                    /** @psalm-suppress UndefinedClass */
+                    function make(): Missing {
+                        throw new Exception();
+                    }
+
+                    $e = make();
+                    $class = rand(0, 1) ? get_class($e) : A::class;
+                    $class::boot();',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
+            ],
             'intVarNewCall' => [
                 'code' => '<?php
                     $a = 5;
@@ -12076,6 +13219,42 @@ final class MethodCallTest extends TestCase
                     }
 
                     A::fooFoo(5, "dfd");',
+                'error_message' => 'TooManyArguments',
+            ],
+            'pdoStatementSetFetchModeClassPropsLateWithoutClass' => [
+                'code' => '<?php
+                    /** @param PDOStatement<mixed> $stmt */
+                    function set_mode(PDOStatement $stmt): void {
+                        $stmt->setFetchMode(PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE);
+                    }',
+                'error_message' => 'TooFewArguments',
+            ],
+            'pdoStatementSetFetchModeClassPropsLateInvalidConstructorArgs' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param PDOStatement<mixed> $stmt */
+                    function set_mode(PDOStatement $stmt): void {
+                        $stmt->setFetchMode(PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE, Foo::class, "a");
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'pdoStatementSetFetchModeClassTypeWithClass' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param PDOStatement<mixed> $stmt */
+                    function set_mode(PDOStatement $stmt): void {
+                        $stmt->setFetchMode(PDO::FETCH_CLASS | PDO::FETCH_CLASSTYPE, Foo::class);
+                    }',
+                'error_message' => 'TooManyArguments',
+            ],
+            'pdoStatementSetFetchModeAssocWithArgument' => [
+                'code' => '<?php
+                    /** @param PDOStatement<mixed> $stmt */
+                    function set_mode(PDOStatement $stmt): void {
+                        $stmt->setFetchMode(PDO::FETCH_ASSOC, 1);
+                    }',
                 'error_message' => 'TooManyArguments',
             ],
             'tooFewArgumentsToStatic' => [

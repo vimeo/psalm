@@ -482,7 +482,7 @@ final class Psalter
             }
         }
 
-        if (!$codeowner_files) {
+        if ($codeowner_files === []) {
             fwrite(STDERR, 'Could not find any available entries in CODEOWNERS' . PHP_EOL);
             exit(1);
         }
@@ -551,7 +551,7 @@ final class Psalter
             },
         ));
 
-        if (!$files) {
+        if ($files === []) {
             fwrite(STDERR, 'No PHP file in the given paths is owned by the requested --codeowner' . PHP_EOL);
             exit(1);
         }

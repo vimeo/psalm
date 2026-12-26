@@ -45,7 +45,7 @@ use function array_values;
 use function in_array;
 use function is_string;
 use function preg_match;
-use function strpos;
+use function str_contains;
 use function strtolower;
 
 use const PHP_INT_MAX;
@@ -83,7 +83,10 @@ final class TryAnalyzer
         }
 
         if ($stmt->finally) {
-            $try_context->finally_scope = new FinallyScope($try_context->vars_in_scope, $context->try_scope);
+            $try_context->finally_scope = new FinallyScope(
+                Context::copyVarsInScope($try_context->vars_in_scope),
+                $context->try_scope,
+            );
         }
 
         $assigned_var_ids = $try_context->assigned_var_ids;
@@ -167,7 +170,7 @@ final class TryAnalyzer
         $try_context->vars_possibly_in_scope = $context->vars_possibly_in_scope;
         // what was checked before the try does not hold in a catch for a variable the body changed
         $try_scope->addChanges($context->parent_remove_vars);
-        $try_context->parent_remove_vars = $try_scope->parent_remove_vars;
+        $try_context->markVarsChangedWith($try_scope->parent_remove_vars);
         $try_context->possibly_thrown_exceptions = $context->possibly_thrown_exceptions;
 
         $try_leaves_loop = $context->loop_scope && ScopeAnalyzer::leavesScope($context->loop_scope->final_actions);
@@ -314,7 +317,7 @@ final class TryAnalyzer
             $try_context->finally_scope?->addVarsAtExit($catch_context->vars_in_scope, $statements_analyzer->codebase);
         }
 
-        if ($continuing_catch_contexts) {
+        if ($continuing_catch_contexts !== []) {
             // after the try, the records of the body hold only merged with those of the catches that go on
             IfElseAnalyzer::mergeArraysBeforeItemWrites(
                 $context,
@@ -369,6 +372,9 @@ final class TryAnalyzer
         return null;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function createTryScope(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\TryCatch $stmt,
@@ -709,8 +715,8 @@ final class TryAnalyzer
         foreach ($catch_context->vars_in_scope as $var_id => $type) {
             if (!isset($old_context->vars_in_scope[$var_id])
                 && ($var_id[0] ?? '') !== '#'
-                && (strpos($var_id, '->') !== false || strpos($var_id, '::$') !== false)
-                && strpos($var_id, '[') === false
+                && (str_contains($var_id, '->') || str_contains($var_id, '::$'))
+                && !str_contains($var_id, '[')
             ) {
                 // a property or a memoized call is not a variable that may not be defined: what the body only
                 // fetched or checked is not known where it threw, what it assigned is
@@ -1048,7 +1054,10 @@ final class TryAnalyzer
         $finally_context->possibly_assigned_var_ids = [];
         $finally_context->possibly_thrown_exceptions = [];
 
-        $finally_context->vars_in_scope = $finally_scope->vars_in_scope;
+        // __clone() only separates the variables of a context with references
+        $finally_context->vars_in_scope = $finally_context->references_in_scope === []
+            ? Context::copyVarsWithoutReferences($finally_scope->vars_in_scope)
+            : $finally_scope->vars_in_scope;
 
         // the finally may run from anywhere in the body: dropped without marking them changed, the clauses
         // still hold after the try, which is only reached from the end of the body or of a catch
@@ -1579,8 +1588,8 @@ final class TryAnalyzer
      */
     private static function isProperty(string $var_id): bool
     {
-        return (strpos($var_id, '->') !== false || strpos($var_id, '::$') !== false)
-            && strpos($var_id, '[') === false;
+        return (str_contains($var_id, '->') || str_contains($var_id, '::$'))
+            && !str_contains($var_id, '[');
     }
 
     /**

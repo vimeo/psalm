@@ -849,7 +849,8 @@ $d = getList();
 assert(count($d) < 500); // $d: list<int>
 ```
 
-`array_merge()` and `array_replace()` also return a shape of up to this many keys when they add no item under a new int key.
+`array_merge()` and `array_replace()` also return a shape of up to this many keys when they add no item under a new int key,
+and so does `array_fill()` with literal arguments.
 
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
 
@@ -1129,7 +1130,8 @@ Optional. If your codebase uses global variables that are accessed with the `glo
 </globals>
 ```
 
-In a function, `global` gives the variable this type, whatever the file scope assigned to it:
+In a function, `global` gives the variable this type, whatever the file scope assigned to it, unless an inline `@var` or a
+`@global` tag of the function gives another:
 ```php
 // <var name="x" type="int|null" />
 $x = null;

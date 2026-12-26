@@ -37,6 +37,7 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateLowerBoundInference;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
@@ -117,7 +118,7 @@ final class NewAnalyzer extends CallAnalyzer
      * @return non-empty-list<array{string, string}>
      * @psalm-pure
      */
-    private static function getTemplatesGivenTo(
+    public static function getTemplatesGivenTo(
         string $fq_class_name,
         string $template_name,
         ?array $template_extended_params,
@@ -803,7 +804,7 @@ final class NewAnalyzer extends CallAnalyzer
             null,
             self::resolveStaticPropertyAssertionClasses(
                 self::getAssertionsOnArgs(
-                    self::markUnknownClasses($method_storage->assertions, $template_result, $stmt),
+                    self::markUnknownClasses($method_storage->assertions, $template_result, $stmt, $method_storage),
                     $method_storage,
                     $args,
                     $statements_analyzer->node_data,
@@ -1374,6 +1375,7 @@ final class NewAnalyzer extends CallAnalyzer
      * null when none were.
      *
      * @return CapabilitySet|null
+     * @psalm-pure
      */
     public static function getCalleeCapabilities(PhpParser\Node $stmt): ?int
     {
@@ -1869,47 +1871,64 @@ final class NewAnalyzer extends CallAnalyzer
 
             $new_types[] = new Union([$constructed_type]);
 
-            $fq_class_name = $class_type instanceof TTemplateParamClass
-                ? $class_type->as_type?->value
-                : ($constructed_type instanceof TNamedObject ? $constructed_type->value : null);
+            $fq_class_names = [];
+
+            if ($class_type instanceof TTemplateParamClass) {
+                $bound_objects = $class_type->getBoundNamedObjects();
+                if ($bound_objects !== null) {
+                    foreach ($bound_objects as $bound_object) {
+                        $fq_class_names[] = $bound_object->value;
+                    }
+                }
+            } elseif ($constructed_type instanceof TNamedObject) {
+                $fq_class_names[] = $constructed_type->value;
+            }
 
             // no class extends these
             $can_extend = !$class_type instanceof TLiteralClassString
                 && !$class_type instanceof TAnonymousClassInstance;
 
-            if ($fq_class_name !== null) {
-                // marks the constructor as used
-                $codebase->methodExists(
-                    new MethodIdentifier($fq_class_name, '__construct'),
-                    $context->calling_method_id,
-                    $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null,
-                    $statements_analyzer,
-                    $statements_analyzer->getFilePath(),
-                );
+            if ($fq_class_names !== []) {
+                foreach ($fq_class_names as $fq_class_name) {
+                    // marks the constructor as used
+                    $codebase->methodExists(
+                        new MethodIdentifier($fq_class_name, '__construct'),
+                        $context->calling_method_id,
+                        $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null,
+                        $statements_analyzer,
+                        $statements_analyzer->getFilePath(),
+                    );
 
-                if ($can_extend) {
-                    self::checkDynamicInstantiationIsSafe(
+                    if ($can_extend) {
+                        self::checkDynamicInstantiationIsSafe(
+                            $statements_analyzer,
+                            $context,
+                            $stmt,
+                            $class_type,
+                            $fq_class_name,
+                            $unsafe_instantiation_reported,
+                        );
+                    }
+
+                    self::checkDynamicConstructorPurity(
                         $statements_analyzer,
                         $context,
                         $stmt,
-                        $class_type,
                         $fq_class_name,
-                        $unsafe_instantiation_reported,
+                        $can_extend,
                     );
                 }
+
+                continue;
             }
 
             self::checkDynamicConstructorPurity(
                 $statements_analyzer,
                 $context,
                 $stmt,
-                $fq_class_name,
+                null,
                 $can_extend,
             );
-
-            if ($fq_class_name !== null) {
-                continue;
-            }
 
             if ($class_type instanceof TString
                 && !$class_type instanceof TClassString
@@ -1927,7 +1946,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
         }
 
-        return $new_types ? Type::combineUnionTypeArray($new_types, $codebase) : null;
+        return $new_types !== [] ? Type::combineUnionTypeArray($new_types, $codebase) : null;
     }
 
     /**
@@ -2476,6 +2495,31 @@ final class NewAnalyzer extends CallAnalyzer
             );
             $generic_param_type = null;
 
+            $type_lower_bound = $codebase->type_template_lower_bounds->getForClass(
+                array_key_first($base_type),
+                $template_name,
+                $storage,
+            );
+
+            // what the object is created with, also through a parent template an inherited constructor takes
+            // (`new Holder(1)` is a `Holder<1|Cat>`)
+            if ($type_lower_bound !== null) {
+                $type = TemplateLowerBoundInference::inferTemplate(
+                    $statements_analyzer,
+                    $type_lower_bound,
+                    self::getArgumentBounds($templates, $lower_bounds, $method_storage),
+                    self::getTemplateBounds($templates, $template_result->upper_bounds),
+                    isset($storage->template_defaults[$template_name], $unconstrainable_templates[$template_name]),
+                    $template_name,
+                    new CodeLocation($statements_analyzer, $stmt),
+                    $fq_class_name . '::__construct',
+                );
+
+                if ($type !== null && !isset($storage->template_contravariants[count($generic_param_types)])) {
+                    $lower_bounds[$template_name][$fq_class_name] = [new TemplateBound($type)];
+                }
+            }
+
             if (isset($storage->template_contravariants[count($generic_param_types)])) {
                 // a contravariant template is the most general type the arguments allow: what all of them let it
                 // take, the type an invariant argument pins it to (`Box<T>`) and the parameter of each callback, or
@@ -2493,7 +2537,7 @@ final class NewAnalyzer extends CallAnalyzer
                     }
                 }
 
-                if ($equality_bounds) {
+                if ($equality_bounds !== []) {
                     $generic_param_type = TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
                         $equality_bounds,
                         $codebase,

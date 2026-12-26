@@ -456,6 +456,22 @@ final class DataFlowNode implements Stringable
     }
 
     /**
+     * Whether the node of the unspecialized id $id is one of what a call gives the body of a function-like: an argument
+     * (see getForMethodArgument()), or what a callable passed returns (see getForCallableParamReturn())
+     *
+     * @psalm-pure
+     */
+    public static function isGivenToBody(string $id): bool
+    {
+        // not what the body gives a callable: `f#1 call#1`
+        return preg_match(
+            '/(?<! call)#\d+(?: call|(?: for [^ ]+)?(?:' . self::VARIADIC_ARGUMENTS . ')?(?:'
+                . self::OBJECT_ARGUMENTS . ')?)$/D',
+            $id,
+        ) === 1;
+    }
+
+    /**
      * The id of the function-like $function_id, without the suffix of a body analyzed for an inheriting class (see
      * $method_suffixes): `a::m for B` => `a::m`
      *

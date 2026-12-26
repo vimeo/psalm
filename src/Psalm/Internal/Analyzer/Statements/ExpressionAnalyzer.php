@@ -180,7 +180,7 @@ final class ExpressionAnalyzer
             $context->inside_isset = true;
         }
 
-        if ($suppressed_issues) {
+        if ($suppressed_issues !== []) {
             $statements_analyzer->removeSuppressedIssues($suppressed_issues);
         }
 

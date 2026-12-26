@@ -524,7 +524,7 @@ final class FormulaGenerator
             );
         }
 
-        if (!$clauses) {
+        if ($clauses === []) {
             $possibilities = [$conditional_ref => [(string) $truthy => $truthy]];
             $non_empty_string_comparison = AssertionFinder::getOneWayNonEmptyStringLengthComparison(
                 $conditional,
@@ -625,7 +625,7 @@ final class FormulaGenerator
         // value that follows the assignment
         $right_assigned_ids = self::getAssignedTargetIds($right, $this_class_name, self::getNodeData($source));
 
-        if ($right_assigned_ids) {
+        if ($right_assigned_ids !== []) {
             $left_clauses = self::renameAssignedHaystacks(
                 self::withoutClausesMentioning($left_clauses, $right_assigned_ids),
                 $right_assigned_ids,
@@ -658,7 +658,7 @@ final class FormulaGenerator
             ? self::getAssignedVarIds($right, $this_class_name, self::getNodeData($source))
             : [];
 
-        if ($right_assigned_var_ids) {
+        if ($right_assigned_var_ids !== []) {
             $right_clauses = array_map(
                 static fn(Clause $clause): Clause => $clause->wedge || !$clause->reconcilable
                     ? new Clause(
@@ -1529,8 +1529,8 @@ final class FormulaGenerator
             ? self::getClausesOfAssertions($failing, $conditional_object_id, $creating_object_id)
             : [];
 
-        if (!$failing_clauses) {
-            if ($clauses) {
+        if ($failing_clauses === []) {
+            if ($clauses !== []) {
                 return $clauses;
             }
 
@@ -1627,15 +1627,30 @@ final class FormulaGenerator
         PhpParser\Node\Expr $conditional,
         FileSource $source,
     ): ?PhpParser\Node\Expr\BinaryOp {
-        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical) {
+        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+        ) {
             $false_position = AssertionFinder::hasFalseVariable($conditional, self::getNodeData($source));
             $call = $false_position === AssertionFinder::ASSIGNMENT_TO_LEFT ? $conditional->right : $conditional->left;
 
-            return $false_position !== null
-                && $call instanceof PhpParser\Node\Expr\CallLike
-                && self::getNodeData($source)?->getIfTrueAssertions($call) !== null
-                    ? new VirtualNotIdentical($conditional->left, $conditional->right, $conditional->getAttributes())
+            if ($false_position === null || !$call instanceof PhpParser\Node\Expr\CallLike) {
+                return null;
+            }
+
+            [$left, $right, $attributes] = [$conditional->left, $conditional->right, $conditional->getAttributes()];
+
+            if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical) {
+                return self::getNodeData($source)?->getIfTrueAssertions($call) !== null
+                    ? new VirtualNotIdentical($left, $right, $attributes)
                     : null;
+            }
+
+            // every `@psalm-assert-if-false` tag holds where the call returned false, which the negation of what
+            // several say where it didn't can't tell
+            return count(self::getNodeData($source)?->getIfFalseAssertions($call) ?? []) > 1
+                || (self::getNodeData($source)?->getAssertionsOfSomeTargets($call)[1] ?? []) !== []
+                ? new VirtualIdentical($left, $right, $attributes)
+                : null;
         }
 
         if (!$conditional instanceof PhpParser\Node\Expr\BinaryOp
@@ -2169,6 +2184,7 @@ final class FormulaGenerator
      * @param list<Clause> $clauses
      * @param array<string, true> $assigned_ids
      * @return list<Clause>
+     * @psalm-capabilities read-props
      */
     private static function renameAssignedHaystacks(
         array $clauses,

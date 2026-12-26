@@ -122,6 +122,7 @@ final class Populator
         private readonly ClassLikes $classlikes,
         private readonly FileReferenceProvider $file_reference_provider,
         private readonly Progress $progress,
+        private readonly TypeTemplateLowerBounds $type_template_lower_bounds,
     ) {
     }
 
@@ -195,6 +196,8 @@ final class Populator
         foreach ($all_file_storage as $file_storage) {
             $this->populateFileStorage($file_storage);
         }
+
+        $this->type_template_lower_bounds->rebuild();
 
         Perf\Collector::step('populate.dependents');
 
@@ -1137,9 +1140,11 @@ final class Populator
 
         $dependent_classlikes[$fq_classlike_name_lc] = true;
 
-        // a storage populated again still holds the `@method`s it inherited the last time
+        // a storage populated again still holds the `@method`s and method ids it inherited the last time
         self::removeInheritedPseudoMethods($storage);
+        self::removeInheritedMethodIds($storage);
         MethodSignatureInheritor::reset($storage);
+        self::removePseudoMethodsShadowedByStub($storage);
         $this->resolveAliasesOfTemplatedParents($storage);
         $this->populated_storages[$fq_classlike_name_lc] = $storage;
 
@@ -1219,14 +1224,15 @@ final class Populator
             }
         }
 
-        // once every parent is in, so that a method the interface declares or gets from one of them wins over the
-        // `@method` of another, which doesn't have that method
+        // once every parent is in: a method the interface declares wins over the `@method` of any of them, one it
+        // inherits only over the `@method` of a parent that doesn't have that method
         foreach ($parent_interface_storages as $parent_interface_storage) {
             self::inheritPseudoMethods(
                 $storage,
                 $parent_interface_storage,
-                static fn(string $method_name): bool => isset($storage->declaring_method_ids[$method_name])
-                    && !isset($parent_interface_storage->declaring_method_ids[$method_name]),
+                static fn(string $method_name): bool => isset($storage->methods[$method_name])
+                    || (isset($storage->declaring_method_ids[$method_name])
+                        && !isset($parent_interface_storage->declaring_method_ids[$method_name])),
             );
         }
 
@@ -2039,6 +2045,24 @@ final class Populator
         return $visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC;
     }
 
+    /**
+     * A stub may since have declared the method in a nearer ancestor than the one it was inherited from
+     */
+    private static function removeInheritedMethodIds(ClassLikeStorage $storage): void
+    {
+        foreach ($storage->inherited_method_sources as $method_name => $_) {
+            if (!isset($storage->methods[$method_name])) {
+                unset(
+                    $storage->declaring_method_ids[$method_name],
+                    $storage->appearing_method_ids[$method_name],
+                    $storage->inheritable_method_ids[$method_name],
+                );
+            }
+        }
+
+        $storage->inherited_method_sources = [];
+    }
+
     private static function removeInheritedPseudoMethods(ClassLikeStorage $storage): void
     {
         $fq_class_name_lc = strtolower($storage->name);
@@ -2057,6 +2081,48 @@ final class Populator
                 );
             }
         }
+    }
+
+    /**
+     * A stub refines the class it declares: a public method the stub declares replaces the `@method` of the same name
+     * that another declaration of the class has, like a method of the stub replaces the method of that declaration.
+     * The `@method` of the stub itself keeps winning over the method it declares alongside, as in any other class.
+     */
+    private static function removePseudoMethodsShadowedByStub(ClassLikeStorage $storage): void
+    {
+        foreach ($storage->pseudo_methods as $method_name => $pseudo_method) {
+            if (self::isShadowedByStubMethod($storage, $method_name, $pseudo_method)) {
+                unset($storage->pseudo_methods[$method_name], $storage->declaring_pseudo_method_ids[$method_name]);
+            }
+        }
+
+        foreach ($storage->pseudo_static_methods as $method_name => $pseudo_method) {
+            if (self::isShadowedByStubMethod($storage, $method_name, $pseudo_method)) {
+                unset(
+                    $storage->pseudo_static_methods[$method_name],
+                    $storage->declaring_pseudo_static_method_ids[$method_name],
+                );
+            }
+        }
+    }
+
+    /**
+     * Static and instance methods are not told apart: a public method of the class can't be reached through `__call`
+     * or `__callStatic`, whichever of them the `@method` says.
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isShadowedByStubMethod(
+        ClassLikeStorage $storage,
+        string $method_name,
+        MethodStorage $pseudo_method,
+    ): bool {
+        $method = $storage->methods[$method_name] ?? null;
+
+        return $method !== null
+            && $method->stubbed
+            && !$pseudo_method->stubbed
+            && $method->visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC;
     }
 
     /**
