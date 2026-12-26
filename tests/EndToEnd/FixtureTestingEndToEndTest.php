@@ -36,7 +36,7 @@ use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 use const PHP_EOL;
 
-/** @psalm-type Receipt = array{analyzed: list<string>, calls: array<string, array<int, list<array<string, mixed>>>>, issues: list<array<string, mixed>>, failed_policy: null, ...} */
+/** @psalm-type Receipt = array{plugins: list<string>, plugin_files: array<string, string>, analyzed: list<string>, calls: array<string, array<int, list<array<string, mixed>>>>, issues: list<array<string, mixed>>, failed_policy: null, ...} */
 final class FixtureTestingEndToEndTest extends TestCase
 {
     use PsalmRunnerTrait;
@@ -294,7 +294,7 @@ final class FixtureTestingEndToEndTest extends TestCase
             array_slice($receipt, 0, 4),
         );
         $this->assertSame(
-            ['version', 'psalm', 'exit_code', 'plugins', 'analyzed', 'calls', 'issues', 'failed_policy'],
+            ['version', 'psalm', 'exit_code', 'plugins', 'plugin_files', 'analyzed', 'calls', 'issues', 'failed_policy'],
             array_keys($receipt),
         );
         $this->assertNull($receipt['failed_policy']);
@@ -343,6 +343,38 @@ final class FixtureTestingEndToEndTest extends TestCase
         $process = $this->runTests(['--test', '--test-receipt=' . $cold]);
         $this->assertStringEndsWith('/cold.json already exists', trim($process->getErrorOutput()));
         $this->assertSame(1, $process->getExitCode());
+    }
+
+    public function testTheReceiptNamesTheFilesOfThePlugins(): void
+    {
+        $library = (string) file_get_contents($this->dir . '/vendor/library.php');
+        $autoload = (string) file_get_contents($this->dir . '/vendor/autoload.php');
+        $this->write([
+            'fixtures/A.php' => "<?php\n",
+            'other/library.php' => $library,
+            'plugins/FilePlugin.php' => "<?php\nfinal class FilePlugin {}",
+            'plugins/OptionPlugin.php' => "<?php\nfinal class OptionPlugin {}",
+        ]);
+
+        // the autoloader finds the class in another installation that has one of the same name
+        foreach (['vendor', 'other'] as $vendor_dir) {
+            $library = var_export($this->dir . '/' . $vendor_dir . '/library.php', true);
+            $this->write(['vendor/autoload.php' => str_replace("'library.php'", $library, $autoload)]);
+            $receipt = $this->dir . '/' . $vendor_dir . '.json';
+            $this->assertRun(0, '', $this->runTests(
+                ['--test', '--test-receipt=' . $receipt, '--plugin=plugins/OptionPlugin.php'],
+                plugins: '<plugin filename="fixtures/../plugins/FilePlugin.php"/>',
+            ));
+
+            $receipt = $this->readReceipt($receipt);
+            $this->assertSame(['SuitePlugin'], $receipt['plugins']);
+            $this->assertSame([
+                'SuitePlugin' => (string) realpath($this->dir . '/' . $vendor_dir . '/library.php'),
+                $this->dir . DIRECTORY_SEPARATOR . 'fixtures/../plugins/FilePlugin.php'
+                    => (string) realpath($this->dir . '/plugins/FilePlugin.php'),
+                'plugins/OptionPlugin.php' => (string) realpath($this->dir . '/plugins/OptionPlugin.php'),
+            ], $receipt['plugin_files']);
+        }
     }
 
     public function testTaintAnalysis(): void
@@ -731,6 +763,7 @@ final class FixtureTestingEndToEndTest extends TestCase
         string $attributes = self::ATTRIBUTES,
         array $env = [],
         string $issue_handlers = '',
+        string $plugins = '',
     ): Process {
         $this->write(['psalm.xml' => <<<XML
             <psalm $attributes allFunctionsGlobal="true" cacheDirectory="cache" errorBaseline="baseline.xml">
@@ -741,7 +774,7 @@ final class FixtureTestingEndToEndTest extends TestCase
                     <file name="Extra.php"/>
                     <ignoreFiles allowMissingFiles="true"><file name="fixtures/Ignored.inc"/></ignoreFiles>
                 </projectFiles>
-                <plugins><pluginClass class="SuitePlugin"/></plugins>
+                <plugins>$plugins<pluginClass class="SuitePlugin"/></plugins>
                 <issueHandlers><UndefinedGlobalVariable errorLevel="info"/>$issue_handlers</issueHandlers>
             </psalm>
             XML]);
