@@ -16,6 +16,7 @@ use function error_get_last;
 use function error_reporting;
 use function fwrite;
 use function get_included_files;
+use function getmypid;
 use function implode;
 use function in_array;
 use function ini_set;
@@ -46,9 +47,10 @@ final class ErrorHandler
     private static string $args = '';
 
     /**
-     * What the code of the project that is running does, and how many files were included before it ran
+     * What the code of the project that is running does, how many files were included before it ran, and the process
+     * it runs in
      *
-     * @var array{description: string, included_files: int}|null
+     * @var array{description: string, included_files: int, pid: int|false}|null
      */
     private static ?array $project_code = null;
 
@@ -97,7 +99,11 @@ final class ErrorHandler
         }
 
         $outer_project_code = self::$project_code;
-        self::$project_code = ['description' => $description, 'included_files' => count(get_included_files())];
+        self::$project_code = [
+            'description' => $description,
+            'included_files' => count(get_included_files()),
+            'pid' => getmypid(),
+        ];
 
         try {
             return $f();
@@ -120,7 +126,8 @@ final class ErrorHandler
      */
     private static function reportProjectCodeThatEndedTheProcess(): void
     {
-        if (self::$project_code === null) {
+        // a process that the code forked, or a worker that it made Psalm fork, may end
+        if (self::$project_code === null || self::$project_code['pid'] !== getmypid()) {
             return;
         }
 

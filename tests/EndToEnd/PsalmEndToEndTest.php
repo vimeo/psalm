@@ -157,7 +157,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
     }
 
     /**
-     * @return iterable<string, array{array<string, string>, string}>
+     * @return iterable<string, array{0: array<string, string>, 1: string, 2?: list<string>}>
      * @psalm-pure
      */
     public static function provideProjectCodeThatEndsTheProcess(): iterable
@@ -216,6 +216,47 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             ],
             'loading the plugin file %aPlugin.php: the code it ran called exit() or die().'
                 . ' The last file it included is %aPlugin.php',
+        ];
+        $plugin = static fn(string $interface, string $methods): array => [
+            'composer.json' => '{"autoload":{"classmap":["lib/"],"files":["boot.php"]}}',
+            'psalm.xml' => $config('<pluginClass class="Plugin"/>'),
+            'lib/Plugin.php' => "<?php\nfinal class Plugin implements Psalm\\Plugin\\$interface {\n$methods\n}\n",
+        ];
+
+        yield 'exit in the constructor of a plugin' => [
+            $plugin('PluginInterface', 'public function __construct() { exit(0); }'),
+            'constructing the plugin Plugin: the code it ran called exit() or die().',
+        ];
+        yield 'exit where a plugin registers its hooks' => [
+            $plugin(
+                'PluginEntryPointInterface',
+                'public function __invoke($registration, $config = null): void { exit(0); }',
+            ),
+            'initializing the plugin Plugin: the code it ran called exit() or die().',
+        ];
+        yield 'exit where a plugin adds file extensions' => [
+            $plugin(
+                'PluginFileExtensionsInterface',
+                'public function processFileExtensions($extensions, $config = null): void { exit(0); }',
+            ),
+            'getting the file extensions of the plugin Plugin: the code it ran called exit() or die().',
+        ];
+        yield 'exit where a plugin names the issues it fixes' => [
+            $plugin(
+                'PluginFixableIssuesInterface',
+                'public function getFixableIssues($config = null): array { exit(0); }',
+            ),
+            'getting the fixable issues of the plugin Plugin: the code it ran called exit() or die().',
+            ['--alter', '--issues=all', '--dry-run'],
+        ];
+        yield 'exit in a hook that runs before the analysis' => [
+            $plugin(
+                'PluginEntryPointInterface, Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface',
+                "public static function afterCodebasePopulated(\$event): void { exit(0); }\n"
+                    . 'public function __invoke($registration, $config = null): void {'
+                    . ' $registration->registerHooksFromClass(self::class); }',
+            ),
+            'running Plugin::afterCodebasePopulated(): the code it ran called exit() or die().',
         ];
         yield 'exit in the class of a plugin another autoloader finds' => [
             [
@@ -285,10 +326,14 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     /**
      * @param array<string, string> $files
+     * @param list<string> $options
      */
     #[DataProvider('provideProjectCodeThatEndsTheProcess')]
-    public function testProjectCodeThatEndsTheProcessIsReported(array $files, string $expected): void
-    {
+    public function testProjectCodeThatEndsTheProcessIsReported(
+        array $files,
+        string $expected,
+        array $options = [],
+    ): void {
         $project_dir = TemporaryDirectory::create('PsalmEndToEndExitingAutoloader_');
         mkdir($project_dir . '/src');
         mkdir($project_dir . '/lib');
@@ -310,7 +355,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
                 ->mustRun();
 
             $analysis = self::newProcess(
-                [PHP_BINARY, $this->psalm, '--no-cache', '--no-progress'],
+                [PHP_BINARY, $this->psalm, '--no-cache', '--no-progress', ...$options],
                 $project_dir,
                 self::agentEnvVarsToUnset(),
             );
@@ -325,6 +370,58 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             $analysis->getErrorOutput(),
             $analysis->getOutput(),
         );
+    }
+
+    #[RequiresPhpExtension('pcntl')]
+    public function testAProcessThatAPluginForksMayEnd(): void
+    {
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndForkingPlugin_');
+        mkdir($project_dir . '/src');
+
+        try {
+            $files = [
+                'src/a.php' => "<?php\nfunction f(): int { return 1; }\n",
+                'Plugin.php' => <<<'PHP'
+                    <?php
+                    final class Plugin implements \Psalm\Plugin\PluginEntryPointInterface
+                    {
+                        public function __invoke($registration, $config = null): void
+                        {
+                            $pid = pcntl_fork();
+                            if ($pid === 0) {
+                                exit(0);
+                            }
+                            pcntl_waitpid($pid, $status);
+                            fwrite(STDERR, 'the fork ended with ' . pcntl_wexitstatus($status));
+                        }
+                    }
+
+                    PHP,
+                'composer.json' => '{"autoload":{"classmap":["Plugin.php"]}}',
+                'psalm.xml' => '<?xml version="1.0"?><psalm findUnusedCode="false">'
+                    . '<projectFiles><directory name="src"/></projectFiles>'
+                    . '<plugins><pluginClass class="Plugin"/></plugins></psalm>',
+            ];
+            foreach ($files as $file => $contents) {
+                file_put_contents($project_dir . '/' . $file, $contents);
+            }
+
+            self::newProcess(['composer', 'dump-autoload', '--no-interaction', '--no-plugins'], $project_dir)
+                ->mustRun();
+
+            $analysis = self::newProcess(
+                [PHP_BINARY, $this->psalm, '--no-cache', '--no-progress'],
+                $project_dir,
+                self::agentEnvVarsToUnset(),
+            );
+            $analysis->run();
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertSame(0, $analysis->getExitCode(), $analysis->getOutput() . $analysis->getErrorOutput());
+        $this->assertStringContainsString('the fork ended with 0', $analysis->getErrorOutput());
+        $this->assertStringNotContainsString('Psalm stopped', $analysis->getErrorOutput());
     }
 
     /**

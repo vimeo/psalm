@@ -2713,7 +2713,12 @@ final class Config
                 continue;
             }
             try {
-                $plugin->processFileExtensions($socket, $pluginConfig);
+                ErrorHandler::runProjectCode(
+                    'getting the file extensions of the plugin ' . $pluginClassName,
+                    static function () use ($plugin, $socket, $pluginConfig): void {
+                        $plugin->processFileExtensions($socket, $pluginConfig);
+                    },
+                );
             } catch (Throwable $t) {
                 throw new ConfigException(
                     'Failed to process plugin file extensions ' . $pluginClassName,
@@ -2753,7 +2758,12 @@ final class Config
             }
 
             try {
-                foreach ($plugin->getFixableIssues($plugin_class_entry['config']) as $issue_class) {
+                $issue_classes = ErrorHandler::runProjectCode(
+                    'getting the fixable issues of the plugin ' . $plugin_class_name,
+                    static fn(): array => $plugin->getFixableIssues($plugin_class_entry['config']),
+                );
+
+                foreach ($issue_classes as $issue_class) {
                     $issue_types[] = self::getFixableIssueType($issue_class);
                 }
             } catch (Throwable $t) {
@@ -2809,7 +2819,12 @@ final class Config
 
             try {
                 $perf_start = Perf\Collector::$enabled ? Perf\Collector::nowNs() : 0;
-                $plugin($socket, $plugin_config);
+                ErrorHandler::runProjectCode(
+                    'initializing the plugin ' . $plugin_class_name,
+                    static function () use ($plugin, $socket, $plugin_config): void {
+                        $plugin($socket, $plugin_config);
+                    },
+                );
 
                 if ($perf_start !== 0) {
                     Perf\Collector::pluginInit($plugin_class_name, $perf_start);
@@ -2909,7 +2924,10 @@ final class Config
             if (!is_a($pluginClassName, PluginInterface::class, true)) {
                 throw new UnexpectedValueException($pluginClassName . ' is not a PluginInterface implementation');
             }
-            $this->plugins[$pluginClassName] = new $pluginClassName;
+            $this->plugins[$pluginClassName] = ErrorHandler::runProjectCode(
+                'constructing the plugin ' . $pluginClassName,
+                static fn(): PluginInterface => new $pluginClassName,
+            );
             return $this->plugins[$pluginClassName];
         } catch (Throwable $e) {
             throw new ConfigException('Failed to load plugin ' . $pluginClassName, 0, $e);
