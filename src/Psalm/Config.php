@@ -2718,6 +2718,7 @@ final class Config
                     static function () use ($plugin, $socket, $pluginConfig): void {
                         $plugin->processFileExtensions($socket, $pluginConfig);
                     },
+                    may_fork: true,
                 );
             } catch (Throwable $t) {
                 throw new ConfigException(
@@ -2766,6 +2767,7 @@ final class Config
                             $issue_types[] = self::getFixableIssueType($issue_class);
                         }
                     },
+                    may_fork: true,
                 );
             } catch (Throwable $t) {
                 throw new ConfigException(
@@ -2825,6 +2827,7 @@ final class Config
                     static function () use ($plugin, $socket, $plugin_config): void {
                         $plugin($socket, $plugin_config);
                     },
+                    may_fork: true,
                 );
 
                 if ($perf_start !== 0) {
@@ -2874,6 +2877,7 @@ final class Config
                     static function () use ($plugin, $socket): void {
                         $plugin($socket);
                     },
+                    may_fork: true,
                 );
 
                 if ($perf_start !== 0) {
@@ -2933,6 +2937,7 @@ final class Config
             $this->plugins[$pluginClassName] = ErrorHandler::runProjectCode(
                 'constructing the plugin ' . $pluginClassName,
                 static fn(): PluginInterface => new $pluginClassName,
+                may_fork: true,
             );
             return $this->plugins[$pluginClassName];
         } catch (Throwable $e) {

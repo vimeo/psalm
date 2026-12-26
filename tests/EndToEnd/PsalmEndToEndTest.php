@@ -413,6 +413,28 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
     }
 
     #[DataProvider('provideDisabledFunctions')]
+    public function testAnExitInTheAutoloaderIsReported(string $disabled_functions): void
+    {
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndExitingAutoloader_');
+        mkdir($project_dir . '/vendor');
+        file_put_contents($project_dir . '/vendor/autoload.php', "<?php\nexit(0);\n");
+
+        try {
+            $analysis = self::newProcess(
+                [PHP_BINARY, '-d', 'disable_functions=' . $disabled_functions, $this->psalm, '--no-cache'],
+                $project_dir,
+                self::agentEnvVarsToUnset(),
+            );
+            $analysis->run();
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertSame(1, $analysis->getExitCode(), $analysis->getErrorOutput());
+        $this->assertStringContainsString('Psalm stopped while loading the autoloader', $analysis->getErrorOutput());
+    }
+
+    #[DataProvider('provideDisabledFunctions')]
     #[RequiresPhpExtension('pcntl')]
     #[RequiresPhpExtension('posix')]
     public function testAProcessThatAPluginForksMayEnd(string $disabled_functions): void

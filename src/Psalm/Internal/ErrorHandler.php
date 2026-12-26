@@ -49,10 +49,10 @@ final class ErrorHandler
     private static string $args = '';
 
     /**
-     * What the code of the project that is running does, how many files were included before it ran, and the process
-     * it runs in
+     * What the code of the project that is running does, how many files were included before it ran, the process it
+     * runs in, and whether it may fork others
      *
-     * @var array{description: string, included_files: int, pid: int|null}|null
+     * @var array{description: string, included_files: int, pid: int|null, may_fork: bool}|null
      */
     private static ?array $project_code = null;
 
@@ -91,9 +91,11 @@ final class ErrorHandler
      * @template T
      * @param string $description What the code does, as in "Psalm stopped while <description>"
      * @param callable():T $f
+     * @param bool $may_fork Whether an exit is ignored, rather than reported, if Psalm can't tell that it isn't the
+     *                       end of a process that the code forked: where disable_functions hides the process id
      * @return T
      */
-    public static function runProjectCode(string $description, callable $f)
+    public static function runProjectCode(string $description, callable $f, bool $may_fork = false)
     {
         if (!self::$shutdown_function_registered) {
             self::$shutdown_function_registered = true;
@@ -105,6 +107,7 @@ final class ErrorHandler
             'description' => $description,
             'included_files' => count(get_included_files()),
             'pid' => self::getProcessId(),
+            'may_fork' => $may_fork,
         ];
 
         try {
@@ -130,10 +133,10 @@ final class ErrorHandler
     {
         $pid = self::getProcessId();
 
-        // a process that the code forked, or a worker that it made Psalm fork, may end: without an id it could be one
+        // a process that the code forked, or a worker that it made Psalm fork, may end
         if (self::$project_code === null
             || self::$project_code['pid'] !== $pid
-            || ($pid === null && function_exists('pcntl_fork'))
+            || ($pid === null && self::$project_code['may_fork'] && function_exists('pcntl_fork'))
         ) {
             return;
         }
