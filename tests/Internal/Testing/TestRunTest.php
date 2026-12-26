@@ -95,12 +95,23 @@ final class TestRunTest extends TestCase
         yield 'no colon, a type of one word' => ['// error Trace'];
         yield 'no colon, a type of one letter with a text' => ['# error X "message"'];
         yield 'no colon, a capital letter' => ['// Error InvalidArgument'];
+        yield 'no colon, a capital letter, a type of one word first' => ['// Error Trace, InvalidArgument'];
+        yield 'no colon, a capital letter, a type of one word last' => ['// Error InvalidArgument, Trace'];
+        yield 'no colon, a capital letter, a type of one word with a text' => ['# Error Trace "message"'];
         yield 'a text with a comma and quotes' => ['// errors: InvalidArgument "a, "b" c", Trace'];
-        yield 'a word that is no type in a marker' => ['// error: invalid state'];
+        yield 'a sentence after the exact word' => ['// error: invalid state'];
+        yield 'a sentence after a capital letter' => ['// Error: invalid state'];
+        yield 'a capital letter, a comma at the end' => ['// Error: InvalidArgument,'];
+        yield 'a capital letter, two words' => ['// Error: A B'];
+        yield 'a capital letter, no items' => ['// Error:'];
+        yield 'a capital letter, an open text' => ['// Error: InvalidArgument "expects int'];
+        yield 'capital letters, an empty item' => ['# ERROR: A, , B'];
         yield 'a static call after the exact word' => ['// error::clear();'];
         yield 'no colon, a text' => ['// error InvalidArgument "expects int"'];
         yield 'no colon, a list' => ['// error InvalidArgument, MixedArgument'];
-        yield 'another separator' => ['// error; InvalidArgument'];
+        yield 'a semicolon' => ['// error; InvalidArgument'];
+        yield 'an equals sign' => ['// error=InvalidArgument'];
+        yield 'an equals sign, a list' => ['// error = InvalidArgument, Trace "message"'];
         yield 'three slashes' => ['/// error: InvalidArgument'];
         yield 'two hashes' => ['## error: InvalidArgument'];
         yield 'a block comment without a colon' => ['/* error InvalidArgument */'];
@@ -123,7 +134,6 @@ final class TestRunTest extends TestCase
         yield 'a sentence' => ['// errors are fine here'];
         yield 'a sentence with a colon' => ['// error handling: the plugin has none'];
         yield 'a compound with a colon' => ['// error-prone: the type is lost'];
-        yield 'a sentence after a capital letter' => ['// Error: invalid state'];
         yield 'a sentence after an abbreviation' => ['// err: retry'];
         yield 'a sentence after the plural' => ['// errors: what the plugin reports'];
         yield 'a sentence after a typo in the first letter' => ['// eerror: retry'];
@@ -133,6 +143,9 @@ final class TestRunTest extends TestCase
         yield 'a label without items' => ['// Errors:'];
         yield 'a heading' => ['// Error Handling'];
         yield 'a heading in a block comment' => ['/* Error Codes */'];
+        yield 'an assignment' => ['// $error = InvalidArgument::class;'];
+        yield 'an assignment to a constant' => ['// ERROR = InvalidArgument::class;'];
+        yield 'a comparison' => ['// error == InvalidArgument'];
         yield 'a sentence with a type of one word' => ['// error Trace is not reported here'];
         yield 'a sentence with an issue type' => ['// Error InvalidArgument is not reported here'];
         yield 'a sentence with an issue type and a comma' => [

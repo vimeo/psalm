@@ -126,7 +126,6 @@ final class FixtureTestingEndToEndTest extends TestCase
                 // Errors::clear();
                 # errno: 2 (No such file or directory)
                 // err: retry
-                // Error: invalid state
                 // Error Handling
                 ids();
                 PHP,
