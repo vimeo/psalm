@@ -112,6 +112,7 @@ require_once __DIR__ . '/../../IssueBuffer.php';
 require_once __DIR__ . '/../../Report.php';
 require_once __DIR__ . '/IdeDetector.php';
 require_once __DIR__ . '/OverlayExitGuard.php';
+require_once __DIR__ . '/TestExitGuard.php';
 require_once __DIR__ . '/../Perf/Collector.php';
 require_once __DIR__ . '/../Mcp/ProcessGroup.php';
 
@@ -307,6 +308,8 @@ final class Psalm
 
         $vendor_dir = CliUtils::getVendorDir($current_dir);
 
+        self::armTestExitGuard($options, $args);
+
         // capture environment before registering autoloader (it may destroy it)
         IssueBuffer::captureServer($_SERVER);
 
@@ -375,28 +378,21 @@ final class Psalm
 
         if (isset($options['set-baseline'])) {
             if (is_array($options['set-baseline'])) {
-                fwrite(STDERR, 'Only one baseline file can be created at a time' . PHP_EOL);
-                exit(1);
+                CliUtils::rejectUsage('Only one baseline file can be created at a time');
             }
 
             if (!$config->allow_add_baseline_entries) {
-                fwrite(
-                    STDERR,
+                CliUtils::rejectUsage(
                     'Cannot create the baseline: the config sets allowAddBaselineEntries="false". Fix the issues'
-                        . ' instead; --update-baseline removes the fixed ones from the baseline' . PHP_EOL,
+                        . ' instead; --update-baseline removes the fixed ones from the baseline',
                 );
-                exit(1);
             }
         }
 
         // creating or updating the baseline is maintenance, so it doesn't check the type coverage
         if (isset($options['set-baseline']) || isset($options['update-baseline'])) {
             if ($min_type_coverage !== null) {
-                fwrite(
-                    STDERR,
-                    'Cannot check the minimum type coverage when creating or updating the baseline' . PHP_EOL,
-                );
-                exit(1);
+                CliUtils::rejectUsage('Cannot check the minimum type coverage when creating or updating the baseline');
             }
 
             $config->min_type_coverage = null;
@@ -411,7 +407,7 @@ final class Psalm
             );
         }
 
-        $receipt_path = self::initTest($options, $args, $paths_to_check !== null, $overlay_cwd);
+        $receipt_path = self::initTest($options, $paths_to_check !== null, $overlay_cwd);
 
         if ($paths_to_check !== null && isset($options['min-type-coverage'])) {
             fwrite(STDERR, 'Cannot check the minimum type coverage when checking specific files' . PHP_EOL);
@@ -485,12 +481,10 @@ final class Psalm
         if (isset($options['record-references'])
             && ($paths_to_check !== null || !$providers->file_reference_provider->cache?->writesToDisk())
         ) {
-            fwrite(
-                STDERR,
+            CliUtils::rejectUsage(
                 '--record-references needs a full run that writes the cache: no paths, no --init, no --no-cache or'
-                    . ' --no-reference-cache, no noCache="true" in the config' . PHP_EOL,
+                    . ' --no-reference-cache, no noCache="true" in the config',
             );
-            exit(1);
         }
 
         if ($config->read_only_cache && $providers->file_storage_provider->cache?->isCold() === true) {
@@ -752,12 +746,10 @@ final class Psalm
         $threads = is_string($options[$name]) ? ThreadCount::parse($options[$name]) : null;
 
         if ($threads === null) {
-            fwrite(
-                STDERR,
+            CliUtils::rejectUsage(
                 '--' . $name . ' must be ' . ThreadCount::VALUES . ', got '
-                    . (is_string($options[$name]) ? '"' . $options[$name] . '"' : 'several values') . PHP_EOL,
+                    . (is_string($options[$name]) ? '"' . $options[$name] . '"' : 'several values'),
             );
-            exit(1);
         }
 
         return $threads;
@@ -823,15 +815,30 @@ final class Psalm
     }
 
     /**
-     * @param array<string, false|list<false|string>|string> $options
      * @param list<string> $args
+     */
+    private static function armTestExitGuard(array $options, array $args): void
+    {
+        if (self::hasValue($options['test'] ?? null)
+            || in_array('--test', CliUtils::getDroppedOptions($args, self::SHORT_OPTIONS, self::LONG_OPTIONS), true)
+        ) {
+            fwrite(STDERR, '--test takes no value' . PHP_EOL);
+            exit(1);
+        }
+
+        if (isset($options['test']) && !isset($options['v'])) {
+            TestExitGuard::arm();
+        }
+    }
+
+    /**
+     * @param array<string, false|list<false|string>|string> $options
      * @param-out array<string, false|list<false|string>|string> $options
      * @return ?string the absolute path of the receipt that `--test-receipt=PATH` asks for
      */
-    private static function initTest(array &$options, array $args, bool $has_paths, string $cwd): ?string
+    private static function initTest(array &$options, bool $has_paths, string $cwd): ?string
     {
-        // getOptions() drops an empty value, as getopt() does
-        $test = in_array('--test=', $args, true) ? '' : $options['test'] ?? null;
+        $test = $options['test'] ?? null;
         $receipt = $options['test-receipt'] ?? null;
 
         if ($test === null && $receipt === null) {
@@ -841,7 +848,6 @@ final class Psalm
         $path = is_string($receipt) ? Path::makeAbsolute($receipt, $cwd) : null;
         $error = match (true) {
             $test === null => '--test-receipt needs --test',
-            $test !== false => '--test takes no value',
             $path === null && $receipt !== null => '--test-receipt takes one path',
             $path !== null && file_exists($path) => $path . ' already exists',
             $has_paths || isset($options['set-baseline']) || isset($options['update-baseline'])
@@ -853,22 +859,18 @@ final class Psalm
         };
 
         if ($error !== null) {
-            fwrite(STDERR, $error . PHP_EOL);
-            exit(1);
+            CliUtils::rejectUsage($error);
         }
 
         // the baseline hides errors, and a server must not reuse the issues of this run, which hold its witnesses
         $options['ignore-baseline'] = false;
         $options['no-reference-cache'] = false;
 
-        // a run that ends before TestRun::finish() checked nothing; the plugins are loaded after this
-        ErrorHandler::setUnfinishedExitStatus(255);
-
         return $path;
     }
 
     /**
-     * @psalm-capabilities read-globals|io
+     * @psalm-capabilities read-globals|write-globals|io
      */
     private static function initOutputFormat(array $options): string
     {
@@ -879,12 +881,10 @@ final class Psalm
         $output_formats = self::getOutputFormats();
 
         if (!in_array($options['output-format'], $output_formats, true)) {
-            fwrite(
-                STDERR,
+            CliUtils::rejectUsage(
                 'Unknown --output-format ' . $options['output-format'] . '. Available formats: '
-                    . implode(', ', $output_formats) . PHP_EOL,
+                    . implode(', ', $output_formats),
             );
-            exit(1);
         }
 
         return $options['output-format'];
@@ -1568,12 +1568,10 @@ final class Psalm
     ): array {
         $skip_taint_analysis = isset($options['no-taint-analysis']);
         if ($skip_taint_analysis && ($run_taint_analysis || isset($options['dump-taint-graph']))) {
-            fwrite(
-                STDERR,
+            CliUtils::rejectUsage(
                 '--no-taint-analysis cannot be combined with --taint-analysis, --track-tainted-input,'
-                    . ' --security-analysis or --dump-taint-graph' . PHP_EOL,
+                    . ' --security-analysis or --dump-taint-graph',
             );
-            exit(1);
         }
 
         $init_source_dir = null;
@@ -1607,8 +1605,7 @@ final class Psalm
                     $options,
                 );
             } catch (ProjectBootstrapException $e) {
-                fwrite(STDERR, $e->getMessage() . PHP_EOL);
-                exit(1);
+                CliUtils::rejectUsage($e->getMessage());
             }
         }
 
@@ -1628,8 +1625,7 @@ final class Psalm
     {
         if (isset($options['use-baseline'])) {
             if (!is_string($options['use-baseline'])) {
-                fwrite(STDERR, '--use-baseline must be a string' . PHP_EOL);
-                exit(1);
+                CliUtils::rejectUsage('--use-baseline must be a string');
             }
 
             $config->error_baseline = $options['use-baseline'];
