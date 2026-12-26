@@ -20,6 +20,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Provider\Providers;
+use Psalm\Internal\Scanner\FileScanner;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\DynamicFunctionStorage;
 use Psalm\Plugin\EventHandler\AfterClassLikeAnalysisInterface;
@@ -66,6 +67,7 @@ use Psalm\Report\ReportOptions;
 use Psalm\StatementsSource;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Tests\Config\Plugin\FixableIssuePlugin;
+use Psalm\Tests\Config\Plugin\NotAFileScanner;
 use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
@@ -83,6 +85,7 @@ use function array_map;
 use function array_unique;
 use function array_values;
 use function basename;
+use function class_exists;
 use function dirname;
 use function get_class;
 use function getcwd;
@@ -4870,6 +4873,146 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->expectExceptionMessageMatches('/TaintedHtml/');
 
         $this->analyzeFile($file_path, new Context());
+    }
+
+    /**
+     * @return array<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function providerConstantFlagsOfJsonEncode(): array
+    {
+        $plugin = '<plugins><plugin filename="examples/plugins/StringChecker.php" /></plugins>';
+        $class_constant = 'final class JsonFlags {
+                    public const HEX = \\JSON_HEX_TAG | \\JSON_HEX_AMP;
+                }';
+
+        return [
+            'classConstantWithAPluginFile' => [$plugin, $class_constant, 'JsonFlags::HEX'],
+            'globalConstantWithAPluginFile' => [$plugin, 'const HEX = \\JSON_HEX_TAG | \\JSON_HEX_AMP;', 'HEX'],
+            'classConstantWithTheScannerOfAnExtension' => [
+                '<fileExtensions>
+                    <extension name=".php" />
+                    <extension name=".tpl" scanner="examples/TemplateScanner.php" />
+                </fileExtensions>',
+                $class_constant,
+                'JsonFlags::HEX',
+            ],
+            'classConstantWithTheCheckerOfAnExtension' => [
+                '<fileExtensions>
+                    <extension name=".php" />
+                    <extension name=".tpl" checker="examples/TemplateChecker.php" />
+                </fileExtensions>',
+                $class_constant,
+                'JsonFlags::HEX',
+            ],
+        ];
+    }
+
+    #[DataProvider('providerConstantFlagsOfJsonEncode')]
+    public function testAFilePluginKeepsTheEscapeOfConstantFlags(
+        string $plugin,
+        string $declaration,
+        string $flags,
+    ): void {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="6"
+                    runTaintAnalysis="true"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    ' . $plugin . '
+                </psalm>',
+            ),
+        );
+
+        // keeps what loading the plugin queues for scanning, as a run does
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php // --taint-analysis
+            ' . $declaration . '
+
+            /** @psalm-taint-source input */
+            function userInput(): string {
+                return "";
+            }
+
+            /** @psalm-taint-sink html $html */
+            function render(string|false $html): void {}
+
+            render(json_encode(userInput(), ' . $flags . '));
+            ',
+        );
+
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testTheScannerOfAnExtensionMustExtendFileScannerAndIsNotLoadedOtherwise(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <fileExtensions>
+                        <extension name=".php" />
+                        <extension name=".tpl" scanner="tests/Config/Plugin/NotAFileScanner.php" />
+                    </fileExtensions>
+                </psalm>',
+            ),
+        );
+
+        try {
+            $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+            $this->fail('A scanner that does not extend FileScanner is accepted');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('This plugin must extend ' . FileScanner::class, $e->getMessage());
+        }
+
+        $this->assertFalse(class_exists(NotAFileScanner::class, false));
+    }
+
+    public function testAPluginFileThatDeclaresNoClassIsRejected(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <plugin filename="tests/Config/Plugin/NoClass.php" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        try {
+            $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+            $this->fail('A plugin file that declares no class is accepted');
+        } catch (ConfigException $e) {
+            $previous = $e->getPrevious();
+            $this->assertInstanceOf(InvalidArgumentException::class, $previous);
+            $this->assertStringContainsString(
+                'Plugins must have at least one class in the file',
+                $previous->getMessage(),
+            );
+        }
     }
 
     public function testTaintStoreOfPlugin(): void
