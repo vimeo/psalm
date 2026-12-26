@@ -3557,6 +3557,27 @@ final class RedundantConditionTest extends TestCase
                         return $o instanceof I;
                     }',
             ],
+            'checkOutsideAConditionThatMayHoldIsNotReported' => [
+                'code' => '<?php
+                    final class A {}
+                    interface I {}
+
+                    function maybe(A|I $a): bool {
+                        return $a instanceof A;
+                    }
+
+                    function negated(A|I $a): bool {
+                        return !($a instanceof A);
+                    }
+
+                    /** @param list<int> $ints */
+                    function maybeIn(array $ints, int $i): bool {
+                        return in_array($i, $ints, true);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'instanceofOfAClassStringVariableNarrowsToItsBound' => [
                 'code' => '<?php
                     interface I {}
@@ -9077,6 +9098,43 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:29 - Type Money for $right is always Money',
+            ],
+            'instanceofThatAlwaysHoldsInAReturnIsRedundant' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function f(A $a): bool {
+                        return $a instanceof A;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - Type A for $a is always A',
+            ],
+            'instanceofThatAlwaysHoldsInAnAssignmentIsRedundant' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function f(A $a): bool {
+                        $x = $a instanceof A;
+                        return $x;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Type A for $a is always A',
+            ],
+            'instanceofThatNeverHoldsInAReturn' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    function f(A $a): bool {
+                        return $a instanceof B;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32 - Cannot resolve types for $a - A does not contain B',
+            ],
+            'inArrayThatNeverHoldsInAReturn' => [
+                'code' => '<?php
+                    /** @param list<int> $ints */
+                    function f(array $ints, string $s): bool {
+                        return in_array($s, $ints, true);
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Type string for $s is never in-array-int',
             ],
             'assignedArrayOffsetCheckedTwice' => [
                 'code' => '<?php
