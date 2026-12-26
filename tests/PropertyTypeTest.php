@@ -22,7 +22,9 @@ use function array_filter;
 use function array_map;
 use function implode;
 use function ksort;
+use function range;
 use function sort;
+use function str_repeat;
 use function str_starts_with;
 
 use const DIRECTORY_SEPARATOR;
@@ -139,6 +141,26 @@ final class PropertyTypeTest extends TestCase
             ],
             $issues,
         );
+    }
+
+    public function testMaxShapedArraySizeLimitsTheSuggestedPropertyType(): void
+    {
+        $this->testConfig->max_shaped_array_size = 150;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Tags {
+                    private $tags = [' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => $i", range(0, 119))) . '];
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('does not have a declared type - consider array{t0: int, t100: int, t101: int');
+
+        $this->analyzeFile($file_path, new Context());
     }
 
     public function testStaticPropertyFetchOnAPossiblyNullTemplateIsReportedOnce(): void
@@ -15214,6 +15236,99 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Property Offsets::$offsets does not have a ' .
                     'declared type - consider list{int}|null',
+            ],
+            'missingPropertyTypeOfABigNestedDefaultIsArray' => [
+                'code' => '<?php
+                    final class Tags {
+                        private static $tags = [
+                            "big" => [' . str_repeat('["v" => ["a" => 1]], ["v" => ["b" => 1]], ', 51) . '],
+                            "small" => [["v" => ["c" => 1]], ["v" => ["d" => 1]]],
+                            ' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => []", range(0, 100))) . ',
+                        ];
+
+                        public static function reset(): void {
+                            self::$tags = null;
+                        }
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider array|null',
+            ],
+            'missingPropertyTypeOfABigListIsAListOfItsValues' => [
+                'code' => '<?php
+                    final class Tags {
+                        private $tags = [' . implode(', ', range(1, 300)) . '];
+
+                        public function reset(): void {
+                            $this->tags = null;
+                        }
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider list<int>|null',
+            ],
+            'missingPropertyTypeOfABigListOfShapesIsAListOfTheShape' => [
+                'code' => '<?php
+                    final class Tags {
+                        private $tags = [' . str_repeat('["a" => 1, "b" => "x"], ', 150) . '];
+
+                        public function reset(): void {
+                            $this->tags = null;
+                        }
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider list<array{a: int, b: string}>|null',
+            ],
+            'missingPropertyTypeOfAListOfTwoRowsOf60KeysIsAListOfTheRow' => [
+                'code' => '<?php
+                    final class Tags {
+                        private $tags = [' . str_repeat('[' . implode(', ', array_map(static fn(int $i): string => "\"c$i\" => $i", range(0, 59))) . '], ', 2) . '];
+
+                        public function reset(): void {
+                            $this->tags = null;
+                        }
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider list<array{c0: int',
+            ],
+            'missingPropertyTypeOfNestedListsNamesThem' => [
+                'code' => '<?php
+                    final class Tags {
+                        private $tags = null;
+
+                        /** @param list<list<list<list<list<list<list<int>>>>>>> $tags */
+                        public function set(array $tags): void {
+                            $this->tags = $tags;
+                        }
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider list<list<list<list<list<list<list<int>>>>>>>|null',
+            ],
+            'missingPropertyTypeOfABigShapeIsAnArrayOfItsValues' => [
+                'code' => '<?php
+                    final class Tags {
+                        private $tags = [' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => $i", range(0, 100))) . '];
+
+                        public function reset(): void {
+                            $this->tags = null;
+                        }
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider array<string, int>|null',
+            ],
+            'missingPropertyTypeOfABigArrayAbsorbsTheSmallArrayNextToIt' => [
+                'code' => '<?php
+                    final class Tags {
+                        private $tags = [
+                            ' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => $i", range(0, 100))) . ',
+                        ];
+
+                        public function reset(): void {
+                            $this->tags = rand(0, 1) ? ["other" => "x"] : 5;
+                        }
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider array<string, int|string>|int',
+            ],
+            'missingPropertyTypeOfAShapeOf100KeysNamesThem' => [
+                'code' => '<?php
+                    final class Tags {
+                        private $tags = [
+                            ' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => $i", range(0, 99))) . ',
+                        ];
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider array{t0: int, t10: int, t11: int',
             ],
             'missingPropertyTypeOfADefaultThatIsAConstantOfAnotherClass' => [
                 'code' => '<?php

@@ -40,9 +40,11 @@ use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\ContainsConditionalVisitor;
+use Psalm\Internal\TypeVisitor\ExceedsSizeVisitor;
 use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
 use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
 use Psalm\Internal\TypeVisitor\TypeChecker;
@@ -107,9 +109,11 @@ use Psalm\Storage\PropertyStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIterable;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
@@ -3131,6 +3135,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         if ($suggested_type && !$suggested_type->isNull()) {
+            $suggested_type = self::shortenBigArrays($suggested_type, $codebase);
             $printed_type = $suggested_type;
             (new LiteralValueGeneralizer($codebase))->traverse($printed_type);
 
@@ -3170,6 +3175,72 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             ),
             self::getSuppressedIssuesOfMember($property_storage, $class_storage, $this->storage, $this),
         );
+    }
+
+    /**
+     * Replaces the arrays whose type is too long to suggest by a list or an array of their values, or by `array` if
+     * that is too long as well
+     */
+    private static function shortenBigArrays(Union $type, Codebase $codebase): Union
+    {
+        $atomic_types = [];
+        $has_big_array = false;
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if (($atomic_type instanceof TArray || $atomic_type instanceof TKeyedArray)
+                && ExceedsSizeVisitor::exceeds($atomic_type, $codebase->config->max_shaped_array_size)
+            ) {
+                $atomic_type = self::getArrayOfItsValues($atomic_type, $codebase)
+                    ?? new TArray([Type::getArrayKey(), Type::getMixed()]);
+                $has_big_array = true;
+            }
+
+            $atomic_types[] = $atomic_type;
+        }
+
+        return $has_big_array
+            ? TypeCombiner::combine($atomic_types, $codebase)
+                ->setProperties(['from_docblock' => $type->from_docblock])
+            : $type;
+    }
+
+    /**
+     * Null if its type is too long to suggest
+     */
+    private static function getArrayOfItsValues(
+        TArray|TKeyedArray $array,
+        Codebase $codebase,
+    ): TArray|TKeyedArray|null {
+        if ($array instanceof TArray) {
+            return null;
+        }
+
+        $generalizer = new LiteralValueGeneralizer($codebase);
+        $value_types = array_values($array->properties);
+
+        if ($array->fallback_params !== null) {
+            $value_types[] = $array->fallback_params[1];
+        }
+
+        foreach ($value_types as &$value_type) {
+            // the values may share a big type: combining them would go through it once per key
+            if (ExceedsSizeVisitor::exceeds($value_type, $codebase->config->max_shaped_array_size)) {
+                return null;
+            }
+
+            $generalizer->traverse($value_type);
+        }
+        unset($value_type);
+
+        $value_type = Type::combineUnionTypeArray($value_types, $codebase)->setPossiblyUndefined(false);
+        $key_type = $array->getGenericKeyType();
+        $generalizer->traverse($key_type);
+
+        $short_type = $array->is_list
+            ? Type::getListAtomic($value_type)
+            : new TArray([$key_type, $value_type]);
+
+        return ExceedsSizeVisitor::exceeds($short_type, $codebase->config->max_shaped_array_size) ? null : $short_type;
     }
 
     private function analyzePromotedPropertyHooks(

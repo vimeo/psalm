@@ -1234,6 +1234,7 @@ final class PreloaderList {
         \Psalm\Internal\TypeVisitor\DeferredIntersectionCollector::class,
         \Psalm\Internal\TypeVisitor\DetailsMissingFromIdCollector::class,
         \Psalm\Internal\TypeVisitor\DisjointShapeCollapser::class,
+        \Psalm\Internal\TypeVisitor\ExceedsSizeVisitor::class,
         \Psalm\Internal\TypeVisitor\FreshnessForgetter::class,
         \Psalm\Internal\TypeVisitor\FromDocblockFinder::class,
         \Psalm\Internal\TypeVisitor\FromDocblockSetter::class,
