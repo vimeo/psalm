@@ -2854,7 +2854,12 @@ final class Config
 
             try {
                 $perf_start = Perf\Collector::$enabled ? Perf\Collector::nowNs() : 0;
-                $plugin($socket, $plugin_config);
+                ErrorHandler::runProjectCode(
+                    'initializing the plugin ' . $plugin_class_name,
+                    static function () use ($plugin, $socket, $plugin_config): void {
+                        $plugin($socket, $plugin_config);
+                    },
+                );
 
                 if ($perf_start !== 0) {
                     Perf\Collector::pluginInit($plugin_class_name, $perf_start);
@@ -2954,7 +2959,10 @@ final class Config
             if (!is_a($pluginClassName, PluginInterface::class, true)) {
                 throw new UnexpectedValueException($pluginClassName . ' is not a PluginInterface implementation');
             }
-            $this->plugins[$pluginClassName] = new $pluginClassName;
+            $this->plugins[$pluginClassName] = ErrorHandler::runProjectCode(
+                'constructing the plugin ' . $pluginClassName,
+                static fn(): PluginInterface => new $pluginClassName,
+            );
             return $this->plugins[$pluginClassName];
         } catch (Throwable $e) {
             throw new ConfigException('Failed to load plugin ' . $pluginClassName, 0, $e);
