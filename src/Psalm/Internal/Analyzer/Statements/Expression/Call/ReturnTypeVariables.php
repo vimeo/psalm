@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use PhpParser;
+use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
@@ -58,10 +59,15 @@ final class ReturnTypeVariables
         $opened = false;
 
         foreach ($return_type->getAtomicTypes() as $atomic_type) {
+            $class_name = $atomic_type instanceof TGenericObject
+                ? self::getClassName($codebase, $atomic_type, $callee)
+                : null;
+
             if ($atomic_type instanceof TGenericObject
-                && $codebase->classlike_storage_provider->has($atomic_type->value)
+                && $class_name !== null
+                && $codebase->classlike_storage_provider->has($class_name)
             ) {
-                $storage = $codebase->classlike_storage_provider->get($atomic_type->value);
+                $storage = $codebase->classlike_storage_provider->get($class_name);
                 $template_names = array_keys($storage->template_types ?? []);
                 $type_params = $atomic_type->type_params;
                 $types_of_the_object = $atomic_type->type_params;
@@ -115,6 +121,26 @@ final class ReturnTypeVariables
         }
 
         return $opened ? $return_type->setTypes($atomic_types) : $return_type;
+    }
+
+    /**
+     * The class of the returned object: for `static<R>`, the class that declares the called method, whose templates the
+     * type arguments are
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getClassName(
+        Codebase $codebase,
+        TGenericObject $atomic_type,
+        FunctionLikeStorage|MethodIdentifier $callee,
+    ): ?string {
+        if ($atomic_type->value !== 'static') {
+            return $atomic_type->value;
+        }
+
+        return $callee instanceof MethodIdentifier
+            ? ($codebase->methods->getDeclaringMethodId($callee) ?? $callee)->fq_class_name
+            : null;
     }
 
     /**
