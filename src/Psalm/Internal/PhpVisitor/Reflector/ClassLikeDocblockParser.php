@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Scanner\ClassLikeDocblockComment;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
+use Psalm\Internal\Scanner\TemplateTag;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\CapabilitiesParseException;
 use Psalm\Storage\TemplateVariance;
@@ -59,13 +60,15 @@ final class ClassLikeDocblockParser
             // a purity template is a covariant template whose values are capability sets
             foreach ($tags['psalm-purity-template'] as $offset => $purity_template_line) {
                 foreach (PurityTemplateParser::parse($purity_template_line) as $purity_template) {
-                    $templates[$purity_template['name']]['psalm'] = [
+                    $templates[$purity_template['name']]['psalm'] = new TemplateTag(
                         $purity_template['name'],
-                        'of',
                         $purity_template['bound'],
+                        null,
+                        null,
                         TemplateVariance::Covariant,
                         $offset - $comment->getStartFilePos(),
-                    ];
+                        DocblockParser::getTagLineNumber($comment, $offset),
+                    );
                     $info->purity_templates[] = $purity_template['name'];
 
                     if ($purity_template['default'] !== null) {
@@ -79,7 +82,7 @@ final class ClassLikeDocblockParser
             }
         }
 
-        [$info->templates, $info->template_defaults, $info->template_lower_bounds] = TemplateTagParser::parseTags(
+        $info->templates = TemplateTagParser::parseTags(
             $parsed_docblock,
             $comment,
             [

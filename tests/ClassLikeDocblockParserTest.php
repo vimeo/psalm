@@ -7,11 +7,14 @@ namespace Psalm\Tests;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PhpParser\Comment\Doc;
 use Psalm\Internal\PhpVisitor\Reflector\ClassLikeDocblockParser;
+use Psalm\Internal\Scanner\TemplateTag;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\TemplateVariance;
 
 use function array_column;
+use function array_map;
 use function array_values;
+use function get_object_vars;
 
 final class ClassLikeDocblockParserTest extends TestCase
 {
@@ -50,7 +53,7 @@ final class ClassLikeDocblockParserTest extends TestCase
         $this->assertCount(1, $class_docblock->errors);
         $this->assertStringStartsWith($message, $class_docblock->errors[0]->getMessage());
 
-        $this->assertSame(['T'], array_column($class_docblock->templates, 0));
+        $this->assertSame(['T'], array_column($class_docblock->templates, 'name'));
         $this->assertSame(['A<T>'], $class_docblock->template_extends);
         $this->assertSame(['B<T>'], $class_docblock->template_implements);
         $this->assertSame(['C'], $class_docblock->mixins);
@@ -107,8 +110,8 @@ final class ClassLikeDocblockParserTest extends TestCase
         $php_parser_doc = new Doc($doc);
         $class_docblock = ClassLikeDocblockParser::parse($php_parser_doc);
         $this->assertSame(
-            [['T', 'of', 'string', TemplateVariance::Covariant, 33]],
-            $class_docblock->templates,
+            [['T', 'string', null, null, TemplateVariance::Covariant, 33, 0]],
+            self::getTemplates($class_docblock->templates),
         );
     }
 
@@ -128,22 +131,13 @@ final class ClassLikeDocblockParserTest extends TestCase
 
         $this->assertSame(
             [
-                ['TA', 'of', 'int', TemplateVariance::Invariant, 23],
-                ['TB', null, null, TemplateVariance::Invariant, 86],
-                ['TC', 'of', 'callable(int=): void', TemplateVariance::Covariant, 120],
-                ['TD', 'of', 'array{x?: int}', TemplateVariance::Invariant, 183],
-                ['TE', 'of', 'string', TemplateVariance::Invariant, 251],
+                ['TA', 'int', null, '5', TemplateVariance::Invariant, 23, 11],
+                ['TB', null, null, '\'a=b\'', TemplateVariance::Invariant, 86, 13],
+                ['TC', 'callable(int=): void', null, 'callable(int=): void', TemplateVariance::Covariant, 120, 14],
+                ['TD', 'array{x?: int}', null, 'array{x?: int}', TemplateVariance::Invariant, 183, 15],
+                ['TE', 'string', null, null, TemplateVariance::Invariant, 251, 16],
             ],
-            $class_docblock->templates,
-        );
-        $this->assertSame(
-            [
-                'TA' => ['type' => '5', 'line_number' => 11],
-                'TB' => ['type' => '\'a=b\'', 'line_number' => 13],
-                'TC' => ['type' => 'callable(int=): void', 'line_number' => 14],
-                'TD' => ['type' => 'array{x?: int}', 'line_number' => 15],
-            ],
-            $class_docblock->template_defaults,
+            self::getTemplates($class_docblock->templates),
         );
     }
 
@@ -163,22 +157,14 @@ final class ClassLikeDocblockParserTest extends TestCase
 
         $this->assertSame(
             [
-                ['TA', 'of', '\'a\\\'=b\'', TemplateVariance::Invariant, 17],
-                ['TB', 'of', '"c\\"=d"', TemplateVariance::Invariant, 44],
-                ['TC', 'of', '\'e\\\\\'', TemplateVariance::Invariant, 81],
-                ['TD', 'of', '"f\\\\"', TemplateVariance::Invariant, 114],
-                ['TE', 'of', 'int', TemplateVariance::Invariant, 158],
-                ['TF', 'of', 'string', TemplateVariance::Invariant, 183],
+                ['TA', '\'a\\\'=b\'', null, null, TemplateVariance::Invariant, 17, 11],
+                ['TB', '"c\\"=d"', null, '"c\\"=d"', TemplateVariance::Invariant, 44, 12],
+                ['TC', '\'e\\\\\'', null, '\'e\\\\\'', TemplateVariance::Invariant, 81, 13],
+                ['TD', '"f\\\\"', null, null, TemplateVariance::Invariant, 114, 14],
+                ['TE', 'int', null, '', TemplateVariance::Invariant, 158, 15],
+                ['TF', 'string', null, null, TemplateVariance::Invariant, 183, 16],
             ],
-            $class_docblock->templates,
-        );
-        $this->assertSame(
-            [
-                'TB' => ['type' => '"c\\"=d"', 'line_number' => 12],
-                'TC' => ['type' => '\'e\\\\\'', 'line_number' => 13],
-                'TE' => ['type' => '', 'line_number' => 15],
-            ],
-            $class_docblock->template_defaults,
+            self::getTemplates($class_docblock->templates),
         );
     }
 
@@ -198,28 +184,27 @@ final class ClassLikeDocblockParserTest extends TestCase
 
         $this->assertSame(
             [
-                ['TA', null, null, TemplateVariance::Invariant, 17],
-                ['TB', 'of', 'Animal', TemplateVariance::Invariant, 43],
-                ['TC', 'of', 'Animal', TemplateVariance::Covariant, 107],
-                ['TD', 'of', 'array{super: int}', TemplateVariance::Invariant, 155],
-                ['TE', null, null, TemplateVariance::Invariant, 216],
-                ['TF', 'of', 'int', TemplateVariance::Invariant, 238],
+                ['TA', null, 'Cat', null, TemplateVariance::Invariant, 17, 11],
+                ['TB', 'Animal', 'Cat', 'Animal', TemplateVariance::Invariant, 43, 12],
+                ['TC', 'Animal', 'Cat', null, TemplateVariance::Covariant, 107, 13],
+                ['TD', 'array{super: int}', 'array{super: int}', null, TemplateVariance::Invariant, 155, 14],
+                ['TE', null, '', null, TemplateVariance::Invariant, 216, 15],
+                ['TF', 'int', null, null, TemplateVariance::Invariant, 238, 16],
             ],
-            $class_docblock->templates,
+            self::getTemplates($class_docblock->templates),
         );
-        $this->assertSame(
-            ['TB' => ['type' => 'Animal', 'line_number' => 12]],
-            $class_docblock->template_defaults,
-        );
-        $this->assertSame(
-            [
-                'TA' => ['type' => 'Cat', 'line_number' => 11],
-                'TB' => ['type' => 'Cat', 'line_number' => 12],
-                'TC' => ['type' => 'Cat', 'line_number' => 13],
-                'TD' => ['type' => 'array{super: int}', 'line_number' => 14],
-                'TE' => ['type' => '', 'line_number' => 15],
-            ],
-            $class_docblock->template_lower_bounds,
+    }
+
+    /**
+     * @param list<TemplateTag> $templates
+     * @return list<list<mixed>> the name, upper bound, lower bound, default, variance, offset and line of each
+     * @psalm-pure
+     */
+    private static function getTemplates(array $templates): array
+    {
+        return array_map(
+            static fn(TemplateTag $template): array => array_values(get_object_vars($template)),
+            $templates,
         );
     }
 
