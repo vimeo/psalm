@@ -4342,6 +4342,8 @@ final class CallableTest extends TestCase
                     '$byName===' => 'list<int>',
                     '$byFirstClassCallable===' => 'list<int>',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'arrayCallableOfAnIntersectionWithTheMethodInTheFirstPart' => [
                 'code' => '<?php
@@ -5627,6 +5629,9 @@ final class CallableTest extends TestCase
                             ];
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'inferTemplateOfHighOrderFunctionArgWrittenWithParent' => [
                 'code' => '<?php
@@ -5660,6 +5665,9 @@ final class CallableTest extends TestCase
                             return [map([1, 2], parent::wrap(...)), map([1, 2], parent::FN)];
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'inferTemplateOfAStringCallableNamingAnAliasOfAClassInheritingTheMethod' => [
                 'code' => '<?php
@@ -5751,6 +5759,8 @@ final class CallableTest extends TestCase
                     '$c===' => 'list<list<1|2>>',
                     '$d===' => 'list<list<1|2>>',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'highOrderMethodArgBindsTheTemplatesOfTheClassItExtends' => [
                 'code' => '<?php
@@ -9163,7 +9173,7 @@ final class CallableTest extends TestCase
                     int_int_int_int(withVariadic(...));',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'onlyVariadicClosureAssignability' => [
                 'code' => '<?php
@@ -9186,7 +9196,7 @@ final class CallableTest extends TestCase
                     ints(sum(...));',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'callableArrayTypes' => [
                 'code' => '<?php
@@ -13808,7 +13818,7 @@ final class CallableTest extends TestCase
                     int_int_int_int_string(add(...));',
                 'error_message' => 'InvalidScalarArgument',
                 'error_levels' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'onlyVariadicFirstClassCallableIsCheckedAgainstEveryParam' => [
                 'code' => '<?php
@@ -13823,7 +13833,7 @@ final class CallableTest extends TestCase
                     int_string(sum(...));',
                 'error_message' => 'Argument 1 of int_string expects callable[impure](int, string):int',
                 'error_levels' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'onlyVariadicFunctionNameIsCheckedAgainstEveryParam' => [
                 'code' => '<?php

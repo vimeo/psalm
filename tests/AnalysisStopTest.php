@@ -679,6 +679,7 @@ final class AnalysisStopTest extends TestCase
                     'UndefinedClass 5',
                     'UndefinedClass 6',
                 ],
+                '8.3',
             ],
             'cloneOfAnObjectOfAMissingClassStops' => [
                 '<?php
@@ -914,6 +915,7 @@ final class AnalysisStopTest extends TestCase
                     'NullReference 9',
                     'InvalidArgument 10',
                 ],
+                '8.1',
             ],
             'propertyOfNullIsNull' => [
                 '<?php
@@ -1617,6 +1619,7 @@ final class AnalysisStopTest extends TestCase
                     'UndefinedClass 34', 'UndefinedClass 35', 'UnanalyzedCode 36',
                     'UndefinedClass 40', 'UndefinedClass 41', 'UnanalyzedCode 42',
                 ],
+                '8.3',
             ],
             'callOfAnObjectThatMayBeOfAMissingClassThatIsSuppressedDoesNotStop' => [
                 '<?php
@@ -1851,6 +1854,7 @@ final class AnalysisStopTest extends TestCase
                     'UndefinedDocblockClass 20', 'InvalidArgument 21',
                     'InvalidArgument 26', 'InvalidArgument 31', 'InvalidArgument 36', 'InvalidArgument 41',
                 ],
+                '8.3',
             ],
             'memberTheMissingClassOfAnIntersectionMayHaveInAnyOrderStops' => [
                 '<?php
@@ -1904,6 +1908,7 @@ final class AnalysisStopTest extends TestCase
                     'UndefinedDocblockClass 35', 'UnanalyzedCode 36',
                     'UndefinedDocblockClass 40', 'UnanalyzedCode 41',
                 ],
+                '8.3',
             ],
             'staticMemberOfAnIntersectionKnownInAnyOrderDoesNotStop' => [
                 '<?php
@@ -1952,6 +1957,7 @@ final class AnalysisStopTest extends TestCase
                     'UndefinedDocblockClass 9', 'UndefinedDocblockClass 11', 'InvalidArgument 16', 'InvalidArgument 21',
                     'InvalidArgument 26', 'InvalidArgument 31', 'InvalidArgument 36', 'InvalidArgument 41',
                 ],
+                '8.3',
             ],
             'pseudoStaticMethodOfAnIntersectionKnownInAnyOrderDoesNotStop' => [
                 '<?php

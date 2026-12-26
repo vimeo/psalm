@@ -44,7 +44,7 @@ final class UnusedCodeTest extends TestCase
      * @param array<string> $ignored_issues
      */
     #[DataProvider('providerValidCodeParse')]
-    public function testValidCode(string $code, array $ignored_issues = []): void
+    public function testValidCode(string $code, array $ignored_issues = [], string $php_version = '8.0'): void
     {
         $test_name = $this->getTestName();
         if (str_contains($test_name, 'SKIPPED-')) {
@@ -58,7 +58,7 @@ final class UnusedCodeTest extends TestCase
             $code,
         );
 
-        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
 
         foreach ($ignored_issues as $error_level) {
             $this->project_analyzer->getCodebase()->config->setCustomErrorLevel($error_level, Config::REPORT_SUPPRESS);
@@ -1867,7 +1867,7 @@ final class UnusedCodeTest extends TestCase
     }
 
     /**
-     * @return array<string, array{code:string, ignored_issues?: list<string>}>
+     * @return array<string, array{code:string, ignored_issues?: list<string>, php_version?: string}>
      * @psalm-pure
      */
     public static function providerValidCodeParse(): array
@@ -2120,6 +2120,7 @@ final class UnusedCodeTest extends TestCase
                         echo $callable !== null ? "set" : "unset";
                     }',
                 'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.1',
             ],
             'classExistsGuardedStaticCallUsesItsArguments' => [
                 'code' => '<?php
@@ -4603,6 +4604,8 @@ final class UnusedCodeTest extends TestCase
 
                     $make = Factory::make(...);
                     echo $make("x");',
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'callStaticReachedByPseudoStaticFirstClassCallableIsUsed' => [
                 'code' => '<?php
@@ -4618,6 +4621,8 @@ final class UnusedCodeTest extends TestCase
 
                     $make = Factory::make(...);
                     echo $make("x");',
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'callStaticReachedByLiteralNameFirstClassCallableIsUsed' => [
                 'code' => '<?php
@@ -4632,6 +4637,8 @@ final class UnusedCodeTest extends TestCase
                     $name = "make";
                     $make = Factory::$name(...);
                     $make("x");',
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'callStaticReachedByPrivateAndProtectedMethodCallsFromOutsideIsUsed' => [
                 'code' => '<?php
@@ -4738,6 +4745,8 @@ final class UnusedCodeTest extends TestCase
 
                     Factory::run();
                     (new Factory())->other();',
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'callStaticReachedFromParentInstanceMethodWherePossiblyNotInstanceIsUsed' => [
                 'code' => '<?php
@@ -5046,6 +5055,8 @@ final class UnusedCodeTest extends TestCase
 
                     $foo = new Foo(" foo ");
                     echo $foo->foo;',
+                'ignored_issues' => [],
+                'php_version' => '8.4',
             ],
             'privateMethodOnlyCalledFromPropertyHook' => [
                 'code' => '<?php
@@ -5056,6 +5067,8 @@ final class UnusedCodeTest extends TestCase
                         private function compute(): string { return "a"; }
                     }
                     echo (new Foo())->name;',
+                'ignored_issues' => [],
+                'php_version' => '8.4',
             ],
             'returnValueOfAnInheritedMethodIsUsedThroughTheChild' => [
                 'code' => '<?php
@@ -5328,6 +5341,8 @@ final class UnusedCodeTest extends TestCase
                 'code' => '<?php
                     $callable = Nope::stat(...);',
                 'error_message' => 'UndefinedClass',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'classExistsGuardedStaticCallAnalysesItsArguments' => [
                 'code' => '<?php
@@ -6641,6 +6656,8 @@ final class UnusedCodeTest extends TestCase
                     $make = (new Child())->run();
                     $make("x");',
                 'error_message' => 'Cannot find any calls to method Base::__callStatic',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'callStaticNotReachedByNarrowedThisInParentInstanceMethodWithCall' => [
                 'code' => '<?php
@@ -6693,6 +6710,8 @@ final class UnusedCodeTest extends TestCase
 
                     (new Factory())->run();',
                 'error_message' => 'Cannot find any calls to method Factory::__callStatic',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'suppressOnTheConstructorDoesNotCoverADeclaredProperty' => [
                 'code' => '<?php
