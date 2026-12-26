@@ -257,7 +257,7 @@ final readonly class UnshippedCode
             return [$value];
         }
 
-        return is_array($value) ? array_values(array_filter($value, 'is_string')) : [];
+        return is_array($value) ? array_values(array_filter($value, is_string(...))) : [];
     }
 
     /**

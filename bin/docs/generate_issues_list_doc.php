@@ -21,7 +21,7 @@ $issues_list = array_filter(array_map(function (string $issue_file) {
     return " - [$issue](issues/$issue.md)";
 }, scandir($issues_dir)));
 
-usort($issues_list, "strcasecmp");
+usort($issues_list, strcasecmp(...));
 
 $issues_md_contents = array_merge(["# Issue types", ""], $issues_list, [""]);
 file_put_contents($issues_index, implode("\n", $issues_md_contents));
