@@ -2063,6 +2063,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $template_types = self::getInferableTemplateTypes($storage->template_types ?? []);
 
+        [$generic, $template_types] = CallableTemplates::eraseLowerBounded(
+            $codebase,
+            new TClosure($storage->params, $storage->return_type),
+            $template_types,
+        );
+
         if ($template_types === []) {
             return [];
         }
@@ -2091,7 +2097,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             }
         }
 
-        $generic = new TClosure($storage->params, $storage->return_type, $callable->purity);
+        $generic = new TClosure($generic->params, $generic->return_type, $callable->purity);
 
         if ($purity_bounds !== []) {
             $generic = TemplateInferredTypeReplacer::replace(
@@ -2133,6 +2139,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $method_id,
             $codebase->methods->getStorage($method_id),
             $statements_analyzer,
+        );
+        [$closure, $method_template_types] = CallableTemplates::eraseLowerBounded(
+            $codebase,
+            $closure,
+            $method_template_types,
         );
 
         $template_types = self::getInferableTemplateTypes($method_template_types);

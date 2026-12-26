@@ -13,44 +13,47 @@ use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Storage\TemplateVariance;
 
-use function array_shift;
 use function asort;
 use function count;
-use function implode;
-use function in_array;
-use function ltrim;
 use function min;
 use function preg_match;
 use function preg_replace;
-use function preg_split;
 use function rtrim;
+use function str_replace;
 use function str_starts_with;
+use function strcspn;
 use function strlen;
 use function strtolower;
 use function substr;
 use function trim;
 
+use const PREG_OFFSET_CAPTURE;
+
 /**
  * Parses the `@template`, `@template-covariant` and `@template-contravariant` tags of a docblock, with their
- * `@psalm-` and `@phpstan-` forms: `T`, `T of Bound`, `T = Default` or `T of Bound = Default` (`as` and `super`
- * may stand for `of`), each followed by an optional description.
+ * `@psalm-` and `@phpstan-` forms: `T`, `T of Upper`, `T super Lower`, both in either order, each with an optional
+ * `= Default` (`as` may stand for `of`), and followed by an optional description.
  *
  * @internal
  * @psalm-immutable
  */
 final class TemplateTagParser
 {
+    /** The whitespace between the parts of a tag, with the margin of the docblock lines it goes on in */
+    private const GAP = '(?:[ \t\r]|\n[ \t]*+(?:\*(?!\/))?)';
+
     /**
      * The templates of the docblock in order of first declaration in any form, each from its preferred form
-     * (`@psalm-`, then `@phpstan-`, then the plain tag), as `[name, modifier, bound, variance, offset of the
-     * first declaration in the docblock]`, and their defaults. The bound comes with what follows it, as the
-     * scanner cuts the description off.
+     * (`@psalm-`, then `@phpstan-`, then the plain tag), as `[name, modifier, upper bound, variance, offset of the
+     * first declaration in the docblock]`, their defaults and their lower bounds. An invalid bound comes with what
+     * follows it, for the scanner to report.
      *
      * @param array<string, TemplateVariance> $tags the tags to read, and the variance of their templates
      * @param array<string, array<string, array{string, ?string, ?string, TemplateVariance, int}>> $templates
      *     the purity templates already read, by name and form
      * @return array{
      *     list<array{string, ?string, ?string, TemplateVariance, int}>,
+     *     array<string, array{type: string, line_number: int}>,
      *     array<string, array{type: string, line_number: int}>
      * }
      * @throws IncorrectDocblockException
@@ -62,11 +65,12 @@ final class TemplateTagParser
         array $tags,
         array $templates,
     ): array {
-        $defaults = [];
+        // the lower bound, the default and the offset of the tag of each declaration, by name and form
+        $clauses = [];
 
         foreach ($tags as $tag => $variance) {
             foreach ($parsed_docblock->combined_tags[$tag] ?? [] as $offset => $template_line) {
-                [$name, $modifier, $bound, $default] = self::parse($template_line, $tag);
+                [$name, $bound, $lower_bound, $default] = self::parse($template_line, $tag);
 
                 $source_prefix = 'none';
                 if (isset($parsed_docblock->tags['psalm-' . $tag][$offset])) {
@@ -76,14 +80,9 @@ final class TemplateTagParser
                 }
 
                 $docblock_offset = $offset - $comment->getStartFilePos();
-                $templates[$name][$source_prefix] = [$name, $modifier, $bound, $variance, $docblock_offset];
-
-                if ($default !== null) {
-                    $defaults[$name][$source_prefix] = [
-                        'type' => $default,
-                        'line_number' => DocblockParser::getTagLineNumber($comment, $offset),
-                    ];
-                }
+                $templates[$name][$source_prefix]
+                    = [$name, $bound === null ? null : 'of', $bound, $variance, $docblock_offset];
+                $clauses[$name][$source_prefix] = [$lower_bound, $default, $offset];
             }
         }
 
@@ -100,6 +99,7 @@ final class TemplateTagParser
 
         $chosen_templates = [];
         $chosen_defaults = [];
+        $chosen_lower_bounds = [];
 
         foreach ($declared_at as $name => $offset) {
             foreach (['psalm', 'phpstan', 'none'] as $source_prefix) {
@@ -107,8 +107,18 @@ final class TemplateTagParser
                     [$template_name, $modifier, $bound, $variance] = $templates[$name][$source_prefix];
                     $chosen_templates[] = [$template_name, $modifier, $bound, $variance, $offset];
 
-                    if (isset($defaults[$name][$source_prefix])) {
-                        $chosen_defaults[$name] = $defaults[$name][$source_prefix];
+                    [$lower_bound, $default, $tag_offset] = $clauses[$name][$source_prefix] ?? [null, null, 0];
+
+                    if ($lower_bound !== null || $default !== null) {
+                        $line_number = DocblockParser::getTagLineNumber($comment, $tag_offset);
+
+                        if ($lower_bound !== null) {
+                            $chosen_lower_bounds[$name] = ['type' => $lower_bound, 'line_number' => $line_number];
+                        }
+
+                        if ($default !== null) {
+                            $chosen_defaults[$name] = ['type' => $default, 'line_number' => $line_number];
+                        }
                     }
 
                     break;
@@ -116,57 +126,146 @@ final class TemplateTagParser
             }
         }
 
-        return [$chosen_templates, $chosen_defaults];
+        return [$chosen_templates, $chosen_defaults, $chosen_lower_bounds];
     }
 
     /**
-     * @return array{non-empty-string, ?string, ?string, ?string} the name, modifier, bound and default: an empty
-     *     string for a modifier or `=` with nothing after it, which the scanner reports for that template only
+     * @return array{non-empty-string, ?string, ?string, ?string} the name, upper bound, lower bound and default: an
+     *     empty string for `of`, `super` or `=` with nothing after it, which the scanner reports for that template only
      * @throws IncorrectDocblockException
      * @psalm-pure
      */
     private static function parse(string $line, string $tag): array
     {
-        // the bound and the default are kept as written: `'a  b'`
-        $parts = preg_split('/\s+/', CommentAnalyzer::sanitizeDocblockType($line), 3) ?: [];
-        $name = array_shift($parts);
+        $declaration = CommentAnalyzer::sanitizeDocblockType($line);
 
-        if ($name === null || $name === '') {
+        if (!preg_match('/^\S+/', $declaration, $matches)) {
             throw new IncorrectDocblockException('Empty @' . $tag . ' tag');
         }
 
-        $modifier = null;
+        $clauses = self::splitClauses($declaration);
+        $default = $clauses['default'][1] ?? null;
 
-        if ($parts !== [] && in_array(strtolower($parts[0]), ['as', 'super', 'of'], true)) {
-            $modifier = strtolower(array_shift($parts));
-        }
-
-        $rest = implode(' ', $parts);
-        $default = null;
-
-        $equals = $modifier === null
-            ? (str_starts_with($rest, '=') ? 0 : null)
-            : self::findDefaultSeparator($rest);
-
-        if ($equals !== null) {
-            $default = ltrim(substr($rest, $equals + 1));
-
-            if ($default !== '') {
-                try {
-                    $default = CommentAnalyzer::splitDocLine($default)[0];
-                } catch (DocblockParseException) {
-                    // left whole, for the scanner to report as an invalid type
-                }
+        if ($default !== null && $default !== '') {
+            try {
+                $default = CommentAnalyzer::splitDocLine($default)[0];
+            } catch (DocblockParseException) {
+                // left whole, for the scanner to report as an invalid type
             }
-
-            $rest = rtrim(substr($rest, 0, $equals));
         }
 
-        return [$name, $modifier, $modifier === null ? null : $rest, $default];
+        return [$matches[0], $clauses['of'][1] ?? null, $clauses['super'][1] ?? null, $default];
     }
 
     /**
-     * The bound and the default of the template a tag declares, as written, by their offset in the declaration
+     * The upper bound, the lower bound and the default a declaration gives its template, as written (`'a  b'`), each
+     * with its offset in the declaration. The default comes with the description after it, and an invalid bound with
+     * all that follows it. After a bound, only a lowercase keyword starts another one: `T of Animal Super class` has a
+     * description.
+     *
+     * @return array{of?: array{int, string}, super?: array{int, string}, default?: array{int, string}}
+     * @throws IncorrectDocblockException
+     * @psalm-pure
+     */
+    private static function splitClauses(string $declaration): array
+    {
+        $clauses = [];
+        $offset = strcspn($declaration, " \t\r\n");
+        $offset += self::getGapLength($declaration, $offset);
+
+        while (preg_match(
+            '/\G(as|of|super)(?:' . self::GAP . '++|$)/' . ($clauses === [] ? 'i' : ''),
+            $declaration,
+            $matches,
+            0,
+            $offset,
+        ) === 1 && isset($matches[0], $matches[1])) {
+            $keyword = strtolower($matches[1]) === 'super' ? 'super' : 'of';
+
+            if (isset($clauses[$keyword])) {
+                if ($keyword === 'super') {
+                    throw new IncorrectDocblockException('Repeated super clause in the template ' . $declaration);
+                }
+
+                break;
+            }
+
+            $offset += strlen($matches[0]);
+            $rest = substr($declaration, $offset);
+            $equals = self::findDefaultSeparator($rest);
+
+            if ($equals !== null) {
+                $clauses[$keyword] = [$offset, rtrim(substr($rest, 0, $equals))];
+                $offset += $equals;
+
+                break;
+            }
+
+            $type = self::getFirstType($rest);
+            $clauses[$keyword] = [$offset, $type];
+            $offset += strlen($type);
+            $offset += self::getGapLength($declaration, $offset);
+        }
+
+        if (($declaration[$offset] ?? '') === '=') {
+            $offset++;
+            $offset += self::getGapLength($declaration, $offset);
+            $clauses['default'] = [$offset, substr($declaration, $offset)];
+        }
+
+        return $clauses;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getGapLength(string $declaration, int $offset): int
+    {
+        preg_match('/\G' . self::GAP . '*+/', $declaration, $matches, 0, $offset);
+
+        return strlen($matches[0] ?? '');
+    }
+
+    /**
+     * The type a bound starts with, as written, or all of it if it is invalid
+     *
+     * @psalm-pure
+     */
+    private static function getFirstType(string $rest): string
+    {
+        if ($rest === '') {
+            return '';
+        }
+
+        try {
+            $type = CommentAnalyzer::splitDocLine($rest)[0];
+
+            // it gives tabs as spaces, and drops `//` comments
+            if (!str_starts_with(str_replace("\t", ' ', $rest), $type)) {
+                return $rest;
+            }
+
+            $length = strlen($type);
+
+            // what looks like a description after the type (`int []`) is part of it when another bound follows
+            $next_bound = '/' . self::GAP . '++(?:as|of|super)' . self::GAP . '/';
+
+            if (preg_match($next_bound, $rest, $matches, PREG_OFFSET_CAPTURE)
+                && isset($matches[0])
+                && $matches[0][1] > $length
+                && count(CommentAnalyzer::splitDocLine(substr($rest, 0, $matches[0][1]))) === 1
+            ) {
+                $length = $matches[0][1];
+            }
+        } catch (DocblockParseException) {
+            return $rest;
+        }
+
+        return substr($rest, 0, $length);
+    }
+
+    /**
+     * The bounds and the default of the template a tag declares, as written, by their offset in the declaration
      *
      * @param string $declaration what follows the tag, up to the end of the docblock
      * @return array<int, string>
@@ -175,25 +274,10 @@ final class TemplateTagParser
      */
     public static function getWrittenTypes(string $declaration): array
     {
-        if (!preg_match('/^\S+\s+((?:as|super|of)\s+)?/i', $declaration, $matches)) {
-            return [];
-        }
-
-        $start = strlen($matches[0]);
-        $rest = substr($declaration, $start);
         $types = [];
 
-        if (isset($matches[1])) {
-            $equals = self::findDefaultSeparator($rest);
-            $bound = $equals === null ? $rest : rtrim(substr($rest, 0, $equals));
-            $types[$start] = self::getFirstWrittenType($bound);
-        } else {
-            $equals = str_starts_with($rest, '=') ? 0 : null;
-        }
-
-        if ($equals !== null) {
-            $default = ltrim(substr($rest, $equals + 1));
-            $types[strlen($declaration) - strlen($default)] = self::getFirstWrittenType($default);
+        foreach (self::splitClauses($declaration) as [$offset, $type]) {
+            $types[$offset] = self::getFirstWrittenType($type);
         }
 
         return $types;
