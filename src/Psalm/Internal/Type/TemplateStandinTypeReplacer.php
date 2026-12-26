@@ -163,6 +163,49 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
+     * Leaves out the bounds that other atoms of the union found in a way that wins over theirs
+     *
+     * @param array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources
+     * @param array<string, array<string, list<array{Atomic, TemplateBound, int, list<Atomic>}>>> $repeated_bounds
+     */
+    private static function dropBoundsOfOtherAlternatives(
+        Codebase $codebase,
+        TemplateResult $template_result,
+        array $bound_sources,
+        array $repeated_bounds,
+    ): void {
+        self::markBoundsWithDeeperAlternative($template_result, $bound_sources, $repeated_bounds);
+
+        self::dropEqualityBoundsSubsumedByCovariantBounds($codebase, $template_result, $bound_sources, $repeated_bounds);
+    }
+
+    /**
+     * Records which union atom (its standin-replaced atomics) found again each lower bound repeated after the first
+     * $repeated_count, with the depth of the bound, or $depth
+     *
+     * @param list<Atomic> $handled_atomics
+     * @param array<string, array<string, list<array{Atomic, TemplateBound, int, list<Atomic>}>>> $repeated_bounds
+     * @psalm-capabilities read-props|write-refs
+     */
+    private static function recordRepeatedBoundsSince(
+        TemplateResult $template_result,
+        int $repeated_count,
+        Atomic $atomic_type,
+        array $handled_atomics,
+        ?int $depth,
+        array &$repeated_bounds,
+    ): void {
+        foreach (array_slice($template_result->repeated_lower_bounds, $repeated_count) as [$name, $class, $bound]) {
+            $repeated_bounds[$name][$class][] = [
+                $atomic_type,
+                $bound,
+                $depth ?? $bound->appearance_depth,
+                $handled_atomics,
+            ];
+        }
+    }
+
+    /**
      * Records which union atom (its standin-replaced atomics and input type) produced each lower bound
      * added after $bound_counts was taken
      *
@@ -207,7 +250,7 @@ final class TemplateStandinTypeReplacer
      * apart when `Box` is invariant, as it pins the template, and when another atom takes part of the argument
      *
      * @param array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources
-     * @param array<string, array<string, list<array{Atomic, TemplateBound, int}>>> $repeated_bounds the bounds the atoms
+     * @param array<string, array<string, list<array{Atomic, TemplateBound, int, list<Atomic>}>>> $repeated_bounds the bounds the atoms
      *     found again, with their depth
      */
     private static function keepBoundsBesideContainers(
@@ -275,7 +318,7 @@ final class TemplateStandinTypeReplacer
      * choose between them.
      *
      * @param array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources
-     * @param array<string, array<string, list<array{Atomic, TemplateBound, int}>>> $repeated_bounds the bounds the
+     * @param array<string, array<string, list<array{Atomic, TemplateBound, int, list<Atomic>}>>> $repeated_bounds the bounds the
      *     alternatives found again, with their depth
      */
     private static function markBoundsWithDeeperAlternative(
@@ -386,11 +429,14 @@ final class TemplateStandinTypeReplacer
      * the equality bound is redundant: a wider template type is still accepted via the covariant branch.
      *
      * @param array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources
+     * @param array<string, array<string, list<array{Atomic, TemplateBound, int, list<Atomic>}>>> $repeated_bounds the
+     *     covariant bounds an earlier inference of the same arguments found already count too
      */
     private static function dropEqualityBoundsSubsumedByCovariantBounds(
         Codebase $codebase,
         TemplateResult $template_result,
         array $bound_sources,
+        array $repeated_bounds,
     ): void {
         foreach ($bound_sources as $template_name => $sources_by_class) {
             foreach ($sources_by_class as $defining_class => $sources_by_offset) {
@@ -410,6 +456,15 @@ final class TemplateStandinTypeReplacer
                         $covariant_sources[$bound->arg_offset . ':' . $bound->type->getId()][] = [
                             $source_atomic,
                             $handled_atomics,
+                        ];
+                    }
+                }
+
+                foreach ($repeated_bounds[$template_name][$defining_class] ?? [] as [$source_atomic, $bound, , $handled]) {
+                    if ($bound->equality_bound_classlike === null) {
+                        $covariant_sources[$bound->arg_offset . ':' . $bound->type->getId()][] = [
+                            $source_atomic,
+                            $handled,
                         ];
                     }
                 }
@@ -620,7 +675,7 @@ final class TemplateStandinTypeReplacer
         /** @var array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources */
         $bound_sources = [];
 
-        /** @var array<string, array<string, list<array{Atomic, TemplateBound, int}>>> $repeated_bounds */
+        /** @var array<string, array<string, list<array{Atomic, TemplateBound, int, list<Atomic>}>>> $repeated_bounds */
         $repeated_bounds = [];
 
         foreach ($original_atomic_types as $key => $atomic_type) {
@@ -699,17 +754,16 @@ final class TemplateStandinTypeReplacer
                 $bound_sources,
             );
 
-            if ($atom_bound_counts !== null
-                && count($template_result->repeated_lower_bounds) > $repeated_count
-            ) {
-                foreach (array_slice($template_result->repeated_lower_bounds, $repeated_count) as [$name, $class, $bound]) {
-                    $repeated_bounds[$name][$class][] = [
-                        $atomic_type,
-                        $bound,
-                        // as setDepthOfBoundsAddedSince() does for the new bounds
-                        $bound_counts !== null ? $depth : $bound->appearance_depth,
-                    ];
-                }
+            if ($atom_bound_counts !== null) {
+                self::recordRepeatedBoundsSince(
+                    $template_result,
+                    $repeated_count,
+                    $atomic_type,
+                    $handled_atomics,
+                    // as setDepthOfBoundsAddedSince() does for the new bounds
+                    $bound_counts !== null ? $depth : null,
+                    $repeated_bounds,
+                );
             }
         }
 
@@ -717,9 +771,7 @@ final class TemplateStandinTypeReplacer
             self::keepBoundsBesideContainers($template_result, $bound_sources, $repeated_bounds, $depth);
         }
 
-        self::markBoundsWithDeeperAlternative($template_result, $bound_sources, $repeated_bounds);
-
-        self::dropEqualityBoundsSubsumedByCovariantBounds($codebase, $template_result, $bound_sources);
+        self::dropBoundsOfOtherAlternatives($codebase, $template_result, $bound_sources, $repeated_bounds);
 
         // the result keeps the parent nodes: this also runs on argument types, whose data flow must survive
         if ($replace) {
