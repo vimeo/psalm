@@ -520,28 +520,9 @@ final class ClassLikeNodeScanner
                     }
                 }
 
-                $known_type_aliases = $this->type_aliases + $used_type_aliases;
-
-                foreach ($type_aliases as $alias_name => $type_alias) {
-                    // finds issues, if there are any; `_` is checked where the alias is used
-                    TypeParser::parseTokens(
-                        $type_alias->replacement_tokens,
-                        null,
-                        self::getTypeAliasTemplateTypeMap(
-                            $type_alias,
-                            $fq_classlike_name,
-                            $alias_name,
-                            $known_type_aliases,
-                        ),
-                        $known_type_aliases,
-                        false,
-                        true,
-                    );
-                }
-
                 $this->type_aliases += $used_type_aliases;
                 $this->classlike_type_aliases += $type_aliases;
-            } catch (DocblockParseException | TypeParseTreeException $e) {
+            } catch (DocblockParseException $e) {
                 $storage->docblock_issues[] = new InvalidDocblock($e->getMessage(), $class_line_location);
             }
         }
@@ -2737,9 +2718,10 @@ final class ClassLikeNodeScanner
 
     /**
      * @param  array<string, TypeAlias> $type_aliases
-     * @param Closure(DocblockParseException): void $report what to do with an unknown `@psalm-` tag
+     * @param Closure(DocblockParseException): void $report what to do with an unknown `@psalm-` tag or a refused
+     *                                                        alias, which is mixed
      * @return array<string, InlineTypeAlias>
-     * @throws DocblockParseException if an alias is malformed
+     * @throws DocblockParseException if there was a problem parsing the docblock
      */
     public static function getTypeAliasesFromComment(
         PhpParser\Comment\Doc $comment,
@@ -2789,6 +2771,7 @@ final class ClassLikeNodeScanner
             $type_aliases,
             $self_fqcln,
             $template_names,
+            $report,
         );
     }
 
@@ -2796,9 +2779,8 @@ final class ClassLikeNodeScanner
      * @param array<string>    $type_alias_comment_lines
      * @param array<string, TypeAlias> $type_aliases
      * @param array<string, true> $template_names
+     * @param Closure(DocblockParseException): void $report
      * @return array<string, InlineTypeAlias>
-     * @throws DocblockParseException if there was a problem parsing the docblock
-     * @psalm-external-mutation-free
      */
     private static function getTypeAliasesFromCommentLines(
         array $type_alias_comment_lines,
@@ -2806,12 +2788,13 @@ final class ClassLikeNodeScanner
         ?array $type_aliases,
         ?string $self_fqcln,
         array $template_names,
+        Closure $report,
     ): array {
         $declarations = [];
         $alias_template_params = [];
 
         foreach ($type_alias_comment_lines as $var_line) {
-            $declaration = self::parseTypeAliasDeclarationLine($var_line);
+            $declaration = self::parseTypeAliasDeclarationLine($var_line, $report);
 
             if ($declaration !== null) {
                 // Last declaration wins; dedupe before ordering so an earlier
@@ -2845,17 +2828,32 @@ final class ClassLikeNodeScanner
         foreach ($declarations as $type_alias => $type_string) {
             $own_template_params = $alias_template_params[$type_alias] ?? [];
 
-            if ($own_template_params !== [] && isset($recursive_names[$type_alias])) {
-                throw new DocblockParseException(
-                    'Type alias ' . $type_alias . ' has templates, so it cannot refer to itself',
-                );
+            if ($own_template_params !== [] && $self_fqcln === null) {
+                $report(new DocblockParseException(
+                    'Type alias ' . $type_alias . ' has templates, which only a type alias of a class can have',
+                ));
+                continue;
             }
 
-            if ($own_template_params !== [] && $self_fqcln === null) {
-                throw new DocblockParseException(
-                    'Type alias ' . $type_alias . ' has templates, which only a type alias of a class can have',
-                );
+            $known_type_aliases = $linked_aliases + $type_alias_tokens + $type_aliases;
+            // what a refused alias stays
+            $type_alias_tokens[$type_alias] = new InlineTypeAlias(
+                [['mixed', 0]],
+                isset($recursive_names[$type_alias]),
+                array_fill_keys(array_keys($own_template_params), [['mixed', 0]]),
+            );
+
+            if ($own_template_params !== [] && $self_fqcln !== null) {
+                $linked_aliases[$type_alias] = new LinkableTypeAlias($self_fqcln, $type_alias, 0, 0, 0);
             }
+
+            if ($own_template_params !== [] && isset($recursive_names[$type_alias])) {
+                $report(new DocblockParseException(
+                    'Type alias ' . $type_alias . ' has templates, so it cannot refer to itself',
+                ));
+                continue;
+            }
+
             $template_param_tokens = [];
 
             try {
@@ -2865,7 +2863,7 @@ final class ClassLikeNodeScanner
                         $bound,
                         $aliases,
                         $template_names + array_fill_keys(array_keys($template_param_tokens), true),
-                        $linked_aliases + $type_alias_tokens + $type_aliases,
+                        $known_type_aliases,
                         $self_fqcln,
                     );
                 }
@@ -2874,11 +2872,12 @@ final class ClassLikeNodeScanner
                     $type_string,
                     $aliases,
                     $template_names + array_fill_keys(array_keys($own_template_params), true),
-                    $linked_aliases + $type_alias_tokens + $type_aliases,
+                    $known_type_aliases,
                     $self_fqcln,
                 );
             } catch (TypeParseTreeException $e) {
-                throw new DocblockParseException($type_string . ' is not a valid type: '.$e->getMessage(), 0, $e);
+                $report(new DocblockParseException($type_string . ' is not a valid type: '.$e->getMessage(), 0, $e));
+                continue;
             }
 
             // the template a class-string-map binds (class-string-map<T as object, T>) is its own inside its brackets
@@ -2914,21 +2913,40 @@ final class ClassLikeNodeScanner
                     && !in_array($type_token[0], array_column($bound_templates, 0), true)
                     && !TypeTokenizer::isShapeKey($type_tokens, $i)
                 ) {
-                    throw new DocblockParseException(
+                    $report(new DocblockParseException(
                         'Type alias ' . $type_alias . ' cannot use the template ' . $type_token[0] . ' of its class',
-                    );
+                    ));
+                    continue 2;
                 }
             }
 
-            $type_alias_tokens[$type_alias] = new InlineTypeAlias(
+            $inline_type_alias = new InlineTypeAlias(
                 $type_tokens,
                 isset($recursive_names[$type_alias]),
                 $template_param_tokens,
             );
 
-            if ($own_template_params !== [] && $self_fqcln !== null) {
-                $linked_aliases[$type_alias] = new LinkableTypeAlias($self_fqcln, $type_alias, 0, 0, 0);
+            try {
+                // finds issues, if there are any; `_` is checked where the alias of a class is used
+                TypeParser::parseTokens(
+                    $type_tokens,
+                    null,
+                    $self_fqcln === null ? [] : self::getTypeAliasTemplateTypeMap(
+                        $inline_type_alias,
+                        $self_fqcln,
+                        $type_alias,
+                        $known_type_aliases,
+                    ),
+                    $known_type_aliases,
+                    false,
+                    $self_fqcln !== null,
+                );
+            } catch (TypeParseTreeException $e) {
+                $report(new DocblockParseException($e->getMessage(), 0, $e));
+                continue;
             }
+
+            $type_alias_tokens[$type_alias] = $inline_type_alias;
         }
 
         return $type_alias_tokens;
@@ -2968,17 +2986,28 @@ final class ClassLikeNodeScanner
      * The name, the type and the templates of `@psalm-type Name<T, U of bound> = type`, with the bound of each
      * (`mixed` if it has none)
      *
+     * @param Closure[_](DocblockParseException): void $report
      * @return array{0: string, 1: string, 2: array<string, string>}|null
-     * @throws DocblockParseException if there was a problem parsing the docblock
      * @psalm-pure
      */
-    private static function parseTypeAliasDeclarationLine(string $var_line): ?array
+    private static function parseTypeAliasDeclarationLine(string $var_line, Closure $report): ?array
     {
         $var_line = trim($var_line);
         $template_params = [];
 
         if (preg_match('/^([^ =<]++)</', $var_line, $matches)) {
-            [$template_params, $end] = self::parseTypeAliasTemplateParams($matches[1], $var_line, strlen($matches[1]));
+            try {
+                [$template_params, $end] = self::parseTypeAliasTemplateParams(
+                    $matches[1],
+                    $var_line,
+                    strlen($matches[1]),
+                );
+            } catch (DocblockParseException $e) {
+                $report($e);
+
+                return null;
+            }
+
             $var_line = $matches[1] . ' ' . ltrim(substr($var_line, $end + 1));
         }
 
@@ -2994,7 +3023,9 @@ final class ClassLikeNodeScanner
         try {
             $type_string = CommentAnalyzer::splitDocLine($type_string)[0];
         } catch (DocblockParseException $e) {
-            throw new DocblockParseException($type_string . ' is not a valid type: '.$e->getMessage(), 0, $e);
+            $report(new DocblockParseException($type_string . ' is not a valid type: '.$e->getMessage(), 0, $e));
+
+            return [$type_alias, 'mixed', $template_params];
         }
 
         return [$type_alias, CommentAnalyzer::sanitizeDocblockType($type_string), $template_params];

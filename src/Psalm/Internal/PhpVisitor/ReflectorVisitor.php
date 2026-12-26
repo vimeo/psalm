@@ -17,7 +17,6 @@ use Psalm\Codebase;
 use Psalm\DocComment;
 use Psalm\Exception\CodeException;
 use Psalm\Exception\DocblockParseException;
-use Psalm\Exception\TypeParseTreeException;
 use Psalm\FileSource;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -38,7 +37,6 @@ use Psalm\Internal\Scanner\PhpStormMetaScanner;
 use Psalm\Internal\Type\LegacyEmptyArrayFinder;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
-use Psalm\Internal\Type\TypeParser;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\LegacySyntax;
 use Psalm\Issue\TaintedInput;
@@ -441,21 +439,14 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         };
 
         try {
-            $type_aliases = ClassLikeNodeScanner::getTypeAliasesFromComment(
+            $this->type_aliases += ClassLikeNodeScanner::getTypeAliasesFromComment(
                 $comment,
                 $this->aliases,
                 $this->type_aliases,
                 null,
                 $report,
             );
-
-            foreach ($type_aliases as $type_alias) {
-                // finds issues, if there are any
-                TypeParser::parseTokens($type_alias->replacement_tokens);
-            }
-
-            $this->type_aliases += $type_aliases;
-        } catch (DocblockParseException | TypeParseTreeException $e) {
+        } catch (DocblockParseException $e) {
             $report($e);
         }
     }
