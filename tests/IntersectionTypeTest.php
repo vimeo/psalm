@@ -2462,6 +2462,22 @@ final class IntersectionTypeTest extends TestCase
                     }',
                 'error_message' => 'MixedMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33 - Cannot determine the methods of $c (callable-object(int):string) when calling method notAMethod',
             ],
+            'methodOfOneSideOfAUnionOfClosureIntersectionsIsPossiblyUndefined' => [
+                'code' => '<?php
+                    interface A {}
+                    interface B {
+                        public function b(): void;
+                    }
+                    interface C {
+                        public function c(): void;
+                    }
+
+                    /** @param ((Closure(): A)&B)|((Closure(): A)&C) $x */
+                    function either($x): void {
+                        $x->b();
+                    }',
+                'error_message' => 'PossiblyUndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29 - Method ((Closure[impure]():A)&C)::b does not exist',
+            ],
             'argumentsOfTheInvokeOfACallableObjectWithoutASignatureAreAnalyzed' => [
                 'code' => '<?php
                     /** @param callable-object $c */

@@ -9563,13 +9563,22 @@ final class CallableTest extends TestCase
                     /** @var Countable&(callable-object(int): string) */
                     $d = get();
                     /** @var object&pure-callable(int): string */
-                    $e = get();',
+                    $e = get();
+                    /** @var (Closure(int): string)&Countable */
+                    $f = get();
+                    /** @var Countable&(Closure(): string) */
+                    $g = get();
+                    /** @var Closure&Countable */
+                    $h = get();',
                 'assertions' => [
                     '$a===' => 'callable-object(int):string',
                     '$b===' => 'callable-object<T>(T):T',
                     '$c===' => 'Countable&callable-object',
                     '$d===' => 'Countable&(callable-object(int):string)',
                     '$e===' => 'callable-object[pure](int):string',
+                    '$f===' => '(Closure[impure](int):string)&Countable',
+                    '$g===' => 'Countable&(Closure[impure]():string)',
+                    '$h===' => 'Closure[impure]&Countable',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
