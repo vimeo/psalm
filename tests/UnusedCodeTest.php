@@ -3678,6 +3678,53 @@ final class UnusedCodeTest extends TestCase
 
                     echo make(Impl::class);',
             ],
+            'usedConstructorsInstantiatedFromTheClassStringOfAParentWithoutOne' => [
+                'code' => '<?php
+                    interface Task {
+                        public function run(): string;
+                    }
+
+                    abstract class Shape {
+                        abstract public function area(): float;
+                    }
+
+                    final class Name {
+                        public function __construct(public string $name) {}
+                    }
+
+                    final class Greet implements Task {
+                        private Name $name;
+
+                        public function __construct(string $name) {
+                            $this->name = new Name($name);
+                        }
+
+                        public function run(): string {
+                            return "hello " . $this->name->name;
+                        }
+                    }
+
+                    final class Square extends Shape {
+                        public function __construct(private float $side) {}
+
+                        public function area(): float {
+                            return $this->side ** 2;
+                        }
+                    }
+
+                    /** @param class-string<Task> $task */
+                    function run(string $task): string {
+                        return (new $task("you"))->run();
+                    }
+
+                    /** @param class-string<Shape> $shape */
+                    function area(string $shape): float {
+                        return (new $shape(2.0))->area();
+                    }
+
+                    echo run(Greet::class), area(Square::class);',
+                'ignored_issues' => ['UnsafeInstantiation'],
+            ],
             'usedConstructorInstantiatedFromUnionOfClassStrings' => [
                 'code' => '<?php
                     final class A {
@@ -5162,6 +5209,35 @@ final class UnusedCodeTest extends TestCase
 
                     read();',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+            ],
+            'unusedConstructorOfAClassWhoseParentIsInstantiatedByName' => [
+                'code' => '<?php
+                    class Shape {}
+
+                    final class Square extends Shape {
+                        public function __construct(public float $side) {}
+                    }
+
+                    interface Task {}
+
+                    /** @param class-string<Task> $task */
+                    function run(string $task): string {
+                        return (new $task())::class;
+                    }
+
+                    function area(Square $square): float {
+                        return $square->side;
+                    }
+
+                    /** @var class-string<Task> $task */
+                    $task = $_ENV["task"];
+                    /** @var Square $square */
+                    $square = unserialize("");
+
+                    echo (new Shape())::class, run($task), area($square);',
+                'error_message' => 'Cannot find any calls to method Square::__construct',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'unusedPrivateConstructorWithABody' => [ // #10075
                 'code' => '<?php

@@ -1321,6 +1321,23 @@ final class ClassLikes
                     );
                 }
             }
+
+            $constructor_id = $classlike_storage->declaring_method_ids['__construct'] ?? null;
+
+            if ($constructor_id === null) {
+                continue;
+            }
+
+            // `new $class()` with the name of a class-like without a constructor may run that of a child
+            foreach ($classlike_storage->class_implements + $classlike_storage->parent_classes as $ancestor_lc => $_) {
+                if (!isset($this->getStorageFor($ancestor_lc)->declaring_method_ids['__construct'])) {
+                    $code_use_graph->addEdge(
+                        CodeUseGraph::functionLikeNode($ancestor_lc . '::__construct'),
+                        CodeUseGraph::functionLikeNode(strtolower((string) $constructor_id)),
+                        CodeUseGraph::EDGE_OVERRIDE,
+                    );
+                }
+            }
         }
     }
 
