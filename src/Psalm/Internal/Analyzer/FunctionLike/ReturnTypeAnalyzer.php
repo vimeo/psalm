@@ -294,6 +294,103 @@ final class ReturnTypeAnalyzer
     }
 
     /**
+     * What the analysed body returns, whatever is declared
+     *
+     * @param FunctionLikeAnalyzer<*> $function_like_analyzer
+     * @param array<PhpParser\Node\Stmt> $function_stmts
+     * @param bool $adds_implicit_null whether reaching the end returns null when a value is returned elsewhere
+     */
+    public static function inferReturnType(
+        FunctionLikeAnalyzer $function_like_analyzer,
+        array $function_stmts,
+        SourceAnalyzer $source,
+        NodeDataProvider $type_provider,
+        bool $has_yield,
+        bool $adds_implicit_null,
+        bool $did_explicitly_return,
+    ): InferredReturn {
+        $codebase = $source->getCodebase();
+
+        $control_actions = ScopeAnalyzer::getControlActions(
+            $function_stmts,
+            $type_provider,
+            [],
+            false,
+            true,
+        );
+
+        // return_is_exit only tells a return from an exit, not whether the end is reached
+        $end_is_reached = in_array(ScopeAnalyzer::ACTION_NONE, $control_actions, true);
+
+        $yield_types = [];
+
+        $parts = ReturnTypeCollector::getReturnTypes(
+            $codebase,
+            $type_provider,
+            $function_stmts,
+            $yield_types,
+            $has_yield,
+            $function_like_analyzer->has_unanalyzed_code,
+        );
+
+        $has_return = $parts !== [];
+
+        $generator_type = $has_yield
+            ? ReturnTypeCollector::getGeneratorType($codebase, $parts, $yield_types, $end_is_reached)
+            : null;
+
+        if (!$has_yield && $adds_implicit_null) {
+            $parts = self::addImplicitNullReturn($parts, $did_explicitly_return, $end_is_reached);
+        }
+
+        $always_exits = $control_actions === [ScopeAnalyzer::ACTION_END];
+
+        $returns_implicitly = (bool) array_diff(
+            $control_actions,
+            [ScopeAnalyzer::ACTION_END, ScopeAnalyzer::ACTION_RETURN],
+        );
+
+        if ($returns_implicitly) {
+            $parts[] = Type::getVoid();
+        }
+
+        // void + never = null, so we need to check this separately
+        $may_not_return = $always_exits || array_any(
+            $parts,
+            static fn(Union $union_type): bool => $union_type->explicit_never,
+        );
+
+        // we filter TNever that have no bearing on the return type
+        if (count($parts) > 1) {
+            $parts = array_filter($parts, static fn(Union $union_type): bool => !$union_type->isNever());
+        }
+
+        $parts = array_values($parts);
+
+        $type = $generator_type ?? match (true) {
+            $always_exits => Type::getNever(),
+            $parts !== [] => Type::combineUnionTypeArray($parts, $codebase),
+            default => Type::getVoid(),
+        };
+
+        return new InferredReturn(
+            TypeExpander::expandUnion(
+                $codebase,
+                $type,
+                $source->getFQCLN(),
+                $source->getFQCLN(),
+                $source->getParentFQCLN(),
+            ),
+            $parts,
+            $has_return,
+            $returns_implicitly,
+            $always_exits,
+            in_array(ScopeAnalyzer::ACTION_END, $control_actions, true),
+            $may_not_return,
+        );
+    }
+
+    /**
      * @param Closure|Function_|ClassMethod|ArrowFunction $function
      * @param PhpParser\Node\Stmt[] $function_stmts
      * @param FunctionLikeAnalyzer<*> $function_like_analyzer
@@ -402,66 +499,28 @@ final class ReturnTypeAnalyzer
             return;
         }
 
-        $control_actions = ScopeAnalyzer::getControlActions(
-            $function_stmts,
-            $type_provider,
-            [],
-            false,
-            true,
-        );
-
-        // return_is_exit only tells a return from an exit, not whether the end is reached
-        $end_is_reached = in_array(ScopeAnalyzer::ACTION_NONE, $control_actions, true);
-
         $has_yield = $function_like_storage !== null && $function_like_storage->has_yield;
 
-        $yield_types = [];
-
-        $inferred_return_type_parts = ReturnTypeCollector::getReturnTypes(
-            $codebase,
-            $type_provider,
+        $inferred_return = self::inferReturnType(
+            $function_like_analyzer,
             $function_stmts,
-            $yield_types,
+            $source,
+            $type_provider,
             $has_yield,
-            $function_like_analyzer->has_unanalyzed_code,
+            !$return_type || $return_type->from_docblock,
+            $did_explicitly_return,
         );
-
-        $generator_type = $has_yield
-            ? ReturnTypeCollector::getGeneratorType(
-                $codebase,
-                $inferred_return_type_parts,
-                $yield_types,
-                $end_is_reached,
-            )
-            : null;
-
-        if ($inferred_return_type_parts === []) {
-            $did_explicitly_return = true;
-        }
-
-        if (!$has_yield && (!$return_type || $return_type->from_docblock)) {
-            $inferred_return_type_parts = self::addImplicitNullReturn(
-                $inferred_return_type_parts,
-                $did_explicitly_return,
-                $end_is_reached,
-            );
-        }
-
-        $function_always_exits = $control_actions === [ScopeAnalyzer::ACTION_END];
-
-        $function_returns_implicitly = (bool) array_diff(
-            $control_actions,
-            [ScopeAnalyzer::ACTION_END, ScopeAnalyzer::ACTION_RETURN],
-        );
+        $inferred_return_type = $inferred_return->type;
+        $inferred_return_type_parts = $inferred_return->parts;
 
         $missing_return_message = $return_type
             ? self::getMissingReturnMessage(
                 $return_type,
                 $has_yield,
                 $cased_method_id,
-                $inferred_return_type_parts !== [],
-                $function_returns_implicitly,
-                $function_always_exits,
+                $inferred_return->has_return,
+                $inferred_return->returns_implicitly,
+                $inferred_return->always_exits,
             )
             : null;
 
@@ -472,38 +531,6 @@ final class ReturnTypeAnalyzer
             );
 
             return;
-        }
-
-        // only now after non-implicit things are checked
-        if ($function_returns_implicitly) {
-            $inferred_return_type_parts[] = Type::getVoid();
-        }
-
-        // void + never = null, so we need to check this separately
-        $may_not_return = $function_always_exits || array_any(
-            $inferred_return_type_parts,
-            static fn(Union $union_type): bool => $union_type->explicit_never,
-        );
-
-        // we filter TNever that have no bearing on the return type
-        if (count($inferred_return_type_parts) > 1) {
-            $inferred_return_type_parts = array_filter(
-                $inferred_return_type_parts,
-                static fn(Union $union_type): bool => !$union_type->isNever(),
-            );
-        }
-        $inferred_return_type_parts = array_values($inferred_return_type_parts);
-
-        $inferred_return_type = $inferred_return_type_parts !== []
-            ? Type::combineUnionTypeArray($inferred_return_type_parts, $codebase)
-            : Type::getVoid();
-
-        if ($function_always_exits) {
-            $inferred_return_type = Type::getNever();
-        }
-
-        if ($generator_type) {
-            $inferred_return_type = $generator_type;
         }
 
         $unsafe_return_type = false;
@@ -520,14 +547,6 @@ final class ReturnTypeAnalyzer
                 }
             }
         }
-
-        $inferred_return_type = TypeExpander::expandUnion(
-            $codebase,
-            $inferred_return_type,
-            $source->getFQCLN(),
-            $source->getFQCLN(),
-            $source->getParentFQCLN(),
-        );
 
         if ($is_to_string) {
             self::verifyToString(
@@ -596,7 +615,7 @@ final class ReturnTypeAnalyzer
 
                 if ($write_return_type(
                     $inferred_return_type,
-                    $compatible_method_ids !== [] || !$did_explicitly_return,
+                    $compatible_method_ids !== [] || (!$did_explicitly_return && $inferred_return->has_return),
                 )) {
                     return;
                 }
@@ -655,7 +674,7 @@ final class ReturnTypeAnalyzer
 
         if ((!$inferred_return_type_parts
                 || ($inferred_return_type->isVoid()
-                    && $function_returns_implicitly
+                    && $inferred_return->returns_implicitly
                     && count($inferred_return_type_parts) === 1)
             )
             && !$inferred_return_type->isNever()
@@ -693,7 +712,7 @@ final class ReturnTypeAnalyzer
                     true,
                 );
             } elseif ($declared_return_type->explicit_never
-                && !in_array(ScopeAnalyzer::ACTION_END, $control_actions, true)
+                && !$inferred_return->may_exit
             ) {
                 IssueBuffer::maybeAdd(
                     new MoreSpecificReturnType(
@@ -723,7 +742,7 @@ final class ReturnTypeAnalyzer
 
             $union_comparison_results = new TypeComparisonResult();
 
-            if ($declared_return_type->explicit_never && !$may_not_return) {
+            if ($declared_return_type->explicit_never && !$inferred_return->may_not_return) {
                 if (IssueBuffer::accepts(
                     new MoreSpecificReturnType(
                         'The declared return type \'' . $declared_return_type->getId() . '|never\' for '
@@ -740,7 +759,7 @@ final class ReturnTypeAnalyzer
             // never is a subtype of void: a void function that never ends (an infinite loop, an exit) is correct
             if (!$declared_return_type->isNever()
                 && !$declared_return_type->isVoid()
-                && $function_always_exits
+                && $inferred_return->always_exits
                 // a generator function returns its Generator even if its body never ends
                 && !$has_yield
                 // never return type only available from PHP 8.1 in non-docblock

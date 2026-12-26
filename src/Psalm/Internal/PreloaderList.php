@@ -646,6 +646,7 @@ final class PreloaderList {
         \Psalm\Internal\Analyzer\FileAnalyzer::class,
         \Psalm\Internal\Analyzer\FunctionAnalyzer::class,
         \Psalm\Internal\Analyzer\FunctionLikeAnalyzer::class,
+        \Psalm\Internal\Analyzer\FunctionLike\InferredReturn::class,
         \Psalm\Internal\Analyzer\FunctionLike\ReturnTypeAnalyzer::class,
         \Psalm\Internal\Analyzer\FunctionLike\ReturnTypeCollector::class,
         \Psalm\Internal\Analyzer\HasSuppressedIssues::class,
