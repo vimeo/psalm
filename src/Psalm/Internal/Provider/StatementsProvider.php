@@ -40,8 +40,6 @@ use function hash;
 use function ini_set;
 use function max;
 use function serialize;
-use function str_contains;
-use function str_replace;
 use function str_starts_with;
 use function strlen;
 use function unserialize;
@@ -137,12 +135,15 @@ final class StatementsProvider
         bool $do_diff,
         ?Progress $progress = null,
         bool $is_stub_file = false,
+        bool $is_library_file = false,
     ): array {
         unset($this->errors[$file_path]);
 
         $analysed_php_version_id = $analysis_php_version_id;
 
-        if ($is_stub_file) {
+        $is_read_in_newest_version = $is_stub_file || $is_library_file;
+
+        if ($is_read_in_newest_version) {
             $analysis_php_version_id = self::getPhpVersionIdOfStubs($analysis_php_version_id);
         }
 
@@ -157,10 +158,7 @@ final class StatementsProvider
         // stubs are parsed again on every run, so they go to the parser cache even from a vendor directory
         if (!$this->parser_cache_provider
             || (!$is_stub_file
-                // the shortened name has a vendor directory only if the path has one
-                && str_contains('/' . str_replace('\\', '/', $file_path), '/vendor/')
-                && !$config->isInProjectDirs($file_path)
-                && str_contains('/' . str_replace('\\', '/', $config->shortenFileName($file_path)), '/vendor/'))
+                && $config->isLibraryFile($file_path))
         ) {
             // ProjectAnalyzer::getMethodMutations() asks for the same vendor parent classes over and over. Without a
             // parser cache provider every project file comes this way too, and keeping all of them is what made the
@@ -184,7 +182,7 @@ final class StatementsProvider
 
             $stmts = self::parseStatements($file_contents, $analysis_php_version_id, $parse_errors);
 
-            if ($is_stub_file) {
+            if ($is_read_in_newest_version) {
                 $stmts = self::parseStubInAnalysedVersion(
                     $file_contents,
                     $analysed_php_version_id,
@@ -273,7 +271,7 @@ final class StatementsProvider
             $existing_errors,
         );
 
-        if ($is_stub_file) {
+        if ($is_read_in_newest_version) {
             $stmts = self::parseStubInAnalysedVersion(
                 $file_contents,
                 $analysed_php_version_id,
@@ -706,8 +704,8 @@ final class StatementsProvider
     }
 
     /**
-     * A stub written for the newest version may use a name that was valid in an older one (`Match`, `enum`):
-     * where the newest version can't parse it, it is read in the analysed version as before
+     * A stub or a library may use a name that was valid in an older version (`Match`, `enum`): where the newest version
+     * can't parse it, it is read in the analysed version
      *
      * @param list<Stmt> $stmts
      * @param list<PhpParser\Error> $parse_errors
@@ -738,7 +736,8 @@ final class StatementsProvider
 
     /**
      * A stub declares code for every PHP version psalm analyses, so it is read in the newest one: its `object` or
-     * `mixed` is the type, not a class of that name
+     * `mixed` is the type, not a class of that name. So is the code of a library: the installed release may need a
+     * newer version than the oldest one the project supports.
      */
     public static function getPhpVersionIdOfStubs(int $analysis_php_version_id): int
     {

@@ -1631,6 +1631,7 @@ final class Codebase
             $this->diff_methods || $this->diff_run || $this->language_server,
             $progress ?? $this->progress,
             $this->scanner->isStubFile($file_path),
+            $this->scanner->isLibraryFile($file_path),
         );
     }
 
