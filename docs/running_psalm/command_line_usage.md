@@ -198,7 +198,7 @@ final class B {} // error: UnusedClass
 - Comments and `assertType()` calls count in every file of `<projectFiles>`. In `fixtures/` and `support/`, a file Psalm didn't analyze fails the run.
 - Psalm doesn't follow links to directories by itself. A link in `fixtures/` or `support/` to PHP files that `<projectFiles>` doesn't include fails the run. Name the directory it leads to in `<projectFiles>`. If the target of the link is an absolute path, `<directory name="fixtures" resolveSymlinks="true"/>` includes it too.
 - The baseline and the caches aren't used, so `--no-cache` isn't needed.
-- With [taint analysis](../security_analysis/index.md), `--test` reports the other issues too. On Psalm 6, unused variables, `foreach` values and parameters of functions and closures are the exception: an `// error:` comment for one isn't met. Test those with a config without taint analysis.
+- With [taint analysis](../security_analysis/index.md), `--test` reports the other issues too. On Psalm 6, unused variables, `foreach` values and parameters of functions and closures, `ComplexFunction` and `ComplexMethod` are the exception: an `// error:` comment for one isn't met. Test those with a config without taint analysis.
 - `--init` and the options that write a baseline, or clear or consolidate the cache, are refused with exit status `1`.
 - Options go before the paths of `--test`: one after a path is refused with exit status `1`.
 - An `exit()` in your code or in a plugin doesn't hide a failure, also in a shutdown function. An `exit()` in a destructor can: it replaces the exit status of the run.

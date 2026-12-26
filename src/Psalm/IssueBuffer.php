@@ -169,8 +169,8 @@ final class IssueBuffer
             return;
         }
 
-        // a taint analysis doesn't look for these
-        if (($issue_type === 'UnusedVariable' || $issue_type === 'UnusedForeachValue')
+        // these need the graph of variable uses, which the taint graph replaces
+        if (in_array($issue_type, ['ComplexFunction', 'ComplexMethod', 'UnusedForeachValue', 'UnusedVariable'], true)
             && ProjectAnalyzer::getInstance()->getCodebase()->taint_flow_graph !== null
         ) {
             return;
@@ -363,7 +363,8 @@ final class IssueBuffer
             }
         }
 
-        return true;
+        // the caller may stop at the issue, and lose the taints of the function
+        return $codebase->taint_flow_graph === null || $is_tainted;
     }
 
     private static function removeRecordedIssue(string $issue_type, int $file_offset): void

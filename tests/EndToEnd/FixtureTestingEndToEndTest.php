@@ -500,6 +500,44 @@ final class FixtureTestingEndToEndTest extends TestCase
         $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
     }
 
+    public function testTaintAnalysisContinuesAfterAnExpectedError(): void
+    {
+        $this->write([
+            'fixtures/A.php' => <<<'PHP'
+                <?php
+                function show(): void {
+                    /** @psalm-suppress PossiblyInvalidArgument */
+                    echo $_GET['a']; // error: TaintedHtml, TaintedTextWithQuotes
+                    $x = null;
+                    $x->go(); // error: NullReference
+                    missing();
+                }
+                show();
+                PHP,
+        ]);
+
+        $process = $this->runTests(['--test'], self::ATTRIBUTES . ' runTaintAnalysis="true"');
+        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertStringStartsWith('fixtures/A.php:7:5:error - UndefinedFunction', $this->getOutput($process));
+        $this->assertStringNotContainsString('ErrorCommentMismatch', $process->getOutput());
+    }
+
+    public function testTaintAnalysisKeepsTheSuppressionOfAComplexFunction(): void
+    {
+        $complex = "<?php\n/** @psalm-suppress ComplexFunction */\nfunction complex(string \$a): string {\n    \$b = '';\n"
+            . str_repeat("    if (rand() > 1) {\n        \$b = \$a;\n    }\n    echo \$a . \$b;\n", 60)
+            . "    return \$b;\n}\necho complex('a');";
+        $this->write(['fixtures/A.php' => $complex]);
+        $attributes = self::ATTRIBUTES . ' limitMethodComplexity="true" findUnusedPsalmSuppress="true"';
+
+        $this->assertRun(0, '', $this->runTests(['--test'], $attributes));
+        $this->assertRun(0, '', $this->runTests(['--test'], $attributes . ' runTaintAnalysis="true"'));
+
+        $this->write(['fixtures/A.php' => str_replace('ComplexFunction', 'UndefinedFunction', $complex)]);
+        $process = $this->runTests(['--test'], $attributes);
+        $this->assertStringContainsString('ComplexFunction', $process->getOutput());
+    }
+
     public function testOnlyTestRunsKnowAssertType(): void
     {
         $this->write(['fixtures/A.php' => self::USE . "assertType('1', 1);\necho 1; // error: UndefinedFunction"]);
