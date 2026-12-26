@@ -13,7 +13,9 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
+use function array_filter;
 use function array_map;
+use function array_values;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -5447,6 +5449,29 @@ final class FunctionCallTest extends TestCase
                         }
 
                         return "";
+                    }',
+            ],
+            'builtinConstantsOfTheParameterOrOfTheProject' => [
+                'code' => '<?php
+                    namespace App;
+
+                    const LOCK_EX = 0;
+
+                    final class Limits {
+                        public const DEPTH = 64;
+                    }
+
+                    function run(string $json, int $flags, string $dir, \SplFileObject $file): void {
+                        echo json_encode([
+                            json_decode($json, true, 512, JSON_THROW_ON_ERROR),
+                            json_decode($json, true, Limits::DEPTH, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING),
+                            json_encode($json, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES, 64),
+                            json_encode($json, LOCK_EX),
+                            json_encode($json, JSON_PRETTY_PRINT | $flags),
+                            json_encode(JSON_PRETTY_PRINT),
+                            new \FilesystemIterator($dir, \RecursiveDirectoryIterator::SKIP_DOTS),
+                            $file->flock(LOCK_SH),
+                        ]);
                     }',
             ],
             'parseUrlTypes' => [
@@ -14189,6 +14214,75 @@ final class FunctionCallTest extends TestCase
                 static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->type,
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
+        );
+    }
+
+    public function testBuiltinConstantsGivenForAParameterThatDoesNotTakeThemAreReported(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function decode(string $json): mixed {
+                    return json_decode($json, true, JSON_THROW_ON_ERROR);
+                }
+
+                /** @param array<string, int> $data */
+                function encode(array $data): string|false {
+                    return json_encode($data, JSON_PRETTY_PRINT, JSON_UNESCAPED_SLASHES);
+                }
+
+                function wrongFamily(string $value): string|false {
+                    return json_encode($value, LOCK_EX);
+                }
+
+                function namedArgument(): void {
+                    syslog(priority: LOCK_EX, message: "x");
+                }
+
+                function oneComponent(string $url): mixed {
+                    return parse_url($url, PHP_URL_SCHEME | PHP_URL_HOST);
+                }
+
+                function lockTwice(SplFileObject $file): bool {
+                    return $file->flock(LOCK_SH | LOCK_EX);
+                }
+
+                function constantOfASubclass(SplFileObject $file): bool {
+                    return $file->flock(RecursiveDirectoryIterator::SKIP_DOTS);
+                }
+
+                final class Files extends FilesystemIterator {}
+
+                function inheritedConstructor(string $dir): Files {
+                    return new Files($dir, RecursiveIteratorIterator::SELF_FIRST);
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                '3: Parameter $depth of json_decode does not take the constant JSON_THROW_ON_ERROR',
+                '8: Parameter $depth of json_encode does not take the constant JSON_UNESCAPED_SLASHES',
+                '12: Parameter $flags of json_encode does not take the constant LOCK_EX',
+                '16: Parameter $priority of syslog does not take the constant LOCK_EX',
+                '20: Parameter $component of parse_url takes one constant, not PHP_URL_SCHEME | PHP_URL_HOST',
+                '24: Parameter $operation of SplFileObject::flock does not take LOCK_SH and LOCK_EX together',
+                '28: Parameter $operation of SplFileObject::flock does not take the constant'
+                    . ' RecursiveDirectoryIterator::SKIP_DOTS',
+                '34: Parameter $flags of Files::__construct does not take the constant'
+                    . ' RecursiveIteratorIterator::SELF_FIRST',
+            ],
+            array_values(array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->message,
+                array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->type === 'InvalidConstantArgument',
+                ),
+            )),
         );
     }
 

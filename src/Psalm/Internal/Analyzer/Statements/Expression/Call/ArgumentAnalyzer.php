@@ -309,6 +309,16 @@ final class ArgumentAnalyzer
             }
         }
 
+        ConstantArgumentAnalyzer::analyze(
+            $statements_analyzer,
+            $context,
+            $cased_method_id,
+            $method_id,
+            $function_param,
+            $function_params,
+            $arg,
+        );
+
         self::checkFunctionLikeTypeMatches(
             $statements_analyzer,
             $cased_method_id,
