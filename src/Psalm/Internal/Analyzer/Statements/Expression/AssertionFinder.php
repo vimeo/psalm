@@ -6017,9 +6017,12 @@ final class AssertionFinder
         $left_type = $source->node_data->getType($conditional->left);
         $right_type = $source->node_data->getType($conditional->right);
 
-        // an operand that writes a variable may change what the other one is
+        // the reconciler reports a comparison of a variable, and an operand that writes a variable may change what the
+        // other one is
         if ($left_type === null
             || $right_type === null
+            || ExpressionIdentifier::getExtendedVarId($conditional->left, $this_class_name, $source) !== null
+            || ExpressionIdentifier::getExtendedVarId($conditional->right, $this_class_name, $source) !== null
             || FormulaGenerator::getAssignedVarIds($conditional, $this_class_name, $source->node_data) !== []
         ) {
             return;

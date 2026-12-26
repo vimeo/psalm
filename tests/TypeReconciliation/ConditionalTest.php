@@ -1374,7 +1374,7 @@ final class ConditionalTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['RedundantConditionGivenDocblockType'],
+                'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
             'strlenAsACondition' => [
