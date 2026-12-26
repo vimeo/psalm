@@ -73,7 +73,6 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $statements_analyzer->node_data->setType($stmt->var, $existing_stmt_var_type);
         } elseif (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->var, $context) === false) {
             $context->inside_call = $was_inside_call;
-            self::analyzeArgsForTestRun($statements_analyzer, $stmt, $context);
 
             return false;
         }
@@ -138,8 +137,6 @@ final class MethodCallAnalyzer extends CallAnalyzer
             && $stmt->name instanceof PhpParser\Node\Identifier
             && ($class_type->isNull() || $class_type->isVoid())
         ) {
-            self::analyzeArgsForTestRun($statements_analyzer, $stmt, $context);
-
             return !IssueBuffer::accepts(
                 new NullReference(
                     'Cannot call method ' . $stmt->name->name . ' on null value',
@@ -460,19 +457,5 @@ final class MethodCallAnalyzer extends CallAnalyzer
         }
 
         return true;
-    }
-
-    /**
-     * An ordinary run skips the arguments of a call on null, or on an expression it stops in. Where that error is
-     * expected, the ones in the arguments would go unnoticed.
-     */
-    private static function analyzeArgsForTestRun(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\MethodCall $stmt,
-        Context $context,
-    ): void {
-        if ($statements_analyzer->getProjectAnalyzer()->test_run !== null && !$stmt->isFirstClassCallable()) {
-            ArgumentsAnalyzer::analyze($statements_analyzer, $stmt->getArgs(), null, null, true, $context);
-        }
     }
 }

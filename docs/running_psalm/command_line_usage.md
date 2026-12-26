@@ -197,6 +197,7 @@ final class B {} // error: UnusedClass
 - Declarations the fixtures share go into `support/` next to `fixtures/`. Add it to `<projectFiles>` too.
 - Comments and `assertType()` calls count in every file of `<projectFiles>`. In `fixtures/` and `support/`, a file Psalm didn't analyze fails the run.
 - Psalm doesn't follow links to directories by itself. A link in `fixtures/` or `support/` to PHP files that `<projectFiles>` doesn't include fails the run. Name the directory it leads to in `<projectFiles>`. If the target of the link is an absolute path, `<directory name="fixtures" resolveSymlinks="true"/>` includes it too.
+- Psalm 6 stops at some errors. If such an error is expected, the code after it fails the run as an [UncheckedTest](issues/UncheckedTest.md). But an error in the rest of the same expression goes unnoticed, such as in the arguments of the call: `$x->foo(missing()); // error: NullReference` passes if `$x` is null. Psalm 7 finds most of these. Give the arguments a statement of their own.
 - The baseline and the caches aren't used, so `--no-cache` isn't needed.
 - With [taint analysis](../security_analysis/index.md), `--test` reports the other issues too. On Psalm 6, unused variables, `foreach` values and parameters of functions and closures, `ComplexFunction` and `ComplexMethod` are the exception: an `// error:` comment for one isn't met. Test those with a config without taint analysis.
 - `--init` and the options that write a baseline, or clear or consolidate the cache, are refused with exit status `1`.
