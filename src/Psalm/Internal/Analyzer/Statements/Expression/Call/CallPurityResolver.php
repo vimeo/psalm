@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\TypeVisitor\ContainsCallableVisitor;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -239,9 +240,49 @@ final class CallPurityResolver
      * getCallCapabilities()): its capabilities, with those that depend on its arguments
      * ({@see FunctionLikeStorage::$conditional_capabilities}) resolved for the arguments of the call
      *
+     * @param bool $is_named_function whether $storage is a function, rather than a method or a closure
      * @return CapabilitySet
      */
     public static function getOwnCapabilities(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        ?TemplateResult $template_result,
+        bool $is_named_function = false,
+    ): int {
+        $capabilities = self::getDeclaredCapabilities($codebase, $storage, $template_result);
+
+        // without a `$this`, it may only write that of a closure it is given
+        if (($capabilities & Capabilities::WRITE_THIS_PROPS) !== 0
+            && $capabilities !== Capabilities::ALL
+            && ($is_named_function || ($storage instanceof MethodStorage && $storage->is_static))
+            && !self::takesCallable($storage)
+        ) {
+            return $capabilities & ~Capabilities::WRITE_THIS_PROPS;
+        }
+
+        return $capabilities;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function takesCallable(FunctionLikeStorage $storage): bool
+    {
+        $visitor = new ContainsCallableVisitor();
+
+        foreach ($storage->params as $param) {
+            if ($param->type !== null && $visitor->isIn($param->type)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return CapabilitySet
+     */
+    private static function getDeclaredCapabilities(
         Codebase $codebase,
         FunctionLikeStorage $storage,
         ?TemplateResult $template_result,

@@ -3571,6 +3571,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         $codebase,
                         $function_call_info->function_storage,
                         $template_result,
+                        $stmt->name instanceof PhpParser\Node\Name,
                     ),
                     $template_result,
                     args: $stmt->getArgs(),

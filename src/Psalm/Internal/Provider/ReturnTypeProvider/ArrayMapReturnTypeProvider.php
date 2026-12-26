@@ -836,7 +836,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
      * Given several arrays, array_map() returns a list as long as the longest one
      *
      * @param list<PhpParser\Node\Arg> $call_args
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props
      */
     private static function getMappedListType(
         StatementsAnalyzer $statements_analyzer,
