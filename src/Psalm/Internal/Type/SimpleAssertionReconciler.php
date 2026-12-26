@@ -55,6 +55,7 @@ use Psalm\Type\Atomic\TDependentGetType;
 use Psalm\Type\Atomic\TEmptyScalar;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
@@ -87,6 +88,7 @@ use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_all;
+use function array_any;
 use function array_filter;
 use function array_is_list;
 use function array_keys;
@@ -466,6 +468,7 @@ final class SimpleAssertionReconciler extends Reconciler
         ) {
             return self::reconcileTraversable(
                 $assertion,
+                $assertion_type,
                 $codebase,
                 $existing_var_type,
                 $key,
@@ -1647,7 +1650,7 @@ final class SimpleAssertionReconciler extends Reconciler
             } elseif ($type->isCountable($codebase)) {
                 $iterable_types[] = $type;
             } elseif ($type instanceof TObject) {
-                $iterable_types[] = self::getObjectImplementing($type, 'Countable');
+                $iterable_types[] = self::getObjectImplementing($type, new TNamedObject('Countable'));
                 $redundant = false;
             } elseif ($type instanceof TNamedObject) {
                 $countable = new TNamedObject('Countable');
@@ -1726,7 +1729,7 @@ final class SimpleAssertionReconciler extends Reconciler
             } elseif ($type->isIterable($codebase)) {
                 $iterable_types[] = $type;
             } elseif ($type instanceof TObject) {
-                $iterable_types[] = self::getObjectImplementing($type, 'Traversable');
+                $iterable_types[] = self::getObjectImplementing($type, new TNamedObject('Traversable'));
                 $redundant = false;
             } elseif ($type instanceof TNamedObject
                 && $codebase->classlike_storage_provider->has($type->value)
@@ -1938,6 +1941,7 @@ final class SimpleAssertionReconciler extends Reconciler
      */
     private static function reconcileTraversable(
         Assertion $assertion,
+        TNamedObject $assertion_type,
         Codebase $codebase,
         Union $existing_var_type,
         ?string $key,
@@ -1949,8 +1953,17 @@ final class SimpleAssertionReconciler extends Reconciler
     ): Union {
         $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
 
+        $narrower_type = $assertion_type instanceof TGenericObject
+            && array_any(
+                array_slice($assertion_type->type_params, 0, 2),
+                static fn(Union $type_param): bool => !$type_param->isMixed(),
+            )
+            ? $assertion_type
+            : null;
+        $traversable = $narrower_type ?? new TNamedObject('Traversable');
+
         if ($existing_var_type->hasMixed() || self::hasNestedTemplate($existing_var_type)) {
-            return new Union([(new TNamedObject('Traversable'))->setFromMixed(true)]);
+            return new Union([$traversable->setFromMixed(true)]);
         }
 
         $traversable_types = [];
@@ -1963,19 +1976,33 @@ final class SimpleAssertionReconciler extends Reconciler
                     ...self::reconcileTemplateBound($assertion, $codebase, $type, $redundant),
                 );
             } elseif ($type->hasTraversableInterface($codebase)) {
+                if ($narrower_type !== null
+                    && !AtomicTypeComparator::isContainedBy(
+                        $codebase,
+                        $type,
+                        $narrower_type,
+                        allow_float_int_equality: false,
+                    )
+                ) {
+                    $type = self::narrowTraversable($codebase, $type, $narrower_type);
+                    $redundant = false;
+                }
+
                 $traversable_types[] = $type;
             } elseif ($type instanceof TIterable) {
-                $traversable_types[] = AtomicParts::getTraversable($type, $type->type_params);
+                $iterated_object = AtomicParts::getTraversable($type, $type->type_params);
+                $traversable_types[] = $narrower_type !== null
+                    ? self::narrowTraversable($codebase, $iterated_object, $narrower_type)
+                    : $iterated_object;
                 $redundant = false;
             } elseif ($type instanceof TObject) {
-                $traversable_types[] = self::getObjectImplementing($type, 'Traversable');
+                $traversable_types[] = self::getObjectImplementing($type, $traversable);
                 $redundant = false;
             } elseif ($type instanceof TCallable) {
                 // an invokable object
-                $traversable_types[] = new TNamedObject('Traversable');
+                $traversable_types[] = $traversable;
                 $redundant = false;
             } elseif ($type instanceof TNamedObject) {
-                $traversable = new TNamedObject('Traversable');
                 $type = $type->addIntersectionType($traversable);
                 $traversable_types[] = $type;
                 $redundant = false;
@@ -1996,6 +2023,111 @@ final class SimpleAssertionReconciler extends Reconciler
             $suppressed_issues,
             $failed_reconciliation,
         );
+    }
+
+    /**
+     * The Traversable with the key and value types of the asserted `Traversable<K, V>`: an
+     * `ArrayIterator<int, int|string>` that is a `Traversable<int, string>` is an `ArrayIterator<int, string>`
+     */
+    private static function narrowTraversable(
+        Codebase $codebase,
+        TNamedObject $type,
+        TGenericObject $narrower_type,
+    ): Atomic {
+        if (AtomicTypeComparator::isContainedBy(
+            $codebase,
+            $narrower_type,
+            $type,
+            allow_float_int_equality: false,
+        )) {
+            return $narrower_type;
+        }
+
+        $narrowed_type = self::narrowTraversableTypeParams($codebase, $type, $narrower_type);
+
+        if ($narrowed_type === null) {
+            // `Foo&Traversable` is a `Foo&Traversable<K, V>`
+            $other_types = array_filter(
+                $type->extra_types,
+                static fn(Atomic $extra_type): bool => !AtomicTypeComparator::isContainedBy(
+                    $codebase,
+                    $narrower_type,
+                    $extra_type,
+                    allow_float_int_equality: false,
+                ),
+            );
+
+            return $type->setIntersectionTypes($other_types)->addIntersectionType($narrower_type);
+        }
+
+        foreach ($narrower_type->extra_types as $extra_type) {
+            if (!AtomicTypeComparator::isContainedBy($codebase, $narrowed_type, $extra_type)) {
+                $narrowed_type = $narrowed_type->addIntersectionType($extra_type);
+            }
+        }
+
+        return $narrowed_type;
+    }
+
+    /**
+     * Null when the type arguments of the class can't express the asserted `Traversable<K, V>`
+     */
+    private static function narrowTraversableTypeParams(
+        Codebase $codebase,
+        TNamedObject $type,
+        TGenericObject $narrower_type,
+    ): ?TGenericObject {
+        // the arguments of a `Pair<K, V>&Traversable` say nothing about what it iterates over
+        if (!$type instanceof TGenericObject
+            || ($type->value !== 'Traversable'
+                && (!$codebase->classlike_storage_provider->has($type->value)
+                    || !isset($codebase->classlike_storage_provider->get($type->value)
+                        ->template_extended_params['Traversable'])))
+        ) {
+            return null;
+        }
+
+        $offsets = [];
+        $iterated_types = TemplateStandinTypeReplacer::getMappedGenericTypeParams(
+            $codebase,
+            $type,
+            $narrower_type,
+            input_offsets: $offsets,
+        );
+        $type_params = $type->type_params;
+
+        foreach ($narrower_type->type_params as $i => $asserted_param) {
+            if (isset($iterated_types[$i])
+                && UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    $iterated_types[$i],
+                    $asserted_param,
+                    allow_float_int_equality: false,
+                )
+            ) {
+                continue;
+            }
+
+            // the purity, or a key or value that isn't a type argument of the class (the int keys of SplObjectStorage)
+            if ($i > 1 || !isset($offsets[$i], $type_params[$offsets[$i]])) {
+                return null;
+            }
+
+            $narrowed_param = AssertionReconciler::filterTypeWithAnother(
+                $codebase,
+                $type_params[$offsets[$i]],
+                $asserted_param,
+            );
+
+            // an empty Traversable can be of both types
+            if ($narrowed_param === null || $narrowed_param->isNever()) {
+                return null;
+            }
+
+            $type_params[$offsets[$i]] = $narrowed_param;
+        }
+
+        return $type->setTypeParams($type_params);
     }
 
     /**
@@ -3082,13 +3214,11 @@ final class SimpleAssertionReconciler extends Reconciler
     /**
      * @psalm-pure
      */
-    private static function getObjectImplementing(TObject $type, string $interface): Atomic
+    private static function getObjectImplementing(TObject $type, TNamedObject $interface): Atomic
     {
-        $object = new TNamedObject($interface);
-
         return $type instanceof TObjectWithProperties || $type instanceof TCallableObject
-            ? $object->addIntersectionType($type)
-            : $object->setFromMixed(true);
+            ? $interface->addIntersectionType($type)
+            : $interface->setFromMixed(true);
     }
 
     /**

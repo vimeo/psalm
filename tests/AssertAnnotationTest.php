@@ -6094,6 +6094,204 @@ final class AssertAnnotationTest extends TestCase
                         allString($keys);
                     }',
             ],
+            'assertTraversableOfStringsNarrowsTheValuesOfTheClass' => [
+                'code' => '<?php
+                    /**
+                     * @param Traversable<mixed, mixed> $t
+                     * @psalm-assert Traversable<int, string> $t
+                     */
+                    function assertTraversableOfStrings(Traversable $t): void {}
+
+                    /** @return ArrayIterator<int, int|string> */
+                    function getArrayIterator(): ArrayIterator { return new ArrayIterator(["a"]); }
+
+                    /** @return Generator<int, int|string, mixed, void> */
+                    function getGenerator(): Generator { yield "a"; }
+
+                    /** @return Traversable<int, int|string> */
+                    function getTraversable(): Traversable { return new ArrayIterator(["a"]); }
+
+                    $array_iterator = getArrayIterator();
+                    assertTraversableOfStrings($array_iterator);
+                    $generator = getGenerator();
+                    assertTraversableOfStrings($generator);
+                    $traversable = getTraversable();
+                    assertTraversableOfStrings($traversable);',
+                'assertions' => [
+                    '$array_iterator===' => 'ArrayIterator<int, string>',
+                    '$generator===' => 'Generator<int, string, mixed, void>',
+                    '$traversable===' => 'Traversable<int, string>',
+                ],
+            ],
+            'assertTraversableOfStringsNarrowsTheTemplateIteratedOver' => [
+                'code' => '<?php
+                    /**
+                     * @param Traversable<mixed, mixed> $t
+                     * @psalm-assert Traversable<int, string> $t
+                     */
+                    function assertTraversableOfStrings(Traversable $t): void {}
+
+                    /**
+                     * @template TName
+                     * @template TItem
+                     * @implements IteratorAggregate<int, TItem>
+                     */
+                    final class Bag implements IteratorAggregate {
+                        /**
+                         * @param TName $name
+                         * @param list<TItem> $items
+                         */
+                        public function __construct(public $name, private array $items) {}
+
+                        public function getIterator(): Iterator {
+                            return new ArrayIterator($this->items);
+                        }
+                    }
+
+                    /** @return Bag<float, int|string> */
+                    function getBag(): Bag { return new Bag(1.5, ["a"]); }
+
+                    $bag = getBag();
+                    assertTraversableOfStrings($bag);',
+                'assertions' => [
+                    '$bag===' => 'Bag<float, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertTraversableOfStringsKeepsTheTypeArgumentsForAnyValue' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $t
+                     * @psalm-assert Traversable<int, string> $t
+                     */
+                    function assertTraversableOfStrings($t): void {}
+
+                    /** @return iterable<int|string> */
+                    function getIterable(): iterable { return ["a"]; }
+
+                    function getObject(): object { return new ArrayIterator(["a"]); }
+
+                    /** @param mixed $m */
+                    function takesMixed($m): void {
+                        assertTraversableOfStrings($m);
+                        /** @psalm-check-type-exact $m = Traversable<int, string> */
+                    }
+
+                    $iterable = getIterable();
+                    assertTraversableOfStrings($iterable);
+                    $object = getObject();
+                    assertTraversableOfStrings($object);',
+                'assertions' => [
+                    '$iterable===' => 'Traversable<int, string>',
+                    '$object===' => 'Traversable<int, string>',
+                ],
+            ],
+            'assertTraversableOfStringsOnOneOfInts' => [
+                'code' => '<?php
+                    /**
+                     * @param Traversable<mixed, mixed> $t
+                     * @psalm-assert Traversable<int, string> $t
+                     */
+                    function assertTraversableOfStrings(Traversable $t): void {}
+
+                    /** @return ArrayIterator<int, int> */
+                    function getInts(): ArrayIterator { return new ArrayIterator([]); }
+
+                    $ints = getInts();
+                    assertTraversableOfStrings($ints);',
+                'assertions' => [
+                    '$ints===' => 'ArrayIterator<int, int>&Traversable<int, string>',
+                ],
+            ],
+            'assertTraversableOfStringsKeepsTheTypeArgumentsOfAClassThatIsNotTraversable' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $t
+                     * @psalm-assert Traversable<int, string> $t
+                     */
+                    function assertTraversableOfStrings($t): void {}
+
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    class Pair {
+                        /**
+                         * @param K $k
+                         * @param V $v
+                         */
+                        public function __construct(public $k, public $v) {}
+                    }
+
+                    /** @param Pair<int, int|string> $pair */
+                    function takesPair(Pair $pair): void {
+                        if ($pair instanceof Traversable) {
+                            assertTraversableOfStrings($pair);
+                            /** @psalm-check-type-exact $pair = Pair<int, int|string>&Traversable<int, string> */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertTraversableOfFloatsRemovesTheInts' => [
+                'code' => '<?php
+                    /**
+                     * @param Traversable<mixed, mixed> $t
+                     * @psalm-assert Traversable<int, float> $t
+                     */
+                    function assertTraversableOfFloats(Traversable $t): void {}
+
+                    /** @return Generator<int, int|float, mixed, void> */
+                    function getNumbers(): Generator { yield 1.5; }
+
+                    $numbers = getNumbers();
+                    assertTraversableOfFloats($numbers);',
+                'assertions' => [
+                    '$numbers===' => 'Generator<int, float, mixed, void>',
+                ],
+            ],
+            'assertCountableTraversableOfStringsKeepsTheIntersection' => [
+                'code' => '<?php
+                    /**
+                     * @param Traversable<mixed, mixed> $t
+                     * @psalm-assert Traversable<int, string>&Countable $t
+                     */
+                    function assertCountableStrings(Traversable $t): void {}
+
+                    /** @return Iterator<int, int|string> */
+                    function getIterator(): Iterator { return new ArrayIterator(["a"]); }
+
+                    /** @return Iterator<int, string> */
+                    function getStrings(): Iterator { return new ArrayIterator(["a"]); }
+
+                    $iterator = getIterator();
+                    assertCountableStrings($iterator);
+                    $strings = getStrings();
+                    assertCountableStrings($strings);',
+                'assertions' => [
+                    '$iterator===' => 'Iterator<int, string>&Countable',
+                    '$strings===' => 'Iterator<int, string>&Countable',
+                ],
+            ],
+            'assertPureTraversableOfStringsKeepsThePurity' => [
+                'code' => '<?php
+                    /**
+                     * @param Traversable<mixed, mixed> $t
+                     * @psalm-assert Traversable[pure]<int, string> $t
+                     */
+                    function assertPureStrings(Traversable $t): void {}
+
+                    /** @return Iterator<int, string> */
+                    function getStrings(): Iterator { return new ArrayIterator(["a"]); }
+
+                    $strings = getStrings();
+                    assertPureStrings($strings);',
+                'assertions' => [
+                    '$strings===' => 'Iterator<int, string>&Traversable[pure]<int, string>',
+                ],
+            ],
             'assertListIsListOfStrings' => [
                 'code' => '<?php
                     /**
@@ -11313,6 +11511,20 @@ final class AssertAnnotationTest extends TestCase
 
                     assertIterableOfInts($a);',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:21 - Type list{1, 2, 4, 5} for $a is always iterable<mixed, int',
+            ],
+            'assertTraversableOfStringsOnOneIsRedundant' => [
+                'code' => '<?php
+                    /**
+                     * @param Traversable<mixed, mixed> $t
+                     * @psalm-assert Traversable<int, string> $t
+                     */
+                    function assertTraversableOfStrings(Traversable $t): void {}
+
+                    /** @param ArrayIterator<int, string> $strings */
+                    function takesStrings(ArrayIterator $strings): void {
+                        assertTraversableOfStrings($strings);
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25',
             ],
             'assertionOfAnArrayOfIntsOnADocblockListOfIntsIsRedundantGivenTheDocblock' => [
                 'code' => '<?php
