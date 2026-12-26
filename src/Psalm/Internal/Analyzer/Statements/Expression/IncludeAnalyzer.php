@@ -308,7 +308,8 @@ final class IncludeAnalyzer
     /**
      * A file that is not analyzed may read every variable of the scope including it, and fill the arrays it has empty:
      * reading their items gives values Psalm doesn't know, while appending to them still builds on the empty array. A
-     * superglobal can only be put back to its usual type.
+     * superglobal can only be put back to its usual type. The file may also define any variable, which `isset()` then
+     * checks.
      */
     private static function markScopeSeenByUnanalyzedFile(
         StatementsAnalyzer $statements_analyzer,
@@ -316,6 +317,7 @@ final class IncludeAnalyzer
         Context $context,
     ): void {
         $statements_analyzer->markVariablesInScopeUsed($context);
+        $statements_analyzer->included_unanalyzed_file = true;
 
         foreach ($context->vars_in_scope as $var_id => $type) {
             if (!$type->isEmptyArray()) {
