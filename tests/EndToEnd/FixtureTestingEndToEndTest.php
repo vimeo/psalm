@@ -518,6 +518,8 @@ final class FixtureTestingEndToEndTest extends TestCase
             'switch (rand()) { case $x->go(): break; default: // error: NullReference',
             'try { $x->go(); } finally { // error: NullReference',
             '$x->go(static function (): void { // error: NullReference',
+            'foreach (null as $_) { function g(): void { // error: NullIterator',
+            'foreach (null as $_) { final class D { public function f(): void { // error: NullIterator',
             '$this->go(); // error: InvalidScope',
             'new Missing(); // error: UndefinedClass',
             'Missing::go(); // error: UndefinedClass',
@@ -570,7 +572,15 @@ final class FixtureTestingEndToEndTest extends TestCase
                 }
                 /** @psalm-import-type Foo from Missing */ // error: UndefinedDocblockClass
                 final class B {}
+                function deadCode(): void {
+                    $x = null;
+                    if (rand() > 1) {
+                        return;
+                        $f = static fn(): int => 1; // error: UnevaluatedCode
+                    } else { $x->go(); } // error: NullReference
+                }
                 branches();
+                deadCode();
                 loop();
                 offset([]);
                 new B();

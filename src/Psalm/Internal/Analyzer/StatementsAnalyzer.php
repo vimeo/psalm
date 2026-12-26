@@ -314,7 +314,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * The first statement in the blocks of a node that wasn't analyzed, or the first such closure
+     * The first statement, closure or anonymous class in a node that starts after the last analyzed statement does, and
+     * wasn't analyzed
      */
     private function findSkippedCode(PhpParser\Node $node): ?PhpParser\Node
     {
@@ -327,21 +328,30 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     continue;
                 }
 
-                if ($sub_node instanceof PhpParser\Node\FunctionLike) {
-                    $is_skipped = $sub_node instanceof PhpParser\Node\Expr
+                if ($sub_node instanceof PhpParser\Node\Expr) {
+                    $may_be_skipped = ($sub_node instanceof PhpParser\Node\FunctionLike
+                            || ($sub_node instanceof PhpParser\Node\Expr\New_
+                                && $sub_node->class instanceof PhpParser\Node\Stmt\Class_))
                         && $this->node_data->getType($sub_node) === null;
                 } else {
-                    $is_skipped = $sub_node instanceof PhpParser\Node\Stmt
+                    $may_be_skipped = $sub_node instanceof PhpParser\Node\Stmt
                         && !$sub_node instanceof PhpParser\Node\Stmt\Nop
                         && !isset(self::BLOCKS[$sub_node::class])
-                        && $sub_node->getStartFilePos() > $this->last_stmt_start;
+                        && !($sub_node instanceof PhpParser\Node\Stmt\Class_ && $sub_node->isAnonymous());
                 }
 
-                $skipped = $is_skipped ? $sub_node : null;
-
-                if (!$sub_node instanceof PhpParser\Node\FunctionLike) {
-                    $skipped ??= $this->findSkippedCode($sub_node);
+                if ($may_be_skipped && $sub_node->getStartFilePos() > $this->last_stmt_start) {
+                    return $sub_node;
                 }
+
+                // their statements are analyzed on their own
+                if ($sub_node instanceof PhpParser\Node\FunctionLike
+                    || $sub_node instanceof PhpParser\Node\Stmt\ClassLike
+                ) {
+                    continue;
+                }
+
+                $skipped = $this->findSkippedCode($sub_node);
 
                 if ($skipped !== null) {
                     return $skipped;
