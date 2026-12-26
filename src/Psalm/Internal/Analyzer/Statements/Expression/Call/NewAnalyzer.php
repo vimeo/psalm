@@ -2205,13 +2205,10 @@ final class NewAnalyzer extends CallAnalyzer
      */
     private static function isConstructedType(Union $type): bool
     {
-        foreach (self::getConstructedAtomics($type) as $atomic) {
-            if (!$atomic instanceof TNamedObject) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all(
+            self::getConstructedAtomics($type),
+            static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject,
+        );
     }
 
     /**

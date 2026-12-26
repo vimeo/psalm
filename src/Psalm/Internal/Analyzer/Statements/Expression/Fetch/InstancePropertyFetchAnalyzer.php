@@ -48,6 +48,7 @@ use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
 use function array_merge;
 use function array_shift;
@@ -549,13 +550,12 @@ final class InstancePropertyFetchAnalyzer
             }
         }
 
-        foreach ($class_storages as $class_storage) {
-            if ($class_storage->methods['__construct']->this_property_mutations[$property_name] ?? false) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all(
+            $class_storages,
+            static fn(ClassLikeStorage $class_storage): bool => !(
+                $class_storage->methods['__construct']->this_property_mutations[$property_name] ?? false
+            ),
+        );
     }
 
     private static function isUndeclaredInterfaceProperty(
