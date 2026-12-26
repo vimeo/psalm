@@ -189,12 +189,11 @@ final class FixtureTestingEndToEndTest extends TestCase
             'baseline.xml' => '<files><file src="support/functions.php"><UndefinedMethod><code>nope</code>'
                 . '</UndefinedMethod></file></files>',
         ]);
-        $vendor = 'vendor' . DIRECTORY_SEPARATOR;
         $issues = <<<TXT
             ERROR Extra.php:2:8 ErrorCommentMismatch: Line 2 has no (other) error: UndefinedMethod
             ERROR fixtures/Loop.php:5:5 AssertTypeMismatch: Expected null, actual int|null
             ERROR fixtures/Markers.php:3:1 UndefinedMethod: Method Library::nope does not exist
-            ERROR fixtures/Markers.php:9:1 UndefinedDocblockClass: Docblock-defined class, interface or enum named Missing does not exist (the return type of Library::get(), declared in {$vendor}library.php:3:17)
+            ERROR fixtures/Markers.php:9:1 UndefinedDocblockClass: Docblock-defined class, interface or enum named Missing does not exist (the return type of Library::get(), declared in vendor/library.php:3:17)
             ERROR fixtures/Markers.php:2:8 ErrorCommentMismatch: Line 2 has no (other) error: UndefinedMethod
             ERROR fixtures/Markers.php:3:18 ErrorCommentMismatch: Expected `error: IssueType "text"`, or a list of such items, on or before a line of code
             ERROR fixtures/Markers.php:4:18 ErrorCommentMismatch: Line 4 has no (other) error: UndefinedMethod
@@ -418,7 +417,11 @@ final class FixtureTestingEndToEndTest extends TestCase
 
     private function assertRun(int $exit_code, string $issues, Process $process): void
     {
-        $output = str_replace(['fixtures\\', 'support\\'], ['fixtures/', 'support/'], $process->getOutput());
+        $output = str_replace(
+            ['fixtures\\', 'support\\', 'vendor\\'],
+            ['fixtures/', 'support/', 'vendor/'],
+            $process->getOutput(),
+        );
 
         $this->assertSame($issues, $output, $process->getErrorOutput());
         $this->assertSame($exit_code, $process->getExitCode(), $process->getErrorOutput());
