@@ -2453,6 +2453,31 @@ final class Config
     }
 
     /**
+     * The real path of the file each loaded plugin class comes from, by its name in the config, and of each plugin
+     * file, by the path it is loaded from
+     *
+     * @internal
+     * @return array<string, string>
+     */
+    public function getPluginFiles(): array
+    {
+        $files = [];
+
+        foreach ($this->plugins as $class => $plugin) {
+            // of the running plugin: an autoloader may now find another file for its name
+            $file = (new ReflectionClass($plugin))->getFileName();
+            assert($file !== false, 'No PHP extension defines a plugin');
+            $files[$class] = self::resolvePath($file);
+        }
+
+        foreach ($this->plugin_paths as $path) {
+            $files[$path] = self::resolvePath($path);
+        }
+
+        return $files;
+    }
+
+    /**
      * What keys the storage caches on the plugins, known before they are loaded:
      * - each plugin file, custom file scanner and checker, and the files under its directory when that directory is
      *   inside the project, where the code it requires usually is;
