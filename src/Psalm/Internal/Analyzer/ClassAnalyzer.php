@@ -16,6 +16,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\DocComment;
 use Psalm\Exception\CircularReferenceException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeAnalyzer;
@@ -30,6 +31,7 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\CallableTemplates;
@@ -2839,11 +2841,24 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $this->checkTraitAdaptations($aliases, $stmt, $storage, $previous_trait_analyzer);
 
+        $docblock = $stmt->getDocComment();
+        $statement_suppressed_issues = $docblock !== null
+            ? DocblockParser::getSuppressedIssues(
+                DocComment::parsePreservingLength($docblock, true)->tags['psalm-suppress'] ?? [],
+            )
+            : [];
+        IssueBuffer::addUnusedDocblockSuppressions(
+            $codebase,
+            ($previous_trait_analyzer ?? $this)->getFilePath(),
+            $statement_suppressed_issues,
+        );
+
+        $suppressed_issues = $statement_suppressed_issues + $storage->suppressed_issues + $this->getSuppressedIssues();
+
         // a trait used by a trait is reported in that trait, so its suppressions apply too
-        $use_suppressed_issues = $storage->suppressed_issues + $this->getSuppressedIssues();
-        if ($previous_trait_analyzer !== null) {
-            $use_suppressed_issues = $previous_trait_analyzer->storage->suppressed_issues + $use_suppressed_issues;
-        }
+        $use_suppressed_issues = $previous_trait_analyzer !== null
+            ? $statement_suppressed_issues + $previous_trait_analyzer->storage->suppressed_issues + $suppressed_issues
+            : $suppressed_issues;
 
         $previous_context_include_location = $class_context->include_location;
 
@@ -2866,7 +2881,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         'Trait ' . $fq_trait_name . ' does not exist',
                         new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
                     ),
-                    $storage->suppressed_issues + $this->getSuppressedIssues(),
+                    $suppressed_issues,
                 );
 
                 $this->uses_missing_trait = true;
@@ -2880,7 +2895,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         'Trait ' . $fq_trait_name . ' has wrong casing',
                         new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
                     ),
-                    $storage->suppressed_issues + $this->getSuppressedIssues(),
+                    $suppressed_issues,
                 );
             }
 
@@ -2938,7 +2953,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                 . ', but ' . $storage->name . ' does not',
                             new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
                         ),
-                        $storage->suppressed_issues + $this->getSuppressedIssues(),
+                        $suppressed_issues,
                     );
                 }
             }
@@ -2961,7 +2976,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                 . $implementation_requirement . ', but ' . $storage->name . ' does not',
                             new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
                         ),
-                        $storage->suppressed_issues + $this->getSuppressedIssues(),
+                        $suppressed_issues,
                     );
                 }
             }
@@ -2974,7 +2989,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
                         $fq_trait_name,
                     ),
-                    $storage->suppressed_issues + $this->getSuppressedIssues(),
+                    $suppressed_issues,
                 );
             }
             $codebase->analyzer->addMutableClass($storage->name, $trait_storage->capabilities);
