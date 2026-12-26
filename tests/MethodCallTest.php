@@ -6198,7 +6198,7 @@ final class MethodCallTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'staticWithTypeArgumentsOfAParentIsKeptOnASubclassWithABoundedTemplate' => [
                 'code' => '<?php
@@ -7833,6 +7833,7 @@ final class MethodCallTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['UndefinedClass'],
+                'php_version' => '8.1',
             ],
             'staticCallOnGetClassOfAMissingClassOrAKnownClassString' => [
                 'code' => '<?php
@@ -13937,6 +13938,8 @@ final class MethodCallTest extends TestCase
                     $_a = A::foo(...);
                 PHP,
                 'error_message' => 'UndefinedMethod',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'firstClassCallableWithUnknownInstanceMethod' => [
                 'code' => <<<'PHP'
@@ -13945,6 +13948,8 @@ final class MethodCallTest extends TestCase
                     $_a = (new A)->foo(...);
                 PHP,
                 'error_message' => 'UndefinedMethod',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'firstClassCallableOfAPrivateStaticMethodOutsideTheClass' => [
                 'code' => <<<'PHP'

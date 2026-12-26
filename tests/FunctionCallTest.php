@@ -6528,10 +6528,11 @@ final class FunctionCallTest extends TestCase
                     '$c===' => 'class-string',
                     '$d===' => 'class-string|false',
                     '$e===' => 'Closure[pure](Countable|array<array-key, mixed>, int=):int<0, max>',
-                    '$f===' => 'Closure[time](true=):(false|float|int)',
-                    '$g===' => 'Closure[pure](string, string=):lowercase-string',
+                    '$f===' => 'Closure[time](false=):(array{0: int, 1: int}|false)',
+                    '$g===' => 'Closure[pure](string, null|string=):lowercase-string',
                 ],
                 'ignored_issues' => ['DeprecatedFunction'],
+                'php_version' => '8.1',
             ],
             'cryptIsAStringWhateverItsArguments' => [
                 'code' => '<?php

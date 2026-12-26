@@ -5596,6 +5596,7 @@ final class StubTest extends DeferredAnalyzerTestCase
                     </stubs>
                 </psalm>',
             ),
+            '8.1',
         );
 
         $file_path = (string) getcwd() . '/src/somefile.php';

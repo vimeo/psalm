@@ -6082,7 +6082,7 @@ final class BinaryOperationTest extends TestCase
                     /** @var array{string} $parts */
                     $parts = ["a"];
 
-                    $a = mb_strlen(encoding: $enc, str: $s) > 0 ? $enc : "x";
+                    $a = mb_strlen(encoding: $enc, string: $s) > 0 ? $enc : "x";
                     $b = strlen(...$parts) > 0 ? $parts : ["x"];
                     $c = strlen(...) > 0;',
                 'assertions' => [
@@ -6090,6 +6090,8 @@ final class BinaryOperationTest extends TestCase
                     '$b===' => 'list{string}',
                     '$c===' => 'bool',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'stringLengthInConditionMatchesANonEmptyReturnType' => [
                 'code' => '<?php

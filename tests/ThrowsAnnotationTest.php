@@ -2764,6 +2764,8 @@ final class ThrowsAnnotationTest extends TestCase
      */
     public function testPseudoMethodThrowsNotPropagatedForFirstClassCallable(): void
     {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
         Config::getInstance()->check_for_throws_docblock = true;
 
         $this->addFile(
@@ -2794,6 +2796,8 @@ final class ThrowsAnnotationTest extends TestCase
      */
     public function testPseudoMethodThrowsNotPropagatedForFirstClassCallableWithoutMagicCall(): void
     {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
         Config::getInstance()->check_for_throws_docblock = true;
         Config::getInstance()->use_phpdoc_method_without_magic_or_parent = true;
 
@@ -2917,6 +2921,8 @@ final class ThrowsAnnotationTest extends TestCase
      */
     public function testPseudoStaticMethodThrowsNotPropagatedForFirstClassCallable(): void
     {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
         Config::getInstance()->check_for_throws_docblock = true;
 
         $this->addFile(
