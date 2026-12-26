@@ -2552,6 +2552,27 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 echo LDAP_OPT_PROTOCOL_VERSION, LDAP_OPT_REFERRALS, LDAP_DEREF_NEVER;',
         ];
 
+        yield 'lz4' => [
+            'lz4',
+            '<?php
+                /** @psalm-pure */
+                function roundTrip(string $data): string {
+                    $compressed = lz4_compress($data, LZ4_CLEVEL_MAX);
+                    $data = $compressed === false ? false : lz4_uncompress($compressed);
+                    return $data === false ? "" : $data;
+                }
+
+                echo lz4_compress_frame("a", 0, LZ4_BLOCK_SIZE_64KB, LZ4_CHECKSUM_FRAME | LZ4_CHECKSUM_BLOCK);',
+        ];
+
+        yield 'lz4 version of another build' => [
+            'lz4',
+            '<?php
+                echo LZ4_VERSION_NUMBER === 10904 ? "1.9.4" : "other";
+                echo LZ4_VERSION_TEXT === "1.9.4" ? "1.9.4" : "other";
+                echo LZ4_CLEVEL_MIN === 3 ? "3" : "other";',
+        ];
+
         yield 'openssl' => [
             'openssl',
             '<?php
