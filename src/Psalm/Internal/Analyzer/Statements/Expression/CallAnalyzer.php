@@ -3338,7 +3338,9 @@ abstract class CallAnalyzer
                         );
                     } else {
                         foreach ($lower_bounds as $lower_bound) {
-                            if ($lower_bound->equality_bound_classlike !== null) {
+                            if ($lower_bound->equality_bound_classlike !== null
+                                || $lower_bound->from_replaceable_value
+                            ) {
                                 continue;
                             }
 

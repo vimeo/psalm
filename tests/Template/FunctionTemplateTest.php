@@ -10925,6 +10925,390 @@ final class FunctionTemplateTest extends TestCase
                     '$by_ref===' => '5|string',
                 ],
             ],
+            'valueANullableByRefParamHeldDoesNotBindATemplateAnotherArgumentBinds' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param callable(): T $make
+                     * @return T
+                     */
+                    function lazy(mixed &$slot, callable $make): mixed {
+                        return $slot ??= $make();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @param T|null $slot
+                     * @return T
+                     */
+                    function put(mixed $value, mixed &$slot): mixed {
+                        return $slot = $value;
+                    }
+
+                    $null = null;
+                    $lazy_null = lazy($null, fn() => 1);
+                    $lazy_undefined = lazy($undefined, fn() => 1);
+                    $null2 = null;
+                    $put_null = put(1, $null2);
+                    $put_undefined = put(1, $undefined2);',
+                'assertions' => [
+                    '$lazy_null===' => '1',
+                    '$lazy_undefined===' => '1',
+                    '$put_null===' => '1',
+                    '$put_undefined===' => '1',
+                    '$undefined===' => '1|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'valueANullableByRefParamOfAMethodHeldDoesNotBindATemplateAnotherArgumentBinds' => [
+                'code' => '<?php
+                    final class C {
+                        /**
+                         * @template T
+                         * @param T|null $slot
+                         * @param callable(): T $make
+                         * @return T
+                         */
+                        public static function lazy(mixed &$slot, callable $make): mixed {
+                            return $slot ??= $make();
+                        }
+
+                        /**
+                         * @template T
+                         * @param T|null $slot
+                         * @param T $value
+                         * @return T
+                         */
+                        public function put(mixed &$slot, mixed $value): mixed {
+                            return $slot = $value;
+                        }
+                    }
+
+                    $static = C::lazy($undefined, fn() => 1);
+                    $null = null;
+                    $instance = (new C())->put($null, 1);
+                    $named = (new C())->put(value: 1, slot: $undefined2);',
+                'assertions' => [
+                    '$static===' => '1',
+                    '$instance===' => '1',
+                    '$named===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'valueOfAnotherTypeOfAByRefParamDoesNotBindATemplateAnotherArgumentBinds' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|string|false $slot
+                     * @param T $value
+                     * @return T
+                     */
+                    function put(mixed &$slot, mixed $value): mixed {
+                        return $slot = $value;
+                    }
+
+                    $false = false;
+                    $put_false = put($false, 1);
+                    $string = "a";
+                    $put_string = put($string, 1);',
+                'assertions' => [
+                    '$put_false===' => '1',
+                    '$put_string===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullOfAByRefParamReadByAConditionalReturnTypeDoesNotBindTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param T $value
+                     * @return ($slot is null ? T : list<T>)
+                     */
+                    function add(mixed &$slot, mixed $value): mixed {
+                        return $slot === null ? $value : [$slot, $value];
+                    }
+
+                    $null = null;
+                    $add_null = add($null, 1);
+                    $add_undefined = add($undefined, 1);',
+                'assertions' => [
+                    '$add_null===' => '1',
+                    '$add_undefined===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullOfAByRefParamWithAnotherOutTypeDoesNotBindTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|null $error
+                     * @param T $value
+                     * @param-out string $error
+                     * @return T
+                     */
+                    function check(mixed &$error, mixed $value): mixed {
+                        $error = "none";
+                        return $value;
+                    }
+
+                    $null = null;
+                    $check_null = check($null, 1);
+                    $check_undefined = check($undefined, 1);',
+                'assertions' => [
+                    '$check_null===' => '1',
+                    '$check_undefined===' => '1',
+                    '$undefined===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullOfAByRefParamIsCompatibleWithAnInvariantArgument' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param Box<T> $box
+                     * @return T
+                     */
+                    function unbox(mixed &$slot, Box $box): mixed {
+                        return $slot = $box->value;
+                    }
+
+                    /** @param Box<int> $box */
+                    function f(Box $box): int {
+                        return unbox($slot, $box);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullOfAByRefParamIsNotWhatACallbackThatReadsTheTemplateTakes' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param T $value
+                     * @param callable(T): int $read
+                     */
+                    function inspect(mixed &$slot, mixed $value, callable $read): void {
+                        $slot = $value;
+                        $read($value);
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param callable(): T $make
+                     * @param callable(T): int $read
+                     */
+                    function make(mixed &$slot, callable $make, callable $read): void {
+                        $slot = $make();
+                        $read($slot);
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param T $value
+                     * @param callable((T is A ? A : int)): int $read
+                     */
+                    function decide(mixed &$slot, mixed $value, callable $read): void {
+                        $slot = $value;
+                    }
+
+                    /** @template T */
+                    final class Inspector {
+                        /**
+                         * @param T|null $slot
+                         * @param T $value
+                         * @param callable(T): int $read
+                         */
+                        public function __construct(mixed &$slot, mixed $value, callable $read) {
+                            $slot = $value;
+                            $read($value);
+                        }
+
+                        /**
+                         * @template U
+                         * @param U|null $slot
+                         * @param U $value
+                         * @param callable(U): int $read
+                         */
+                        public static function inspect(mixed &$slot, mixed $value, callable $read): void {
+                            $slot = $value;
+                            $read($value);
+                        }
+                    }
+
+                    final class A { public int $id = 1; }
+
+                    $null = null;
+                    inspect($null, new A(), fn($v) => $v->id);
+                    $null2 = null;
+                    make($null2, fn() => new A(), fn($v) => $v->id);
+                    $null3 = null;
+                    new Inspector($null3, new A(), fn($v) => $v->id);
+                    $null4 = null;
+                    Inspector::inspect($null4, new A(), fn($v) => $v->id);
+                    $null5 = null;
+                    decide($null5, new A(), fn($v) => $v->id);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullOfAByRefParamOfAnInheritedConstructorDoesNotBindTheTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Slot {
+                        /**
+                         * @param T|null $slot
+                         * @param T $value
+                         */
+                        public function __construct(mixed &$slot, public mixed $value) {
+                            $slot = $value;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Slot<T|int>
+                     */
+                    final class IntOrSlot extends Slot {}
+
+                    /** @return IntOrSlot<string> */
+                    function make(): IntOrSlot {
+                        $null = null;
+                        return new IntOrSlot($null, "a");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullOfAByRefParamDoesNotBindATemplateOfTheBoundOfItsTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template TSlot of T|null
+                     * @param TSlot $slot
+                     * @param T $value
+                     * @return T
+                     */
+                    function put(mixed &$slot, mixed $value): mixed {
+                        return $value;
+                    }
+
+                    $null = null;
+                    $put_null = put($null, 1);',
+                'assertions' => [
+                    '$put_null===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'valueOfAByRefParamBindsTheTemplateThatNothingElseBinds' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @return T
+                     */
+                    function get(mixed &$slot): mixed {
+                        return $slot;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|null|list<T> $slot
+                     * @param callable(): T $make
+                     * @return T
+                     */
+                    function lazy(mixed &$slot, callable $make): mixed {
+                        return $slot = $make();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @param T|null $slot
+                     * @param T $other
+                     * @return T
+                     */
+                    function put(mixed $value, mixed &$slot, mixed $other): mixed {
+                        return $slot = rand(0, 1) ? $value : $other;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|float|string $slot
+                     * @param T $value
+                     * @return T
+                     */
+                    function other(mixed &$slot, mixed $value): mixed {
+                        return is_float($slot) || is_string($slot) ? $value : $slot;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|callable $slot
+                     * @param T $value
+                     * @return T
+                     */
+                    function notCallable(mixed &$slot, mixed $value): mixed {
+                        return is_callable($slot) ? $value : $slot;
+                    }
+
+                    $null = null;
+                    $get_null = get($null);
+                    $get_undefined = get($undefined);
+                    $null2 = null;
+                    $never = lazy($null2, fn() => throw new Exception());
+
+                    /** @var int|null $int */
+                    $int = null;
+                    $int_or_string = lazy($int, fn() => "a");
+                    /** @var list<null> $nulls */
+                    $nulls = [];
+                    $int_or_null = lazy($nulls, fn() => 1);
+                    $null_by_value = put(null, $undefined2, 1);
+                    $five = 5;
+                    $int_for_float = other($five, true);
+                    $exception = new Exception();
+                    $stringable_for_string = other($exception, true);
+                    $string = "a";
+                    $string_for_callable = notCallable($string, true);
+                    $closure = fn(): int => 1;
+                    $callable = notCallable($closure, true);
+                    $closure_or_string = rand(0, 1) ? fn(): int => 1 : "a";
+                    $string_or_callable = notCallable($closure_or_string, true);',
+                'assertions' => [
+                    '$get_null===' => 'null',
+                    '$get_undefined===' => 'null',
+                    '$never===' => 'null',
+                    '$int_or_string===' => "'a'|int",
+                    '$int_or_null===' => '1|null',
+                    '$null_by_value===' => '1|null',
+                    '$int_for_float===' => '5|true',
+                    '$stringable_for_string===' => 'Exception|true',
+                    '$string_for_callable===' => "'a'|true",
+                    '$callable===' => 'true',
+                    '$string_or_callable===' => "'a'|Closure[pure]():1|true",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'keyOfANonEmptyArrayOrMixedIsNotNull' => [
                 'code' => '<?php
                     /**

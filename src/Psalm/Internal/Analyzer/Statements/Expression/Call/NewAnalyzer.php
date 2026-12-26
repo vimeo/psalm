@@ -273,6 +273,7 @@ final class NewAnalyzer extends CallAnalyzer
                     $arg_type,
                     $argument_offset,
                     replace: $replace,
+                    by_ref: $param->by_ref,
                 );
             }
         }
