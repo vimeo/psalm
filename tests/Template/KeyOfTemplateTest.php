@@ -74,6 +74,40 @@ final class KeyOfTemplateTest extends TestCase
                     '$a===' => "'x'",
                 ],
             ],
+            'inheritedReturnOfAnItemAtAKeyOfTheMethodIsTheItemOfTheArrayTheClassGives' => [
+                'code' => '<?php
+                    /** @template TArray of array */
+                    interface Response {
+                        /** @return TArray */
+                        public function toArray(): array;
+
+                        /**
+                         * @template K of key-of<TArray>
+                         * @param K $offset
+                         * @return TArray[K]
+                         */
+                        public function get($offset);
+                    }
+
+                    /** @implements Response<array{id: string, n: int}> */
+                    final class Created implements Response {
+                        public function toArray(): array {
+                            return ["id" => "a", "n" => 1];
+                        }
+
+                        public function get($offset) {
+                            return $this->toArray()[$offset];
+                        }
+                    }
+
+                    $id = (new Created())->get("id");
+                    $n = (new Created())->get("n");',
+                'assertions' => [
+                    '$id===' => 'string',
+                    '$n===' => 'int',
+                ],
+                'ignored_issues' => ['MissingParamType'],
+            ],
             'issetOfAnItemOfATemplateBoundedByAShapeAtATemplateKeyOfIt' => [
                 'code' => '<?php
                     /**
@@ -1180,6 +1214,34 @@ final class KeyOfTemplateTest extends TestCase
                     }
                 ',
                 'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:41',
+            ],
+            'inheritedReturnOfAnItemAtAKeyOfTheMethodStillChecksTheValue' => [
+                'code' => '<?php
+                    /** @template TArray of array */
+                    interface Response {
+                        /** @return TArray */
+                        public function toArray(): array;
+
+                        /**
+                         * @template K of key-of<TArray>
+                         * @param K $offset
+                         * @return TArray[K]
+                         */
+                        public function get($offset);
+                    }
+
+                    /** @implements Response<array{id: string, n: int}> */
+                    final class Wrong implements Response {
+                        public function toArray(): array {
+                            return ["id" => "a", "n" => 1];
+                        }
+
+                        public function get($offset) {
+                            return 1.5;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:41 - The declared return type \'int|string\' for Wrong::get is incorrect',
+                'error_levels' => ['MissingParamType'],
             ],
             'offsetOfAKeyOfATemplateThatTheArrayMayNotHaveIsPossiblyInvalid' => [
                 'code' => '<?php

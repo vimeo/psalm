@@ -17,6 +17,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
@@ -192,7 +193,21 @@ final class TypeLocalizer extends MutableTypeVisitor
         }
 
         if ($atomic_type instanceof TTemplateIndexedAccess) {
-            return TemplateInferredTypeReplacer::resolveIndexedAccess($atomic_type, $template_result, $this->codebase);
+            return TemplateInferredTypeReplacer::resolveIndexedAccess($atomic_type, $template_result, $this->codebase)
+                // an offset of a template of the method is known once it is called
+                ?? new Union([new TIndexedAccess(
+                    TemplateInferredTypeReplacer::replace(
+                        new Union([new TTemplateParam(
+                            $param_name,
+                            $atomic_type->as ?? Type::getMixed(),
+                            $atomic_type->defining_class,
+                        )]),
+                        $template_result,
+                        $this->codebase,
+                    ),
+                    $atomic_type->offset,
+                    $atomic_type->from_docblock,
+                )]);
         }
 
         $type = TemplateInferredTypeReplacer::replace(new Union([$atomic_type]), $template_result, $this->codebase);
