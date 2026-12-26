@@ -95,6 +95,7 @@ use function array_unique;
 use function array_values;
 use function count;
 use function implode;
+use function is_string;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
@@ -2255,8 +2256,10 @@ final class InstancePropertyAssignmentAnalyzer
                         $lhs_type_part,
                         $possible_name_arg ?? new VirtualString($prop_name, $stmt->name->getAttributes()),
                         // a foreach assigns an item of the expression, not its value, and the value of a write under
-                        // several names is analysed once
+                        // several names is analysed once; the value is already analysed, so only an expression safe
+                        // to analyse again is passed through, so that `__set()` can narrow it without repeating effects
                         $possible_name_arg === null
+                            && self::canReanalyzeAssignmentValue($assignment_value)
                             && $statements_analyzer->node_data->getType($assignment_value) === $assignment_value_type
                             ? $assignment_value
                             : new VirtualPipeValue($assignment_value_type, $assignment_value->getAttributes()),
@@ -3052,6 +3055,80 @@ final class InstancePropertyAssignmentAnalyzer
         return isset($class_storage->pseudo_property_set_types['$' . $prop_name])
             && ($codebase->config->use_phpdoc_property_without_magic_or_parent
                 || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase));
+    }
+
+    /** @psalm-capabilities read-props */
+    private static function canReanalyzeAssignmentValue(Expr $expr): bool
+    {
+        if ($expr instanceof Expr\Closure) {
+            foreach ($expr->uses as $use) {
+                if ($use->byRef) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return $expr instanceof Expr\ArrowFunction
+            || self::isSideEffectFreePath($expr)
+            || self::isSideEffectFreeLiteral($expr);
+    }
+
+    /**
+     * A variable, or a chain of properties with identifier names and array items with literal keys on it
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isSideEffectFreePath(Expr $expr): bool
+    {
+        if ($expr instanceof Expr\Variable) {
+            return is_string($expr->name);
+        }
+
+        if ($expr instanceof Expr\PropertyFetch) {
+            return $expr->name instanceof PhpParser\Node\Identifier && self::isSideEffectFreePath($expr->var);
+        }
+
+        if ($expr instanceof Expr\ArrayDimFetch) {
+            return ($expr->dim instanceof PhpParser\Node\Scalar\String_
+                    || $expr->dim instanceof PhpParser\Node\Scalar\Int_)
+                && self::isSideEffectFreePath($expr->var);
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether analysing the expression again cannot change anything: a string, a number, a constant, or an array
+     * or a concatenation made of those only
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isSideEffectFreeLiteral(Expr $expr): bool
+    {
+        if ($expr instanceof Expr\BinaryOp\Concat) {
+            return self::isSideEffectFreeLiteral($expr->left) && self::isSideEffectFreeLiteral($expr->right);
+        }
+
+        if ($expr instanceof Expr\Array_) {
+            foreach ($expr->items as $item) {
+                if ($item->unpack
+                    || $item->byRef
+                    || ($item->key !== null && !self::isSideEffectFreeLiteral($item->key))
+                    || !self::isSideEffectFreeLiteral($item->value)
+                ) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return $expr instanceof PhpParser\Node\Scalar\String_
+            || $expr instanceof PhpParser\Node\Scalar\Int_
+            || $expr instanceof PhpParser\Node\Scalar\Float_
+            || $expr instanceof Expr\ConstFetch;
     }
 
     private static function analyzeSetCall(
