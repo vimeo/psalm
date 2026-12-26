@@ -106,7 +106,7 @@ Bytes that aren't valid UTF-8 are written as in a URL, `%FF`. A string or an exp
 
 ## Limits
 
-* A type is `null` if the code isn't analysed (it is unreachable, no class uses the trait, or Psalm stopped before it because of an error), or if it reads or calls something that doesn't exist.
+* A type is `null` if the code isn't analysed (it is unreachable, no class uses the trait, or Psalm stopped before it because of an error), or if it reads or calls something that doesn't exist. If Psalm stopped in a body, its `return` entry still has a type, with what Psalm takes the rest to return, as in the message of `MissingReturnType`.
 * A file with a parse error has no entries. If two files declare the same class, the first has the entries of the class with the type `null`, and the second has no entries.
 * An expression added before an equal one in the same function shifts the `n` of the later ones.
 * Constant expressions have no entries: the values of constants, enum cases and property defaults, and the arguments of attributes.

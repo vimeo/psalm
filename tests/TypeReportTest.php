@@ -257,6 +257,21 @@ final class TypeReportTest extends TestCase
             ],
         ];
 
+        // the class that doesn't exist stops the analysis
+        yield 'aBodyTheAnalysisStoppedInHasTheReturnTypePsalmPrints' => [
+            'function f(bool $b) {
+                if ($b) { return 1; }
+                new class extends Missing {};
+                echo strlen("a");
+                return "a";
+            }',
+            [
+                'f return ' => '1|string',
+                'f new new class extends Missing {…}' => null,
+                "f call strlen('a')" => null,
+            ],
+        ];
+
         // the links after the first `?->` are analysed on a copy of the chain
         yield 'nullsafeChains' => [
             'final class A {
