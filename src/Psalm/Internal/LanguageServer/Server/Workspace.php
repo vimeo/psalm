@@ -30,9 +30,9 @@ final class Workspace
      * @psalm-mutation-free
      */
     public function __construct(
-        protected LanguageServer $server,
-        protected Codebase $codebase,
-        protected ProjectAnalyzer $project_analyzer,
+        private LanguageServer $server,
+        private Codebase $codebase,
+        private ProjectAnalyzer $project_analyzer,
     ) {
     }
 
