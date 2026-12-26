@@ -39,6 +39,7 @@ use function enum_exists;
 use function error_reporting;
 use function explode;
 use function file_exists;
+use function hash;
 use function interface_exists;
 use function ltrim;
 use function min;
@@ -62,7 +63,8 @@ use const PHP_EOL;
  *     array<string, string>,
  *     array<string, bool>,
  *     array<string, bool>,
- *     array<string, bool>
+ *     array<string, bool>,
+ *     array<string, string>
  * }
  *
  * @psalm-type  PoolData = array{
@@ -81,6 +83,7 @@ use const PHP_EOL;
  *     },
  *     scanner_data: ThreadData,
  *     issues:array<string, list<IssueData>>,
+ *     issue_handlers: array{type: string, index: int, count: int}[],
  *     changed_members:array<string, array<string, bool>>,
  *     unchanged_signature_members:array<string, array<string, bool>>,
  *     diff_map:array<string, array<int, array{int, int, int, int}>>,
@@ -142,6 +145,18 @@ final class Scanner
      * @var array<string, bool>
      */
     private array $scanned_files = [];
+
+    /**
+     * The xxh128 hash of the contents of each scanned file, as scanned, if $record_file_hashes is set
+     *
+     * @var array<string, string>
+     */
+    private array $scanned_file_hashes = [];
+
+    /**
+     * Whether changedSinceScan() is needed: only a `--test` run sets it
+     */
+    public bool $record_file_hashes = false;
 
     /**
      * @var array<string, bool>
@@ -233,7 +248,7 @@ final class Scanner
 
     public function removeFile(string $file_path): void
     {
-        unset($this->scanned_files[$file_path]);
+        unset($this->scanned_files[$file_path], $this->scanned_file_hashes[$file_path]);
     }
 
     public function removeClassLike(string $fq_classlike_name_lc): void
@@ -384,6 +399,7 @@ final class Scanner
                 Perf\Collector::addWorkerData($pool_data['perf'] ?? null);
 
                 IssueBuffer::addIssues($pool_data['issues']);
+                $this->config->combineIssueHandlerSuppressions($pool_data['issue_handlers']);
 
                 $this->codebase->statements_provider->addChangedMembers(
                     $pool_data['changed_members'],
@@ -523,6 +539,10 @@ final class Scanner
         }
 
         $this->scanned_files[$file_path] = $will_analyze;
+
+        if ($this->record_file_hashes) {
+            $this->scanned_file_hashes[$file_path] = hash('xxh128', $file_contents);
+        }
 
         $file_storage = $this->file_storage_provider->get($file_path);
 
@@ -769,6 +789,7 @@ final class Scanner
             $this->deep_scanned_classlike_files,
             $this->scanned_files,
             $this->reflected_classlikes_lc,
+            $this->scanned_file_hashes,
         ];
     }
 
@@ -787,6 +808,7 @@ final class Scanner
             $deep_scanned_classlike_files,
             $scanned_files,
             $reflected_classlikes_lc,
+            $scanned_file_hashes,
         ] = $thread_data;
 
         $this->files_to_scan = array_merge($files_to_scan, $this->files_to_scan);
@@ -801,6 +823,17 @@ final class Scanner
         );
         $this->scanned_files = array_merge($scanned_files, $this->scanned_files);
         $this->reflected_classlikes_lc = array_merge($reflected_classlikes_lc, $this->reflected_classlikes_lc);
+        $this->scanned_file_hashes = array_merge($scanned_file_hashes, $this->scanned_file_hashes);
+    }
+
+    /**
+     * Whether a file differs from the one that a `--test` run scanned, or was not scanned
+     */
+    public function changedSinceScan(string $file_path): bool
+    {
+        $hash = $this->scanned_file_hashes[$file_path] ?? null;
+
+        return $hash !== hash('xxh128', $this->file_provider->getContents($file_path));
     }
 
     public function isForked(): void

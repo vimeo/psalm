@@ -13,6 +13,7 @@ use Psalm\Exception\ConfigCreationException;
 use Psalm\Exception\ConfigException;
 use Psalm\Exception\ConfigNotFoundException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Cli\TestExitGuard;
 use Psalm\Report;
 use RuntimeException;
 use UnexpectedValueException;
@@ -21,6 +22,7 @@ use function array_filter;
 use function array_key_exists;
 use function array_slice;
 use function assert;
+use function class_exists;
 use function count;
 use function define;
 use function dirname;
@@ -131,8 +133,7 @@ final class CliUtils
                         . 'to specify a particular project to run Psalm on.';
                 }
 
-                fwrite(STDERR, $error_message . PHP_EOL);
-                exit(1);
+                self::rejectUsage($error_message);
             }
         }
 
@@ -153,20 +154,11 @@ final class CliUtils
         }
 
         if ($first_autoloader === null && !$in_phar) {
-            if (!$autoload_files) {
-                fwrite(STDERR, 'Failed to find a valid Composer autoloader' . "\n");
-            } else {
-                fwrite(
-                    STDERR,
-                    'Failed to find a valid Composer autoloader in ' . implode(', ', $autoload_files) . "\n",
-                );
-            }
-
-            fwrite(
-                STDERR,
-                'Please make sure you’ve run `composer install` in the current directory before using Psalm.' . "\n",
+            self::rejectUsage(
+                'Failed to find a valid Composer autoloader'
+                    . ($autoload_files ? ' in ' . implode(', ', $autoload_files) : '') . PHP_EOL
+                    . 'Please make sure you’ve run `composer install` in the current directory before using Psalm.',
             );
-            exit(1);
         }
 
         define('PSALM_VERSION', VersionUtils::getPsalmVersion());
@@ -299,7 +291,7 @@ final class CliUtils
             if (str_starts_with($input_path, '--') && strlen($input_path) > 2) {
                 // ignore --config psalm.xml
                 // ignore common phpunit args that accept a class instead of a path, as this can cause issues on Windows
-                $ignored_arguments = ['config', 'printer', 'root'];
+                $ignored_arguments = ['config', 'printer', 'root', 'test-receipt'];
 
                 if (in_array(substr($input_path, 2), $ignored_arguments, true)) {
                     ++$i;
@@ -325,20 +317,17 @@ final class CliUtils
 
         foreach ($filtered_input_paths as $path_to_check) {
             if ($path_to_check[0] === '-') {
-                fwrite(STDERR, 'Invalid usage, expecting psalm [options] [file...]' . PHP_EOL);
-                exit(1);
+                self::rejectUsage('Invalid usage, expecting psalm [options] [file...]');
             }
 
             if (!file_exists($path_to_check)) {
-                fwrite(STDERR, 'Cannot locate ' . $path_to_check . PHP_EOL);
-                exit(1);
+                self::rejectUsage('Cannot locate ' . $path_to_check);
             }
 
             $path_to_check = realpath($path_to_check);
 
             if (!$path_to_check) {
-                fwrite(STDERR, 'Error getting realpath for file' . PHP_EOL);
-                exit(1);
+                self::rejectUsage('Error getting realpath for file');
             }
 
             $paths_to_check[] = $path_to_check;
@@ -368,12 +357,10 @@ final class CliUtils
                 } catch (ConfigNotFoundException $e) {
                     if (!$create_if_non_existent) {
                         if (in_array($output_format, [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM])) {
-                            fwrite(
-                                STDERR,
+                            self::rejectUsage(
                                 'Could not locate a config XML file in path ' . $current_dir
-                                    . '. Have you run \'psalm --init\' ?' . PHP_EOL,
+                                    . '. Have you run \'psalm --init\' ?',
                             );
-                            exit(1);
                         }
 
                         throw $e;
@@ -387,11 +374,7 @@ final class CliUtils
                 }
             }
         } catch (ConfigException | ConfigCreationException $e) {
-            fwrite(
-                STDERR,
-                $e->getMessage() . PHP_EOL,
-            );
-            exit(1);
+            self::rejectUsage($e->getMessage());
         }
 
         $config->setComposerClassLoader($first_autoloader);
@@ -495,8 +478,7 @@ final class CliUtils
 
         if (isset($options['php-version'])) {
             if (!is_string($options['php-version'])) {
-                fwrite(STDERR, 'Expecting a version number in the format x.y' . PHP_EOL);
-                exit(1);
+                self::rejectUsage('Expecting a version number in the format x.y');
             }
             $version = $options['php-version'];
             $source = 'cli';
@@ -510,13 +492,25 @@ final class CliUtils
             try {
                 $project_analyzer->setPhpVersion($version, $source);
             } catch (UnexpectedValueException $e) {
-                fwrite(
-                    STDERR,
-                    $e->getMessage() . PHP_EOL,
-                );
-                exit(1);
+                self::rejectUsage($e->getMessage());
             }
         }
+    }
+
+    /**
+     * Ends the process with 1, also in a test run: Psalm can't start with these arguments, this config or this
+     * installation
+     */
+    public static function rejectUsage(string $message): never
+    {
+        fwrite(STDERR, $message . PHP_EOL);
+
+        // only the psalm command loads it before the autoloaders, which may be what is missing
+        if (class_exists(TestExitGuard::class, false)) {
+            TestExitGuard::setExitStatus(1);
+        }
+
+        exit(1);
     }
 
     public static function runningInCI(): bool

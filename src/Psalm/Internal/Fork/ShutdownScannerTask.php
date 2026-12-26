@@ -40,6 +40,7 @@ final class ShutdownScannerTask implements Task
             'classlikes_data' => $codebase->classlikes->getThreadData(),
             'scanner_data' => $codebase->scanner->getThreadData(),
             'issues' => IssueBuffer::getIssuesData(),
+            'issue_handlers' => $codebase->config->getIssueHandlerSuppressions(),
             'changed_members' => $statements_provider->getChangedMembers(),
             'unchanged_signature_members' => $statements_provider->getUnchangedSignatureMembers(),
             'diff_map' => $statements_provider->getDiffMap(),

@@ -30,6 +30,7 @@ use function array_fill_keys;
 use function array_intersect_key;
 use function array_map;
 use function array_merge;
+use function array_values;
 use function count;
 use function md5;
 use function str_starts_with;
@@ -371,6 +372,8 @@ final class StatementsProvider
     /**
      * @param  list<Stmt> $existing_statements
      * @param  array<int, array{0: int, 1: int, 2: int, 3: int, 4: int, 5: string}> $file_changes
+     * @param list<PhpParser\Error> $parse_errors
+     * @param-out list<PhpParser\Error> $parse_errors
      * @return list<Stmt>
      */
     public static function parseStatements(
@@ -381,6 +384,7 @@ final class StatementsProvider
         ?string $existing_file_contents = null,
         ?array  $existing_statements = null,
         ?array  $file_changes = null,
+        array   &$parse_errors = [],
     ): array {
         if (!self::$parser) {
             $major_version = Codebase::transformPhpVersionId($analysis_php_version_id, 10_000);
@@ -450,6 +454,7 @@ final class StatementsProvider
             }
         }
 
+        $parse_errors = array_values($error_handler->getErrors());
         $error_handler->clearErrors();
 
         $resolving_traverser = new PhpParser\NodeTraverser;
@@ -459,6 +464,7 @@ final class StatementsProvider
         );
         $resolving_traverser->addVisitor($name_resolver);
         $resolving_traverser->traverse($stmts);
+        $parse_errors = [...$parse_errors, ...array_values($error_handler->getErrors())];
 
         return $stmts;
     }

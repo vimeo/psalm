@@ -50,6 +50,7 @@ use Psalm\Plugin\PluginFileExtensionsInterface;
 use Psalm\Plugin\PluginInterface;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
+use ReflectionClass;
 use RuntimeException;
 use SimpleXMLElement;
 use Symfony\Component\Filesystem\Path;
@@ -1571,6 +1572,38 @@ final class Config
     public function getPluginClasses(): array
     {
         return $this->plugin_classes;
+    }
+
+    /**
+     * The real path of the file each loaded plugin class comes from, by its name in the config, and of each plugin
+     * file, by the path it is loaded from
+     *
+     * @internal
+     * @return array<string, string>
+     */
+    public function getPluginFiles(): array
+    {
+        $files = [];
+
+        foreach ($this->plugins as $class => $plugin) {
+            // of the running plugin: an autoloader may now find another file for its name
+            $file = (new ReflectionClass($plugin))->getFileName();
+            assert($file !== false, 'No PHP extension defines a plugin');
+            $files[$class] = self::resolvePath($file);
+        }
+
+        foreach ($this->plugin_paths as $path) {
+            $files[$path] = self::resolvePath($path);
+        }
+
+        return $files;
+    }
+
+    private static function resolvePath(string $path): string
+    {
+        $real_path = realpath($path);
+
+        return $real_path === false ? Path::canonicalize($path) : $real_path;
     }
 
     public function processPluginFileExtensions(ProjectAnalyzer $projectAnalyzer): void

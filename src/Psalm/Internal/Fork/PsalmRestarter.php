@@ -6,6 +6,7 @@ namespace Psalm\Internal\Fork;
 
 use Composer\XdebugHandler\XdebugHandler;
 use Override;
+use Psalm\Internal\Cli\TestExitGuard;
 
 use function array_merge;
 use function array_splice;
@@ -14,13 +15,22 @@ use function count;
 use function extension_loaded;
 use function file_get_contents;
 use function file_put_contents;
+use function function_exists;
 use function implode;
 use function in_array;
 use function ini_get;
 use function is_int;
+use function pcntl_signal;
 use function preg_replace;
+use function proc_close;
+use function proc_open;
+use function sapi_windows_set_ctrl_handler;
 use function strlen;
 use function strtolower;
+use function unlink;
+
+use const SIGINT;
+use const SIG_IGN;
 
 /**
  * @internal
@@ -197,7 +207,34 @@ final class PsalmRestarter extends XdebugHandler
         );
         assert(count($command) > 1);
 
+        if (TestExitGuard::isArmed()) {
+            $this->restartForTest($command);
+        }
+
         parent::restart($command);
+    }
+
+    /**
+     * As XdebugHandler, which doesn't tell the status it exits with: a shutdown function of the project may change it
+     *
+     * @param non-empty-list<string> $command
+     */
+    private function restartForTest(array $command): never
+    {
+        // the restarted process answers Ctrl-C: XdebugHandler::check() lets it handle the signal again
+        if (function_exists('pcntl_signal')) {
+            pcntl_signal(SIGINT, SIG_IGN);
+        } elseif (function_exists('sapi_windows_set_ctrl_handler')) {
+            sapi_windows_set_ctrl_handler(static function (int $_): void {
+            });
+        }
+
+        $process = proc_open($command, [], $pipes);
+        $exit_status = $process === false ? 255 : proc_close($process);
+        @unlink((string) $this->tmpIni);
+
+        TestExitGuard::setExitStatus($exit_status);
+        exit($exit_status);
     }
 
     /**

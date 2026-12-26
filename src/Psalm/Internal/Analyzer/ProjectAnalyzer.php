@@ -23,6 +23,7 @@ use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\ProjectCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Provider\StatementsProvider;
+use Psalm\Internal\Testing\TestRun;
 use Psalm\Issue\ClassMustBeFinal;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidFalsableReturnType;
@@ -137,6 +138,8 @@ final class ProjectAnalyzer
     public ?int $onchange_line_limit = null;
 
     public bool $provide_completion = false;
+
+    public ?TestRun $test_run = null;
 
     /**
      * @var list<string>
