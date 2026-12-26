@@ -401,8 +401,21 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringStartsWith('Psalm ', $process->getOutput());
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideDisabledFunctions(): iterable
+    {
+        yield 'no disabled function' => [''];
+        yield 'getmypid() disabled' => ['getmypid'];
+        yield 'no function that gives the process id' => ['getmypid,posix_getpid'];
+    }
+
+    #[DataProvider('provideDisabledFunctions')]
     #[RequiresPhpExtension('pcntl')]
-    public function testAProcessThatAPluginForksMayEnd(): void
+    #[RequiresPhpExtension('posix')]
+    public function testAProcessThatAPluginForksMayEnd(string $disabled_functions): void
     {
         $project_dir = TemporaryDirectory::create('PsalmEndToEndForkingPlugin_');
         mkdir($project_dir . '/src');
@@ -439,7 +452,14 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
                 ->mustRun();
 
             $analysis = self::newProcess(
-                [PHP_BINARY, $this->psalm, '--no-cache', '--no-progress'],
+                [
+                    PHP_BINARY,
+                    '-d',
+                    'disable_functions=' . $disabled_functions,
+                    $this->psalm,
+                    '--no-cache',
+                    '--no-progress',
+                ],
                 $project_dir,
                 self::agentEnvVarsToUnset(),
             );
