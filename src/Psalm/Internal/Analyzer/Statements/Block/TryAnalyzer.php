@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Scope\CaseScope;
 use Psalm\Internal\Scope\FinallyScope;
 use Psalm\Internal\Scope\TryScope;
 use Psalm\Internal\Type\TypeExpander;
@@ -31,9 +32,11 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_count_values;
 use function array_diff;
 use function array_diff_assoc;
 use function array_diff_key;
+use function array_intersect_assoc;
 use function array_intersect_key;
 use function array_map;
 use function array_merge;
@@ -42,6 +45,7 @@ use function array_shift;
 use function array_slice;
 use function array_unique;
 use function array_values;
+use function count;
 use function in_array;
 use function is_string;
 use function preg_match;
@@ -87,6 +91,7 @@ final class TryAnalyzer
                 Context::copyVarsInScope($try_context->vars_in_scope),
                 $context->try_scope,
             );
+            $try_context->finally_scope->case_scopes = self::setAsideBreaks($context->case_scope);
         }
 
         $assigned_var_ids = $try_context->assigned_var_ids;
@@ -370,6 +375,31 @@ final class TryAnalyzer
             || $finally_has_returned;
 
         return null;
+    }
+
+    /**
+     * A break leaving a switch around the try runs the finally first: what the breaks in the try and its catches hold
+     * is set aside until the finally is analyzed
+     *
+     * @return list<array{CaseScope, ?array<string, Union>, int}> each case a break may leave, with what its breaks
+     *                                                           before the try hold and how many break reference
+     *                                                           snapshots were already recorded
+     */
+    private static function setAsideBreaks(?CaseScope $case_scope): array
+    {
+        $case_scopes = [];
+
+        while ($case_scope) {
+            $case_scopes[] = [
+                $case_scope,
+                $case_scope->break_vars,
+                count($case_scope->references_in_scope_at_breaks),
+            ];
+            $case_scope->break_vars = null;
+            $case_scope = $case_scope->outer_case_scope;
+        }
+
+        return $case_scopes;
     }
 
     /**
@@ -1076,6 +1106,17 @@ final class TryAnalyzer
         $try_scope->addChanges($context->parent_remove_vars);
         $finally_context->parent_remove_vars = $try_scope->parent_remove_vars;
 
+        // the breaks in the finally record their own state, apart from the ones that still have to go through it
+        $pending_breaks = [];
+
+        foreach ($finally_scope->case_scopes as [$case_scope, , $references_count_before_try]) {
+            $pending_breaks[] = [
+                $case_scope->break_vars,
+                array_slice($case_scope->references_in_scope_at_breaks, $references_count_before_try),
+            ];
+            $case_scope->break_vars = null;
+        }
+
         $statements_analyzer->analyze($finally->stmts, $finally_context);
 
         // the code after the try is not reached from where a throw or a return left it: only what the finally
@@ -1097,15 +1138,30 @@ final class TryAnalyzer
             + $finally_context->possibly_assigned_var_ids;
 
         if ($finally_assigned_var_ids !== []) {
-            $statements_analyzer->node_data->startTrial();
-            $edits_before = IssueBuffer::startDiscardedRecording();
+            self::analyzeFinallyAgain($statements_analyzer, $finally, $post_try_context);
+        }
 
-            try {
-                $statements_analyzer->analyze($finally->stmts, $post_try_context);
-            } finally {
-                IssueBuffer::stopDiscardedRecording($edits_before);
-                $statements_analyzer->node_data->rollbackTrial();
+        foreach ($finally_scope->case_scopes as $i => [$case_scope, $break_vars_before_try]) {
+            [$break_vars, $break_references_list] = $pending_breaks[$i];
+
+            // a finally that always leaves discards the break
+            if ($finally_context->has_returned) {
+                $break_vars = null;
             }
+
+            if ($break_vars !== null) {
+                $break_vars = self::getVarsAfterFinallyFromBreak(
+                    $statements_analyzer,
+                    $finally,
+                    $context,
+                    $case_scope,
+                    $break_vars,
+                    $break_references_list,
+                );
+            }
+
+            $case_scope->addEarlierBreakVars($break_vars);
+            $case_scope->addEarlierBreakVars($break_vars_before_try);
         }
 
         // an exception goes on from this finally to the one around it
@@ -1173,6 +1229,89 @@ final class TryAnalyzer
         }
 
         return $finally_context->has_returned;
+    }
+
+    /**
+     * The finally is analyzed from one more state it is entered with, without reporting its issues twice
+     */
+    private static function analyzeFinallyAgain(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Finally_ $finally,
+        Context $context,
+    ): void {
+        $statements_analyzer->node_data->startTrial();
+        $edits_before = IssueBuffer::startDiscardedRecording();
+
+        try {
+            $statements_analyzer->analyze($finally->stmts, $context);
+        } finally {
+            IssueBuffer::stopDiscardedRecording($edits_before);
+            $statements_analyzer->node_data->rollbackTrial();
+        }
+    }
+
+    /**
+     * What a pending break holds once the finally has run from its state
+     *
+     * @param array<string, Union> $break_vars
+     * @param list<array<string, string>> $break_references_list
+     * @return array<string, Union>
+     */
+    private static function getVarsAfterFinallyFromBreak(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Finally_ $finally,
+        Context $context,
+        CaseScope $case_scope,
+        array $break_vars,
+        array $break_references_list,
+    ): array {
+        $break_references = $break_references_list === []
+            ? []
+            : array_intersect_assoc(...$break_references_list);
+
+        $break_context = clone $context;
+        $break_context->case_scope = null;
+        $break_context->inside_finally = true;
+        $break_context->assigned_var_ids = [];
+        $break_context->possibly_assigned_var_ids = [];
+        $break_context->clauses = [];
+        $break_context->references_in_scope = $break_references;
+        $break_context->referenced_counts = array_count_values($break_references);
+        // what changed before the breaks, not on the paths of the try that go on after them
+        $break_context->parent_remove_vars = $case_scope->parent_remove_vars_at_breaks;
+
+        // bind variables that were references to each other at the break so a write through one updates the other
+        foreach ($break_references as $reference_id => $referenced_id) {
+            $seen = [$reference_id => true];
+
+            while (isset($break_references[$referenced_id]) && !isset($seen[$referenced_id])) {
+                $seen[$referenced_id] = true;
+                $referenced_id = $break_references[$referenced_id];
+            }
+
+            if (isset($break_vars[$reference_id], $break_vars[$referenced_id])) {
+                $break_vars[$reference_id] = &$break_vars[$referenced_id];
+            }
+        }
+
+        $break_context->vars_in_scope = $break_vars;
+
+        self::analyzeFinallyAgain($statements_analyzer, $finally, $break_context);
+
+        foreach ($break_context->assigned_var_ids + $break_context->possibly_assigned_var_ids as $var_id => $_) {
+            $case_scope->vars_possibly_in_scope_at_breaks[$var_id] = true;
+        }
+
+        $case_scope->addChangesAtBreak($break_context->parent_remove_vars);
+
+        // copied one by one again: the variables the finally binds by reference share a slot
+        $vars_after_finally = [];
+
+        foreach ($break_context->vars_in_scope as $var_id => $type) {
+            $vars_after_finally[$var_id] = $type;
+        }
+
+        return $vars_after_finally;
     }
 
     /**

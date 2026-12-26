@@ -1845,6 +1845,70 @@ final class TryCatchTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['ContinueTargetingSwitch'],
             ],
+            'finallyAssignmentRunsOnABreakOutOfASwitch' => [
+                'code' => '<?php
+                    function f(string $s, bool $f): int {
+                        switch ($s) {
+                            case "A":
+                                try {
+                                    if ($f) {
+                                        throw new RuntimeException("x");
+                                    }
+                                    break;
+                                } finally {
+                                    $fin = 1;
+                                }
+                            default:
+                                $fin = 2;
+                        }
+
+                        return $fin;
+                    }',
+            ],
+            'finallyAssignmentRunsOnABreakTwoOutOfANestedSwitch' => [
+                'code' => '<?php
+                    function f(string $s): string {
+                        $x = 0;
+                        switch ($s) {
+                            case "A":
+                                switch ($s) {
+                                    default:
+                                        try {
+                                            break 2;
+                                        } finally {
+                                            $x = "a";
+                                        }
+                                }
+                            default:
+                                $x = "b";
+                        }
+
+                        return $x;
+                    }',
+            ],
+            'breakInATryIsDiscardedByAFinallyThatAlwaysBreaks' => [
+                'code' => '<?php
+                    function f(int $i, bool $b): void {
+                        $x = "z";
+
+                        switch ($i) {
+                            default:
+                                try {
+                                    if ($b) {
+                                        $x = "t";
+                                        break;
+                                    }
+
+                                    $x = "a";
+                                } finally {
+                                    $x = "b";
+                                    break;
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $x = "b" */;
+                    }',
+            ],
             'finallyDoesNotSeeWhatABreakThatStaysInTheTryLeaves' => [
                 'code' => '<?php
                     function takesInt(int $i): void {
@@ -3808,6 +3872,199 @@ final class TryCatchTest extends TestCase
                         /** @psalm-check-type-exact $t = 1 */;
                     }',
             ],
+            'breakThroughFinallyKeepsOnlyWhatTheBreakHolds' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        $w = "";
+
+                        switch ($i) {
+                            default:
+                                $v = 1;
+
+                                try {
+                                    $v = "a";
+                                    break;
+                                } finally {
+                                    $w = $v;
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $w = "a" */;
+                    }',
+            ],
+            'breakInFinallySkipsTheLaterAssignments' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        $x = "a";
+
+                        switch ($i) {
+                            default:
+                                try {
+                                    break;
+                                } finally {
+                                    if (rand(0, 1)) {
+                                        break;
+                                    }
+
+                                    $x = "b";
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $x = "a"|"b" */;
+                    }',
+            ],
+            'finallyWriteThroughReferenceOnBreakOutOfASwitch' => [
+                'code' => '<?php
+                    function takesString(string $s): void { echo $s; }
+
+                    function f(int $i): void {
+                        $a = null;
+                        $r = &$a;
+                        switch ($i) {
+                            default:
+                                try {
+                                    break;
+                                } finally {
+                                    $r = "x";
+                                }
+                        }
+                        takesString($a);
+                        echo $r;
+                    }',
+            ],
+            'referenceBoundInTryOnBreakOutOfASwitch' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        $a = "s";
+                        switch ($i) {
+                            default:
+                                try {
+                                    $r = &$a;
+                                    $r = "x";
+                                    break;
+                                } finally {
+                                    echo "f";
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $a = "x" */;
+                        echo $a;
+                    }',
+            ],
+            'referenceBoundInTryAndUnsetInFinallyOnBreakOutOfASwitch' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        $a = "s";
+                        switch ($i) {
+                            default:
+                                try {
+                                    $r = &$a;
+                                    $r = "x";
+                                    break;
+                                } finally {
+                                    unset($r);
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $a = "x" */;
+                        echo $a;
+                    }',
+            ],
+            'referenceBoundBeforeOnlyTheBreakAndUnsetInFinally' => [
+                'code' => '<?php
+                    function f(int $i, bool $c): void {
+                        $a = "s";
+                        switch ($i) {
+                            default:
+                                try {
+                                    if ($c) {
+                                        $r = &$a;
+                                        $r = "x";
+                                        break;
+                                    }
+                                    echo "no";
+                                } finally {
+                                    unset($r);
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $a = "s"|"x" */;
+                        echo $a;
+                    }',
+            ],
+            'referenceBoundBeforeOnlyTheBreakAndReboundInFinally' => [
+                'code' => '<?php
+                    function f(int $i, bool $c): void {
+                        $a = "s";
+                        $b = "b";
+                        switch ($i) {
+                            default:
+                                try {
+                                    if ($c) {
+                                        $r = &$a;
+                                        $r = "x";
+                                        break;
+                                    }
+                                    echo "no";
+                                } finally {
+                                    $r = &$b;
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $a = "s"|"x" */;
+                        echo $a . $r;
+                    }',
+            ],
+            'referenceUnsetWhereTheTryDoesNotBreakAndAgainInFinally' => [
+                'code' => '<?php
+                    function f(int $i, bool $c): void {
+                        $a = "s";
+                        $r = &$a;
+                        switch ($i) {
+                            default:
+                                try {
+                                    if ($c) {
+                                        $r = "x";
+                                        break;
+                                    }
+                                    unset($r);
+                                } finally {
+                                    unset($r);
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $a = "s"|"x" */;
+                        echo $a;
+                    }',
+            ],
+            'assignmentWhereTheTryDoesNotBreakIsNotSeenAfterTheSwitch' => [
+                'code' => '<?php
+                    function takesString(string $s): void { echo $s; }
+
+                    function f(int $i, ?string $a, ?string $b, bool $c): void {
+                        if ($a === null && $b === null) {
+                            return;
+                        }
+
+                        switch ($i) {
+                            default:
+                                try {
+                                    if ($c) {
+                                        break;
+                                    }
+                                    $a = rand(0, 1) ? "x" : null;
+                                    echo (string) $a;
+                                } finally {
+                                    echo "f";
+                                }
+                                return;
+                        }
+
+                        if ($a === null) {
+                            takesString($b);
+                        }
+                    }',
+            ],
         ];
     }
 
@@ -4884,6 +5141,46 @@ final class TryCatchTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallyAssignmentOnABreakOutOfASwitchIsUndefinedInOtherCases' => [
+                'code' => '<?php
+                    function f(string $s, bool $f): void {
+                        switch ($s) {
+                            case "D":
+                                break;
+                            case "A":
+                                try {
+                                    if ($f) {
+                                        throw new RuntimeException("x");
+                                    }
+                                    break;
+                                } finally {
+                                    $fin = 1;
+                                }
+                        }
+
+                        echo $fin;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'arrayEmptiedInFinallyIsKnownAfterABreakOutOfASwitch' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        $a = [];
+                        $a[0] = 1;
+
+                        switch ($i) {
+                            default:
+                                try {
+                                    break;
+                                } finally {
+                                    $a = [];
+                                }
+                        }
+
+                        echo $a[0];
+                    }',
+                'error_message' => 'EmptyArrayAccess',
             ],
         ];
     }

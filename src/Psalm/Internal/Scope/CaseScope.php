@@ -73,7 +73,14 @@ final class CaseScope
      */
     public function addBreak(Context $context): void
     {
-        $this->break_vars = LoopScope::addVarsAtJump($this->break_vars, $context->vars_in_scope);
+        // copied one by one: a slot of the context may be a PHP reference that is written through after the break
+        $vars_in_scope = [];
+
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            $vars_in_scope[$var_id] = $type;
+        }
+
+        $this->break_vars = LoopScope::addVarsAtJump($this->break_vars, $vars_in_scope);
         $this->references_in_scope_at_breaks[] = $context->references_in_scope;
         $this->vars_possibly_in_scope_at_breaks += $context->vars_possibly_in_scope;
         $this->mixed_assignment_offsets_at_breaks = array_merge_recursive(
@@ -81,12 +88,7 @@ final class CaseScope
             StatementsAnalyzer::getMixedAssignmentOffsets($context),
         );
 
-        foreach ($context->parent_remove_vars as $var_id => $stamp) {
-            $this->parent_remove_vars_at_breaks[$var_id] = max(
-                $stamp,
-                $this->parent_remove_vars_at_breaks[$var_id] ?? 0,
-            );
-        }
+        $this->addChangesAtBreak($context->parent_remove_vars);
         $this->null_array_offsets_read_at_breaks = $this->null_array_offsets_read_at_breaks === null
             ? $context->null_array_offsets_read
             : array_intersect_key($this->null_array_offsets_read_at_breaks, $context->null_array_offsets_read);
@@ -97,6 +99,33 @@ final class CaseScope
         $this->released_references_at_breaks = $this->released_references_at_breaks === null
             ? $released_references
             : array_intersect_key($this->released_references_at_breaks, $released_references);
+    }
+
+    /**
+     * @param array<string, int> $parent_remove_vars see Context::$parent_remove_vars
+     * @psalm-external-mutation-free
+     */
+    public function addChangesAtBreak(array $parent_remove_vars): void
+    {
+        foreach ($parent_remove_vars as $var_id => $stamp) {
+            $this->parent_remove_vars_at_breaks[$var_id] = max(
+                $stamp,
+                $this->parent_remove_vars_at_breaks[$var_id] ?? 0,
+            );
+        }
+    }
+
+    /**
+     * @param array<string, Union>|null $break_vars what the breaks recorded before the ones held now have
+     * @psalm-external-mutation-free
+     */
+    public function addEarlierBreakVars(?array $break_vars): void
+    {
+        if ($break_vars !== null) {
+            $this->break_vars = $this->break_vars === null
+                ? $break_vars
+                : LoopScope::addVarsAtJump($break_vars, $this->break_vars);
+        }
     }
 
     /**
