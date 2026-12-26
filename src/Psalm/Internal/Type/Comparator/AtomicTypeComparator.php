@@ -1908,11 +1908,15 @@ final class AtomicTypeComparator
     /**
      * A list has every key below the highest it has, so it can only be identical to a shape that allows all the
      * keys below the highest int key the shape requires (`array{0: int, 2: int}` is not a list).
+     *
+     * @param bool $for_coercion whether the items the list declares are already compared, and the type of its other
+     *                           items may also be coerced to the one the shape declares
      */
     public static function listCanHaveTheRequiredKeysOf(
         Codebase $codebase,
         TKeyedArray $list,
         TKeyedArray $other,
+        bool $for_coercion = false,
     ): bool {
         if (!$list->is_list) {
             return true;
@@ -1946,13 +1950,28 @@ final class AtomicTypeComparator
             }
 
             if ($list_item !== null
+                && !($for_coercion && isset($list->properties[$key]))
                 && !UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $list_item, $other_item)
+                && !($for_coercion && self::canBeCoerced($codebase, $list_item, $other_item))
             ) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    private static function canBeCoerced(Codebase $codebase, Union $input, Union $container): bool
+    {
+        $comparison_result = new TypeComparisonResult();
+
+        return UnionTypeComparator::isContainedBy(
+            $codebase,
+            $input,
+            $container,
+            union_comparison_result: $comparison_result,
+        )
+            || $comparison_result->type_coerced === true;
     }
 
     private static function canShapeBeIdenticalToArray(
