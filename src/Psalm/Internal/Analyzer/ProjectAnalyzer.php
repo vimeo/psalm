@@ -15,6 +15,7 @@ use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\LanguageServer\LanguageServer;
 use Psalm\Internal\MethodIdentifier;
@@ -28,6 +29,7 @@ use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\ProjectCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Provider\StatementsProvider;
+use Psalm\Internal\Testing\TestRun;
 use Psalm\Issue\ClassMustBeFinal;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidFalsableReturnType;
@@ -141,6 +143,8 @@ final class ProjectAnalyzer
     public bool $dry_run = false;
 
     public bool $show_diff = false;
+
+    public ?TestRun $test_run = null;
 
     /**
      * Whether the run analysed every project file. A diff run and a run of some paths do not.
@@ -535,6 +539,10 @@ final class ProjectAnalyzer
 
     private function finishScan(): void
     {
+        if (Deadline::hasStopped()) {
+            return;
+        }
+
         Perf\Collector::step('stubs');
         $this->config->visitStubFiles($this->codebase, $this->progress);
 
@@ -631,7 +639,7 @@ final class ProjectAnalyzer
             }
             $this->codebase->analyzer->setFilesChangedSincePreviousRun($changed_files);
 
-            if ($diff_files) {
+            if ($diff_files !== []) {
                 // read before a scan replaces them
                 $previous_classlikes = $this->file_reference_provider->getClassLikesOfFiles(
                     array_diff($diff_files, $deleted_files),
@@ -646,7 +654,7 @@ final class ProjectAnalyzer
                         $this->file_reference_provider->getClassLikesOfFiles($deleted_files),
                     );
 
-                if ($deleted_file_referencing_nodes) {
+                if ($deleted_file_referencing_nodes !== []) {
                     $this->codebase->analyzer->invalidateNodes($deleted_file_referencing_nodes);
 
                     $file_list += $this->file_reference_provider->getFilesOfNodes(
@@ -658,7 +666,7 @@ final class ProjectAnalyzer
                 // strip out deleted files
                 $file_list = array_diff($file_list, $deleted_files);
 
-                if ($file_list) {
+                if ($file_list !== []) {
                     $this->preloadForAnalysisWorkers(count($file_list));
 
                     $this->loadSetup();
@@ -669,7 +677,7 @@ final class ProjectAnalyzer
                     $redeclared_referencing_nodes = $this->file_reference_provider
                         ->getNodesReferencingRedeclaredClassLikes($this->codebase, $previous_classlikes);
 
-                    if ($redeclared_referencing_nodes) {
+                    if ($redeclared_referencing_nodes !== []) {
                         $this->codebase->analyzer->invalidateNodes($redeclared_referencing_nodes);
 
                         // the code referencing a class-like missing in the previous run is in no file that references
@@ -682,7 +690,7 @@ final class ProjectAnalyzer
                             $file_list,
                         );
 
-                        if ($more_files) {
+                        if ($more_files !== []) {
                             $this->checkDiffFilesWithConfig($this->config, $more_files);
 
                             $this->codebase->scanFiles($this->scanThreads, 'scan.project');
@@ -887,6 +895,22 @@ final class ProjectAnalyzer
                 throw new RefactorException(
                     'Cannot rename ' . $source . ' into the global namespace:'
                     . ' its file declares several namespaces',
+                );
+            }
+        }
+
+        // a class of a braced global namespace gets a "namespace X;" statement, which cannot mix with the braces
+        if ($destination_ns !== '' && $source_class_storage->namespace_name_location === null) {
+            $file_path = $source_class_storage->location?->file_path;
+            $file_namespaces = $file_path === null ? [] : array_filter(
+                $this->codebase->getStatementsForFile($file_path),
+                static fn(Stmt $stmt): bool => $stmt instanceof Namespace_,
+            );
+
+            if ($file_namespaces !== []) {
+                throw new RefactorException(
+                    'Cannot rename ' . $source . ' into ' . $destination . ': it is in the global namespace'
+                    . ' of a file with bracketed namespaces',
                 );
             }
         }

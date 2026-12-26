@@ -3542,7 +3542,7 @@ final class ClassLikes
 
         $filtered_constants_by_visibility = array_filter(
             $resolved_constants,
-            fn(ClassConstantStorage $resolved_constant) => $this->filterConstantNameByVisibility(
+            fn(ClassConstantStorage $resolved_constant): bool => $this->filterConstantNameByVisibility(
                 $resolved_constant,
                 $visibility,
             ),

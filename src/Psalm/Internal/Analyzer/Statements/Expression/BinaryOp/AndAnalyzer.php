@@ -80,6 +80,7 @@ final class AndAnalyzer
         }
 
         $context->calculateClauseNegations();
+        $pre_left_clauses = $context->clauses;
 
         $left_context = clone $context;
         $left_context->inside_logical_operand = true;
@@ -197,7 +198,7 @@ final class AndAnalyzer
             self::addVarsAssignedWhereLeftHolds($statements_analyzer, $stmt->left, $pre_left_context, $right_context);
         }
 
-        if ($left_type_assertions) {
+        if ($left_type_assertions !== []) {
             // while in an and, we allow scope to boil over to support
             // statements of the form if ($x && $x->foo())
             [$right_context->vars_in_scope, $right_context->references_in_scope] =
@@ -258,6 +259,20 @@ final class AndAnalyzer
         $context->intersectNullArrayOffsets($right_context);
         $context->intersectReleasedReferences($right_context);
         $context->removeClausesOfVarsChangedIn($left_context);
+
+        // what the assignments of the left side say of their variables holds whatever the result
+        if ($left_context->assigned_var_ids) {
+            foreach ($left_context->clauses as $clause) {
+                if (!in_array($clause, $pre_left_clauses, true)
+                    && !array_any(
+                        array_keys($right_removed_vars),
+                        static fn(string $var_id): bool => Context::filterClauses($var_id, [$clause]) === [],
+                    )
+                ) {
+                    $context->clauses[] = $clause;
+                }
+            }
+        }
 
         // what a right side that never returns changes is never seen after the expression
         if (!$right_context->has_returned) {
@@ -400,7 +415,7 @@ final class AndAnalyzer
         array $clauses,
         array $reconciled_expression_clauses,
     ): array {
-        if (!$reconciled_expression_clauses) {
+        if ($reconciled_expression_clauses === []) {
             return $clauses;
         }
 
@@ -646,7 +661,9 @@ final class AndAnalyzer
         array $vars_in_scope_after,
         array $assigned_var_ids,
     ): void {
-        foreach ($assigned_var_ids as $assigned_var_id => $_) {
+        foreach ($assigned_var_ids as $assigned_var_id => $stamp) {
+            $context->forgetTypesMadeStale($assigned_var_id, $stamp);
+
             foreach ($context->vars_in_scope as $var_id => $_) {
                 if (!isset($vars_in_scope_after[$var_id])
                     && ExpressionIdentifier::dependsOnVar($var_id, $assigned_var_id)
@@ -804,7 +821,7 @@ final class AndAnalyzer
 
         $if_body_context->vars_in_scope = [
             ...$if_body_context->vars_in_scope,
-            ...($deferred_placeholder_vars
+            ...($deferred_placeholder_vars !== []
                 ? array_diff_key($context->vars_in_scope, $deferred_placeholder_vars)
                 : $context->vars_in_scope
             ),
@@ -835,13 +852,13 @@ final class AndAnalyzer
             )[1],
         ];
 
-        if ($deferred_placeholder_vars) {
+        if ($deferred_placeholder_vars !== []) {
             [$reconciled_clauses] = Context::removeReconciledClauses($reconciled_clauses, $deferred_placeholder_vars);
         }
 
         $reconciled_hashes = array_map(static fn(Clause $c): string => $c->hash, $reconciled_clauses);
 
-        if ($right_assigned_var_ids) {
+        if ($right_assigned_var_ids !== []) {
             // but not the left side's clauses on a variable the right side reassigns, here or in a nested `&&`:
             // they are about its old value, and the clauses with the same hash are about the new one
             $old_value_hashes = array_map(

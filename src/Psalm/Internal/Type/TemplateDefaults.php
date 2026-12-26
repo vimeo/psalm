@@ -29,6 +29,7 @@ use function array_key_first;
 use function array_keys;
 use function count;
 use function reset;
+use function str_starts_with;
 use function strtolower;
 
 /**
@@ -274,19 +275,39 @@ final class TemplateDefaults
                 continue;
             }
 
-            // a template the call leaves unbound and without a default is `never` in the return type, so in the default
-            $resolving_result = clone $template_result;
-
-            foreach ($template_types as $name => $other_type_map) {
-                $resolving_result->lower_bounds[$name][array_key_first($other_type_map)]
-                    ??= [new TemplateBound(Type::getNever())];
-            }
-
-            $default_bound = new TemplateBound(self::resolve($default, $resolving_result, $codebase));
-            $default_bound->from_constraint_fallback = true;
-
-            $template_result->lower_bounds[$template_name][$defining_id] = [$default_bound];
+            $template_result->lower_bounds[$template_name][$defining_id]
+                = [self::createBound($default, $template_result, $template_types, $codebase)];
         }
+    }
+
+    /**
+     * What a template left to its default is bound to: the default with the templates it uses replaced
+     *
+     * @param array<string, array<string, Union>> $template_types the templates of the call
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public static function createBound(
+        Union $default,
+        TemplateResult $template_result,
+        array $template_types,
+        Codebase $codebase,
+    ): TemplateBound {
+        // a template the call leaves unbound and without a default is `never` in the return type, so in the default
+        $resolving_result = clone $template_result;
+
+        foreach ($template_types as $name => $type_map) {
+            foreach ($type_map as $defining_id => $_) {
+                if (str_starts_with($defining_id, 'fn-')) {
+                    $resolving_result->lower_bounds[$name][$defining_id] ??= [new TemplateBound(Type::getNever())];
+                }
+            }
+        }
+
+        $bound = new TemplateBound(self::resolve($default, $resolving_result, $codebase));
+        $bound->from_constraint_fallback = true;
+        $bound->default = $default;
+
+        return $bound;
     }
 
     /**
@@ -383,7 +404,7 @@ final class TemplateDefaults
      * @return list<TTemplateParam>
      * @psalm-pure
      */
-    private static function getUsedTemplates(Union $default): array
+    public static function getUsedTemplates(Union $default): array
     {
         $collector = new TemplateTypeCollector(true);
         $collector->traverseArray($default->getAtomicTypes());
@@ -504,43 +525,25 @@ final class TemplateDefaults
             }
 
             $default_location = $location->setCommentLine($entry['line_number']);
+            $default = self::parseTagType(
+                ['default', '='],
+                $template_name,
+                $entry['type'],
+                $default_location,
+                $owner,
+                $aliases,
+                $scope_template_types,
+                $type_aliases,
+                $self_fqcln,
+                $parent_fqcln,
+                $type_scanner,
+            );
 
-            if ($entry['type'] === '') {
-                $issues[] = new InvalidDocblock(
-                    'Missing default after = for template ' . $template_name . ' in docblock for ' . $owner,
-                    $default_location,
-                );
-
-                continue;
-            }
-
-            try {
-                $default = TypeParser::parseTokens(
-                    TypeTokenizer::getFullyQualifiedTokens(
-                        CommentAnalyzer::sanitizeDocblockType($entry['type']),
-                        $aliases,
-                        $scope_template_types,
-                        $type_aliases,
-                        $self_fqcln,
-                        $parent_fqcln,
-                    ),
-                    null,
-                    $scope_template_types,
-                    $type_aliases,
-                );
-            } catch (TypeParseTreeException $e) {
-                $issues[] = new InvalidDocblock(
-                    'Invalid default of template ' . $template_name . ': ' . $e->getMessage()
-                        . ' in docblock for ' . $owner,
-                    $default_location,
-                );
+            if ($default instanceof InvalidDocblock) {
+                $issues[] = $default;
 
                 continue;
             }
-
-            $default = FromDocblockSetter::markResources($default);
-
-            $type_scanner->traverseArray($default->getAtomicTypes());
 
             foreach (self::getUsedTemplates($default) as $used_template) {
                 if ($used_template->defining_class === array_key_first($type_map)
@@ -563,6 +566,64 @@ final class TemplateDefaults
         }
 
         return [$defaults, $locations, $issues];
+    }
+
+    /**
+     * Parses a type written in a template tag (a default, or a lower bound) and scans the classes it names, or gives
+     * the issue of an empty or invalid one
+     *
+     * @param array{string, string} $what what the type is, and the keyword before it
+     * @param array<string, array<string, Union>> $scope_template_types the templates the type may use
+     * @param array<string, TypeAlias> $type_aliases
+     */
+    public static function parseTagType(
+        array $what,
+        string $template_name,
+        string $type,
+        CodeLocation $location,
+        string $owner,
+        Aliases $aliases,
+        array $scope_template_types,
+        array $type_aliases,
+        ?string $self_fqcln,
+        ?string $parent_fqcln,
+        TypeScanner $type_scanner,
+    ): Union|InvalidDocblock {
+        if ($type === '') {
+            return new InvalidDocblock(
+                'Missing ' . $what[0] . ' after ' . $what[1] . ' for template ' . $template_name . ' in docblock for '
+                    . $owner,
+                $location,
+            );
+        }
+
+        try {
+            $parsed_type = TypeParser::parseTokens(
+                TypeTokenizer::getFullyQualifiedTokens(
+                    CommentAnalyzer::sanitizeDocblockType($type),
+                    $aliases,
+                    $scope_template_types,
+                    $type_aliases,
+                    $self_fqcln,
+                    $parent_fqcln,
+                ),
+                null,
+                $scope_template_types,
+                $type_aliases,
+            );
+        } catch (TypeParseTreeException $e) {
+            return new InvalidDocblock(
+                'Invalid ' . $what[0] . ' of template ' . $template_name . ': ' . $e->getMessage() . ' in docblock for '
+                    . $owner,
+                $location,
+            );
+        }
+
+        $parsed_type = FromDocblockSetter::markResources($parsed_type);
+
+        $type_scanner->traverseArray($parsed_type->getAtomicTypes());
+
+        return $parsed_type;
     }
 
     /**

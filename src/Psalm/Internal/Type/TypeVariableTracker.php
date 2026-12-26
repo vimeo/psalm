@@ -395,7 +395,9 @@ final class TypeVariableTracker
             }
         }
 
-        return TypeCombiner::combine($resolved_types, $codebase);
+        return IntMask::forgetUnfitBits(
+            $type->setTypes(TypeCombiner::combine($resolved_types, $codebase)->getAtomicTypes()),
+        );
     }
 
     /**
@@ -543,7 +545,7 @@ final class TypeVariableTracker
                 static fn(TemplateBound $bound): bool => $bound->equality_bound_classlike !== null,
             );
 
-            if (!$bounds_with_equality) {
+            if ($bounds_with_equality === []) {
                 return $nested_bounds;
             }
 

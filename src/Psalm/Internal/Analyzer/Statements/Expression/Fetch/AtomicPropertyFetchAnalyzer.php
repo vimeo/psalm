@@ -1054,7 +1054,7 @@ final class AtomicPropertyFetchAnalyzer
             $property_class_storage->template_types ?: [],
         );
 
-        if ($template_types) {
+        if ($template_types !== []) {
             // what the class passes to the declaring class (`@extends Base<list<U>>`), with the arguments of the
             // object for its own templates
             $lhs_template_types = [];
@@ -1615,6 +1615,8 @@ final class AtomicPropertyFetchAnalyzer
      * caller created it, from a class whose contract keeps its changes to itself or with a constructor that
      * can't keep a reference to it (see NewAnalyzer), so nobody else can see or change its properties. This
      * is the same waiver a method call on such an object gets, and writing its properties.
+     *
+     * @psalm-capabilities read-props
      */
     private static function isFreeToAccess(
         StatementsAnalyzer $statements_analyzer,
@@ -2281,14 +2283,34 @@ final class AtomicPropertyFetchAnalyzer
             $lhs_type_part = new TGenericObject($lhs_type_part->value, $template_types);
         }
 
-        return $lhs_type_part instanceof TGenericObject
-            ? self::localizePropertyType(
+        if ($lhs_type_part instanceof TGenericObject) {
+            $property_type = self::localizePropertyType(
                 $codebase,
                 $property_type,
                 $lhs_type_part,
                 $class_storage,
                 $declaring_class_storage,
                 false,
+            );
+        }
+
+        return self::evaluateUndecidedConditionals($codebase, $property_type);
+    }
+
+    /**
+     * A conditional property type the type arguments of the object don't decide, as inside its class, holds what
+     * either branch does
+     */
+    public static function evaluateUndecidedConditionals(Codebase $codebase, Union $property_type): Union
+    {
+        return $property_type->hasConditional()
+            ? TypeExpander::expandUnion(
+                $codebase,
+                $property_type,
+                null,
+                null,
+                null,
+                evaluate_conditional_types: true,
             )
             : $property_type;
     }

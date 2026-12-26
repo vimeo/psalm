@@ -197,6 +197,7 @@ final class AttributesAnalyzer
      * still check it at compile time, even with a polyfilled DelayedTargetValidation.
      *
      * @param array<array-key, AttributeGroup> $attribute_groups
+     * @psalm-capabilities read-props
      */
     private static function hasDelayedTargetValidation(SourceAnalyzer $source, array $attribute_groups): bool
     {

@@ -442,6 +442,8 @@ final class Functions
 
     /**
      * PHP falls back to the global function only for an unqualified name that `use function` doesn't import
+     *
+     * @psalm-capabilities read-props
      */
     public static function canBeGlobalFunction(Name $name, StatementsSource $source): bool
     {
