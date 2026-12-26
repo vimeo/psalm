@@ -828,6 +828,7 @@ abstract class CallAnalyzer
                     $code_location,
                     $statements_analyzer->codebase,
                 );
+                FunctionLikeAnalyzer::recordCallWithKnownThrows($statements_analyzer, $method_storage, $code_location);
             }
         }
 

@@ -194,6 +194,13 @@ final class FunctionCallReturnTypeFetcher
                 $template_result,
                 $context,
             );
+        } elseif (!$stmt->isFirstClassCallable()) {
+            // a builtin declares no exceptions
+            FunctionLikeAnalyzer::recordCallWithKnownThrows(
+                $statements_analyzer,
+                null,
+                new CodeLocation($statements_analyzer, $stmt),
+            );
         }
 
         if (!$stmt_type) {
@@ -500,6 +507,7 @@ final class FunctionCallReturnTypeFetcher
 
         $code_location = new CodeLocation($statements_analyzer, $stmt);
         $context->mergeFunctionExceptions($function_storage, $code_location, $codebase);
+        FunctionLikeAnalyzer::recordCallWithKnownThrows($statements_analyzer, $function_storage, $code_location);
         CallAnalyzer::bindThrownTemplates(
             $statements_analyzer,
             $context,

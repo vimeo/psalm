@@ -63,6 +63,177 @@ final class ThrowsAnnotationTest extends TestCase
         $this->assertSame(0, IssueBuffer::getErrorCount());
     }
 
+    public function testThrowsThatTheBodyCannotThrow(): void
+    {
+        $this->assertSame(
+            [
+                'UnusedThrowsDocblock 2: RuntimeException is declared as thrown, but nothing in the body throws it',
+                'MissingThrowsDocblock 8: RuntimeException is thrown but not caught - please either catch or add a @throws annotation',
+                'UnusedThrowsDocblock 11: RuntimeException is declared as thrown, but nothing in the body throws it',
+                'UnusedThrowsDocblock 20: RuntimeException is declared as thrown, but nothing in the body throws it',
+                'UnusedThrowsDocblock 25: RuntimeException is declared as thrown, but nothing in the body throws it',
+                'UnusedThrowsDocblock 46: RuntimeException is declared as thrown, but nothing in the body throws it',
+                'UnusedThrowsDocblock 51: RuntimeException is declared as thrown, but nothing in the body throws it',
+                'UnusedThrowsDocblock 36: RuntimeException is declared as thrown, but nothing in the body throws it',
+            ],
+            $this->analyzeThrows('<?php
+                /** @throws RuntimeException */
+                function increment(int $a): int {
+                    return $a + 1;
+                }
+
+                function caller(): int {
+                    return increment(1);
+                }
+
+                /** @throws RuntimeException */
+                function catches(): int {
+                    try {
+                        return throwsIt(1);
+                    } catch (RuntimeException) {
+                        return 0;
+                    }
+                }
+
+                /** @throws RuntimeException */
+                function callsBuiltins(array $a): int {
+                    return count($a) + (new ArrayObject([]))->count() + strlen(implode(",", []));
+                }
+
+                /** @throws RuntimeException */
+                function createsAClosureItDoesNotCall(): void {
+                    $_f = function (): void {};
+                }
+
+                final class Counter {
+                    /** @throws RuntimeException */
+                    public function count(): int {
+                        return $this->current() + self::start();
+                    }
+
+                    /** @throws RuntimeException */
+                    private function current(): int {
+                        return 0;
+                    }
+
+                    private static function start(): int {
+                        return 1;
+                    }
+                }
+
+                /** @throws RuntimeException */
+                function createsAnObjectWithoutConstructor(): stdClass {
+                    return new stdClass();
+                }
+
+                /** @throws RuntimeException|LogicException */
+                function throwsOneOfTwo(int $a): int {
+                    if ($a === 0) {
+                        throw new LogicException();
+                    }
+                    return $a;
+                }
+
+                /** @throws RuntimeException */
+                function throwsIt(int $a): int {
+                    if ($a === 0) {
+                        throw new RuntimeException();
+                    }
+                    return $a;
+                }'),
+        );
+    }
+
+    public function testThrowsThatAreAContractOrThatTheBodyMayThrow(): void
+    {
+        $this->assertSame(
+            [
+                'MissingThrowsDocblock 14: Exception is thrown but not caught - please either catch or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                /** @throws RuntimeException */
+                function callsAThrower(): int {
+                    return throwsIt(1);
+                }
+
+                /** @throws Exception */
+                function throwsAChildClass(): void {
+                    throw new LogicException();
+                }
+
+                /** @throws LogicException */
+                function callsWhatMayThrowAParentClass(): void {
+                    throwsException();
+                }
+
+                /** @throws RuntimeException */
+                function callsACallable(callable $c): void {
+                    $c();
+                }
+
+                /** @throws RuntimeException */
+                function callsAMethodOfAMixed(mixed $m): void {
+                    /** @psalm-suppress MixedMethodCall */
+                    $m->go();
+                }
+
+                /** @throws RuntimeException */
+                function includes(): void {
+                    /** @psalm-suppress MissingFile */
+                    include "missing.php";
+                }
+
+                /** @psalm-suppress ClassMustBeFinal */
+                class Repository {
+                    /** @throws RuntimeException */
+                    public function find(): void {}
+                }
+
+                abstract class Base {
+                    /** @throws RuntimeException */
+                    abstract public function run(): void;
+                }
+
+                interface Runner {
+                    /** @throws RuntimeException */
+                    public function run(): void;
+                }
+
+                trait Finds {
+                    /** @throws RuntimeException */
+                    public function findOne(): void {}
+                }
+
+                /** @throws Exception */
+                function throwsException(): void {
+                    throw new Exception();
+                }
+
+                /** @throws RuntimeException */
+                function throwsIt(int $a): int {
+                    if ($a === 0) {
+                        throw new RuntimeException();
+                    }
+                    return $a;
+                }'),
+        );
+    }
+
+    public function testThrowsThatTheBodyCannotThrowAreNotReportedWithoutCheckForThrowsDocblock(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @throws RuntimeException */
+                function increment(int $a): int {
+                    return $a + 1;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+        $this->assertSame(0, IssueBuffer::getErrorCount());
+    }
+
     public function testNonThrowableClassAsThrows(): void
     {
         $this->expectExceptionMessage('InvalidThrow');

@@ -14,6 +14,7 @@ use PhpParser\Node\Param;
 use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
@@ -46,6 +47,7 @@ use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
+use Psalm\Internal\PhpVisitor\UnknownThrowsCallFinder;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Scope\PendingReturn;
@@ -85,6 +87,7 @@ use Psalm\Issue\UnresolvableConstant;
 use Psalm\Issue\UnusedClosureParam;
 use Psalm\Issue\UnusedDocblockParam;
 use Psalm\Issue\UnusedParam;
+use Psalm\Issue\UnusedThrowsDocblock;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualPropertyFetch;
 use Psalm\Node\Expr\VirtualVariable;
@@ -121,6 +124,7 @@ use function array_map;
 use function array_slice;
 use function array_values;
 use function count;
+use function dirname;
 use function end;
 use function explode;
 use function hash;
@@ -143,6 +147,7 @@ use function strval;
 use function substr;
 
 use const ARRAY_FILTER_USE_KEY;
+use const DIRECTORY_SEPARATOR;
 use const PHP_INT_MAX;
 use const PREG_SPLIT_NO_EMPTY;
 
@@ -326,6 +331,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      * @var array<string, list<string>>|null
      */
     private ?array $param_type_strings = null;
+
+    /**
+     * The calls whose exceptions are those their callee declares, by the start and end offsets of where they are
+     * merged (see recordCallWithKnownThrows())
+     *
+     * @var array<string, true>
+     */
+    private array $calls_with_known_throws = [];
 
     /**
      * Whether the signature return type rules out the docblock one, by the class the body is analysed in, lazily
@@ -1150,6 +1163,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         $this->checkThrowsTags($statements_analyzer, $storage, $context);
         $this->checkUncaughtThrows($statements_analyzer, $storage, $context);
+        $this->checkUnusedThrows($storage, $context);
 
         if ($codebase->taint_flow_graph
             && $this->function instanceof ClassMethod
@@ -1928,6 +1942,141 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             );
             $manipulator->addThrowsDocblock($missing_throws_docblock_errors);
         }
+    }
+
+    /**
+     * Notes a call whose exceptions are those its callee declares: one of the project, whose `@throws` are checked,
+     * a builtin, or one that declares `@throws`
+     */
+    public static function recordCallWithKnownThrows(
+        StatementsAnalyzer $statements_analyzer,
+        ?FunctionLikeStorage $callee_storage,
+        CodeLocation $code_location,
+    ): void {
+        $source = $statements_analyzer->getSource();
+        $config = $statements_analyzer->codebase->config;
+
+        if (!$source instanceof self || !$config->check_for_throws_docblock) {
+            return;
+        }
+
+        if ($callee_storage !== null && $callee_storage->throws === [] && $callee_storage->location !== null) {
+            $file_path = $callee_storage->location->file_path;
+
+            $psalm_stubs_dir = dirname(__DIR__, 4) . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR;
+
+            if (!$config->isInProjectDirs($file_path) && !str_starts_with($file_path, $psalm_stubs_dir)) {
+                return;
+            }
+        }
+
+        $source->calls_with_known_throws[$code_location->raw_file_start . ':' . $code_location->raw_file_end] = true;
+    }
+
+    /**
+     * Reports a `@throws` class the body can't throw, unless the method can be overridden or the body calls something
+     * whose exceptions are unknown
+     */
+    private function checkUnusedThrows(FunctionLikeStorage $storage, Context $context): void
+    {
+        $codebase = $this->codebase;
+
+        if ($storage->throws === []
+            || !$context->collect_exceptions
+            || $this->analysis_stopped
+            || !$codebase->config->check_for_throws_docblock
+            || $this->mayBeOverridden($storage)
+            || $this->callsWithUnknownThrows()
+        ) {
+            return;
+        }
+
+        $thrown_classes = array_keys($context->possibly_thrown_exceptions);
+
+        foreach ($storage->throws as $documented_exception => $_) {
+            $location = $storage->throw_locations[$documented_exception] ?? null;
+
+            if ($location === null
+                || isset($storage->throw_templates[$documented_exception])
+                || isset($storage->inherited_throw_templates[$documented_exception])
+                || isset($storage->throw_intersections[$documented_exception])
+            ) {
+                continue;
+            }
+
+            $documented_class = $codebase->classlikes->getUnAliasedName(
+                self::resolveThrownClass($documented_exception, $context),
+            );
+
+            if (!$codebase->classOrInterfaceExists($documented_class)) {
+                continue;
+            }
+
+            foreach ($thrown_classes as $thrown_class) {
+                // a value thrown as a parent class may be the documented one
+                if (strtolower($thrown_class) === strtolower($documented_class)
+                    || !$codebase->classOrInterfaceExists($thrown_class)
+                    || TypeExpander::isOrExtends($codebase, $thrown_class, $documented_class)
+                    || TypeExpander::isOrExtends($codebase, $documented_class, $thrown_class)
+                ) {
+                    continue 2;
+                }
+            }
+
+            IssueBuffer::maybeAdd(
+                new UnusedThrowsDocblock(
+                    $documented_class . ' is declared as thrown, but nothing in the body throws it',
+                    $location,
+                    $documented_class,
+                ),
+                $this->getSuppressedIssues(),
+            );
+        }
+    }
+
+    /**
+     * Whether a method overriding this one may throw what it declares, which makes the declaration a contract
+     *
+     * @psalm-mutation-free
+     */
+    private function mayBeOverridden(FunctionLikeStorage $storage): bool
+    {
+        if (!$storage instanceof MethodStorage) {
+            return false;
+        }
+
+        if ($storage->abstract
+            || ($storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                && !$storage->final
+                && !$storage->final_from_docblock)
+        ) {
+            $class_storage = $storage->defining_fqcln !== null
+                ? $this->codebase->classlike_storage_provider->get($storage->defining_fqcln)
+                : null;
+
+            return $storage->abstract
+                || $class_storage === null
+                || $class_storage->is_trait
+                || $class_storage->is_interface
+                || !($class_storage->final || $class_storage->final_from_docblock || $class_storage->is_enum);
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the body calls something whose exceptions are not those its callee declares, or includes a file
+     */
+    private function callsWithUnknownThrows(): bool
+    {
+        $visitor = new UnknownThrowsCallFinder(
+            $this->calls_with_known_throws,
+            $this->codebase,
+            $this->getAliases(),
+        );
+        (new NodeTraverser($visitor))->traverse($this->function->getStmts() ?? []);
+
+        return $visitor->found;
     }
 
     private function checkParamReferences(
