@@ -3613,6 +3613,34 @@ final class TypeVariableTest extends TestCase
                         }
                     }',
             ],
+            'closureThatIsAnItemOfTheCollectionItsParameterComesFrom' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param (callable(T): bool)|T $key */
+                        public function contains(mixed $key): bool { return $key === $this->items; }
+                    }
+
+                    /**
+                     * @param list<int> $groups
+                     * @param list<DateTime> $models
+                     */
+                    function f(array $groups, array $models): bool {
+                        $collection = new Collection($models);
+                        $found = false;
+                        foreach ($groups as $_) {
+                            $found = $collection->contains(fn($model) => [$model]);
+                        }
+
+                        return $found;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType'],
+                'php_version' => '8.1',
+            ],
             'mixedConstructorArgumentKeepsPlainMixedParam' => [
                 'code' => '<?php
                     abstract class Base {}
