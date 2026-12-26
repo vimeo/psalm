@@ -22,7 +22,6 @@ use function realpath;
  * Provides method handlers for all workspace/* methods
  *
  * @internal
- * @psalm-suppress UnusedProperty deps read only from reflection-invoked JSON-RPC handlers
  */
 final class Workspace
 {
@@ -45,7 +44,7 @@ final class Workspace
      * pushed file events without the server actively asking for it.
      *
      * @param FileEvent[] $changes
-     * @psalm-suppress PossiblyUnusedMethod
+     * @psalm-api
      */
     public function didChangeWatchedFiles(array $changes): void
     {
@@ -121,7 +120,7 @@ final class Workspace
      * push settings send their psalm section along, the others are asked for it.
      *
      * @param array|object|null $settings the type tells the dispatcher that it may be an array
-     * @psalm-suppress PossiblyUnusedMethod
+     * @psalm-api
      */
     public function didChangeConfiguration(mixed $settings = null): void
     {
@@ -144,7 +143,7 @@ final class Workspace
      *
      * @param string $command the name of the command; the dispatcher finds the tag of a parameter by its position
      * @param array|object|null $arguments the type tells the dispatcher that it may be an array
-     * @psalm-suppress PossiblyUnusedMethod
+     * @psalm-api
      */
     public function executeCommand(string $command, mixed $arguments = null): void
     {
