@@ -248,6 +248,8 @@ final class TestRun
                 'psalm' => PSALM_VERSION,
                 'exit_code' => $exit_code,
                 'plugins' => array_column($this->codebase->config->getPluginClasses(), 'class'),
+                'plugin_files' => (object) $this->codebase->config->getPluginFiles(),
+                'file_plugins' => (object) $this->codebase->config->getFilePlugins(),
                 'analyzed' => array_keys($this->analyzed),
                 'calls' => (object) $this->calls,
                 'issues' => $this->issues,

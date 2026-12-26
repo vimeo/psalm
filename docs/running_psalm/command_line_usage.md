@@ -209,6 +209,8 @@ final class B {} // error: UnusedClass
 |---|---|
 | `version` | `1`. New keys may be added to this version |
 | `psalm`, `exit_code`, `plugins` | The version, the exit status and the plugin classes of the run |
+| `plugin_files` | For each class in `plugins`, the real path of the file that defines it |
+| `file_plugins` | For each plugin given as a file, the real path of the file that defines its class. The key is the value of `--plugin`, or the `filename` of `<plugin>`, with the base directory of the config in front if it is relative |
 | `analyzed` | The files Psalm analyzed to their end |
 | `calls` | By file and byte offset, what each analysis of an `assertType()` call saw: `line`, `expected`, `actual`, `mismatch` (why they differ, or `null`) and `suggested_type` (the actual type as you can write it there, or `null`) |
 | `issues` | Every issue as in the JSON report, before the expectations are applied |

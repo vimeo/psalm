@@ -93,6 +93,7 @@ use function array_intersect_key;
 use function array_is_list;
 use function array_key_exists;
 use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_pad;
 use function array_pop;
@@ -991,6 +992,14 @@ final class Config
      * @var array<class-string, PluginInterface>
      */
     private array $plugins = [];
+
+    /**
+     * The class each loaded plugin file registers, by the path the file was given as
+     *
+     * @internal
+     * @var array<string, class-string>
+     */
+    public array $file_plugin_classes = [];
 
     private ?PluginFileReadSet $plugin_file_reads = null;
 
@@ -2450,6 +2459,42 @@ final class Config
     public function getPluginClasses(): array
     {
         return $this->plugin_classes;
+    }
+
+    /**
+     * The real path of the file that defines each loaded plugin class, by its name in the config
+     *
+     * @internal
+     * @return array<string, string>
+     */
+    public function getPluginFiles(): array
+    {
+        return array_map(self::getFileOfPlugin(...), $this->plugins);
+    }
+
+    /**
+     * The real path of the file that defines the class of each loaded plugin file, by the path the file was given as
+     *
+     * @internal
+     * @return array<string, string>
+     */
+    public function getFilePlugins(): array
+    {
+        return array_map(self::getFileOfPlugin(...), $this->file_plugin_classes);
+    }
+
+    /**
+     * What PHP loaded, not what a new lookup finds: the autoloaders, the include_path and the working directory may
+     * have changed, and require_once searches the include_path for a relative path
+     *
+     * @param PluginInterface|class-string $plugin
+     */
+    private static function getFileOfPlugin(PluginInterface|string $plugin): string
+    {
+        $file = (new ReflectionClass($plugin))->getFileName();
+        assert($file !== false, 'No PHP extension defines a plugin');
+
+        return self::resolvePath($file);
     }
 
     /**
