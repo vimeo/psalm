@@ -361,9 +361,7 @@ final class TypeCombiner
             // if we're merging with another type, we cannot represent it in PHP
             $from_docblock = true;
 
-            if (!isset($combination->value_types['null'])) {
-                $combination->value_types['null'] = new TNull($from_docblock);
-            }
+            $combination->value_types['null'] ??= new TNull($from_docblock);
         }
 
         if (isset($combination->value_types['true']) && isset($combination->value_types['false'])) {
@@ -1304,9 +1302,7 @@ final class TypeCombiner
         ) {
             $type_key = 'iterable';
 
-            if (!isset($combination->builtin_type_params['iterable'])) {
-                $combination->builtin_type_params['iterable'] = [Type::getMixed(), Type::getMixed()];
-            }
+            $combination->builtin_type_params['iterable'] ??= [Type::getMixed(), Type::getMixed()];
 
             if (!$type instanceof TGenericObject) {
                 $type = new TGenericObject($type->value, [Type::getMixed(), Type::getMixed()]);
