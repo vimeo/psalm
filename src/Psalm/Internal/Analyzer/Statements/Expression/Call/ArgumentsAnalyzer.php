@@ -2104,11 +2104,12 @@ final class ArgumentsAnalyzer
             $function_like_params = [];
 
             if ($method_id === 'array_map') {
-                foreach ($template_result->lower_bounds as $template_name => $_) {
-                    $function_like_params[] = self::getTemplatedCallableParam($template_name, $method_id);
+                // by position: an argument that is not an array gives its parameter no type
+                for ($offset = 1, $arg_count = count($args); $offset < $arg_count; $offset++) {
+                    $function_like_params[] = isset($template_result->lower_bounds['ArrayValue' . $offset])
+                        ? self::getTemplatedCallableParam('ArrayValue' . $offset, $method_id)
+                        : new FunctionLikeParameter('function', false);
                 }
-
-                $function_like_params = array_reverse($function_like_params);
             } else {
                 // the callback receives the value, then the key (except for array_filter without a mode)
                 foreach (['ArrayValue0', 'ArrayKey0'] as $template_name) {

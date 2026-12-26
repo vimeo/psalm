@@ -792,6 +792,33 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyUndefinedIntArrayOffset'],
             ],
+            'arrayMapClosureParamsAfterAnArgumentThatIsNotAnArray' => [
+                'code' => '<?php
+                    /** @var mixed $m */
+                    $first = array_map(fn($a, $b) => $a, $m, [1]);
+                    $second = array_map(fn($a, $b) => $b, $m, [1]);
+                    $middle = array_map(fn($a, $b, $c) => $b, ["s"], $m, [1.5]);
+                    $last = array_map(fn($a, $b, $c) => $c, ["s"], $m, [1.5]);
+                    $trailing = array_map(fn($a, $b) => $a, ["s"], $m);',
+                'assertions' => [
+                    '$first===' => 'non-empty-list<mixed>',
+                    '$second===' => 'non-empty-list<1>',
+                    '$middle===' => 'non-empty-list<mixed>',
+                    '$last===' => 'non-empty-list<float(1.5)>',
+                    '$trailing===' => 'non-empty-list<\'s\'>',
+                ],
+                'ignored_issues' => ['MixedArgument', 'MissingClosureReturnType', 'MissingClosureParamType'],
+            ],
+            'arrayMapClosureParamAfterAnArgumentThatIsNotAnArrayTakesTheTypeOfItsArray' => [
+                'code' => '<?php
+                    /** @var mixed $m */
+                    $ints = array_map(fn(mixed $a, $b): int => $b, $m, [1]);',
+                'assertions' => [
+                    '$ints===' => 'non-empty-list<1>',
+                ],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.0',
+            ],
             'arrayMapOfSeveralArraysMayPassNullToANullableCallbackParam' => [
                 'code' => '<?php
                     final class Mode {}
