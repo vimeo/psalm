@@ -14,7 +14,10 @@ use PhpParser\Node\Expr\Clone_;
 use PhpParser\Node\Expr\Eval_;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\Include_;
+use PhpParser\Node\Expr\MethodCall;
+use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Expr\PropertyFetch;
+use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
@@ -343,6 +346,26 @@ final class ReceiverPropertyTaints
                 self::addRead($codebase, $graph, $class_storage, $names, $fetch_node);
             }
 
+            $forwarding_methods = self::getForwardingMethods(
+                $statements_analyzer,
+                $storage,
+                $class_storage,
+                $context,
+                $args_by_param,
+                $var_id,
+                $read,
+            );
+            if ($forwarding_methods !== null
+                && self::isReturnedByEnclosingMethod($statements_analyzer, $call_location)
+            ) {
+                $forwarded_node = DataFlowNode::getForAssignment(
+                    '$this->property forwarded read ' . $index,
+                    $call_location,
+                );
+                $graph->addForwardedPath($read_node, $forwarded_node, '=', $forwarding_methods);
+                $read_node = $forwarded_node;
+            }
+
             $return_type = $return_type->addParentNodes([$read_node->id => $read_node]);
         }
 
@@ -448,6 +471,205 @@ final class ReceiverPropertyTaints
                 && in_array($value_offset, $write['params'], true)
             ) {
                 return self::isReturnedCopyOfThis($source->getFunctionLikeNode()->getStmts() ?? [], $copy->name);
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The methods whose calls apply the flow $flow passes on, if it does: $flow is a flow of a method called on `$this`
+     * into or out of the property its parameter names (`($value) -> $this->$name`, `$this->$name -> return`), in the
+     * body of a method declaring the same flow, given the parameters of that flow as the method was given them. Each
+     * call of that method sets (gets) the property of the name it is given, by its own flow, so this call needs no
+     * paths of its own, which would set (get) every property, its name being any name there (a read must also be what
+     * the method returns, see isReturnedByEnclosingMethod()). The methods are that method and those it overrides, whose
+     * calls may run its body: they must declare the flow too.
+     *
+     * A call through a callable applies no flow: the paths of the call are kept, but only used if one of these
+     * methods is called through a callable somewhere (see TaintFlowGraph::addForwardedPath()). Any other call, a
+     * parameter reassigned or changed, given by reference, or given to another parameter, and the objects whose
+     * properties are kept per instance, which the body may read back from `$this`, keep the paths.
+     *
+     * @param array<int, list<Arg>>|null $args_by_param null when which arguments the parameters get is not known
+     * @param array{name: ?int, params?: list<int>, path_type: string} $flow
+     * @return non-empty-list<string>|null
+     */
+    private static function getForwardingMethods(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeStorage $storage,
+        ClassLikeStorage $class_storage,
+        ?Context $context,
+        ?array $args_by_param,
+        ?string $var_id,
+        array $flow,
+    ): ?array {
+        $source = $statements_analyzer->getSource();
+        if ($var_id !== '$this'
+            || $args_by_param === null
+            || $flow['name'] === null
+            || $storage->taint_property_writes_into_return
+            || $class_storage->specialize_instance
+            || !$source instanceof MethodAnalyzer
+        ) {
+            return null;
+        }
+
+        $enclosing_storage = $source->getFunctionLikeStorage($statements_analyzer);
+        if (!$enclosing_storage instanceof MethodStorage || $enclosing_storage->taint_property_writes_into_return) {
+            return null;
+        }
+
+        $name = self::getForwardedParamOffset(
+            $statements_analyzer,
+            $enclosing_storage,
+            $args_by_param[$flow['name']] ?? [],
+        );
+        if ($name === null) {
+            return null;
+        }
+
+        $params = [];
+        foreach ($flow['params'] ?? [] as $param) {
+            $forwarded_param = self::getForwardedParamOffset(
+                $statements_analyzer,
+                $enclosing_storage,
+                $args_by_param[$param] ?? [],
+            );
+            if ($forwarded_param === null) {
+                return null;
+            }
+
+            $params[] = $forwarded_param;
+        }
+
+        $forwarded = ['name' => $name, 'params' => $params, 'path_type' => $flow['path_type']];
+        if (!self::declaresFlow($enclosing_storage, $forwarded, isset($flow['params']))) {
+            return null;
+        }
+
+        $codebase = $statements_analyzer->codebase;
+        $method_id = $source->getMethodId($context?->self);
+        $method_class_storage = $codebase->classlike_storage_provider->has($method_id->fq_class_name)
+            ? $codebase->classlike_storage_provider->get($method_id->fq_class_name)
+            : null;
+        if ($method_class_storage === null) {
+            return null;
+        }
+
+        $methods = [(string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id)];
+        foreach ($method_class_storage->overridden_method_ids[$method_id->method_name] ?? [] as $overridden_id) {
+            if (!$codebase->methods->hasStorage($overridden_id)
+                || !self::declaresFlow(
+                    $codebase->methods->getStorage($overridden_id),
+                    $forwarded,
+                    isset($flow['params']),
+                )
+            ) {
+                return null;
+            }
+
+            $methods[] = (string) $overridden_id;
+        }
+
+        return $methods;
+    }
+
+    /**
+     * The offset of the parameter of the method whose body is analysed that $args, the arguments given to a parameter
+     * of a call, are: a single variable holding what the parameter was given (see isParameterAsGiven())
+     *
+     * @param list<Arg> $args
+     * @psalm-capabilities read-props
+     */
+    private static function getForwardedParamOffset(
+        StatementsAnalyzer $statements_analyzer,
+        MethodStorage $enclosing_storage,
+        array $args,
+    ): ?int {
+        if (count($args) !== 1 || $args[0]->unpack || $args[0]->byRef) {
+            return null;
+        }
+
+        $value = $args[0]->value;
+        $type = $statements_analyzer->node_data->getType($value);
+        if (!$value instanceof Variable || !is_string($value->name) || $type === null) {
+            return null;
+        }
+
+        $offset = $enclosing_storage->getParamOffset($value->name);
+        $param = $offset === null ? null : $enclosing_storage->params[$offset];
+
+        return $param !== null
+            && !$param->by_ref
+            && !$param->is_variadic
+            && self::isParameterAsGiven($enclosing_storage, $value->name, $type)
+            ? $offset
+            : null;
+    }
+
+    /**
+     * Whether the method declares the flow into the property its parameter at offset `name` names out of the
+     * parameters `params`, or out of that property into what it returns if not $is_write, with the same path type
+     *
+     * @param array{name: int, params: list<int>, path_type: string} $flow
+     * @psalm-mutation-free
+     */
+    private static function declaresFlow(FunctionLikeStorage $storage, array $flow, bool $is_write): bool
+    {
+        if (!$is_write) {
+            foreach ($storage->taint_property_reads as $read) {
+                if ($read['name'] === $flow['name'] && $read['path_type'] === $flow['path_type']) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if ($storage->taint_property_writes_into_return) {
+            return false;
+        }
+
+        foreach ($storage->taint_property_writes as $write) {
+            if ($write['name'] === $flow['name']
+                && $write['path_type'] === $flow['path_type']
+                && array_all($flow['params'], static fn(int $param): bool => in_array($param, $write['params'], true))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the call at $call_location is what a `return` of the method whose body is analysed returns, as it is:
+     * what it reads goes nowhere else
+     */
+    private static function isReturnedByEnclosingMethod(
+        StatementsAnalyzer $statements_analyzer,
+        CodeLocation $call_location,
+    ): bool {
+        $source = $statements_analyzer->getSource();
+        if (!$source instanceof MethodAnalyzer) {
+            return false;
+        }
+
+        $returns = (new NodeFinder())->findInstanceOf($source->getFunctionLikeNode()->getStmts() ?? [], Return_::class);
+        foreach ($returns as $return) {
+            // the location of a method call is that of its name, that of a static call is the call's
+            $located = match (true) {
+                $return->expr instanceof MethodCall, $return->expr instanceof NullsafeMethodCall => $return->expr->name,
+                $return->expr instanceof StaticCall => $return->expr,
+                default => null,
+            };
+
+            if ($located !== null
+                && $located->getStartFilePos() === $call_location->raw_file_start
+                && $located->getEndFilePos() === $call_location->raw_file_end
+            ) {
+                return true;
             }
         }
 
@@ -654,17 +876,34 @@ final class ReceiverPropertyTaints
                 continue;
             }
 
+            $forwarding_methods = self::getForwardingMethods(
+                $statements_analyzer,
+                $storage,
+                $class_storage,
+                $context,
+                $args_by_param,
+                $var_id,
+                $write,
+            );
+            $value_node = $forwarding_methods === null
+                ? $write_node
+                : DataFlowNode::getForAssignment('$this->property forwarded write ' . $index, $call_location);
+
             if (!self::addValuePaths(
                 $statements_analyzer,
                 $graph,
                 $args,
                 $args_by_param,
                 $write['params'],
-                $write_node,
+                $value_node,
                 $call_location,
                 [$write['path_type']],
             )) {
                 continue;
+            }
+
+            if ($forwarding_methods !== null) {
+                $graph->addForwardedPath($value_node, $write_node, '=', $forwarding_methods);
             }
 
             $sets_any = true;

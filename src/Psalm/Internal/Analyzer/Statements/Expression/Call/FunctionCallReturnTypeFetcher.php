@@ -2294,6 +2294,10 @@ final class FunctionCallReturnTypeFetcher
             return null;
         }
 
+        // the calls through callables don't apply the flows of the method into the properties of its object: what
+        // its body passes on of what its parameters are given then sets them (see ReceiverPropertyTaints)
+        $codebase->taint_flow_graph?->addCallableMethod((string) $declaring_method_id);
+
         return [
             $codebase->methods->getStorage($declaring_method_id),
             FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $method_id),

@@ -21418,6 +21418,93 @@ final class TaintTest extends TestCase
                         echo $comment->getTemp("k");
                     }',
             ],
+            'overrideForwardingItsPropertyWriteSetsOnlyThePropertyOfTheName' => [
+                'code' => '<?php
+                    abstract class Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    /**
+                     * @property string $title
+                     * @property string $body
+                     */
+                    final class Post extends Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        #[Override]
+                        public function set(string $name, string $value): void {
+                            if ($name === "") {
+                                return;
+                            }
+
+                            parent::set($name, $value);
+                        }
+                    }
+
+                    function run(Post $post, Model $model): void {
+                        $post->set("title", (string) $_GET["x"]);
+                        echo $post->get("body");
+                        echo $model->get("body");
+                    }',
+            ],
+            'overrideForwardingItsPropertyWriteToAnotherMethodOfTheFlowSetsOnlyThePropertyOfTheName' => [
+                'code' => '<?php
+                    abstract class Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    /**
+                     * @property string $title
+                     * @property string $body
+                     */
+                    final class Post extends Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function setField(string $name, string $value): void {
+                            $this->set($name, $value);
+                        }
+                    }
+
+                    function run(Post $post): void {
+                        $post->setField("title", (string) $_GET["x"]);
+                        echo $post->get("body");
+                    }',
+            ],
+            'overrideReturningItsForwardedPropertyReadGetsOnlyThePropertyOfTheName' => [
+                'code' => '<?php
+                    abstract class Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    final class Post extends Model {
+                        /** @psalm-flow $this->$name -> return */
+                        #[Override]
+                        public function get(string $name): string {
+                            return parent::get($name);
+                        }
+                    }
+
+                    function run(Post $post): void {
+                        $post->set("title", (string) $_GET["x"]);
+                        echo $post->get("body");
+                    }',
+            ],
             'propertyOfAnIntegerLikeNameIsNotAnotherOne' => [
                 'code' => '<?php
                     /** @psalm-no-seal-properties */
@@ -35687,6 +35774,271 @@ final class TaintTest extends TestCase
                     /** @psalm-taint-sink (string) $content */
                     function render(string $content): void {}',
                 'error_message' => 'must be a conditional',
+            ],
+            'overrideForwardingItsPropertyWriteSetsThePropertyOfTheName' => [
+                'code' => '<?php
+                    abstract class Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    final class Post extends Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        #[Override]
+                        public function set(string $name, string $value): void {
+                            parent::set($name, $value);
+                        }
+                    }
+
+                    function run(Post $post): void {
+                        $post->set("title", (string) $_GET["x"]);
+                        echo $post->get("title");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'overrideForwardingAReassignedNameSetsEveryProperty' => [
+                'code' => '<?php
+                    abstract class Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    final class Post extends Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        #[Override]
+                        public function set(string $name, string $value): void {
+                            $name = strtolower($name);
+                            parent::set($name, $value);
+                        }
+                    }
+
+                    function run(Post $post): void {
+                        $post->set("title", (string) $_GET["x"]);
+                        echo $post->get("body");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'overrideForwardingAChangedValueSetsEveryProperty' => [
+                'code' => '<?php
+                    abstract class Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    final class Post extends Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        #[Override]
+                        public function set(string $name, string $value): void {
+                            parent::set($name, trim($value));
+                        }
+                    }
+
+                    function run(Post $post): void {
+                        $post->set("title", (string) $_GET["x"]);
+                        echo $post->get("body");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'overrideOfAMethodWithoutTheFlowForwardingItsPropertyWriteSetsEveryProperty' => [
+                'code' => '<?php
+                    abstract class Model {
+                        public function set(string $name, string $value): void {}
+
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function store(string $name, string $value): void {}
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    final class Post extends Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        #[Override]
+                        public function set(string $name, string $value): void {
+                            $this->store($name, $value);
+                        }
+                    }
+
+                    function run(Model $model): void {
+                        $model->set("title", (string) $_GET["x"]);
+                        echo $model->get("title");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'overrideUsingItsForwardedPropertyReadOtherwiseThanReturningItGetsEveryProperty' => [
+                'code' => '<?php
+                    abstract class Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    final class Post extends Model {
+                        /** @psalm-flow $this->$name -> return */
+                        #[Override]
+                        public function get(string $name): string {
+                            echo parent::get($name);
+                            return "";
+                        }
+                    }
+
+                    function run(Post $post): void {
+                        $post->set("title", (string) $_GET["x"]);
+                        $post->get("body");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'overrideForwardingItsPropertyWriteCalledThroughItsClosureSetsEveryProperty' => [
+                'code' => '<?php
+                    abstract class Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    final class Post extends Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        #[Override]
+                        public function set(string $name, string $value): void {
+                            parent::set($name, $value);
+                        }
+
+                        /** @psalm-flow $this->$name -> return */
+                        #[Override]
+                        public function get(string $name): string {
+                            return parent::get($name);
+                        }
+                    }
+
+                    function run(Post $post): void {
+                        $set = $post->set(...);
+                        $set("title", (string) $_GET["x"]);
+                        echo $post->get("title");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'overrideForwardingItsPropertyReadCalledThroughItsClosureGetsEveryProperty' => [
+                'code' => '<?php
+                    abstract class Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    final class Post extends Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        #[Override]
+                        public function set(string $name, string $value): void {
+                            parent::set($name, $value);
+                        }
+
+                        /** @psalm-flow $this->$name -> return */
+                        #[Override]
+                        public function get(string $name): string {
+                            return parent::get($name);
+                        }
+                    }
+
+                    function run(Post $post): void {
+                        $post->set("title", (string) $_GET["x"]);
+                        $get = $post->get(...);
+                        echo $get("title");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'overrideForwardingItsPropertyWriteCalledThroughAClosureGivenToAFunctionSetsEveryProperty' => [
+                'code' => '<?php
+                    abstract class Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    final class Post extends Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        #[Override]
+                        public function set(string $name, string $value): void {
+                            parent::set($name, $value);
+                        }
+
+                        /** @psalm-flow $this->$name -> return */
+                        #[Override]
+                        public function get(string $name): string {
+                            return parent::get($name);
+                        }
+                    }
+
+                    /** @param callable(string, string): void $set */
+                    function apply(callable $set, string $value): void {
+                        $set("title", $value);
+                    }
+
+                    function run(Post $post): void {
+                        apply(Closure::fromCallable([$post, "set"]), (string) $_GET["x"]);
+                        echo $post->get("title");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'overrideOfASpecializedClassForwardingItsPropertyWriteSetsThePropertiesItReadsBack' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    abstract class Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    /** @psalm-taint-specialize */
+                    final class Post extends Model {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        #[Override]
+                        public function set(string $name, string $value): void {
+                            parent::set($name, $value);
+                            echo $this->get("body");
+                        }
+                    }
+
+                    function run(Post $post): void {
+                        $post->set("title", (string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
             ],
             'propertySetByNameIsReadByAFetchOfIt' => [
                 'code' => '<?php

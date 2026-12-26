@@ -302,6 +302,24 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $cli_output_paths = [];
 
     /**
+     * The paths from what a call forwarding the parameters of the method whose body it is in passes on, into the
+     * properties it sets or out of those it gets (see ReceiverPropertyTaints::isForwardedFlow()): from id => to id =>
+     * the methods (lowercase ids) whose bodies it is in. A call of the method applies its own flow, so the paths are
+     * only kept if one of these methods is called through a callable somewhere, which applies no flow
+     *
+     * @var array<string, array<string, array<string, true>>>
+     */
+    private array $forwarded_paths = [];
+
+    /**
+     * The methods (lowercase ids of their declarations) the code calls through callables, closures or callable values
+     * whose calls the analysis wires to their bodies without the flows of the methods
+     *
+     * @var array<string, true>
+     */
+    private array $callable_methods = [];
+
+    /**
      * The ids of the nodes holding what all the calls share, such as static properties: what one call leaves in them,
      * any other call may read (see addSharedState())
      *
@@ -1501,6 +1519,56 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Adds a path from what a call forwarding the parameters of the methods $method_ids passes on (see
+     * $forwarded_paths), which is only kept if one of them is called through a callable
+     *
+     * @param non-empty-list<string> $method_ids
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function addForwardedPath(DataFlowNode $from, DataFlowNode $to, string $path_type, array $method_ids): void
+    {
+        $this->addNode($from);
+        $this->addNode($to);
+        $this->addPath($from, $to, $path_type);
+
+        foreach ($method_ids as $method_id) {
+            $this->forwarded_paths[$from->id][$to->id][strtolower($method_id)] = true;
+        }
+    }
+
+    /**
+     * Records that the method, by the id of its declaration, is called through a callable (see $callable_methods)
+     *
+     * @psalm-external-mutation-free
+     */
+    public function addCallableMethod(string $method_id): void
+    {
+        $this->callable_methods[strtolower($method_id)] = true;
+    }
+
+    /**
+     * Removes the forwarded paths (see $forwarded_paths) of the methods that no callable calls
+     *
+     * @psalm-external-mutation-free
+     */
+    private function removeForwardedPaths(): void
+    {
+        foreach ($this->forwarded_paths as $from_id => $paths) {
+            foreach ($paths as $to_id => $method_ids) {
+                if (array_intersect_key($method_ids, $this->callable_methods) === []) {
+                    unset($this->forward_edges[$from_id][$to_id]);
+                }
+            }
+
+            if (($this->forward_edges[$from_id] ?? null) === []) {
+                unset($this->forward_edges[$from_id]);
+            }
+        }
+
+        $this->forwarded_paths = [];
+    }
+
+    /**
      * Removes the HTML taints of the sinks and paths of what only the methods only running from the command line print
      */
     private function removeCliOutputTaints(Codebase $codebase): void
@@ -2661,6 +2729,14 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         self::mergeMaps($this->cli_output_sinks, $other->cli_output_sinks);
+        $this->callable_methods += $other->callable_methods;
+
+        foreach ($other->forwarded_paths as $from_id => $paths) {
+            foreach ($paths as $to_id => $method_ids) {
+                $this->forwarded_paths[$from_id][$to_id] = ($this->forwarded_paths[$from_id][$to_id] ?? [])
+                    + $method_ids;
+            }
+        }
 
         foreach ($other->cli_output_paths as $from_id => $paths) {
             foreach ($paths as $to_id => $method_ids) {
@@ -2764,6 +2840,9 @@ final class TaintFlowGraph extends DataFlowGraph
         } else {
             $this->stack_trace_arguments = [];
         }
+
+        Perf\Collector::step('taint.prepare.forwarded_paths');
+        $this->removeForwardedPaths();
 
         Perf\Collector::step('taint.prepare.sort');
 
