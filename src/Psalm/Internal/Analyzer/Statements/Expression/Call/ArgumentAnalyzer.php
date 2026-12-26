@@ -2062,10 +2062,8 @@ final class ArgumentAnalyzer
         }
 
         foreach ($input_type->getAtomicTypes() as $input_atomic_type) {
-            if (!$input_atomic_type instanceof TInt
-                && !$input_atomic_type instanceof TFloat
-                && !$input_atomic_type instanceof TNumericString
-            ) {
+            // a numeric string already fits, so a union with one only possibly mismatches
+            if (!$input_atomic_type instanceof TInt && !$input_atomic_type instanceof TFloat) {
                 return false;
             }
         }
