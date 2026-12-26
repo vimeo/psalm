@@ -18,7 +18,6 @@ use function array_values;
 use function assert;
 use function chmod;
 use function dirname;
-use function explode;
 use function file_get_contents;
 use function file_put_contents;
 use function glob;
@@ -179,7 +178,7 @@ final class FixtureTestingEndToEndTest extends TestCase
                 /**
                  * @param NotThere $value
                  */
-                function documented($value): void { echo gettype($value); }
+                function documented($value): void {}
                 PHP,
         ]);
 
@@ -499,32 +498,6 @@ final class FixtureTestingEndToEndTest extends TestCase
         // an ordinary taint analysis only reports the taints
         $process = $this->runTests(['--ignore-baseline'], $attributes);
         $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
-    }
-
-    /**
-     * @dataProvider provideErrorsThatStopAnOrdinaryRun
-     */
-    public function testAnExpectedErrorDoesNotEndTheAnalysis(string $code, string $types): void
-    {
-        $this->write(['fixtures/A.php' => "<?php\n\$x = null;\n$code // error: $types\nmissing();"]);
-
-        $process = $this->runTests(['--test']);
-        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
-        $this->assertStringStartsWith('fixtures/A.php:4:1:error - UndefinedFunction', $this->getOutput($process));
-
-        // an ordinary run stops at the error
-        $process = $this->runTests(['--ignore-baseline']);
-        $this->assertStringContainsString(explode(',', $types)[0], $process->getOutput());
-        $this->assertStringNotContainsString('UndefinedFunction', $process->getOutput());
-    }
-
-    /**
-     * @return iterable<string, array{string, string}>
-     */
-    public static function provideErrorsThatStopAnOrdinaryRun(): iterable
-    {
-        yield 'a method call on null' => ['$x->go();', 'NullReference'];
-        yield 'a loop over null' => ['foreach ($x as $y) { echo gettype($y); }', 'NullIterator, MixedAssignment'];
     }
 
     public function testTaintAnalysisContinuesAfterAnExpectedError(): void

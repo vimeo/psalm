@@ -420,10 +420,7 @@ final class ForeachAnalyzer
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
-            $always_non_empty_array = false;
-
-            // a test run also needs the errors after this one
-            return $statements_analyzer->getProjectAnalyzer()->test_run === null ? false : null;
+            return false;
         }
 
         if ($iterator_type->isNullable() && !$iterator_type->ignore_nullable_issues) {
