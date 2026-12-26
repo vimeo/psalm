@@ -735,6 +735,8 @@ Whether or not to report issues only for files that were passed explicitly as ar
 ```
 The directory used to store Psalm's cache data. Psalm creates it recursively when initializing the cache. When it is inside the `<projectFiles>` or `<extraFiles>` directories, Psalm doesn't look for files in it.
 
+Psalm deletes what it [no longer uses](./command_line_usage.md#running-psalm-faster) in this directory. A project without a run that writes the cache for 30 days loses its whole subdirectory, including the data that plugins keep there.
+
 Except on Windows, the PHP process Psalm restarts in keeps the compiled code of Psalm in its `opcache` subdirectory (`opcache.file_cache`), unless the cache is off (`--no-cache`, `noCache`).
 
 Defaults to `$XDG_CACHE_HOME/psalm`. If `$XDG_CACHE_HOME` is either not set or empty, `$HOME/.cache/psalm` is used (on Windows, `%HOMEDRIVE%%HOMEPATH%` is used when `$HOME` is not set). If no home directory is set, or it is not writable (for example `$HOME` is `/` or does not exist), `sys_get_temp_dir() . '/psalm'` is used.

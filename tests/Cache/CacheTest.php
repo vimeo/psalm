@@ -1496,7 +1496,7 @@ final class CacheTest extends TestCase
         }
 
         $this->newCache()->saveItem(self::KEY, 'written', 'hash');
-        // what --clear-cache deleting the lock between is_file() and fopen() looks like to the reader
+        // the reader cannot open it either once --clear-cache has deleted it
         chmod($this->entryDirectory() . '/lock', 0o000);
 
         $cache = null;

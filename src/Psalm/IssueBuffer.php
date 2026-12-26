@@ -1382,6 +1382,7 @@ final class IssueBuffer
         // runs), so cached taint sinks/sources keep matching after the analysis is reused from cache.
         if (!$stopped) {
             $project_analyzer->persistCustomTaints();
+            $project_analyzer->project_cache_provider?->collectGarbage($start_time);
         }
 
         $min_type_coverage = $codebase->config->min_type_coverage;

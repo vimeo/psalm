@@ -6,6 +6,7 @@ namespace Psalm\Internal\Provider;
 
 use Closure;
 use Psalm\Config;
+use Psalm\Internal\CacheGc;
 use Psalm\Internal\CacheMode;
 use Psalm\Type\TaintKind;
 use Webmozart\Assert\Assert;
@@ -18,6 +19,8 @@ use function file_put_contents;
 use function flock;
 use function fopen;
 use function is_array;
+use function max;
+use function microtime;
 use function random_bytes;
 use function rename;
 use function serialize;
@@ -47,9 +50,17 @@ class ProjectCacheProvider
 
     private CacheMode $mode = CacheMode::Persistent;
 
+    /** @var resource|null keeps CacheGc from deleting the directory of the project */
+    private mixed $lock = null;
+
     public function __construct(CacheMode $mode = CacheMode::Persistent)
     {
         $this->mode = $mode;
+
+        $cache_directory = $mode->getDirectory(Config::getInstance());
+        if ($cache_directory !== null) {
+            $this->lock = CacheGc::lock($cache_directory, LOCK_SH, $mode === CacheMode::Persistent);
+        }
     }
 
     /**
@@ -211,5 +222,22 @@ class ProjectCacheProvider
         file_put_contents($run_cache_location, $psalm_version);
 
         touch($run_cache_location, (int)$start_time);
+    }
+
+    /**
+     * Deletes cache directories that are no longer used, for at most a tenth of the time the run took (or a second)
+     */
+    public function collectGarbage(float $start_time): void
+    {
+        $config = Config::getInstance();
+        $cache_directory = $config->getCacheDirectory();
+
+        if ($this->mode === CacheMode::Persistent && $this->lock !== null && $cache_directory !== null) {
+            CacheGc::run(
+                $cache_directory,
+                $config->getGlobalCacheDirectory(),
+                max(1.0, (microtime(true) - $start_time) / 10.0),
+            );
+        }
     }
 }
