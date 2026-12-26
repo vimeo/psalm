@@ -25522,6 +25522,20 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintAReferenceAnUnknownCallableBesideAMethodLeavesAsItWas' => [
+                'code' => '<?php
+                    final class Ops {
+                        public static function reset(string &$a): void { $a = "safe"; }
+                    }
+
+                    function show(bool $first, callable $other): void {
+                        $a = (string) $_GET["a"];
+                        $f = $first ? "Ops::reset" : $other;
+                        $f($a);
+                        echo $a;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintAContainerWhoseOverrideCallsItsBuiltinParent' => [
                 'code' => '<?php
                     /**

@@ -618,6 +618,144 @@ final class CallableTest extends TestCase
                     function takesCallable(callable $c): void {}',
                 'assertions' => [],
             ],
+            'callableArrayCallInfersTheTemplatesOfTheMethod' => [
+                'code' => '<?php
+                    final class C {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @param callable(T): int $map
+                         */
+                        public function map($value, callable $map): int { return $map($value); }
+                    }
+
+                    function f(C $c): int {
+                        return [$c, "map"]("a", fn($s) => strlen($s));
+                    }',
+            ],
+            'callableArrayCallGivesAByReferenceArgumentItsType' => [
+                'code' => '<?php
+                    final class C {
+                        /** @param-out int $out */
+                        public function write(?int &$out): void { $out = 1; }
+                    }
+
+                    [new C(), "write"]($written);',
+                'assertions' => [
+                    '$written===' => 'int',
+                ],
+            ],
+            'callableArrayCallOfAnOverloadedNativeMethod' => [
+                'code' => '<?php
+                    /** @param mysqli_result<array<string, string>> $result */
+                    function f(mysqli_result $result): void {
+                        [$result, "fetch_all"](MYSQLI_ASSOC);
+                    }',
+            ],
+            'callableArrayCallOfAMethodReadingItsArgumentsWithFuncGetArgs' => [
+                'code' => '<?php
+                    final class V {
+                        public function countArgs(): int { return func_num_args(); }
+                    }
+
+                    echo [new V(), "countArgs"](1);',
+            ],
+            'callableArrayCallOfAnInaccessibleMethodRunsMagicCall' => [
+                'code' => '<?php
+                    final class Hidden {
+                        private function m(int $i): int { return $i; }
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): int { return $this->m(count($args)); }
+                    }
+
+                    echo [new Hidden(), "m"]("x");',
+            ],
+            'methodStringCallOfAnInaccessibleMethodRunsMagicCallStatic' => [
+                'code' => '<?php
+                    final class Hidden {
+                        private static function st(int $i): int { return $i; }
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): int { return self::st(count($args)); }
+                    }
+
+                    $f = "Hidden::st";
+                    echo $f("x");',
+            ],
+            'callableArrayCallOfThisInATraitKeepsTheTypeArgumentsOfTheClassUsingIt' => [
+                'code' => '<?php
+                    /** @template TKey of array-key */
+                    trait Conditionable {
+                        /** @param callable($this): void $callback */
+                        public function when(callable $callback): void {
+                            $callback($this);
+                        }
+
+                        /** @param callable($this): void $callback */
+                        public function whenEmpty(callable $callback): void {
+                            [$this, "when"]($callback);
+                        }
+                    }
+
+                    /** @template TKey of array-key */
+                    final class Collection {
+                        /** @use Conditionable<TKey> */
+                        use Conditionable;
+                    }',
+            ],
+            'callableArrayCallOfAStaticMethodTakesStaticWithoutTheTypeArgumentsOfTheReceiver' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function set($value): void {}
+
+                        /** @param static $other */
+                        public static function compare($other): void {}
+                    }
+
+                    /**
+                     * @param Box<int> $ints
+                     * @param Box<string> $strings
+                     */
+                    function f(Box $ints, Box $strings): void {
+                        [$ints, "compare"]($strings);
+                    }',
+            ],
+            'callableArrayCallOnAnIntersectionTakesTheArgumentsOfEachDeclaration' => [
+                'code' => '<?php
+                    interface I { public function m(int $x): void; }
+                    interface J { public function m(string $x): void; }
+
+                    /** @param I&J $o */
+                    function f($o): void {
+                        [$o, "m"]("x");
+                        [$o, "m"](1);
+                    }',
+            ],
+            'callableArrayCallOnAnIntersectionTakesAsManyArgumentsAsOneOfTheDeclarations' => [
+                'code' => '<?php
+                    interface I { public function m(int $x): void; }
+                    interface J { public function m(int $x, int $y): void; }
+
+                    /** @param I&J $o */
+                    function f($o): void {
+                        [$o, "m"](1, 2);
+                    }',
+            ],
+            'closureGivenToACallableArrayOfSeveralMethodNamesIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    final class S {
+                        /** @param callable(string):void $c */
+                        public function cb(callable $c): void { $c("a"); }
+                        /** @param callable(int):void $c */
+                        public function cbi(callable $c): void { $c(1); }
+                    }
+
+                    function f(S $s, bool $b): void {
+                        $f = $b ? [$s, "cb"] : [$s, "cbi"];
+                        $f(function ($x): void { echo is_string($x) ? strlen($x) : $x; });
+                    }',
+            ],
             'callableArrayPassedToNonStrictCallMapKeepsItsArrayType' => [
                 'code' => '<?php
                     final class Display
@@ -13563,6 +13701,170 @@ final class CallableTest extends TestCase
                         $cb(-$undefined, $i);
                     }',
                 'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30',
+            ],
+            'argumentOfACallableArrayCallIsChecked' => [
+                'code' => '<?php
+                    final class C {
+                        public function m(int $i): int { return $i; }
+                    }
+
+                    function f(C $c): void {
+                        $f = [$c, "m"];
+                        echo $f("a");
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'argumentOfACallUserFuncArrayOfACallableArrayIsChecked' => [
+                'code' => '<?php
+                    final class C {
+                        public function m(int $i): int { return $i; }
+                    }
+
+                    function f(C $c): void {
+                        $f = [$c, "m"];
+                        echo call_user_func_array($f, ["a"]);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'argumentOfAMethodStringCallIsChecked' => [
+                'code' => '<?php
+                    final class C {
+                        public static function st(int $i): int { return $i; }
+                    }
+
+                    $f = "C::st";
+                    echo $f("a");',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'argumentOfACallUserFuncArrayOfAMethodStringIsChecked' => [
+                'code' => '<?php
+                    final class C {
+                        public static function st(int $i): int { return $i; }
+                    }
+
+                    $f = "C::st";
+                    echo call_user_func_array($f, ["a"]);',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'missingArgumentOfACallableArrayCallIsReported' => [
+                'code' => '<?php
+                    final class C {
+                        public function m(int $i): int { return $i; }
+                    }
+
+                    function f(C $c): void {
+                        echo [$c, "m"]();
+                    }',
+                'error_message' => 'TooFewArguments',
+            ],
+            'tooManyArgumentsOfACallableArrayCallAreReported' => [
+                'code' => '<?php
+                    final class C {
+                        public function m(int $i): int { return $i; }
+                    }
+
+                    function f(C $c): void {
+                        echo [$c, "m"](1, 2);
+                    }',
+                'error_message' => 'TooManyArguments',
+            ],
+            'argumentOfACallableArrayCallOfAnOverloadedNativeMethodIsChecked' => [
+                'code' => '<?php
+                    function f(mysqli_result $result): void {
+                        [$result, "fetch_all"]([]);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'argumentOfACallableArrayCallOnAnIntersectionIsChecked' => [
+                'code' => '<?php
+                    interface I { public function m(int $x): void; }
+                    interface J { public function m(string $x): void; }
+
+                    /** @param I&J $o */
+                    function f($o): void {
+                        [$o, "m"]([]);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'argumentOfACallableArrayCallOfAnAccessibleMethodOfAClassWithMagicCallIsChecked' => [
+                'code' => '<?php
+                    final class C {
+                        private function m(int $i): int { return $i; }
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): int { return count($args); }
+                        public function f(): int { return [$this, "m"]("x"); }
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'argumentOfACallableArrayCallIsCheckedWithTheTemplatesOfItsObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function set($value): void {}
+                    }
+
+                    /** @param Box<int> $box */
+                    function f(Box $box): void {
+                        [$box, "set"]("a");
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'argumentOfACallableArrayCallOnAReceiverOfAnUnknownTypeArgumentIsNever' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function set($value): void {}
+                    }
+
+                    /** @param Box<*> $box */
+                    function f(Box $box): void {
+                        [$box, "set"]("a");
+                    }',
+                'error_message' => 'Argument 1 of Box::set expects never, but \'a\' provided',
+            ],
+            'argumentOfACallableArrayCallIsCheckedWithTheBoundOfATemplateOfTheMethod' => [
+                'code' => '<?php
+                    final class C {
+                        /**
+                         * @template T of Countable
+                         * @param T $value
+                         */
+                        public function count($value): int { return count($value); }
+                    }
+
+                    function f(C $c): void {
+                        echo [$c, "count"](1);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'argumentOfACallOfAClosureOrACallableArrayIsCheckedWithTheClosure' => [
+                'code' => '<?php
+                    final class C {
+                        public function m(int $i): int { return $i; }
+                    }
+
+                    function f(C $c, bool $b): void {
+                        $f = $b ? [$c, "m"] : fn(string $s): int => strlen($s);
+                        echo $f(1);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'argumentErrorInAClosureForOneOfTheMethodsOfACallableArray' => [
+                'code' => '<?php
+                    final class S {
+                        /** @param callable(string):void $c */
+                        public function cb(callable $c): void { $c("a"); }
+                        /** @param callable(int):void $c */
+                        public function cbi(callable $c): void { $c(1); }
+                    }
+
+                    function f(S $s, bool $b): void {
+                        $f = $b ? [$s, "cb"] : [$s, "cbi"];
+                        $f(function ($x): void { echo strlen($x); });
+                    }',
+                'error_message' => 'InvalidScalarArgument',
             ],
             'nonFalsyStringIsNotCallableString' => [
                 'code' => '<?php

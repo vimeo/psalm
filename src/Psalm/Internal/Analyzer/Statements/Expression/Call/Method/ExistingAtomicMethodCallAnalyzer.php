@@ -47,6 +47,7 @@ use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\VirtualNode;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -57,6 +58,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_filter;
 use function array_values;
 use function count;
@@ -560,23 +562,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            $has_packed_arg = false;
-            foreach ($args as $arg) {
-                $has_packed_arg = $has_packed_arg || $arg->unpack;
-            }
-
-            if (!$has_packed_arg) {
-                $has_variadic_param = $method_storage->variadic;
-
-                foreach ($method_storage->params as $param) {
-                    $has_variadic_param = $has_variadic_param || $param->is_variadic;
-                }
-
-                if ($has_variadic_param || count($method_storage->params) >= count($args) || $in_call_map) {
-                    $result->too_many_arguments = false;
-                } else {
-                    $result->too_many_arguments_method_ids[] = $declaring_method_id ?? $method_id;
-                }
+            if ($in_call_map || self::takesArgCount($method_storage, $args)) {
+                $result->too_many_arguments = false;
+            } else {
+                $result->too_many_arguments_method_ids[] = $declaring_method_id ?? $method_id;
             }
 
             self::applyAssertions(
@@ -605,6 +594,20 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         );
 
         return $return_type_candidate ?? Type::getMixed();
+    }
+
+    /**
+     * Whether the method has a parameter for each argument of a call; those an unpacked array gives aren't counted
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @psalm-capabilities read-props
+     */
+    public static function takesArgCount(MethodStorage $method_storage, array $args): bool
+    {
+        return $method_storage->variadic
+            || count($method_storage->params) >= count($args)
+            || array_any($method_storage->params, static fn(FunctionLikeParameter $param): bool => $param->is_variadic)
+            || array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack);
     }
 
     /**

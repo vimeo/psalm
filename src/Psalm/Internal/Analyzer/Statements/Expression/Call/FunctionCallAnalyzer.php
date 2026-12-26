@@ -16,11 +16,14 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\ExtensionRequirementAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ExistingAtomicMethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
@@ -66,6 +69,7 @@ use Psalm\Issue\MixedFunctionCall;
 use Psalm\Issue\NullFunctionCall;
 use Psalm\Issue\PossiblyInvalidFunctionCall;
 use Psalm\Issue\PossiblyNullFunctionCall;
+use Psalm\Issue\TooManyArguments;
 use Psalm\Issue\UnusedFunctionCall;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualFuncCall;
@@ -94,6 +98,7 @@ use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
@@ -321,6 +326,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 if ($codebase->functions->functionExists($statements_analyzer, $named_function_id)
                     || InternalCallMapHandler::inCallMap($named_function_id)
                 ) {
+                    $function_call_info->checked_method = null;
                     self::handleNamedFunction(
                         $statements_analyzer,
                         $stmt,
@@ -416,6 +422,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $set_inside_conditional = false;
         $arguments_analyzed = true;
+        $context_before_arguments = null;
         $was_inside_assert = $context->inside_assert;
         $is_assert = $function_name instanceof PhpParser\Node\Name
             && strtolower((string) $function_call_info->function_id) === 'assert';
@@ -484,14 +491,28 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             if ($analyzes_arguments) {
                 UnionReceiverAssertions::forCall($stmt, $context)?->startLastCallee($context);
 
-                $arguments_analyzed = ArgumentsAnalyzer::analyze(
-                    $statements_analyzer,
-                    $stmt->getArgs(),
-                    $function_call_info->function_params,
-                    $function_call_info->function_id,
-                    $context,
-                    $template_result,
-                ) !== false;
+                if ($function_call_info->checked_method !== null
+                    && $statements_analyzer->getTaintFlowGraphWithSuppressed() !== null
+                ) {
+                    $context_before_arguments = clone $context;
+                }
+
+                $arguments_analyzed = $function_call_info->checked_method !== null
+                    ? self::checkCallableMethodArgs(
+                        $statements_analyzer,
+                        $context,
+                        $stmt->getArgs(),
+                        $code_location,
+                        ...$function_call_info->checked_method,
+                    )
+                    : ArgumentsAnalyzer::analyze(
+                        $statements_analyzer,
+                        $stmt->getArgs(),
+                        $function_call_info->function_params,
+                        $function_call_info->function_id,
+                        $context,
+                        $template_result,
+                    ) !== false;
 
                 if ($function_call_info->arguments_counted) {
                     $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
@@ -541,7 +562,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $stmt->getArgs(),
             );
 
-            if ($arguments_analyzed) {
+            if ($arguments_analyzed && $function_call_info->checked_method === null) {
                 ArgumentsAnalyzer::checkArgumentsMatch(
                     $statements_analyzer,
                     $stmt->getArgs(),
@@ -834,6 +855,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $real_stmt,
                 $stmt->name,
                 $function_call_info,
+                $context_before_arguments,
             );
         }
 
@@ -1297,6 +1319,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     /**
      * Follows the taints of a call of callable arrays and `Class::method` strings through the methods they name, as
      * those of the calls of the methods: what is wrong with these isn't reported, the callable was checked already
+     *
+     * @param Context|null $context_before_arguments given when one of the methods left its values in $context already
      */
     private static function taintCallableMethods(
         StatementsAnalyzer $statements_analyzer,
@@ -1305,6 +1329,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         PhpParser\Node\Expr\FuncCall $real_stmt,
         PhpParser\Node\Expr $function_name,
         FunctionCallInfo $function_call_info,
+        ?Context $context_before_arguments,
     ): void {
         if ($function_call_info->callable_methods === []
             || $statements_analyzer->getTaintFlowGraphWithSuppressed() === null
@@ -1314,7 +1339,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         // only one of the callables runs: none sees what another leaves in the variables
-        $original_context = clone $context;
+        $original_context = $context_before_arguments ?? clone $context;
+        $contexts_after_call = [];
+
+        // a callable that isn't one of the methods may leave the variables as they were
+        if ($function_call_info->has_unknown_callee || $function_call_info->arguments_counted) {
+            $contexts_after_call[] = $original_context;
+        }
 
         foreach ($function_call_info->callable_methods as [$method_id, $object_type]) {
             // `\::method` names no class
@@ -1355,12 +1386,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            // the variables passed by reference and the object hold what the method leaves in them. What they held may
-            // still be there, as another of the callables the call target may be can run
+            $contexts_after_call[] = $call_context;
+        }
+
+        // the variables passed by reference and the object hold what any of the methods leaves in them
+        foreach ($contexts_after_call as $call_context) {
             foreach ($call_context->vars_in_scope as $var_id => $type) {
-                if (isset($original_context->vars_in_scope[$var_id], $context->vars_in_scope[$var_id])
-                    && $original_context->vars_in_scope[$var_id] !== $type
-                ) {
+                if (isset($context->vars_in_scope[$var_id]) && $context->vars_in_scope[$var_id] !== $type) {
                     $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]
                         ->addParentNodes($type->parent_nodes);
                 }
@@ -1471,6 +1503,206 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     }
 
     /**
+     * @return list<FunctionLikeParameter>|null
+     */
+    private static function getParamsFromCallMap(Codebase $codebase, ?MethodIdentifier $method_id): ?array
+    {
+        return $method_id !== null
+            && $codebase->classlike_storage_provider->has($method_id->fq_class_name)
+            && InternalCallMapHandler::inCallMap((string) $method_id)
+            ? $codebase->methods->getMethodParams($method_id)
+            : null;
+    }
+
+    /**
+     * Whether the caller can't access the method, so PHP runs `__call()` or `__callStatic()` of its class instead
+     */
+    private static function isHiddenByMagicCall(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        MethodIdentifier $method_id,
+    ): bool {
+        $method_ids = $statements_analyzer->codebase->classlike_storage_provider
+            ->get($method_id->fq_class_name)
+            ->declaring_method_ids;
+
+        return (isset($method_ids['__call']) || isset($method_ids['__callstatic']))
+            && !MethodAnalyzer::isMethodVisible($method_id, $context, $statements_analyzer);
+    }
+
+    /**
+     * Analyses and checks the arguments of a call through a callable array or `Class::method` string as those of a
+     * call of the method it names
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     * @param Union|null $receiver_type the object or class of the callable array, null for a string
+     */
+    private static function checkCallableMethodArgs(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        array $args,
+        CodeLocation $code_location,
+        MethodIdentifier $method_id,
+        ?Union $receiver_type,
+    ): bool {
+        $codebase = $statements_analyzer->codebase;
+        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+        $method_storage = $declaring_method_id !== null && $codebase->methods->hasStorage($declaring_method_id)
+            ? $codebase->methods->getStorage($declaring_method_id)
+            : null;
+
+        $receiver = $receiver_type?->isSingleAtomic() === true ? $receiver_type->getSingleAtomic() : null;
+        $names_class = $receiver_type === null
+            || $receiver instanceof TLiteralClassString
+            || $receiver instanceof TLiteralString;
+
+        // the member of an intersection the method is of, and the others, which may declare it too
+        $object = null;
+        $siblings = [];
+
+        foreach (self::getMembersOfReceiver($receiver) as $member) {
+            if ($object === null
+                && $member instanceof TNamedObject
+                && strtolower($member->value) === strtolower($method_id->fq_class_name)
+            ) {
+                $object = $member;
+            } else {
+                $siblings[] = $member;
+            }
+        }
+
+        $class_template_params = ClassTemplateParamCollector::collect(
+            $codebase,
+            $declaring_method_id !== null && $method_storage !== null
+                ? $codebase->methods->getClassLikeStorageForMethod($declaring_method_id)
+                : $class_storage,
+            $class_storage,
+            $method_id->method_name,
+            $object ?? new TNamedObject($method_id->fq_class_name),
+        ) ?? [];
+
+        $template_result = new TemplateResult([], $class_template_params);
+        $template_result->receiver_bindings = $class_template_params;
+
+        if ($method_storage !== null && $method_storage->template_types !== null) {
+            $template_result->template_types += $template_result->bindReceiverTemplatesInBounds(
+                $method_storage->template_types,
+                $codebase,
+            );
+        }
+
+        if ($names_class) {
+            $template_result->static_class_type = $method_id->fq_class_name;
+            $template_result->static_class_is_final = true;
+        } elseif ($object !== null && $object === $receiver && $siblings === []) {
+            // a static method has no instance: its `static` is the class of the receiver, as for a method call
+            $static_type = $method_storage?->is_static === true
+                ? MethodCallReturnTypeFetcher::getStaticMethodReceiver($object)
+                : $object;
+
+            if (self::isStaticOfTraitUser(
+                $statements_analyzer,
+                $context,
+                $static_type->value,
+                $static_type->is_static,
+            )) {
+                $template_result->trait_user_static_type = $static_type;
+            } else {
+                $template_result->static_class_type = $static_type;
+            }
+
+            $template_result->static_class_is_final = $class_storage->final;
+        }
+
+        // what is written to a `*` receiver is never, as for a method call
+        ClassTemplateParamCollector::markStarBindings(
+            $template_result,
+            $codebase,
+            $class_storage,
+            $object,
+            $class_template_params,
+        );
+
+        $intersection_method_ids = AtomicMethodCallAnalyzer::getIntersectionMethodIds($codebase, $method_id, $siblings);
+
+        if (!self::checkMethodArgs(
+            $method_id,
+            $args,
+            $template_result,
+            $context,
+            $code_location,
+            $statements_analyzer,
+            $names_class && $method_storage?->is_static === true,
+            $method_storage !== null && $method_storage->overloads !== []
+                ? OverloadSelector::selectOrReal(
+                    $statements_analyzer,
+                    $codebase,
+                    $args,
+                    $context,
+                    $method_storage->overloads,
+                    $method_storage,
+                    $template_result->static_class_type ?? $method_id->fq_class_name,
+                    $template_result->static_class_is_final,
+                )
+                : null,
+            $intersection_method_ids,
+        )) {
+            return false;
+        }
+
+        // checkMethodArgs() counts the arguments of static and native methods and constructors only
+        if ($method_storage !== null
+            && !$method_storage->is_static
+            && $method_id->method_name !== '__construct'
+            && !InternalCallMapHandler::inCallMap((string) $declaring_method_id)
+            && !array_any(
+                [
+                    $method_storage,
+                    ...array_map($codebase->methods->getStorage(...), $intersection_method_ids),
+                ],
+                static fn(MethodStorage $storage): bool => ExistingAtomicMethodCallAnalyzer::takesArgCount(
+                    $storage,
+                    $args,
+                ),
+            )
+        ) {
+            IssueBuffer::maybeAdd(
+                new TooManyArguments(
+                    'Too many arguments for method ' . (string) $declaring_method_id . ' - saw ' . count($args),
+                    $code_location,
+                    (string) $declaring_method_id,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        return true;
+    }
+
+    /**
+     * The types an object is an intersection of, those of the bound for a template
+     *
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function getMembersOfReceiver(?Atomic $receiver): array
+    {
+        if ($receiver instanceof TTemplateParam) {
+            return [
+                ...($receiver->as->isSingleAtomic()
+                    ? self::getMembersOfReceiver($receiver->as->getSingleAtomic())
+                    : []),
+                ...array_values($receiver->extra_types),
+            ];
+        }
+
+        return $receiver instanceof TNamedObject
+            ? [$receiver, ...array_values($receiver->getIntersectionTypes())]
+            : [];
+    }
+
+    /**
      * What a callable the call may be returns is part of the type of the call, or all of it when it has none yet;
      * a callable whose return type is unknown (null) makes the call mixed
      */
@@ -1524,15 +1756,32 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 )
                 : null;
 
-            if ($callable !== null) {
-                self::addToTypeOfCall(
-                    $statements_analyzer,
-                    $real_stmt,
-                    self::getCallableMethodReturnType($codebase, $callable),
-                );
-                $function_call_info->other_callees_params[] = $callable->params;
+            self::addToTypeOfCall(
+                $statements_analyzer,
+                $real_stmt,
+                $callable !== null ? self::getCallableMethodReturnType($codebase, $callable) : null,
+            );
+
+            // the callmap alone declares a method of a class whose extension isn't loaded
+            $params = $callable !== null
+                ? $callable->params
+                : self::getParamsFromCallMap($codebase, $potential_method_id);
+
+            if ($potential_method_id !== null && ($callable !== null || $params !== null)) {
+                if ($function_call_info->has_callable
+                    || $params === null
+                    || self::isHiddenByMagicCall($statements_analyzer, $context, $potential_method_id)
+                ) {
+                    $function_call_info->other_callees_params[] = $params;
+                } else {
+                    $function_call_info->function_params = $params;
+                    $function_call_info->has_callable = true;
+                    $function_call_info->checked_method = [
+                        $potential_method_id,
+                        $var_type_part instanceof TKeyedArray ? $var_type_part->properties[0] ?? null : null,
+                    ];
+                }
             } else {
-                self::addToTypeOfCall($statements_analyzer, $real_stmt, null);
                 $function_call_info->has_unknown_callee = true;
             }
         }
@@ -2660,6 +2909,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         $function_call_info->function_params = $var_type_part->params;
+        $function_call_info->checked_method = null;
         $function_call_info->has_callable = true;
 
         // the type variables the closure returns resolve as those a method call returns
@@ -2983,7 +3233,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $stmt,
                 $context,
                 count($var_atomic_types),
-                array_any($var_atomic_types, UnionReceiverAssertions::hasSeveralBounds(...)),
+                array_any(
+                    $var_atomic_types,
+                    static fn(Atomic $type): bool => UnionReceiverAssertions::hasSeveralBounds($type)
+                        || ($type instanceof TKeyedArray && self::splitCallableArrayByMethodName($type) !== null),
+                ),
             );
 
             while ($var_atomic_types) {
