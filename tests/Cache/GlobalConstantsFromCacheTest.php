@@ -345,6 +345,8 @@ final class GlobalConstantsFromCacheTest extends TestCase
 
         self::assertTrue($codebase->classlike_storage_provider->has('A'));
         self::assertNull($codebase->getStubbedConstantType('ONLY_IN_A_METHOD'));
+        // nor through the storage of the file, which docblock names and wildcards read
+        self::assertFalse(ConstFetchAnalyzer::isDeclaredInCode($codebase, 'ONLY_IN_A_METHOD'));
     }
 
     /**
@@ -380,7 +382,7 @@ final class GlobalConstantsFromCacheTest extends TestCase
         );
         $codebase->scanFiles();
 
-        self::assertNotNull($codebase->getStubbedConstantType('BOTH'));
+        self::assertSame('1', $codebase->getStubbedConstantType('BOTH')?->getId());
     }
 
     /**

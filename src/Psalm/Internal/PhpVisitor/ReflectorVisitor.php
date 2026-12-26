@@ -724,7 +724,6 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             );
             $this->file_storage->constants[$fq_const_name] = $const_type;
             $this->file_storage->declaring_constants[$fq_const_name] = $this->file_path;
-            unset($this->file_storage->function_like_constants[$fq_const_name]);
 
             if ($deprecated) {
                 $this->file_storage->deprecated_constants[$fq_const_name] = true;
