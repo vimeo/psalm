@@ -190,8 +190,6 @@ final class Psalm
         'error-level:',
     ];
 
-    private const TEST_CONFLICT = '--test cannot be combined with file paths, --set-baseline, --update-baseline,'
-        . ' --clear-cache, --clear-global-cache or --consolidate-cache';
 
     private const TEST_WITH_VALUE = '--test takes no value';
 
@@ -336,7 +334,7 @@ final class Psalm
 
         $paths_to_check = CliUtils::getPathsToCheck($options['f'] ?? null);
 
-        $receipt_path = self::initTest($options, $paths_to_check !== null, (string) getcwd());
+        $receipt_path = self::initTest($options, (string) getcwd());
 
         if (isset($options['test'])) {
             // the caches don't hold the issues raised while parsing and scanning, such as a ParseError, and a server
@@ -417,7 +415,7 @@ final class Psalm
         CliUtils::initPhpVersion($options, $config, $project_analyzer);
 
         $project_analyzer->test_run = isset($options['test'])
-            ? new TestRun($project_analyzer->getCodebase(), $receipt_path)
+            ? new TestRun($project_analyzer->getCodebase(), $receipt_path, $paths_to_check)
             : null;
 
         $start_time = microtime(true);
@@ -432,6 +430,9 @@ final class Psalm
             $run_taint_analysis,
         );
 
+        // configureProjectAnalyzer() turns on the tracking of unused suppressions, which this turns off
+        $files_to_test = $project_analyzer->test_run?->selectFiles($project_analyzer->getProjectFiles());
+
         if ($config->run_taint_analysis || $run_taint_analysis) {
             $is_diff = false;
         }
@@ -441,8 +442,8 @@ final class Psalm
             $config->addPluginPath($plugin_path);
         }
 
-        if ($paths_to_check === null) {
-            $project_analyzer->check($current_dir, $is_diff);
+        if ($paths_to_check === null || $files_to_test !== null) {
+            $project_analyzer->check($current_dir, $is_diff, $files_to_test);
         } elseif ($paths_to_check) {
             $project_analyzer->checkPaths($paths_to_check);
         }
@@ -484,7 +485,7 @@ final class Psalm
      * @param-out array<string, bool|list<mixed>|string> $options
      * @return ?string the absolute path of the receipt that `--test-receipt=PATH` asks for
      */
-    private static function initTest(array &$options, bool $has_paths, string $cwd): ?string
+    private static function initTest(array &$options, string $cwd): ?string
     {
         $test = $options['test'] ?? null;
         $receipt = $options['test-receipt'] ?? null;
@@ -498,10 +499,14 @@ final class Psalm
             $test === null => '--test-receipt needs --test',
             $path === null && $receipt !== null => self::RECEIPT_WITHOUT_PATH,
             $path !== null && file_exists($path) => $path . ' already exists',
-            $has_paths || isset($options['set-baseline']) || isset($options['update-baseline'])
+            isset($options['set-baseline']) || isset($options['update-baseline'])
                 || isset($options['clear-cache']) || isset($options['clear-global-cache'])
                 || isset($options['consolidate-cache'])
-                => self::TEST_CONFLICT,
+                => '--test cannot be combined with --set-baseline, --update-baseline, --clear-cache,'
+                    . ' --clear-global-cache or --consolidate-cache',
+            // -f would replace the others
+            isset($options['f']) && CliUtils::getPathsToCheck(null) !== null
+                => '--test takes its paths with -f or as arguments, not both',
             default => null,
         };
 
@@ -553,6 +558,11 @@ final class Psalm
                 break;
             }
 
+            if ($test !== null && $i >= $read_count && preg_match('/^-./', $arg)) {
+                // getopt() doesn't read it, so the run would leave it out
+                $error ??= $arg . ' must come before the file paths';
+            }
+
             if (isset($options_without_values[$i]) || !preg_match('/^--test(-receipt)?(=|$)/', $arg)) {
                 continue;
             }
@@ -560,7 +570,7 @@ final class Psalm
             // getopt() takes it for the value of the option before it, or stopped at a file path before it
             $error ??= $i < $read_count
                 ? $arg . ' was read as the value of ' . $args[$i - 1] . ': give that value with ='
-                : self::TEST_CONFLICT;
+                : $arg . ' must come before the file paths';
         }
 
         if ($error !== null) {
@@ -1702,6 +1712,8 @@ final class Psalm
                 Test a plugin or stubs: check the `// error: IssueType "text"` comments and the
                 Psalm\Testing\assertType() calls in fixtures/ next to the config.
                 Exits with 0 if they hold, 2 if not, 255 if not all was analyzed.
+                With paths in fixtures/ or support/, leaves out the other files in fixtures/. Such a run
+                doesn't report issues that need the whole project, like unused classes.
 
             --test-receipt=PATH
                 With --test: write what Psalm found to the new file PATH, as JSON for test runners.
