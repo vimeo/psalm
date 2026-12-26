@@ -49,6 +49,7 @@ use function array_map;
 use function array_reverse;
 use function array_slice;
 use function count;
+use function hrtime;
 use function implode;
 use function in_array;
 use function ini_get;
@@ -718,6 +719,27 @@ final class TypeCombinationTest extends TestCase
             $this->assertSame($expected->from_calculation, $array->properties['k']->from_calculation);
             $this->assertSame($expected->failed_reconciliation, $array->properties['k']->failed_reconciliation);
         }
+    }
+
+    public function testParentNodesOfAnEntryOfThousandsOfKeyedArraysAreCombinedOnce(): void
+    {
+        $arrays = [];
+        $node_ids = [];
+
+        for ($i = 0; $i < 5_000; $i++) {
+            $node = DataFlowNode::getForAssignment('$v' . $i, new Raw('', 'f', 'f', $i, $i));
+            $node_ids[] = $node->id;
+            $arrays[] = TKeyedArray::make(['k' => Type::getString()->setParentNodes([$node->id => $node])]);
+        }
+
+        $start = hrtime(true);
+        $array = TypeCombiner::combine($arrays)->getArray();
+        $nanoseconds = hrtime(true) - $start;
+
+        $this->assertInstanceOf(TKeyedArray::class, $array);
+        $this->assertSame($node_ids, array_keys($array->properties['k']->parent_nodes));
+        // going through the nodes held for each of the arrays makes 12 million steps
+        $this->assertLessThan(2_000_000_000, $nanoseconds);
     }
 
     public function testEntriesOfKeyedArraysHoldingAsManyLiteralsAsTheLimitAreNotWidened(): void
