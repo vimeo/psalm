@@ -673,6 +673,8 @@ final class AtomicStaticCallAnalyzer
                         $statements_analyzer->getSuppressedIssues(),
                     );
 
+                    self::checkPrivateMethodThroughStatic($statements_analyzer, $stmt, $context, $method_id);
+
                     ExistingAtomicStaticCallAnalyzer::checkAbstractCall(
                         $statements_analyzer,
                         $stmt,
@@ -1203,6 +1205,8 @@ final class AtomicStaticCallAnalyzer
             return false;
         }
 
+        self::checkPrivateMethodThroughStatic($statements_analyzer, $stmt, $context, $method_id);
+
         $has_existing_method = true;
         $args_analyzed = true;
 
@@ -1222,6 +1226,27 @@ final class AtomicStaticCallAnalyzer
         );
 
         return true;
+    }
+
+    private static function checkPrivateMethodThroughStatic(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticCall $stmt,
+        Context $context,
+        MethodIdentifier $method_id,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+        $method_storage = $declaring_method_id !== null ? $codebase->methods->getStorage($declaring_method_id) : null;
+
+        if ($method_storage?->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+            ClassLikeAnalyzer::checkPrivateMemberThroughStatic(
+                $statements_analyzer,
+                $context,
+                $stmt->class,
+                'method',
+                ($method_storage->cased_name ?? $method_id->method_name) . '()',
+            );
+        }
     }
 
     /**

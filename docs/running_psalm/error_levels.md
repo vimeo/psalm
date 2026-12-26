@@ -196,6 +196,7 @@ These issues become info (non-blocking) at level 3 and higher.
  - [UnresolvableInclude](issues/UnresolvableInclude.md)
  - [UnsafeGenericInstantiation](issues/UnsafeGenericInstantiation.md)
  - [UnsafeInstantiation](issues/UnsafeInstantiation.md)
+ - [UnsafeStaticAccess](issues/UnsafeStaticAccess.md)
  - [UnsupportedReferenceUsage](issues/UnsupportedReferenceUsage.md)
  - [WeakHash](issues/WeakHash.md)
  - [WeakRandom](issues/WeakRandom.md)

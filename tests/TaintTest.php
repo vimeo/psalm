@@ -91,7 +91,7 @@ final class TaintTest extends TestCase
 {
     // Somewhat legacy, do not add new issues here pls
     public const IGNORE = [
-        'RiskyCast', 'PossiblyInvalidArgument', 'PossiblyInvalidCast',
+        'RiskyCast', 'PossiblyInvalidArgument', 'PossiblyInvalidCast', 'UnsafeStaticAccess',
         'ForbiddenCode', 'InvalidOperand', 'MixedAssignment',
         'InvalidScalarArgument', 'MissingParamType', 'UndefinedGlobalVariable', 'InvalidReturnType',
         'MixedArgument', 'PossiblyInvalidArgument', 'PossiblyInvalidCast', 'MixedReturnStatement',

@@ -3647,6 +3647,87 @@ final class ClassTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'staticOnlyUsesPrivateMembersWhereNoSubclassCanReplaceTheClass' => [
+                'code' => '<?php
+                    final class FinalClass {
+                        private const X = 1;
+                        private static int $n = 0;
+
+                        public function f(): int {
+                            static::$n = static::X;
+                            return static::make(static::$n);
+                        }
+
+                        private static function make(int $i): int {
+                            return $i;
+                        }
+                    }
+
+                    /** @final */
+                    class DocblockFinal {
+                        /** @var int */
+                        private const X = 1;
+
+                        public function f(): int {
+                            return static::X;
+                        }
+                    }
+
+                    enum Suit {
+                        case Hearts;
+
+                        private const X = 1;
+
+                        public function f(): int {
+                            return static::X;
+                        }
+                    }
+
+                    class Base {
+                        private const X = 1;
+                        /** @var int */
+                        protected const Y = 2;
+                        private static int $n = 0;
+
+                        public function f(): int {
+                            return self::X + static::Y + self::$n + self::make() + static::shared();
+                        }
+
+                        private static function make(): int {
+                            return 1;
+                        }
+
+                        protected static function shared(): int {
+                            return 1;
+                        }
+                    }
+
+                    trait MakesOne {
+                        private static function one(): int {
+                            return 1;
+                        }
+
+                        public function f(): int {
+                            return static::one();
+                        }
+                    }
+
+                    final class UsesMakesOne {
+                        use MakesOne;
+                    }
+
+                    $o = new class {
+                        /** @var int */
+                        private const X = 1;
+
+                        public function f(): int {
+                            return static::X;
+                        }
+                    };',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'staticMethodUsingNewStaticOnlyForSubclassesCalledOnTheAbstractClass' => [
                 'code' => '<?php
                     abstract class Foo {
@@ -4868,6 +4949,84 @@ final class ClassTest extends TestCase
                 'error_message' => 'UnsafeInstantiation',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'privateConstantThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        private const X = 1;
+
+                        public function f(): int {
+                            return static::X;
+                        }
+                    }',
+                'error_message' => 'Private constant A::X is used through static',
+            ],
+            'privatePropertyReadThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        private static int $count = 0;
+
+                        public function f(): int {
+                            return self::$count + static::$count;
+                        }
+                    }',
+                'error_message' => 'Private property A::$count is used through static',
+            ],
+            'privatePropertyWrittenThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        private static int $count = 0;
+
+                        public function f(): void {
+                            static::$count = 1;
+                        }
+                    }',
+                'error_message' => 'Private property A::$count is used through static',
+            ],
+            'privateMethodCalledThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        public function f(): int {
+                            return static::make();
+                        }
+
+                        private static function make(): int {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'Private method A::make() is used through static',
+            ],
+            'closureOfAPrivateMethodThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        public function f(): Closure {
+                            return static::make(...);
+                        }
+
+                        private static function make(): int {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'Private method A::make() is used through static',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'privateMethodOfATraitThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    trait MakesOne {
+                        private static function one(): int {
+                            return 1;
+                        }
+
+                        public function f(): int {
+                            return static::one();
+                        }
+                    }
+
+                    class UsesMakesOne {
+                        use MakesOne;
+                    }',
+                'error_message' => 'Private method UsesMakesOne::one() is used through static',
             ],
             'newParentInAClosureChecksTheConstructorArguments' => [
                 'code' => '<?php
