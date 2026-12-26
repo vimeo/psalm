@@ -11,7 +11,6 @@ use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Depends;
 use PHPUnit\Framework\Attributes\Group;
-use PHPUnit\Framework\ExpectationFailedException;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -662,9 +661,6 @@ final class InternalCallMapHandlerTest extends TestCase
             } catch (AssertionFailedError $e) {
                 $this->assertTrue(true);
                 return;
-            } catch (ExpectationFailedException $e) {
-                $this->assertTrue(true);
-                return;
             }
             $this->fail("Remove '{$functionName}' from InternalCallMapHandlerTest::\$ignoredFunctions");
         }
@@ -672,9 +668,6 @@ final class InternalCallMapHandlerTest extends TestCase
         try {
             $this->assertEntryReturnType($function, $entryReturnType);
         } catch (AssertionFailedError $e) {
-            $this->assertTrue(true);
-            return;
-        } catch (ExpectationFailedException $e) {
             $this->assertTrue(true);
             return;
         }
