@@ -3148,6 +3148,42 @@ final class ReturnTypeTest extends TestCase
                     }
                 ',
             ],
+            'valueOfAnUnknownClassMayFitATypeThatHoldsAnObject' => [
+                'code' => '<?php
+                    interface Dir {}
+                    final class Local implements Dir {}
+
+                    final class A {
+                        /** @var MissingDir|Local */
+                        private $dir;
+
+                        public Dir $other;
+
+                        public function __construct() {
+                            $this->dir = new Local();
+                            $this->other = $this->dir;
+                            takesDir($this->dir);
+                        }
+
+                        public function getDir(): Dir {
+                            return $this->dir;
+                        }
+
+                        /** @return MissingDir */
+                        public function local() {
+                            return new Local();
+                        }
+
+                        /** @return MissingDir|int */
+                        public function localOrInt() {
+                            return rand(0, 1) ? new Local() : 1;
+                        }
+                    }
+
+                    function takesDir(Dir $dir): void {}',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedDocblockClass'],
+            ],
             'docblockNeverReturn' => [
                 'code' => '<?php
                     /** @return never */
@@ -5611,6 +5647,51 @@ final class ReturnTypeTest extends TestCase
                     fooFoo()->bar();',
                 'error_message' => 'UndefinedClass',
                 'error_levels' => ['MixedReturnStatement'],
+            ],
+            'scalarReturnedForAnUnknownClassIsInvalid' => [
+                'code' => '<?php
+                    /** @return Missing */
+                    function five() {
+                        return 5;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+                'error_levels' => ['UndefinedDocblockClass'],
+            ],
+            'arrayReturnedForAnUnknownClassIsInvalid' => [
+                'code' => '<?php
+                    /** @return Missing */
+                    function none() {
+                        return [];
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33',
+                'error_levels' => ['UndefinedDocblockClass', 'InvalidReturnStatement'],
+            ],
+            'valueOfAnUnknownClassReturnedForAnIntIsInvalid' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var MissingDir */
+                        private $dir;
+
+                        /** @param MissingDir $dir */
+                        public function __construct($dir) {
+                            $this->dir = $dir;
+                        }
+
+                        public function getInt(): int {
+                            return $this->dir;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36',
+                'error_levels' => ['UndefinedDocblockClass', 'UnanalyzedCode'],
+            ],
+            'scalarGivenForAnUnknownClassIsInvalid' => [
+                'code' => '<?php
+                    /** @param Missing|int $m */
+                    function takes($m): void {}
+
+                    takes("a");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:27',
+                'error_levels' => ['UndefinedDocblockClass'],
             ],
             'returnArrayOfNullableInvalid' => [
                 'code' => '<?php

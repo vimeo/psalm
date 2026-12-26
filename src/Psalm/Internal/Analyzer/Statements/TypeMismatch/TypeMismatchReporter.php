@@ -5,13 +5,18 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\TypeMismatch;
 
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\CodeIssue;
 use Psalm\IssueBuffer;
+use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
@@ -69,6 +74,14 @@ abstract class TypeMismatchReporter
         }
 
         if ($type_match_found || $result->type_coerced) {
+            return true;
+        }
+
+        if (self::fitsWithUnknownClasses(
+            $this->statements_analyzer->getCodebase(),
+            $this->value_type,
+            $this->expected_type,
+        )) {
             return true;
         }
 
@@ -163,6 +176,62 @@ abstract class TypeMismatchReporter
             true,
             $this->ignoresFalse(),
         );
+    }
+
+    /**
+     * Whether the value may fit the expected type once each class Psalm does not know, which is reported where it is
+     * named, is read as an object of any class: a value of such a class fits a type that holds an object, and only an
+     * object fits such a class
+     */
+    public static function fitsWithUnknownClasses(Codebase $codebase, Union $value_type, Union $expected_type): bool
+    {
+        $known_value_types = [];
+        $holds_an_unknown_class = false;
+
+        foreach ($value_type->getAtomicTypes() as $atomic_type) {
+            if (self::isOfAnUnknownClass($codebase, $atomic_type)) {
+                $holds_an_unknown_class = true;
+            } else {
+                $known_value_types[] = $atomic_type;
+            }
+        }
+
+        $expected_atomic_types = [];
+        $expects_an_unknown_class = false;
+
+        foreach ($expected_type->getAtomicTypes() as $atomic_type) {
+            if (self::isOfAnUnknownClass($codebase, $atomic_type)) {
+                $expects_an_unknown_class = true;
+                $expected_atomic_types[] = new TObject($atomic_type->from_docblock);
+            } else {
+                $expected_atomic_types[] = $atomic_type;
+            }
+        }
+
+        if (!$holds_an_unknown_class && !$expects_an_unknown_class) {
+            return false;
+        }
+
+        $object_expected_type = new Union($expected_atomic_types);
+
+        return (!$holds_an_unknown_class
+                || UnionTypeComparator::canBeContainedBy($codebase, $object_expected_type, Type::getObject()))
+            && ($known_value_types === []
+                || UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    new Union($known_value_types),
+                    $object_expected_type,
+                    true,
+                    true,
+                ));
+    }
+
+    private static function isOfAnUnknownClass(Codebase $codebase, Atomic $atomic_type): bool
+    {
+        return $atomic_type instanceof TNamedObject
+            && !$codebase->classlike_storage_provider->has(
+                $codebase->classlikes->getUnAliasedName($atomic_type->value),
+            );
     }
 
     /**
