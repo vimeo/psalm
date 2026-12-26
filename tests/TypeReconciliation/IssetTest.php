@@ -258,6 +258,328 @@ final class IssetTest extends TestCase
     /**
      * @param list<string> $expected_issues
      */
+    #[DataProvider('providerCoalesceOfAnOffsetAnEarlierCheckProvedSet')]
+    public function testCoalesceOfAnOffsetAnEarlierCheckProvedSetIsRedundant(string $code, array $expected_issues): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from . ': ' . $issue->message;
+        }
+
+        sort($issues);
+
+        self::assertSame($expected_issues, $issues);
+    }
+
+    /**
+     * @return iterable<string, array{code: string, expected_issues: list<string>}>
+     * @psalm-pure
+     */
+    public static function providerCoalesceOfAnOffsetAnEarlierCheckProvedSet(): iterable
+    {
+        yield 'checkedOffsets' => [
+            'code' => '<?php
+            function afterIsArray(array $a): int {
+                if (isset($a["b"]) && is_array($a["b"])) {
+                    return count($a["b"] ?? []);
+                }
+
+                return 0;
+            }
+
+            /** @param array<string, string> $a */
+            function comparedWithItsDefault(array $a, bool $b): void {
+                if (isset($a["k"]) && ($a["k"] ?? "") !== "") {
+                }
+
+                if ($b && isset($a["k"]) && $a["k"] !== "x" && ($a["k"] ?? "") !== "") {
+                }
+
+                if (($a["k"] ?? "") !== "" && ($a["k"] ?? "0") !== "0") {
+                }
+            }
+
+            /** @param array<string, array<string, int>> $a */
+            function nested(array $a): int {
+                if (!isset($a["k"]["l"])) {
+                    return 0;
+                }
+
+                return $a["k"]["l"] ?? 0;
+            }
+
+            final class Holder {
+                /** @var array<string, int> */
+                public array $a = [];
+
+                public function get(): int {
+                    if (!isset($this->a["k"])) {
+                        return 0;
+                    }
+
+                    return $this->a["k"] ?? 0;
+                }
+            }',
+            'expected_issues' => [
+                'DocblockTypeContradiction 12:51: Docblock-defined type string for $a[\'k\'] is always isset',
+                'DocblockTypeContradiction 15:76: Docblock-defined type string for $a[\'k\'] is always isset',
+                'DocblockTypeContradiction 18:59: Docblock-defined type non-empty-string for $a[\'k\'] is always isset',
+                'DocblockTypeContradiction 28:40: Docblock-defined type int for $a[\'k\'][\'l\'] is always isset',
+                'DocblockTypeContradiction 40:45: Docblock-defined type int for $this->a[\'k\'] is always isset',
+                'RedundantCondition 4:34: Type array<array-key, mixed> for $a[\'b\'] is always isset',
+                'RedundantConditionGivenDocblockType 12:40: Docblock-defined type string for $a[\'k\'] is always isset',
+                'RedundantConditionGivenDocblockType 15:65: Docblock-defined type string for $a[\'k\'] is always isset',
+                'RedundantConditionGivenDocblockType 18:48: Docblock-defined type non-empty-string for $a[\'k\'] is always isset',
+                'RedundantConditionGivenDocblockType 28:24: Docblock-defined type int for $a[\'k\'][\'l\'] is always isset',
+                'RedundantConditionGivenDocblockType 40:28: Docblock-defined type int for $this->a[\'k\'] is always isset',
+                'TypeDoesNotContainType 4:45: Type array<array-key, mixed> for $a[\'b\'] is always isset, so its negation can never be true',
+            ],
+        ];
+
+        yield 'comparisonOfACoalesceWithADefaultTheLeftOperandCannotBeIsRedundantAfterAnIsset' => [
+            'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function f(array $a): void
+                    {
+                        if (isset($a["k"]) && ($a["k"] ?? false) !== false) {
+                        }
+                    }',
+            'expected_issues' => [
+                'DocblockTypeContradiction 5:59: Docblock-defined type string for $a[\'k\'] is always isset',
+                'RedundantCondition 5:29: $a[\'k\'] is isset has already been asserted',
+                'RedundantConditionGivenDocblockType 5:48: Docblock-defined type string for $a[\'k\'] is always isset',
+            ],
+        ];
+
+        yield 'offsetSetOrMissingKeepsAGenericArrayPossiblyEmpty' => [
+            'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function firstKey(array $a): ?string {
+                        if (isset($a["x"]) || !array_key_exists("x", $a)) {
+                            /** @psalm-check-type-exact $a = array<string, int> */;
+                            $k = array_key_first($a);
+                            /** @psalm-check-type-exact $k = null|string */;
+                            return $k;
+                        }
+
+                        return null;
+                    }
+
+                    /** @param array<string, int> $a */
+                    function reversed(array $a): ?string {
+                        if (!array_key_exists("x", $a) || isset($a["x"])) {
+                            /** @psalm-check-type-exact $a = array<string, int> */;
+                            return array_key_first($a);
+                        }
+
+                        return null;
+                    }',
+            'expected_issues' => [
+                'RedundantConditionGivenDocblockType 16:59: Docblock-defined type int for $a[\'x\'] is always isset',
+            ],
+        ];
+
+        yield 'coalesceToNullComparedWithNullNarrowsTheCoalescedOffset' => [
+            'code' => '<?php
+                    final class Item {
+                        public function getName(): string {
+                            return "x";
+                        }
+                    }
+
+                    /** @param array<string, Item> $data */
+                    function repeated(array $data): string {
+                        if (($data["item"] ?? null) !== null) {
+                            return ($data["item"] ?? null)->getName();
+                        }
+                        return "";
+                    }
+
+                    /** @param array<string, Item> $data */
+                    function negated(array $data): string {
+                        if (($data["item"] ?? null) === null) {
+                            return "";
+                        }
+                        return $data["item"]->getName();
+                    }
+
+                    /** @var array<string, Item> $data */
+                    $data = [];
+                    $item = ($data["item"] ?? null) !== null ? ($data["item"] ?? null) : new Item();
+                    /** @psalm-check-type-exact $item = Item */;',
+            'expected_issues' => [
+                'DocblockTypeContradiction 11:54: Docblock-defined type Item for $data[\'item\'] is always isset',
+                'DocblockTypeContradiction 26:82: Docblock-defined type Item for $data[\'item\'] is always isset',
+                'RedundantConditionGivenDocblockType 11:37: Docblock-defined type Item for $data[\'item\'] is always isset',
+                'RedundantConditionGivenDocblockType 26:65: Docblock-defined type Item for $data[\'item\'] is always isset',
+            ],
+        ];
+
+        yield 'itemThatMayBeMissingIsSetOnceCheckedOrWritten' => [
+            'code' => '<?php
+                    /** @param array<string, array{port?: int}> $a */
+                    function checkedWithIsset(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            if (!isset($a["k"])) {
+                                return;
+                            }
+
+                            $k = $a["k"] ?? null;
+                            /** @psalm-check-type-exact $k = array{port?: int} */;
+                        }
+                    }
+
+                    /** @param array<string, array{port?: int}> $a */
+                    function checkedWithIsArray(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            if (is_array($a["k"] ?? null)) {
+                                $k = $a["k"] ?? null;
+                                /** @psalm-check-type-exact $k = array{port?: int} */;
+                            }
+                        }
+                    }
+
+                    /** @param array<string, array{port: int}> $a */
+                    function checkedWithArrayKeyExists(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            if (array_key_exists("k", $a)) {
+                                $k = $a["k"] ?? null;
+                                /** @psalm-check-type-exact $k = array{port: int} */;
+                            }
+                        }
+                    }
+
+                    /** @param array<string, array{port: int}> $a */
+                    function nestedOffsetWritten(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            $a["k"]["port"] = 80;
+                        }
+
+                        $k = $a["k"] ?? null;
+                        /** @psalm-check-type-exact $k = array{port: int} */;
+                    }
+
+                    /** @param array<string, array{port: int}> $a */
+                    function written(array $a): void {
+                        if (!isset($a["k"]["port"])) {
+                            $a["k"] = ["port" => 80];
+                        }
+
+                        $k = $a["k"] ?? null;
+                        /** @psalm-check-type-exact $k = array{port: int} */;
+                    }',
+            'expected_issues' => [
+                'DocblockTypeContradiction 18:49: Docblock-defined type array{port?: int} for $a[\'k\'] is always isset',
+                'DocblockTypeContradiction 28:49: Docblock-defined type array{port: int} for $a[\'k\'] is always isset',
+                'DocblockTypeContradiction 40:41: Docblock-defined type array{port: int} for $a[\'k\'] is always isset',
+                'DocblockTypeContradiction 50:41: Docblock-defined type array{port: int} for $a[\'k\'] is always isset',
+                'DocblockTypeContradiction 9:45: Docblock-defined type array{port?: int} for $a[\'k\'] is always isset',
+                'RedundantConditionGivenDocblockType 18:38: Docblock-defined type array{port?: int} for $a[\'k\'] is always isset',
+                'RedundantConditionGivenDocblockType 28:38: Docblock-defined type array{port: int} for $a[\'k\'] is always isset',
+                'RedundantConditionGivenDocblockType 40:30: Docblock-defined type array{port: int} for $a[\'k\'] is always isset',
+                'RedundantConditionGivenDocblockType 50:30: Docblock-defined type array{port: int} for $a[\'k\'] is always isset',
+                'RedundantConditionGivenDocblockType 9:34: Docblock-defined type array{port?: int} for $a[\'k\'] is always isset',
+            ],
+        ];
+
+        yield 'itemThatMayBeMissingIsSetWhereItsNestedOffsetIs' => [
+            'code' => '<?php
+                    /** @param array<string, array{port: int}> $a */
+                    function checkedAgain(array $a): void {
+                        if (isset($a["k"]["port"])) {
+                            echo "set";
+                        }
+
+                        if (isset($a["k"]["port"])) {
+                            $k = $a["k"] ?? null;
+                            /** @psalm-check-type-exact $k = array{port: int} */;
+                        }
+                    }
+
+                    /** @param array<string, array{port: int}> $a */
+                    function leftWhereItIsNot(array $a): int {
+                        if (isset($a["k"]["port"])) {
+                            echo "set";
+                        }
+
+                        if (!isset($a["k"]["port"])) {
+                            return 0;
+                        }
+
+                        $k = $a["k"] ?? [];
+
+                        return $k["port"];
+                    }
+
+                    /** @param list<array{port: int}> $a */
+                    function atAVariableKeyOfAList(array $a, int $i): void {
+                        if (isset($a[$i]["port"])) {
+                            echo "set";
+                        }
+
+                        if (isset($a[$i]["port"])) {
+                            $k = $a[$i] ?? null;
+                            /** @psalm-check-type-exact $k = array{port: int} */;
+                        }
+                    }',
+            'expected_issues' => [
+                'DocblockTypeContradiction 24:41: Docblock-defined type array{port: int} for $a[\'k\'] is always isset',
+                'DocblockTypeContradiction 9:45: Docblock-defined type array{port: int} for $a[\'k\'] is always isset',
+                'RedundantConditionGivenDocblockType 24:30: Docblock-defined type array{port: int} for $a[\'k\'] is always isset',
+                'RedundantConditionGivenDocblockType 9:34: Docblock-defined type array{port: int} for $a[\'k\'] is always isset',
+            ],
+        ];
+
+        yield 'itemOfAnItemThatMayBeMissingMayBeMissing' => [
+            'code' => '<?php
+                    /** @param array<string, array{a: array{port: int}}> $a */
+                    function ofAGenericArray(array $a): void {
+                        if (isset($a["k"]["a"]["port"])) {
+                            echo "set";
+                        }
+
+                        $inner = $a["k"]["a"] ?? null;
+                        /** @psalm-check-type-exact $inner = array{port: int}|null */;
+                        $k = $a["k"] ?? null;
+                        /** @psalm-check-type-exact $k = array{a: array{port: int}}|null */;
+                    }
+
+                    /** @param array{k?: array{a: array{port: int}}} $a */
+                    function ofAnOptionalKey(array $a): void {
+                        if (isset($a["k"]["a"]["port"])) {
+                            echo "set";
+                        }
+
+                        $inner = $a["k"]["a"] ?? null;
+                        /** @psalm-check-type-exact $inner = array{port: int}|null */;
+                    }
+
+                    /** @param array{k: array{a: array{port?: int}}} $a */
+                    function ofARequiredKey(array $a): void {
+                        if (isset($a["k"]["a"]["port"])) {
+                            echo "set";
+                        }
+
+                        $inner = $a["k"]["a"] ?? null;
+                        /** @psalm-check-type-exact $inner = array{port?: int} */;
+                    }',
+            'expected_issues' => [
+                'DocblockTypeContradiction 30:50: Docblock-defined type array{port?: int} for $a[\'k\'][\'a\'] is always isset',
+                'RedundantConditionGivenDocblockType 30:34: Docblock-defined type array{port?: int} for $a[\'k\'][\'a\'] is always isset',
+            ],
+        ];
+    }
+
+    /**
+     * @param list<string> $expected_issues
+     */
     #[DataProvider('providerMixedIssuesOfATracedOffsetOfAMixedValue')]
     public function testMixedIssuesOfATracedOffsetOfAMixedValue(string $code, array $expected_issues): void
     {
@@ -601,6 +923,168 @@ final class IssetTest extends TestCase
                     function f(array $a): void {
                         $x = $a["a"] ?? 3;
                         /** @psalm-check-type-exact $x = 3 */
+                    }',
+            ],
+            'coalesceOfAnOffsetACheckDidNotProveSetIsNotRedundant' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function unsetSince(array $a): string {
+                        if (!isset($a["b"])) {
+                            return "";
+                        }
+                        unset($a["b"]);
+                        return $a["b"] ?? "";
+                    }
+                    /**
+                     * @param array<string, string> $a
+                     * @param array<string, string> $other
+                     */
+                    function replacedSince(array $a, array $other): string {
+                        if (!isset($a["b"])) {
+                            return "";
+                        }
+                        $a = $other;
+                        return $a["b"] ?? "";
+                    }
+                    /** @param array<string, string|null> $a */
+                    function overwrittenWithNull(array $a, ?string $s): string {
+                        if (!isset($a["b"])) {
+                            return "";
+                        }
+                        $a["b"] = $s;
+                        return $a["b"] ?? "";
+                    }
+                    /** @param array<string, string> $a */
+                    function inOneBranch(array $a, bool $c): string {
+                        if ($c && !isset($a["b"])) {
+                            return "";
+                        }
+                        return $a["b"] ?? "";
+                    }
+                    /** @param array<string, string> $a */
+                    function inOneBranch2(array $a, bool $c): string {
+                        if ($c) {
+                            if (!isset($a["b"])) {
+                                return "";
+                            }
+                        }
+                        return $a["b"] ?? "";
+                    }
+                    /** @param array<string, string|null> $a */
+                    function mayBeNull(array $a): string {
+                        if (!array_key_exists("b", $a)) {
+                            return "";
+                        }
+                        return $a["b"] ?? "";
+                    }
+                    /** @param array<string, string> $a */
+                    function inALoopThatChangesIt(array $a, int $n): void {
+                        if (!isset($a["b"])) {
+                            return;
+                        }
+                        while ($n-- > 0) {
+                            echo $a["b"] ?? "";
+                            unset($a["b"]);
+                        }
+                    }
+                    /** @param array<string, string> $a */
+                    function checkInALoopThatChangesIt(array $a, int $n): void {
+                        while ($n-- > 0) {
+                            if (isset($a["b"])) {
+                                echo "x";
+                            } else {
+                                $a["b"] = "y";
+                            }
+                            echo $a["b"] ?? "";
+                            unset($a["b"]);
+                        }
+                    }
+                    /** @param array<string, string> $a */
+                    function byReference(array $a): string {
+                        if (!isset($a["b"])) {
+                            return "";
+                        }
+                        $r = &$a;
+                        unset($r["b"]);
+                        return $a["b"] ?? "";
+                    }
+                    /** @param array<string, string> $a */
+                    function afterACall(array &$a): string {
+                        if (!isset($a["b"])) {
+                            return "";
+                        }
+                        clear($a);
+                        return $a["b"] ?? "";
+                    }
+                    /** @param array<string, string> $a */
+                    function clear(array &$a): void {
+                        $a = [];
+                    }
+
+                    final class Holder {
+                        /** @var array<string, int> */
+                        public array $a = [];
+                        /** @var array<string, int> */
+                        public static array $s = [];
+
+                        public function afterACall(): int {
+                            if (!isset($this->a["k"])) {
+                                return 0;
+                            }
+                            $this->reset();
+                            return $this->a["k"] ?? 0;
+                        }
+
+                        public function staticAfterACall(): int {
+                            if (!isset(self::$s["k"])) {
+                                return 0;
+                            }
+                            self::resetS();
+                            return self::$s["k"] ?? 0;
+                        }
+
+                        public function reset(): void {
+                            $this->a = [];
+                        }
+
+                        public static function resetS(): void {
+                            self::$s = [];
+                        }
+                    }',
+            ],
+            'issetOfAnOffsetOfAVariableTheConditionAssignsIsNotRedundant' => [
+                'code' => '<?php
+                    /** @param array{k?: int} $x */
+                    function a(array $x): int {
+                        if (($a = $x) && isset($a["k"])) {
+                            return $a["k"];
+                        }
+                        return 0;
+                    }
+                    /** @param array{k?: int} $x */
+                    function b(array $x, bool $c): int {
+                        if ($c && isset($x["k"])) {
+                            return $x["k"];
+                        }
+                        return 0;
+                    }
+                    /** @param array{k?: int} $x */
+                    function c(array $x): int {
+                        if (($a = $x) && isset($a["k"]) && $a["k"] > 0) {
+                            return $a["k"];
+                        }
+                        return 0;
+                    }
+                    /** @param array{k?: int} $x */
+                    function d(array $x): int {
+                        return (($a = $x) && isset($a["k"])) ? $a["k"] : 0;
+                    }
+                    /** @param array{k?: int} $x */
+                    function e(array $x): int {
+                        while (($a = $x) && isset($a["k"])) {
+                            return $a["k"];
+                        }
+                        return 0;
                     }',
             ],
             'variableANullsafeCallIsMadeOnIsReadInIssetMode' => [ // #14999
@@ -1286,37 +1770,6 @@ final class IssetTest extends TestCase
                             return $props["discoveryUri"];
                         }
                     }',
-            ],
-            'coalesceToNullComparedWithNullNarrowsTheCoalescedOffset' => [
-                'code' => '<?php
-                    final class Item {
-                        public function getName(): string {
-                            return "x";
-                        }
-                    }
-
-                    /** @param array<string, Item> $data */
-                    function repeated(array $data): string {
-                        if (($data["item"] ?? null) !== null) {
-                            return ($data["item"] ?? null)->getName();
-                        }
-                        return "";
-                    }
-
-                    /** @param array<string, Item> $data */
-                    function negated(array $data): string {
-                        if (($data["item"] ?? null) === null) {
-                            return "";
-                        }
-                        return $data["item"]->getName();
-                    }
-
-                    /** @var array<string, Item> $data */
-                    $data = [];
-                    $item = ($data["item"] ?? null) !== null ? ($data["item"] ?? null) : new Item();',
-                'assertions' => [
-                    '$item===' => 'Item',
-                ],
             ],
             'isTypeCheckOfACoalesceToNullNarrowsAPossiblyUndefinedVariable' => [
                 'code' => '<?php
@@ -4705,25 +5158,6 @@ final class IssetTest extends TestCase
                         return ($a["k"] ?? 0) !== 0 ? $a["k"] : "";
                     }',
             ],
-            'comparisonOfACoalesceWithItsDefaultIsNotRedundantAfterAnIsset' => [
-                'code' => '<?php
-                    /** @param array<string, string> $a */
-                    function afterAnIsset(array $a, bool $b): void
-                    {
-                        if (isset($a["k"]) && ($a["k"] ?? "") !== "") {
-                        }
-
-                        if ($b && isset($a["k"]) && $a["k"] !== "x" && ($a["k"] ?? "") !== "") {
-                        }
-                    }
-
-                    /** @param array<string, string> $a */
-                    function afterAnotherDefault(array $a): void
-                    {
-                        if (($a["k"] ?? "") !== "" && ($a["k"] ?? "0") !== "0") {
-                        }
-                    }',
-            ],
             'comparisonOfACoalesceWhoseDefaultAssignsTheLeftOperandNarrowsTheAssignedValue' => [
                 'code' => '<?php
                     function isDefault(?string $s): int
@@ -4815,135 +5249,6 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
-            ],
-            'itemOfAnItemThatMayBeMissingMayBeMissing' => [
-                'code' => '<?php
-                    /** @param array<string, array{a: array{port: int}}> $a */
-                    function ofAGenericArray(array $a): void {
-                        if (isset($a["k"]["a"]["port"])) {
-                            echo "set";
-                        }
-
-                        $inner = $a["k"]["a"] ?? null;
-                        /** @psalm-check-type-exact $inner = array{port: int}|null */;
-                        $k = $a["k"] ?? null;
-                        /** @psalm-check-type-exact $k = array{a: array{port: int}}|null */;
-                    }
-
-                    /** @param array{k?: array{a: array{port: int}}} $a */
-                    function ofAnOptionalKey(array $a): void {
-                        if (isset($a["k"]["a"]["port"])) {
-                            echo "set";
-                        }
-
-                        $inner = $a["k"]["a"] ?? null;
-                        /** @psalm-check-type-exact $inner = array{port: int}|null */;
-                    }
-
-                    /** @param array{k: array{a: array{port?: int}}} $a */
-                    function ofARequiredKey(array $a): void {
-                        if (isset($a["k"]["a"]["port"])) {
-                            echo "set";
-                        }
-
-                        $inner = $a["k"]["a"] ?? null;
-                        /** @psalm-check-type-exact $inner = array{port?: int} */;
-                    }',
-            ],
-            'itemThatMayBeMissingIsSetOnceCheckedOrWritten' => [
-                'code' => '<?php
-                    /** @param array<string, array{port?: int}> $a */
-                    function checkedWithIsset(array $a): void {
-                        if (!isset($a["k"]["port"])) {
-                            if (!isset($a["k"])) {
-                                return;
-                            }
-
-                            $k = $a["k"] ?? null;
-                            /** @psalm-check-type-exact $k = array{port?: int} */;
-                        }
-                    }
-
-                    /** @param array<string, array{port?: int}> $a */
-                    function checkedWithIsArray(array $a): void {
-                        if (!isset($a["k"]["port"])) {
-                            if (is_array($a["k"] ?? null)) {
-                                $k = $a["k"] ?? null;
-                                /** @psalm-check-type-exact $k = array{port?: int} */;
-                            }
-                        }
-                    }
-
-                    /** @param array<string, array{port: int}> $a */
-                    function checkedWithArrayKeyExists(array $a): void {
-                        if (!isset($a["k"]["port"])) {
-                            if (array_key_exists("k", $a)) {
-                                $k = $a["k"] ?? null;
-                                /** @psalm-check-type-exact $k = array{port: int} */;
-                            }
-                        }
-                    }
-
-                    /** @param array<string, array{port: int}> $a */
-                    function nestedOffsetWritten(array $a): void {
-                        if (!isset($a["k"]["port"])) {
-                            $a["k"]["port"] = 80;
-                        }
-
-                        $k = $a["k"] ?? null;
-                        /** @psalm-check-type-exact $k = array{port: int} */;
-                    }
-
-                    /** @param array<string, array{port: int}> $a */
-                    function written(array $a): void {
-                        if (!isset($a["k"]["port"])) {
-                            $a["k"] = ["port" => 80];
-                        }
-
-                        $k = $a["k"] ?? null;
-                        /** @psalm-check-type-exact $k = array{port: int} */;
-                    }',
-            ],
-            'itemThatMayBeMissingIsSetWhereItsNestedOffsetIs' => [
-                'code' => '<?php
-                    /** @param array<string, array{port: int}> $a */
-                    function checkedAgain(array $a): void {
-                        if (isset($a["k"]["port"])) {
-                            echo "set";
-                        }
-
-                        if (isset($a["k"]["port"])) {
-                            $k = $a["k"] ?? null;
-                            /** @psalm-check-type-exact $k = array{port: int} */;
-                        }
-                    }
-
-                    /** @param array<string, array{port: int}> $a */
-                    function leftWhereItIsNot(array $a): int {
-                        if (isset($a["k"]["port"])) {
-                            echo "set";
-                        }
-
-                        if (!isset($a["k"]["port"])) {
-                            return 0;
-                        }
-
-                        $k = $a["k"] ?? [];
-
-                        return $k["port"];
-                    }
-
-                    /** @param list<array{port: int}> $a */
-                    function atAVariableKeyOfAList(array $a, int $i): void {
-                        if (isset($a[$i]["port"])) {
-                            echo "set";
-                        }
-
-                        if (isset($a[$i]["port"])) {
-                            $k = $a[$i] ?? null;
-                            /** @psalm-check-type-exact $k = array{port: int} */;
-                        }
-                    }',
             ],
             'itemThatMayBeMissingIsSetOnceRead' => [
                 'code' => '<?php
@@ -6735,16 +7040,6 @@ final class IssetTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantConditionGivenDocblockType',
-            ],
-            'comparisonOfACoalesceWithADefaultTheLeftOperandCannotBeIsRedundantAfterAnIsset' => [
-                'code' => '<?php
-                    /** @param array<string, string> $a */
-                    function f(array $a): void
-                    {
-                        if (isset($a["k"]) && ($a["k"] ?? false) !== false) {
-                        }
-                    }',
-                'error_message' => 'RedundantCondition',
             ],
             'comparisonOfACoalesceWithAValueNeitherOperandCanBeIsRedundant' => [
                 'code' => '<?php
