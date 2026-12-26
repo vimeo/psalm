@@ -1396,6 +1396,8 @@ final class AssignmentAnalyzer
                 $assign_value,
                 $assign_value_type,
             );
+
+            self::analyzeWriteToVariableVariable($statements_analyzer, $context, $assign_var);
         } elseif ($assign_var instanceof PhpParser\Node\Expr\PropertyFetch) {
             self::analyzePropertyAssignment(
                 $statements_analyzer,
@@ -2123,6 +2125,25 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * A write to a variable variable (`$$name = ...`, `$$name[] = ...`, `f($$name)` by reference) may define any
+     * variable, so as after `extract()` a variable read later may be defined
+     */
+    public static function analyzeWriteToVariableVariable(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $target,
+    ): void {
+        while ($target instanceof ArrayDimFetch) {
+            $target = $target->var;
+        }
+
+        if ($target instanceof PhpParser\Node\Expr\Variable && !is_string($target->name)) {
+            self::markAllCapturedByRefWritten($statements_analyzer, $context);
+            $context->check_variables = false;
+        }
+    }
+
+    /**
      * A write the closure can't tie to a variable (`$$name = ...`, `extract()`) may change each variable it captured
      * by reference
      */
@@ -2264,6 +2285,8 @@ final class AssignmentAnalyzer
         self::checkGlobalsWrite($statements_analyzer, $stmt->expr, 'Cannot acquire reference to $GLOBALS');
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt->var);
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt->expr);
+        // `$x = &$$name` defines the variable it names too
+        self::analyzeWriteToVariableVariable($statements_analyzer, $context, $stmt->expr);
 
         // Usage through a reference held by a property or array item can't be tracked, so the referenced
         // variable counts as used, like the value of a regular assignment to one.
@@ -3051,6 +3074,7 @@ final class AssignmentAnalyzer
         // a condition holding the call is then known to assign the argument (see FormulaGenerator::getAssignedVarIds())
         $statements_analyzer->node_data->markWrittenByReference($stmt);
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt);
+        self::analyzeWriteToVariableVariable($statements_analyzer, $context, $stmt);
 
         $source = $statements_analyzer->getSource();
 
@@ -4469,8 +4493,7 @@ final class AssignmentAnalyzer
                 }
             }
 
-            // `$$name = ...` may write any variable
-            self::markAllCapturedByRefWritten($statements_analyzer, $context);
+            self::analyzeWriteToVariableVariable($statements_analyzer, $context, $assign_var);
         }
     }
 
