@@ -906,7 +906,7 @@ final class FixtureTestingEndToEndTest extends TestCase
 
         $process = $this->runTests(['--test', 'fixtures/Page.php']);
         $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
-        $this->assertStringContainsString('fixtures/Page.php:2:6:error - UndefinedClass', $process->getOutput());
+        $this->assertStringContainsString('fixtures/Page.php:2:6:error - UndefinedClass', $this->getOutput($process));
 
         // Psalm finds the class with the autoloader, as code outside the fixtures
         $input = var_export($this->path('fixtures/Input.php'), true);
@@ -928,7 +928,7 @@ final class FixtureTestingEndToEndTest extends TestCase
 
         $process = $this->runTests(['--taint-analysis', '--test', 'fixtures/Page.php', 'fixtures/Input.php']);
         $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
-        $this->assertStringContainsString('fixtures/Page.php:2:6:error - TaintedHtml', $process->getOutput());
+        $this->assertStringContainsString('fixtures/Page.php:2:6:error - TaintedHtml', $this->getOutput($process));
     }
 
     public function testExpectationsInATrait(): void
@@ -979,8 +979,8 @@ final class FixtureTestingEndToEndTest extends TestCase
 
         $process = $run();
         $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
-        $this->assertStringContainsString('Extra.php:3:44:error - ErrorCommentMismatch', $process->getOutput());
-        $this->assertStringContainsString('fixtures/Trait.php:5:9:error - AssertTypeMismatch', $process->getOutput());
+        $this->assertStringContainsString('Extra.php:3:44:error - ErrorCommentMismatch', $this->getOutput($process));
+        $this->assertStringContainsString('fixtures/Trait.php:5:9:error - AssertTypeMismatch', $this->getOutput($process));
 
         $this->assertRun(255, $extra, $run('fixtures/UsesExtra.php'));
         $this->assertRun(
@@ -1153,7 +1153,7 @@ final class FixtureTestingEndToEndTest extends TestCase
             $run('fixtures/nested', $resolve),
         );
 
-        symlink('../shared', $this->dir . '/support/linked');
+        symlink($this->dir . '/shared', $this->dir . '/support/linked');
         $this->assertRun(
             255,
             "support/linked:1:1:error - UncheckedTest: Psalm did not analyze shared/C.php $not_analyzed",
@@ -1182,7 +1182,7 @@ final class FixtureTestingEndToEndTest extends TestCase
         );
 
         $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
-        $this->assertStringContainsString('fixtures/nested/B.phtml:2:1:error - UndefinedFunction', $process->getOutput());
+        $this->assertStringContainsString('fixtures/nested/B.phtml:2:1:error - UndefinedFunction', $this->getOutput($process));
     }
 
     public function testAttributesOfADirectoryApplyToASelectedFile(): void
@@ -1384,15 +1384,21 @@ final class FixtureTestingEndToEndTest extends TestCase
         return json_decode((string) file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
     }
 
-    private function assertRun(int $exit_code, string $issues, Process $process): void
+    /**
+     * With paths relative to the project, and separated by a slash on Windows too
+     */
+    private function getOutput(Process $process): string
     {
-        $output = str_replace(
+        return str_replace(
             [$this->dir . DIRECTORY_SEPARATOR, 'fixtures\\', 'support\\', 'shared\\', 'more\\', 'linked\\', 'nested\\'],
             ['', 'fixtures/', 'support/', 'shared/', 'more/', 'linked/', 'nested/'],
             $process->getOutput(),
         );
+    }
 
-        $this->assertSame($issues, $output, $process->getErrorOutput());
+    private function assertRun(int $exit_code, string $issues, Process $process): void
+    {
+        $this->assertSame($issues, $this->getOutput($process), $process->getErrorOutput());
         $this->assertSame($exit_code, $process->getExitCode(), $process->getErrorOutput());
     }
 }
