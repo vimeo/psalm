@@ -19,6 +19,7 @@ use Psalm\Internal\Cli\OverlayExitGuard;
 use Psalm\Internal\Cli\Psalm;
 use Psalm\Internal\Cli\Psalter;
 use Psalm\Internal\Cli\Refactor;
+use Psalm\Internal\Cli\TestExitGuard;
 use Psalm\Internal\Fork\PsalmRestarter;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
@@ -179,8 +180,7 @@ final class CliUtils
                         . 'to specify a particular project to run Psalm on.';
                 }
 
-                fwrite(STDERR, $error_message . PHP_EOL);
-                exit(1);
+                self::rejectUsage($error_message);
             }
         }
 
@@ -197,20 +197,11 @@ final class CliUtils
         }
 
         if (!$autoloaders && !$in_phar) {
-            if (!$autoload_files) {
-                fwrite(STDERR, 'Failed to find a valid Composer autoloader' . "\n");
-            } else {
-                fwrite(
-                    STDERR,
-                    'Failed to find a valid Composer autoloader in ' . implode(', ', $autoload_files) . "\n",
-                );
-            }
-
-            fwrite(
-                STDERR,
-                'Please make sure you’ve run `composer install` in the current directory before using Psalm.' . "\n",
+            self::rejectUsage(
+                'Failed to find a valid Composer autoloader'
+                    . ($autoload_files ? ' in ' . implode(', ', $autoload_files) : '') . PHP_EOL
+                    . 'Please make sure you’ve run `composer install` in the current directory before using Psalm.',
             );
-            exit(1);
         }
 
         define('PSALM_VERSION', VersionUtils::getPsalmVersion());
@@ -547,6 +538,38 @@ final class CliUtils
     }
 
     /**
+     * The options given as --name= that don't require a value, like "--test=", which getOptions() leaves out
+     *
+     * @param list<string> $args the arguments, without the script name
+     * @param list<string> $short_options in the format of getopt(), one option per item, e.g. "c:"
+     * @param list<string> $long_options in the format of getopt()
+     * @return list<string>
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function getDroppedOptions(array $args, array $short_options, array $long_options): array
+    {
+        return self::parseOptions($args, $short_options, $long_options)[4];
+    }
+
+    /**
+     * Ends the process with 1, also in a test run: Psalm can't start with these arguments, this config or this
+     * installation
+     *
+     * @psalm-capabilities read-globals|write-globals|io
+     */
+    public static function rejectUsage(string $message): never
+    {
+        fwrite(STDERR, $message . PHP_EOL);
+
+        // only the psalm command loads it before the autoloaders, which may be what is missing
+        if (class_exists(TestExitGuard::class, false)) {
+            TestExitGuard::setExitStatus(1);
+        }
+
+        exit(1);
+    }
+
+    /**
      * Exits with code 1 when $args hold an option that isn't in $short_options or $long_options, or a long
      * option that requires a value but was given an empty one, like "--threads="
      *
@@ -595,10 +618,16 @@ final class CliUtils
      * @param list<string> $args
      * @param list<string> $short_options
      * @param list<string> $long_options
-     * @return array{array<string, false|list<false|string>|string>, list<string>, list<string>, list<string>} the
-     *      options like getopt() returns them, the options that aren't in $short_options and $long_options, like
+     * @return array{
+     *     array<string, false|list<false|string>|string>,
+     *     list<string>,
+     *     list<string>,
+     *     list<string>,
+     *     list<string>,
+     * } the options like getopt() returns them, the options that aren't in $short_options and $long_options, like
      *      "-z", the options that require a value but were given an empty one or none, like "--threads=" or a
-     *      trailing "--threads", and the arguments that are neither options nor their values
+     *      trailing "--threads", the arguments that are neither options nor their values, and the other options that
+     *      were given an empty value
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function parseOptions(array $args, array $short_options, array $long_options): array
@@ -607,6 +636,7 @@ final class CliUtils
         $unrecognised = [];
         $empty = [];
         $operands = [];
+        $dropped = [];
 
         for ($i = 0, $count = count($args); $i < $count; ++$i) {
             $arg = $args[$i];
@@ -639,6 +669,8 @@ final class CliUtils
                     // getopt() drops an option given as --name=
                     if ($arity === ':') {
                         $empty[] = '--' . $name;
+                    } else {
+                        $dropped[] = '--' . $name;
                     }
 
                     continue;
@@ -686,7 +718,7 @@ final class CliUtils
             }
         }
 
-        return [$options, $unrecognised, $empty, $operands];
+        return [$options, $unrecognised, $empty, $operands, $dropped];
     }
 
     /**
@@ -894,20 +926,17 @@ final class CliUtils
 
         foreach ($filtered_input_paths as $path_to_check) {
             if (str_starts_with($path_to_check, '-') && !in_array($path_to_check, $terminated_paths, true)) {
-                fwrite(STDERR, 'Invalid usage, expecting psalm [options] [file...]' . PHP_EOL);
-                exit(1);
+                self::rejectUsage('Invalid usage, expecting psalm [options] [file...]');
             }
 
             if (!file_exists($path_to_check)) {
-                fwrite(STDERR, 'Cannot locate ' . $path_to_check . PHP_EOL);
-                exit(1);
+                self::rejectUsage('Cannot locate ' . $path_to_check);
             }
 
             $path_to_check = realpath($path_to_check);
 
             if (!$path_to_check) {
-                fwrite(STDERR, 'Error getting realpath for file' . PHP_EOL);
-                exit(1);
+                self::rejectUsage('Error getting realpath for file');
             }
 
             $paths_to_check[] = $path_to_check;
@@ -982,12 +1011,10 @@ final class CliUtils
                         if (in_array($output_format, [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM], true)
                             || ($output_format === Report::TYPE_COMPACT && self::runningUnderAiAgent())
                         ) {
-                            fwrite(
-                                STDERR,
+                            self::rejectUsage(
                                 'Could not locate a config XML file in path ' . $current_dir
-                                    . '. Have you run \'psalm --init\' ?' . PHP_EOL,
+                                    . '. Have you run \'psalm --init\' ?',
                             );
-                            exit(1);
                         }
 
                         throw $e;
@@ -1002,12 +1029,8 @@ final class CliUtils
             }
         } catch (ConfigException | ConfigCreationException | UnexpectedValueException $e) {
             // Config throws an UnexpectedValueException if it can't read the composer.json of the project
-            fwrite(
-                STDERR,
-                $e->getMessage() . PHP_EOL,
-            );
             OverlayExitGuard::explain($e->getMessage());
-            exit(1);
+            self::rejectUsage($e->getMessage());
         } finally {
             Config::setAddCommandLinePaths(false);
         }
@@ -1140,11 +1163,7 @@ final class CliUtils
             try {
                 $project_analyzer->setPhpVersion($version, $source);
             } catch (UnexpectedValueException $e) {
-                fwrite(
-                    STDERR,
-                    $e->getMessage() . PHP_EOL,
-                );
-                exit(1);
+                self::rejectUsage($e->getMessage());
             }
         }
     }
@@ -1158,8 +1177,7 @@ final class CliUtils
     {
         if (isset($options['php-version'])) {
             if (!is_string($options['php-version'])) {
-                fwrite(STDERR, 'Expecting a version number in the format x.y' . PHP_EOL);
-                exit(1);
+                self::rejectUsage('Expecting a version number in the format x.y');
             }
 
             return [$options['php-version'], 'cli'];
