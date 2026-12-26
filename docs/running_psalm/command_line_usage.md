@@ -226,6 +226,17 @@ Data from the last run is stored in the *cache directory*, which may be set in [
 If you are running Psalm on a build server, you may want to configure the server to ensure that the cache directory
 is preserved between runs.
 
+Each change of `psalm.xml`, `composer.lock`, a plugin or Psalm itself starts new directories in the cache.
+After the report, a run deletes those that are no longer used, for a second or a tenth of its time, whichever is longer:
+
+```text
+~/.cache/psalm/<project>/file_cache/<key>    # deleted if 5 others were used later, or 14 days after the last run that wrote to it
+~/.cache/psalm/<project>/plugin-data         # what Psalm didn't write is kept
+~/.cache/psalm/<other project>               # deleted with the data of plugins 30 days after the last run that wrote to it
+```
+
+Runs with `--no-cache` or `--read-only-cache` and runs stopped by `--timeout` delete nothing. Reading a cache with `--read-only-cache` doesn't count as a use of it.
+
 ### Consolidating the cache
 
 `--consolidate-cache` merges the cache entries of the project into an index and a data file per cache, without analysing anything.

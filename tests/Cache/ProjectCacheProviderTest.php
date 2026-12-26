@@ -21,6 +21,7 @@ use function array_map;
 use function array_search;
 use function array_values;
 use function file_put_contents;
+use function gc_collect_cycles;
 use function microtime;
 use function mkdir;
 use function range;
@@ -51,6 +52,9 @@ final class ProjectCacheProviderTest extends TestCase
     #[Override]
     public static function tearDownAfterClass(): void
     {
+        // the last analyzer holds the lock of its cache directory, which removing the directory waits for
+        new ProjectAnalyzer(new TestConfig(), new Providers(new FakeFileProvider()));
+        gc_collect_cycles();
         Config::removeCacheDirectory(self::$cache_root);
 
         parent::tearDownAfterClass();
@@ -144,7 +148,7 @@ final class ProjectCacheProviderTest extends TestCase
         self::assertSame($stored, $read);
         self::assertSame($stored, $this->persistentProvider()->loadCustomTaints());
         $name = 'custom_taints_' . TaintKind::BUILTIN_TAINT_COUNT;
-        self::assertSame(['.', '..', $name, $name . '.lock'], scandir($this->cache_directory));
+        self::assertSame(['.', '..', $name, $name . '.lock', 'lock'], scandir($this->cache_directory));
     }
 
     public function testAMappingStoredWithFewerBuiltInTaintsIsNotRead(): void
