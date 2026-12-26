@@ -877,6 +877,9 @@ final class Psalm
                 || isset($options['consolidate-cache'])
                 => '--test cannot be combined with --set-baseline, --update-baseline, --clear-cache,'
                     . ' --clear-global-cache or --consolidate-cache',
+            // -f would replace the others
+            isset($options['f']) && CliUtils::getPathsToCheck(null, false) !== null
+                => '--test takes its paths with -f or as arguments, not both',
             default => null,
         };
 

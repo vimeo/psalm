@@ -15,6 +15,7 @@ use Psalm\Internal\Cli\TestExitGuard;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Json\Json;
+use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Issue\AssertTypeMismatch;
 use Psalm\Issue\ErrorCommentMismatch;
@@ -25,6 +26,7 @@ use function array_column;
 use function array_diff_key;
 use function array_filter;
 use function array_keys;
+use function array_pop;
 use function array_reverse;
 use function array_unique;
 use function count;
@@ -101,6 +103,9 @@ final class TestRun
     /** @var array<string, string> the project files that a run of a selection doesn't analyze */
     private array $left_out = [];
 
+    /** @var ?array<lowercase-string, true> the traits that classes in these files use */
+    private ?array $left_out_traits = null;
+
     /**
      * @param ?list<string> $selection the real paths of the files and directories to check, null for all
      */
@@ -135,7 +140,10 @@ final class TestRun
                 );
             }
 
-            $files = is_dir($path) ? $this->getFiles($path) : [$path];
+            // <projectFiles> may name a file with another extension
+            $files = is_dir($path)
+                ? [...$this->getFiles($path), ...self::getFilesInDirectory($project_files, $path)]
+                : [$path];
 
             if ($files === []) {
                 CliUtils::rejectUsage('There is no PHP file in ' . $path);
@@ -150,15 +158,22 @@ final class TestRun
             }
         }
 
-        $files = $this->selected + array_filter(
-            $project_files,
-            static fn(string $file): bool => self::isInDirectory($file, $support),
-        );
+        $files = $this->selected + self::getFilesInDirectory($project_files, $support);
         $this->left_out = array_diff_key($project_files, $files);
         // the issues that a suppression is for may need the whole project
         $this->codebase->track_unused_suppressions = false;
 
         return $files;
+    }
+
+    /**
+     * @param array<string, string> $files
+     * @return array<string, string>
+     * @psalm-pure
+     */
+    private static function getFilesInDirectory(array $files, string|false $directory): array
+    {
+        return array_filter($files, static fn(string $file): bool => self::isInDirectory($file, $directory));
     }
 
     /**
@@ -373,7 +388,7 @@ final class TestRun
 
     /**
      * Whether what this run didn't find on a line may take the files that it left out: an issue of the whole project,
-     * or the class that uses a trait
+     * or a class that uses the trait on that line
      */
     private function needsAllFiles(string $path, int $line, ?string $issue_type = null): bool
     {
@@ -399,7 +414,7 @@ final class TestRun
             $location = $storage?->stmt_location;
 
             if ($storage?->is_trait
-                && !isset($this->codebase->analyzer->used_traits[strtolower($name)])
+                && isset($this->getLeftOutTraits()[strtolower($storage->name)])
                 && $location !== null
                 && $location->file_path === $path
                 && $location->getLineNumber() <= $line
@@ -410,6 +425,40 @@ final class TestRun
         }
 
         return false;
+    }
+
+    /**
+     * @return array<lowercase-string, true>
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function getLeftOutTraits(): array
+    {
+        if ($this->left_out_traits !== null) {
+            return $this->left_out_traits;
+        }
+
+        $this->left_out_traits = [];
+        $queue = [];
+
+        foreach (ClassLikeStorageProvider::getAll() as $storage) {
+            if (!$storage->is_trait && isset($this->left_out[$storage->location->file_path ?? ''])) {
+                $queue[] = $storage;
+            }
+        }
+
+        while ($storage = array_pop($queue)) {
+            foreach ($storage->used_traits as $name) {
+                $trait = $this->codebase->classlikes->getStorageFor($name);
+                $name_lc = strtolower($trait->name ?? $name);
+
+                if ($trait !== null && !isset($this->left_out_traits[$name_lc])) {
+                    $this->left_out_traits[$name_lc] = true;
+                    $queue[] = $trait;
+                }
+            }
+        }
+
+        return $this->left_out_traits;
     }
 
     /**
