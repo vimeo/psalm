@@ -40,7 +40,7 @@ function typeToString($reflection_type, string $defaultType): string
     } elseif ($reflection_type instanceof ReflectionType) {
         $type = $reflection_type->__toString();
     } else {
-        throw new LogicException('Unexpected reflection class ' . get_class($reflection_type) . ' found.');
+        throw new LogicException('Unexpected reflection class ' . $reflection_type::class . ' found.');
     }
 
     // Union members already include null; mixed and null also need no nullable suffix.
