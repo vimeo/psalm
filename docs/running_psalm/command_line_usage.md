@@ -168,6 +168,7 @@ assertType('int', $one); // AssertTypeMismatch: Expected int, actual 1
 
 - Declarations the fixtures share go into `support/` next to `fixtures/`. Add it to `<projectFiles>` too.
 - Comments and `assertType()` calls count in every file of `<projectFiles>`. In `fixtures/` and `support/`, a file Psalm didn't analyze fails the run.
+- Psalm doesn't follow links to directories by itself. Include them with `<directory name="fixtures" resolveSymlinks="true"/>`, or a link in `fixtures/` or `support/` to a directory with PHP files fails the run.
 - The baseline isn't used, the scan caches are. Add `--no-cache` if a hook that runs during the scan is outside the directory of the plugin class.
 - File paths, `--timeout`, `--init`, `--init-ci` and the options that write a baseline, or clear or consolidate the cache, are refused with exit status `1`.
 - An `exit()` in your code or in a plugin doesn't hide a failure, also in a shutdown function. An `exit()` in a destructor can: it replaces the exit status of the run.
