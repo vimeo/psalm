@@ -699,6 +699,38 @@ final class ImmutableAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'annotatedMethodsFillingANewObjectOfAnImmutableClass' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Foo {
+                        public function __construct(private string $data) {}
+
+                        /**
+                         * @param array{data: string} $data
+                         * @psalm-capabilities read-props|write-this-props
+                         */
+                        public function __unserialize(array $data): void {
+                            $this->data = $data["data"];
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __wakeup(): void {
+                            $this->data = "woken up";
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __clone(): void {
+                            $this->data = "cloned";
+                        }
+
+                        public function getData(): string {
+                            return $this->data;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'allowMethodOverriding' => [
                 'code' => '<?php
                     class A {
@@ -1337,6 +1369,31 @@ final class ImmutableAnnotationTest extends TestCase
                      */
                     final class NotReallyImmutableClass extends MutableParent {}',
                 'error_message' => 'MutableDependency',
+            ],
+            'annotatedMethodWritingItsObjectInAnImmutableClass' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Foo {
+                        private int $count = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(array $data): void {
+                            $this->count = count($data);
+                        }
+                    }',
+                'error_message' => 'set is marked @psalm-capabilities read-props|write-this-props but its containing class',
+                'error_levels' => ['InaccessibleProperty'],
+            ],
+            'annotatedUnserializeDoingIoInAnImmutableClass' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Foo {
+                        /** @psalm-capabilities read-props|write-this-props|io */
+                        public function __unserialize(array $data): void {
+                            echo count($data);
+                        }
+                    }',
+                'error_message' => '__unserialize is marked @psalm-capabilities read-props|write-this-props|io but its containing class',
             ],
             'mutationInPropertyAssignment' => [
                 'code' => '<?php

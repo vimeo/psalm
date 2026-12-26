@@ -1296,7 +1296,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         if ($storage instanceof MethodStorage
             && $storage->has_mutations_annotation
-            && !Capabilities::allowsAnyOf($storage->containing_class_capabilities, $storage->capabilities)
+            && !Capabilities::allowsAnyOf(
+                $storage->containing_class_capabilities
+                    // they fill the properties of an object nothing else has yet
+                    | (in_array($storage->cased_name, ['__construct', '__unserialize', '__wakeup', '__clone'], true)
+                        ? Capabilities::WRITE_THIS_PROPS | Capabilities::WRITE_REFS
+                        : Capabilities::NONE),
+                $storage->capabilities,
+            )
         ) {
             IssueBuffer::maybeAdd(
                 new ImpureFunctionCall(
