@@ -272,17 +272,22 @@ final class TemplateStandinTypeReplacer
     /**
      * Only one of the alternatives of a union gives an argument its type, the one that binds the template deepest: `1`
      * rather than `list{1}` for `T|iterable<T>`. The items of `array{T, list<T>}` are all there, so the depths don't
-     * choose between them.
+     * choose between them. And the `null` given for `T|null` is the `null` of the union: it binds `T` only if no other
+     * argument does.
      *
      * @param array<string, array<string, array<int, array{Atomic, list<Atomic>, ?Union}>>> $bound_sources
      * @param array<string, array<string, list<array{Atomic, TemplateBound, int}>>> $repeated_bounds the bounds the
      *     alternatives found again, with their depth
      */
-    private static function markBoundsWithDeeperAlternative(
+    private static function markBoundsWithAlternative(
+        Codebase $codebase,
         TemplateResult $template_result,
         array $bound_sources,
         array $repeated_bounds,
+        Union $union_type,
     ): void {
+        $alternatives = $union_type->getAtomicTypes();
+
         foreach ($bound_sources as $template_name => $sources_by_class) {
             foreach ($sources_by_class as $defining_class => $sources_by_offset) {
                 $max_depth = 0;
@@ -295,12 +300,21 @@ final class TemplateStandinTypeReplacer
                     $max_depth = max($max_depth, $bound_depth);
                 }
 
-                foreach ($sources_by_offset as $offset => [$source_atomic]) {
+                foreach ($sources_by_offset as $offset => [$source_atomic, , $source_input]) {
                     $bound = $template_result->lower_bounds[$template_name][$defining_class][$offset] ?? null;
 
                     if ($bound === null) {
                         continue;
                     }
+
+                    $bound->taken_by_another_atom = $source_atomic instanceof TTemplateParam
+                        && $source_input !== null
+                        && self::withoutInputOfTemplateFreeAtomics(
+                            $codebase,
+                            $template_result,
+                            $source_input,
+                            $alternatives,
+                        ) === null;
 
                     $alternative = spl_object_id($source_atomic);
                     $bounds_by_alternative[$alternative][] = $bound;
@@ -474,19 +488,17 @@ final class TemplateStandinTypeReplacer
 
     /**
      * An input atom contained by a template-free atom of the union, `'a'` for `string`, is that atom's and
-     * not the template's, unless
-     * - it is also contained by an atom that holds a template (`class-string<T>`, `iterable<T>`), which it
-     *   binds, or
-     * - it is all that is left (`notString("only")` binds `'only'`)
+     * not the template's, unless it is also contained by an atom that holds a template (`class-string<T>`,
+     * `iterable<T>`), which it binds. Null if nothing is left
      *
      * @param array<string, Atomic> $original_atomic_types
      */
-    private static function removeInputOfTemplateFreeAtomics(
+    private static function withoutInputOfTemplateFreeAtomics(
         Codebase $codebase,
         TemplateResult $template_result,
         Union $other_input_type,
         array $original_atomic_types,
-    ): Union {
+    ): ?Union {
         $template_free_atomic_types = [];
         $templated_atomic_types = [];
 
@@ -508,7 +520,27 @@ final class TemplateStandinTypeReplacer
             static fn(Atomic $input_atomic_type): bool
                 => self::isContainedByAny($codebase, $input_atomic_type, $template_free_atomic_types)
                     && !self::isContainedByAny($codebase, $input_atomic_type, $templated_atomic_types),
-        ) ?? $other_input_type;
+        );
+    }
+
+    /**
+     * The input without what the template-free atoms of the union take, unless it is all that is left
+     * (`notString("only")` binds `'only'`)
+     *
+     * @param array<string, Atomic> $original_atomic_types
+     */
+    private static function removeInputOfTemplateFreeAtomics(
+        Codebase $codebase,
+        TemplateResult $template_result,
+        ?Union $input_type,
+        array $original_atomic_types,
+    ): ?Union {
+        return $input_type === null ? null : self::withoutInputOfTemplateFreeAtomics(
+            $codebase,
+            $template_result,
+            $input_type,
+            $original_atomic_types,
+        ) ?? $input_type;
     }
 
     /**
@@ -595,14 +627,12 @@ final class TemplateStandinTypeReplacer
                     && !$original_atomic_types[$key] instanceof TTemplateParam,
             );
 
-            if ($other_input_type) {
-                $other_input_type = self::removeInputOfTemplateFreeAtomics(
-                    $codebase,
-                    $template_result,
-                    $other_input_type,
-                    $original_atomic_types,
-                );
-            }
+            $other_input_type = self::removeInputOfTemplateFreeAtomics(
+                $codebase,
+                $template_result,
+                $other_input_type,
+                $original_atomic_types,
+            );
 
             // a bare template takes only the input atoms no other atom matches; an atom holding the template takes
             // the matched ones below, at the bare template's depth
@@ -699,9 +729,7 @@ final class TemplateStandinTypeReplacer
                 $bound_sources,
             );
 
-            if ($atom_bound_counts !== null
-                && count($template_result->repeated_lower_bounds) > $repeated_count
-            ) {
+            if ($atom_bound_counts !== null) {
                 foreach (array_slice($template_result->repeated_lower_bounds, $repeated_count) as [$name, $class, $bound]) {
                     $repeated_bounds[$name][$class][] = [
                         $atomic_type,
@@ -717,7 +745,7 @@ final class TemplateStandinTypeReplacer
             self::keepBoundsBesideContainers($template_result, $bound_sources, $repeated_bounds, $depth);
         }
 
-        self::markBoundsWithDeeperAlternative($template_result, $bound_sources, $repeated_bounds);
+        self::markBoundsWithAlternative($codebase, $template_result, $bound_sources, $repeated_bounds, $union_type);
 
         self::dropEqualityBoundsSubsumedByCovariantBounds($codebase, $template_result, $bound_sources);
 
@@ -3679,6 +3707,18 @@ final class TemplateStandinTypeReplacer
         // a purity template must allow everything each position it was inferred from requires, however deep
         if (self::areAllPurityBounds($lower_bounds)) {
             return $lower_bounds;
+        }
+
+        $own_bounds = array_values(array_filter(
+            $lower_bounds,
+            static fn(TemplateBound $bound): bool => !$bound->taken_by_another_atom,
+        ));
+
+        if ($own_bounds !== [] && array_any(
+            $own_bounds,
+            static fn(TemplateBound $bound): bool => $bound->arg_offset !== null && !$bound->type->isNever(),
+        )) {
+            $lower_bounds = $own_bounds;
         }
 
         usort(

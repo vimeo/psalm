@@ -10925,6 +10925,383 @@ final class FunctionTemplateTest extends TestCase
                     '$by_ref===' => '5|string',
                 ],
             ],
+            'nullOfAnOutputParameterDoesNotBindTheTemplateAnotherArgumentBinds' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param callable(): T $make
+                     * @return T
+                     */
+                    function lazy(mixed &$slot, callable $make): mixed {
+                        return $slot ??= $make();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param T $value
+                     * @return T
+                     */
+                    function put(mixed &$slot, mixed $value): mixed {
+                        return $slot = $value;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @param T|null $slot
+                     * @return T
+                     */
+                    function putLast(mixed $value, mixed &$slot): mixed {
+                        return $slot = $value;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|null $first
+                     * @param T|null $second
+                     * @param T $value
+                     * @return T
+                     */
+                    function putBoth(mixed &$first, mixed &$second, mixed $value): mixed {
+                        return $first = $second = $value;
+                    }
+
+                    final class User {}
+
+                    /** @var User|null $user */
+                    $user = null;
+                    $a = $b = $c = $d = $e = $f = null;
+
+                    $lazy_undefined = lazy($undefined_user, fn() => new User);
+                    $lazy_null = lazy($a, fn() => 1);
+                    $lazy_nullable = lazy($user, fn() => new User);
+                    $put_undefined = put($undefined, 1);
+                    $put_null = put($b, 1);
+                    $named = put(value: 1, slot: $c);
+                    $last_undefined = putLast(1, $undefined_last);
+                    $last_null = putLast(1, $d);
+                    $both = putBoth($e, $f, 1);',
+                'assertions' => [
+                    '$lazy_undefined===' => 'User',
+                    '$lazy_null===' => '1',
+                    '$lazy_nullable===' => 'User',
+                    '$put_undefined===' => '1',
+                    '$put_null===' => '1',
+                    '$named===' => '1',
+                    '$last_undefined===' => '1',
+                    '$last_null===' => '1',
+                    '$both===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullOfAnOutputParameterDoesNotBindTheTemplateOfAMethod' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Slot {
+                        /**
+                         * @param T|null $slot
+                         * @param T $value
+                         */
+                        public function __construct(mixed &$slot, public mixed $value) {
+                            $slot = $value;
+                        }
+
+                        /**
+                         * @template U
+                         * @param U|null $slot
+                         * @param callable(): U $make
+                         * @return U
+                         */
+                        public static function lazy(mixed &$slot, callable $make): mixed {
+                            return $slot ??= $make();
+                        }
+
+                        /**
+                         * @template U
+                         * @param U|null $slot
+                         * @param U $value
+                         * @return U
+                         */
+                        public function put(mixed &$slot, mixed $value): mixed {
+                            return $slot = $value;
+                        }
+                    }
+
+                    $a = $d = null;
+                    $static = Slot::lazy($a, fn() => 1);
+                    $object = new Slot($b, "a");
+                    $method = $object->put($c, 1);
+                    $named = $object->put(value: 1, slot: $d);',
+                'assertions' => [
+                    '$static===' => '1',
+                    '$object' => 'Slot<string>',
+                    '$method===' => '1',
+                    '$named===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullOfAnOutputParameterDoesNotBindTheTemplateItsOutTypeNames' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param T $value
+                     * @param-out T $slot
+                     */
+                    function fill(mixed &$slot, mixed $value): void {
+                        $slot = $value;
+                    }
+
+                    $null = null;
+                    fill($null, 1);
+                    fill($undefined, 1);',
+                'assertions' => [
+                    '$null===' => '1',
+                    '$undefined===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullOfAnOutputParameterDoesNotBindTheTemplateAnUnpackedArgumentOrADefaultBinds' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param T ...$values
+                     * @return T
+                     */
+                    function putFirst(mixed &$slot, mixed ...$values): mixed {
+                        return $slot = $values[0];
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param T $value
+                     * @return T
+                     */
+                    function putDefault(mixed &$slot, mixed $value = 5): mixed {
+                        return $slot = $value;
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    $unpacked = putFirst($a, ...$ints);
+                    $unpacked_null = putFirst(...[null, 1]);
+                    $default = putDefault($b);',
+                'assertions' => [
+                    '$unpacked===' => 'int',
+                    '$unpacked_null===' => '1',
+                    '$default===' => '5',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullOfAnOutputParameterBindsTheTemplateNoOtherArgumentGivesAValue' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @return list<T>
+                     */
+                    function get(mixed &$slot): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|null $first
+                     * @param T|null $second
+                     * @return list<T>
+                     */
+                    function getEither(mixed &$first, mixed &$second): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param list<T> $values
+                     * @return list<T>
+                     */
+                    function getOrFirst(mixed &$slot, array $values): array {
+                        return [];
+                    }
+
+                    $a = $b = null;
+                    $undefined = get($undefined_slot);
+                    $null = get($a);
+                    $either = getEither($b, $undefined_second);
+                    $empty = getOrFirst($undefined_first, []);',
+                'assertions' => [
+                    '$undefined===' => 'list<null>',
+                    '$null===' => 'list<null>',
+                    '$either===' => 'list<null>',
+                    '$empty===' => 'list<null>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentAnotherAtomOfTheUnionTakesDoesNotBindTheTemplateAnotherArgumentBinds' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|null $value
+                     * @param callable(): T $make
+                     * @return T
+                     */
+                    function valueOr(mixed $value, callable $make): mixed {
+                        return $value ?? $make();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|false $value
+                     * @param T $default
+                     * @return list<T>
+                     */
+                    function unlessFalse(mixed $value, mixed $default): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|string|int $value
+                     * @param T $default
+                     * @return list<T>
+                     */
+                    function unlessScalar(mixed $value, mixed $default): array {
+                        return [];
+                    }
+
+                    class Animal {}
+                    final class Dog extends Animal {}
+                    final class Cat extends Animal {}
+
+                    /**
+                     * @template T
+                     * @param T|Animal $value
+                     * @param T $default
+                     * @return list<T>
+                     */
+                    function unlessAnimal(mixed $value, mixed $default): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T|class-string<T>|string $value
+                     * @param T $default
+                     * @return list<T>
+                     */
+                    function instances(mixed $value, object $default): array {
+                        return [];
+                    }
+
+                    /** @var int|string $scalar */
+                    $scalar = 1;
+                    $null = valueOr(null, fn() => 1);
+                    $false = unlessFalse(false, 1);
+                    $both_false = unlessFalse(false, false);
+                    $literal = unlessScalar("a", 1.5);
+                    $both_atoms = unlessScalar($scalar, 1.5);
+                    $both_literal = unlessScalar("a", "a");
+                    $not_taken = unlessScalar(true, 1.5);
+                    $subclass = unlessAnimal(new Dog, 1);
+                    $class_string = instances(Dog::class, new Cat);',
+                'assertions' => [
+                    '$null===' => '1',
+                    '$false===' => 'list<1>',
+                    '$both_false===' => 'list<false>',
+                    '$literal===' => 'list<float(1.5)>',
+                    '$both_atoms===' => 'list<float(1.5)>',
+                    '$both_literal===' => "list<'a'>",
+                    '$not_taken===' => 'list<float(1.5)|true>',
+                    '$subclass===' => 'list<1>',
+                    '$class_string' => 'list<Cat|Dog>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullOfAnOutputParameterDoesNotBindTheParameterOfAClosure' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param T $value
+                     * @param callable(T): void $callback
+                     */
+                    function fillAndCall(mixed &$slot, mixed $value, callable $callback): void {
+                        $slot = $value;
+                        $callback($value);
+                    }
+
+                    $slot = null;
+                    fillAndCall($slot, 1, function ($value): void {
+                        /** @psalm-check-type-exact $value = 1 */
+                        echo $value;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullAnotherArgumentGivesBindsTheTemplateOfAnOutputParameter' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param T ...$values
+                     * @return T
+                     */
+                    function putFirst(mixed &$slot, mixed ...$values): mixed {
+                        return $slot = $values[0];
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $first
+                     * @param T $second
+                     * @return T
+                     */
+                    function pick(mixed &$first, mixed $second): mixed {
+                        return $first ?? $second;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|list<T>|null $first
+                     * @param T $second
+                     * @return T
+                     */
+                    function pickFromList(mixed &$first, mixed $second): mixed {
+                        return is_array($first) ? $first[0] : $second;
+                    }
+
+                    /** @var int|null $nullable */
+                    $nullable = null;
+                    /** @var list<null> $nulls */
+                    $nulls = [];
+                    $a = null;
+
+                    $only_null = putFirst($undefined, null);
+                    $null_and_int = putFirst($undefined_slot, null, 1);
+                    $nullable_int = putFirst($undefined_first, $nullable);
+                    $bare = pick($a, 1);
+                    $list = pickFromList($nulls, 1);',
+                'assertions' => [
+                    '$only_null===' => 'null',
+                    '$null_and_int===' => '1|null',
+                    '$nullable_int===' => 'int|null',
+                    '$bare===' => '1|null',
+                    '$list===' => '1|null',
+                ],
+                'ignored_issues' => ['MixedReturnStatement'],
+                'php_version' => '8.0',
+            ],
             'keyOfANonEmptyArrayOrMixedIsNotNull' => [
                 'code' => '<?php
                     /**
