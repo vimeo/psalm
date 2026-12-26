@@ -6512,15 +6512,10 @@ final class ArgumentsAnalyzer
         array $function_params,
         string $param_name,
     ): PhpParser\Node\Expr|false|null {
-        $param_offset = null;
-
-        foreach ($function_params as $offset => $param) {
-            if ($param->name === $param_name) {
-                $param_offset = $offset;
-
-                break;
-            }
-        }
+        $param_offset = array_find_key(
+            $function_params,
+            static fn(FunctionLikeParameter $param): bool => $param->name === $param_name,
+        );
 
         $position = 0;
 
