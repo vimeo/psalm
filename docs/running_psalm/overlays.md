@@ -69,7 +69,7 @@ Overlays go only with options that configure the analysis and its output. Psalm 
 
 ```bash
 vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --threads=4 --output-format=json  # answers
-vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --no-file-cache                    # answers: needed when --record-references ran with it
+vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --no-reflection-cache              # answers: needed when --record-references ran with it
 vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --report=psalm.sarif               # exit 255: writes a file
 vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --no-reference-cache               # exit 255: the reference index is in that cache
 ```

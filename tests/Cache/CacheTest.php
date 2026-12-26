@@ -995,8 +995,8 @@ final class CacheTest extends TestCase
     }
 
     /**
-     * A writer that died mid-write leaves a file that is empty or shorter than it declares. Reading,
-     * consolidating and checking for changes must treat it as a miss and not throw.
+     * A writer that died mid-write leaves a file that is empty or shorter than it declares. Reading and
+     * checking for changes must treat it as a miss and not throw.
      */
     #[DataProvider('provideUnusableEntries')]
     public function testUnusableEntryIsAMiss(string $entry): void
@@ -1010,10 +1010,18 @@ final class CacheTest extends TestCase
         self::assertNull($provider->loadStatementsFromCache(self::KEY, null));
         self::assertNull($provider->loadStatementsFromCache(self::KEY, 'the hash'));
         self::assertTrue($provider->hasChanged(self::KEY, 'the hash'));
+    }
 
-        $provider->consolidate();
+    #[DataProvider('provideUnusableEntries')]
+    public function testUnusableEntryIsNotConsolidated(string $entry): void
+    {
+        $cache = $this->newCache();
+        $cache->saveItem(self::KEY, 'item', 'the hash');
+        file_put_contents($this->entryPath(), $entry);
 
-        self::assertNull($this->newParserCacheProvider()->getHash(self::KEY));
+        $cache->consolidate();
+
+        self::assertFalse($this->newCache()->hasItem(self::KEY));
     }
 
     /**

@@ -42,9 +42,14 @@ class ParserCacheProvider
      */
     private ?Cache $libraryStubCache = null;
 
+    /**
+     * @param bool $keep_statements_on_disk a process that compares files with their previous contents needs it. For the
+     *     others it isn't worth the disk space: parsing every file takes about 2 % of the CPU time of a run.
+     */
     public function __construct(
         private readonly Config $config,
         private readonly CacheMode $mode = CacheMode::Persistent,
+        bool $keep_statements_on_disk = true,
     ) {
         // the statements of a file depend on its contents, the parser and the PHP version (see Config::computeHash()),
         // not on the installed packages
@@ -53,7 +58,12 @@ class ParserCacheProvider
             ...Cache::hashFiles([__DIR__ . DIRECTORY_SEPARATOR . 'StatementsProvider.php']),
         ];
 
-        $this->stmtCache = new Cache($config, self::PARSER_CACHE_DIRECTORY, $deps, $mode);
+        $this->stmtCache = new Cache(
+            $config,
+            self::PARSER_CACHE_DIRECTORY,
+            $deps,
+            $keep_statements_on_disk ? $mode : CacheMode::Memory,
+        );
     }
 
     /**
@@ -84,17 +94,6 @@ class ParserCacheProvider
             [PHP_PARSER_VERSION, ...Cache::hashFiles([dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'Config.php'])],
             $this->mode,
         );
-    }
-
-    public function consolidate(): void
-    {
-        $this->stmtCache->consolidate();
-    }
-
-    /** @see Cache::isCold() */
-    public function isCold(): bool
-    {
-        return $this->stmtCache->isCold();
     }
 
     /**

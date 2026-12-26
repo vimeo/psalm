@@ -1,13 +1,12 @@
 # Caching
 
-Psalm stores what it parsed and scanned in the *cache directory*. The next run does not parse and scan a file again if the file did not change. Every run still analyses all files.
+Psalm stores what it scanned in the *cache directory*. The next run does not scan a file again if the file did not change. Every run still analyses all files.
 
 [`cacheDirectory`](configuration.md#cachedirectory) sets the directory. The default is usually `~/.cache/psalm`, which all projects share:
 
 ```text
 ~/.cache/psalm/
     0123456789abcdef/             # a project, named after a hash of its path
-        php-parser/<key>/         # the parsed files
         file_cache/<key>/         # the declarations of each file
         classlike_cache/<key>/    # the classes, interfaces, traits and enums
         file_reference/<key>/     # the references and issues of the last run
@@ -20,13 +19,13 @@ Psalm stores what it parsed and scanned in the *cache directory*. The next run d
 
 A change of a PHP file replaces the entries of that file. Other changes start a new, empty `<key>` directory:
 
-| Change | `php-parser` | `file_cache`, `classlike_cache` | `file_reference` |
-|---|---|---|---|
-| `composer.lock` | kept | new | new |
-| the code of a plugin | kept | new | kept |
-| `--no-taint-analysis` (or `--taint-analysis`, if the config turns it off) added or removed | kept | new | kept |
-| `psalm.xml` (even a comment), `--error-level`, `--php-version` | new | new | new |
-| the version of Psalm, the loaded PHP extensions, the [`compressor`](configuration.md#compressor) | new | new | new |
+| Change | `file_cache`, `classlike_cache` | `file_reference` |
+|---|---|---|
+| `composer.lock` | new | new |
+| the code of a plugin | new | kept |
+| `--no-taint-analysis` (or `--taint-analysis`, if the config turns it off) added or removed | new | kept |
+| `psalm.xml` (even a comment), `--error-level`, `--php-version` | new | new |
+| the version of Psalm, the loaded PHP extensions, the [`compressor`](configuration.md#compressor) | new | new |
 
 Psalm keeps the old directories for a while. If you switch back to a branch with another `composer.lock`, Psalm finds its cache again.
 

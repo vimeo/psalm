@@ -102,7 +102,7 @@ final class ProjectBootstrap
             $reflection_cache = isset($options['no-reflection-cache']) ? CacheMode::Memory : $mode;
             $providers = new Providers(
                 new FileProvider,
-                new ParserCacheProvider($config, $file_cache),
+                new ParserCacheProvider($config, $file_cache, false),
                 new FileStorageCacheProvider($config, Composer::getLockFile($current_dir), $reflection_cache),
                 new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir), $reflection_cache),
                 isset($options['no-reference-cache'])

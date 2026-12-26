@@ -744,8 +744,7 @@ final class OverlayCommand
 
     private static function hasColdCache(Codebase $codebase): bool
     {
-        return $codebase->statements_provider->parser_cache_provider?->isCold() === true
-            || $codebase->file_storage_provider->cache?->isCold() === true
+        return $codebase->file_storage_provider->cache?->isCold() === true
             || $codebase->classlike_storage_provider->cache?->isCold() === true
             || $codebase->file_reference_provider->cache?->isCold() === true;
     }

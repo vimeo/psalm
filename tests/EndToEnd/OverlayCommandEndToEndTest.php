@@ -1465,11 +1465,11 @@ final class OverlayCommandEndToEndTest extends OverlayEndToEndTestCase
     {
         $this->writeFiles(['A.php' => self::A, 'B.php' => self::B]);
         $this->recordReferences();
-        // what another version of Psalm finds: no parser cache of its own
-        $parser_caches = glob($this->project . '/cache/*/php-parser', GLOB_ONLYDIR);
-        $this->assertNotFalse($parser_caches);
-        $this->assertCount(1, $parser_caches);
-        self::removeDirectory($parser_caches[0]);
+        // what another version of Psalm finds: no storage cache of its own
+        $file_caches = glob($this->project . '/cache/*/file_cache', GLOB_ONLYDIR);
+        $this->assertNotFalse($file_caches);
+        $this->assertCount(1, $file_caches);
+        self::removeDirectory($file_caches[0]);
 
         $this->assertSame(
             ['references_not_recorded', 'The cache has nothing for this config and this version of Psalm: run '

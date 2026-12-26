@@ -227,7 +227,7 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
         }
 
         $this->assertNotSame([], $issues);
-        foreach (['php-parser', 'file_cache', 'classlike_cache', 'file_reference'] as $cache) {
+        foreach (['file_cache', 'classlike_cache', 'file_reference'] as $cache) {
             $keys = glob($this->project . "/cache/*/$cache/*", GLOB_ONLYDIR);
             $this->assertNotFalse($keys);
             // the lock file of a directory outlives its entries by one run
@@ -291,6 +291,18 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
         $this->assertGreaterThan(1, filemtime($directory . '/lock'));
     }
 
+    public function testParsedFilesAreNotStored(): void
+    {
+        $this->writeConfig();
+        file_put_contents($this->project . '/src/A.php', "<?php\n\nfinal class A extends B {}\n");
+
+        $this->assertNotSame([], $this->psalm([]));
+
+        $this->assertCount(1, (array) glob($this->project . '/cache/*/file_cache', GLOB_ONLYDIR));
+        $this->assertSame([], glob($this->project . '/cache/*/php-parser'));
+        $this->assertWarmIsCold([]);
+    }
+
     /** It waits for the processes that use the cache, which must not include itself */
     public function testClearCacheDeletesTheDirectoryOfTheProject(): void
     {
@@ -320,7 +332,7 @@ final class PsalmCacheKeyEndToEndTest extends TestCase
             self::agentEnvVarsToUnset(),
         )->mustRun();
 
-        foreach (['php-parser', 'file_cache', 'classlike_cache', 'file_reference'] as $cache) {
+        foreach (['file_cache', 'classlike_cache', 'file_reference'] as $cache) {
             $keys = glob($this->project . "/cache/*/$cache/*", GLOB_ONLYDIR);
             $this->assertNotFalse($keys);
             $this->assertCount(1, $keys, $cache);

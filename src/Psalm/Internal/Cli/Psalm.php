@@ -1393,7 +1393,6 @@ final class Psalm
         if ($config->getCacheDirectory() !== null) {
             // the caches that a run with these options uses
             $providers = ProjectBootstrap::initProviders($options, $config, $current_dir);
-            $providers->parser_cache_provider?->consolidate();
             $providers->file_storage_provider->cache?->consolidate();
             $providers->classlike_storage_provider->cache?->consolidate();
             $providers->file_reference_provider->cache?->consolidate();
@@ -1964,8 +1963,7 @@ final class Psalm
                 Experimental. Also records which files depend on which, for overlay analysis (see --overlay).
 
             --no-file-cache
-                Runs Psalm without using caching every single file for later diffing.
-                This reduces the space Psalm uses on disk and file I/O.
+                Runs Psalm without caching which classes the stubs of libraries declare.
 
         Overlay analysis (see https://psalm.dev/docs/running_psalm/overlays/):
             --overlay=ORIGINAL=REPLACEMENT
