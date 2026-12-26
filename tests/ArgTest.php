@@ -339,8 +339,9 @@ final class ArgTest extends TestCase
                     . ' but array{id: int, typo: string} provided'
                     . "\n  extra key 'typo'",
                 // the shape that fits has the key
+                // one shape of the union fits
                 'Argument 1 of tab expects array{a: int, b: int, t: string},'
-                    . ' but array{a: int, b: int, t: \'x\'}|array{a: int, t: \'y\'} provided'
+                    . ' but possibly different type array{a: int, b: int, t: \'x\'}|array{a: int, t: \'y\'} provided'
                     . "\n  key 'b' is possibly undefined",
                 // the key '5' is stored as 5
                 'Argument 1 of fiveKey expects array{5: int}, but array{x: int, ...<string, int>} provided'
