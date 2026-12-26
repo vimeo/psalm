@@ -19,6 +19,7 @@ use Psalm\Internal\PhpVisitor\Reflector\FunctionLikeDocblockParser;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Scanner\VarDocblockComment;
+use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
@@ -37,10 +38,12 @@ use function preg_match_all;
 use function preg_replace;
 use function preg_split;
 use function rtrim;
+use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
 use function strlen;
 use function strpos;
+use function strspn;
 use function substr;
 use function trim;
 
@@ -504,8 +507,12 @@ final class CommentAnalyzer
                     || ($next_char === '{' && !self::isHashNotation($return_block, $i + 1))
                     || (($next_char === '<' || $next_char === '[') && self::isTypeSuffix($return_block, $i + 1))
                     || ($expects_callable_return && $next_char !== ':')
+                    // `? int`, `Foo:: BAR`
+                    || rtrim($type) === '?'
+                    || str_ends_with(rtrim($type), '::')
+                    || self::isCallableParamList($return_block, $i, $type)
                 ) {
-                    $expects_callable_return = false;
+                    $expects_callable_return = $expects_callable_return && $next_char === ' ';
                     $type .= ' ';
                     continue;
                 }
@@ -559,6 +566,77 @@ final class CommentAnalyzer
                 && preg_match_all('/<\/' . $tag[1] . '>/i', $doc_line, $tags, 0, $offset)
                     >= preg_match_all('/<' . $tag[1] . '\b[^>]*+(?<!\/)>/i', $doc_line, $tags, 0, $offset)
             );
+    }
+
+    /**
+     * Whether the space at $offset separates a callable keyword from its parameters: `callable (int): void`, but
+     * not `callable (see the docs)`
+     *
+     * @psalm-pure
+     */
+    private static function isCallableParamList(string $doc_line, int $offset, string $type): bool
+    {
+        if (preg_match('/(?:^|[\s|&(])([\w\\\\-]++)(?:\[[^\]]*+\])?$/', $type, $keyword) !== 1
+            || !isset(ParseTreeCreator::CALLABLE_KEYWORDS[$keyword[1]])
+        ) {
+            return false;
+        }
+
+        $offset += strspn($doc_line, ' ', $offset);
+
+        if (($doc_line[$offset] ?? '') !== '(') {
+            return false;
+        }
+
+        $params = [];
+        $depth = 0;
+        $param_offset = $offset + 1;
+
+        for ($i = $offset, $l = strlen($doc_line); $i < $l; ++$i) {
+            $char = $doc_line[$i];
+
+            if ($char === '"' || $char === '\'') {
+                $i = self::findQuoteEnd($doc_line, $i);
+            } elseif ($char === '(' || $char === '[' || $char === '{' || $char === '<') {
+                ++$depth;
+            } elseif (($char === ')' || $char === ']' || $char === '}' || $char === '>') && --$depth === 0) {
+                if ($char !== ')') {
+                    return false;
+                }
+
+                $params[] = substr($doc_line, $param_offset, $i - $param_offset);
+
+                break;
+            } elseif ($char === ',' && $depth === 1) {
+                $params[] = substr($doc_line, $param_offset, $i - $param_offset);
+                $param_offset = $i + 1;
+            }
+        }
+
+        if ($depth !== 0 || preg_match('/ *+:(?!:)/A', $doc_line, $colon, 0, $i + 1) !== 1) {
+            return false;
+        }
+
+        // each parameter is a type, optionally followed by its variable
+        foreach ($params as $param) {
+            $param = trim($param);
+
+            if ($param === '') {
+                continue;
+            }
+
+            try {
+                $parts = self::splitDocLine($param);
+            } catch (DocblockParseException|IncorrectDocblockException) {
+                return false;
+            }
+
+            if (preg_match('/^(?:& *)?(?:\.\.\. *)?(?:\$\w+ *)?=?$/', implode(' ', array_slice($parts, 1))) !== 1) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
