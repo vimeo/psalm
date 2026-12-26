@@ -151,7 +151,7 @@ final class TernaryAnalyzer
                 new CodeLocation($statements_analyzer, $stmt->cond),
             );
 
-            if ($changed_var_ids) {
+            if ($changed_var_ids !== []) {
                 $if_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
                     $if_context->clauses,
                     $changed_var_ids,
@@ -224,7 +224,7 @@ final class TernaryAnalyzer
                 new CodeLocation($statements_analyzer, $stmt->else),
             );
 
-            if ($changed_var_ids) {
+            if ($changed_var_ids !== []) {
                 $t_else_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
                     $t_else_context->clauses,
                     $changed_var_ids,

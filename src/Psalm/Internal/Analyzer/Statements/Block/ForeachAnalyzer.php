@@ -2004,7 +2004,7 @@ final class ForeachAnalyzer
             );
         }
 
-        if ($invalid_iterator_messages) {
+        if ($invalid_iterator_messages !== []) {
             $message = $invalid_iterator_messages[0];
             $location = new CodeLocation($statements_analyzer, $expr);
 

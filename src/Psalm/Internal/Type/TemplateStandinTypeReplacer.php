@@ -2686,7 +2686,7 @@ final class TemplateStandinTypeReplacer
                         input_is_expanded: true,
                     )
                 ) {
-                    if ($matching_input_keys) {
+                    if ($matching_input_keys !== []) {
                         if ($compared_input_type !== $input_type) {
                             $generic_param = $compared_input_type->getBuilder();
                         }
@@ -2889,7 +2889,7 @@ final class TemplateStandinTypeReplacer
             $matching_input_keys,
             input_is_expanded: true,
         )) {
-            if ($matching_input_keys) {
+            if ($matching_input_keys !== []) {
                 if ($compared_input_type !== $input_type) {
                     $generic_param = $compared_input_type->getBuilder();
                 }
