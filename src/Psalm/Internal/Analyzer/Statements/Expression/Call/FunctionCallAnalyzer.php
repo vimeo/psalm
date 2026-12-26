@@ -164,11 +164,45 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         try {
             return self::analyzeCall($statements_analyzer, $stmt, $context, $template_result);
         } finally {
+            if ($statements_analyzer->closure_variable_calls !== null
+                && $stmt->name instanceof PhpParser\Node\Expr\Variable
+                && is_string($stmt->name->name)
+            ) {
+                self::recordClosureVariableCall($statements_analyzer, $stmt, '$' . $stmt->name->name);
+            }
+
             // of the call of one of several callables
             if ($context->union_receiver_assertions !== $union_receiver_assertions) {
                 $context->union_receiver_assertions?->endCall($context, $statements_analyzer->codebase);
             }
         }
+    }
+
+    private static function recordClosureVariableCall(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        string $var_id,
+    ): void {
+        $calls = $statements_analyzer->closure_variable_calls[$var_id] ?? false;
+
+        if ($calls === false) {
+            return;
+        }
+
+        $arg_types = [];
+
+        foreach ($stmt->getRawArgs() as $arg) {
+            if (!$arg instanceof PhpParser\Node\Arg || $arg->unpack || $arg->name !== null) {
+                $statements_analyzer->closure_variable_calls[$var_id] = false;
+
+                return;
+            }
+
+            $arg_types[] = $statements_analyzer->node_data->getType($arg->value);
+        }
+
+        $calls[] = $arg_types;
+        $statements_analyzer->closure_variable_calls[$var_id] = $calls;
     }
 
     /**

@@ -40,6 +40,7 @@ use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
+use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
@@ -114,6 +115,7 @@ use UnexpectedValueException;
 
 use function array_any;
 use function array_diff_key;
+use function array_fill_keys;
 use function array_filter;
 use function array_find_key;
 use function array_keys;
@@ -714,6 +716,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
             }
         }
+
+        $this->inferClosureVariableParams($function_stmts, $context, $global_context, $statements_analyzer);
 
         if ($byref_uses && $this instanceof ClosureAnalyzer) {
             $ref_context = clone $context;
@@ -3935,6 +3939,52 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      *
      * @psalm-capabilities read-props|write-this-props|write-props
      */
+    /**
+     * The untyped parameters of a closure in a variable that is only called take what the calls give them: a pass
+     * whose issues are dropped collects the arguments, on a copy of this analyzer, which drops what it infers too
+     *
+     * @param array<PhpParser\Node\Stmt> $function_stmts
+     */
+    private function inferClosureVariableParams(
+        array $function_stmts,
+        Context $context,
+        ?Context $global_context,
+        StatementsAnalyzer $statements_analyzer,
+    ): void {
+        $params_by_var = ClosureVariableCalls::find($function_stmts, $this->codebase, $this->getFilePath());
+
+        if ($params_by_var === []) {
+            return;
+        }
+
+        $calls_analyzer = new StatementsAnalyzer(
+            clone $this,
+            new NodeDataProvider(),
+            true,
+            array_fill_keys(array_keys($params_by_var), []),
+        );
+        // taints and uses are those of the analysis with the inferred types
+        $calls_analyzer->taint_flow_graph = null;
+        $calls_analyzer->variable_use_graph = $this->codebase->find_unused_variables ? new VariableUseGraph() : null;
+        $calls_analyzer->data_flow_graph = $calls_analyzer->variable_use_graph;
+
+        $bounds_before = $statements_analyzer->type_variable_tracker->snapshotBounds();
+        $edits_before = IssueBuffer::startDiscardedRecording();
+        $calls_analyzer->analyze(
+            $function_stmts,
+            clone $context,
+            $global_context !== null ? clone $global_context : null,
+        );
+        IssueBuffer::stopDiscardedRecording($edits_before);
+        $statements_analyzer->type_variable_tracker->discardBoundsRecordedBetween($bounds_before);
+
+        ClosureVariableCalls::inferParamTypes(
+            $params_by_var,
+            $calls_analyzer->closure_variable_calls ?? [],
+            $this->codebase,
+        );
+    }
+
     public function addReturnTypes(Context $context): void
     {
         if ($this->return_vars_in_scope === null) {

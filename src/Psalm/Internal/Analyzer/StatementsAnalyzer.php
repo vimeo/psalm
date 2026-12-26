@@ -291,6 +291,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /** Whether the code is followed to collect the properties the constructor of a class initialises */
     public bool $collects_initializations = false;
 
+
     /**
      * Tracks bounds for the type variables minted while these statements are
      * analyzed. Shared with the enclosing function-like's statements analyzer
@@ -318,6 +319,13 @@ final class StatementsAnalyzer extends SourceAnalyzer
         protected SourceAnalyzer $source,
         public NodeDataProvider $node_data,
         private readonly bool $root_scope,
+        /**
+         * The argument types of the calls of each variable holding a closure, in a pass that only collects them, or
+         * false for one called with an unpacked or a named argument (see ClosureVariableCalls)
+         *
+         * @var array<string, list<list<?Union>>|false>|null
+         */
+        public ?array $closure_variable_calls = null,
     ) {
         $this->file_path = $source->getFilePath();
         $this->file_name = $source->getFileName();
@@ -331,6 +339,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
         // a closure counts like the method around it
         $this->counts_mixed = $this->file_path === $source->getRootFilePath()
+            && $closure_variable_calls === null
             && ($function_source instanceof self
                 ? $function_source->counts_mixed
                 : !$function_source instanceof TraitAnalyzer);

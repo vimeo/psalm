@@ -392,6 +392,66 @@ final class ClosureTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedPropertyFetch', 'MixedReturnStatement'],
             ],
+            'untypedParamOfAClosureInAVariableTakesTheArgumentsOfItsCalls' => [
+                'code' => '<?php
+                    function closure(): int {
+                        $add_one = function ($x) {
+                            /** @psalm-check-type-exact $x = 2|3 */
+                            return $x + 1;
+                        };
+
+                        return $add_one(2) + $add_one(3);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'untypedParamsOfAClosureInAVariableTakeTheDefaultOfAnArgumentLeftOut' => [
+                'code' => '<?php
+                    function join_all(): string {
+                        $join = function ($a, $b = "-") {
+                            /** @psalm-check-type-exact $a = "x"|"y" */
+                            /** @psalm-check-type-exact $b = "+"|"-" */
+                            return $a . $b;
+                        };
+
+                        return $join("x") . $join("y", "+");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'untypedParamOfAnArrowFunctionInAVariableTakesTheArgumentsOfItsCalls' => [
+                'code' => '<?php
+                    final class Prices {
+                        /** @param list<int> $prices */
+                        public function __construct(private array $prices) {}
+
+                        public function total(): int {
+                            $double = fn($price) => $price * 2;
+                            $total = 0;
+                            foreach ($this->prices as $price) {
+                                $total += $double($price);
+                            }
+                            return $total;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType'],
+                'php_version' => '8.0',
+            ],
+            'untypedParamOfAClosureInAVariableInsideAClosure' => [
+                'code' => '<?php
+                    function outer(): Closure {
+                        return function (): string {
+                            $greet = function ($name) {
+                                return "Hello " . strtoupper($name);
+                            };
+
+                            return $greet("a");
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
             'closureOnlyReadingAByRefCaptureKeepsTheClausesOnIt' => [
                 'code' => '<?php
                     final class Bag {
@@ -8026,6 +8086,118 @@ final class ClosureTest extends TestCase
                         echo count($id);
                     });',
                 'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'untypedParamOfAClosureInAVariableTakesAnArgumentOfTheWrongType' => [
+                'code' => '<?php
+                    function count_chars_of(): int {
+                        $length = function ($s) {
+                            return strlen($s);
+                        };
+
+                        return $length(5);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'untypedParamOfAReturnedClosureStaysMixed' => [
+                'code' => '<?php
+                    function make(): Closure {
+                        $add_one = function ($x): int {
+                            return $x + 1;
+                        };
+                        $add_one(2);
+
+                        return $add_one;
+                    }',
+                'error_message' => 'MixedOperand',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'untypedParamOfAClosureCalledWithAMixedArgumentStaysMixed' => [
+                'code' => '<?php
+                    function run(mixed $m): void {
+                        $add_one = function ($x): int {
+                            return $x + 1;
+                        };
+                        $add_one(2);
+                        $add_one($m);
+                    }',
+                'error_message' => 'MixedOperand',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'untypedParamOfAClosureAssignedTwiceStaysMixed' => [
+                'code' => '<?php
+                    function run(): void {
+                        $add_one = function ($x): int {
+                            return $x + 1;
+                        };
+                        $add_one(2);
+                        $add_one = function ($x): int {
+                            return $x + 2;
+                        };
+                        $add_one(3);
+                    }',
+                'error_message' => 'MixedOperand',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'untypedParamOfAClosureCapturedByAnotherStaysMixed' => [
+                'code' => '<?php
+                    function run(): void {
+                        $add_one = function ($x): int {
+                            return $x + 1;
+                        };
+                        $add_two = function () use ($add_one): int {
+                            return $add_one($add_one(0));
+                        };
+                        $add_one(2);
+                        $add_two();
+                    }',
+                'error_message' => 'MixedOperand',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'untypedParamOfAClosureCalledWithANamedArgumentStaysMixed' => [
+                'code' => '<?php
+                    function run(): void {
+                        $add_one = function ($x): int {
+                            return $x + 1;
+                        };
+                        $add_one(x: 2);
+                    }',
+                'error_message' => 'MixedOperand',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'untypedParamOfAClosureTurnedIntoACallableStaysMixed' => [
+                'code' => '<?php
+                    function run(): Closure {
+                        $add_one = function ($x): int {
+                            return $x + 1;
+                        };
+                        $add_one(2);
+
+                        return $add_one(...);
+                    }',
+                'error_message' => 'MixedOperand',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'untypedParamOfAClosureInAScopeReadByNameStaysMixed' => [
+                'code' => '<?php
+                    function run(): array {
+                        $add_one = function ($x): int {
+                            return $x + 1;
+                        };
+                        $add_one(2);
+
+                        return compact("add_one");
+                    }',
+                'error_message' => 'MixedOperand',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
