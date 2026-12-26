@@ -28,11 +28,11 @@ use function implode;
 use function is_dir;
 use function json_decode;
 use function ksort;
+use function levenshtein;
 use function preg_match;
 use function preg_match_all;
 use function register_shutdown_function;
 use function str_contains;
-use function str_starts_with;
 use function strlen;
 use function strrchr;
 use function strtolower;
@@ -53,13 +53,23 @@ use const T_INLINE_HTML;
  * fixtures/ and support/ next to the config, against the issues and the witnesses of the analysis
  *
  * @internal
- * @psalm-type Marker = array{type: string, text: ?string, line: int, comment: PhpToken}
+ * @psalm-type Marker = array{type: string, text: ?string, first_line: int, line: int, comment: PhpToken}
  * @psalm-type Seen = array{line: int, expected: ?string, actual: ?string, mismatch: ?string, suggested_type: ?string}
  */
 final class TestRun
 {
     /** An item of a marker: its text ends at the quote that a comma or the end follows */
     private const ITEM = '\s*([A-Za-z_]\w*)(?:\s+"((?:(?!"\s*(?:,|$)).)+)")?\s*';
+
+    /** An item with a type that starts with a capital letter, as those of all issues do */
+    private const LIKELY_ITEM = '\s*[A-Z]\w*(?:\s+"(?:(?!"\s*(?:,|\*/|$)).)+")?\s*';
+
+    /**
+     * A word, maybe a position or a condition (`@-2`, `+1`, `(PHP 8)`), maybe a colon, and nothing but items
+     */
+    private const ATTEMPT = '~^(?://+|#+|/\*[*\s]*)\s*@?(\w++)'
+        . '\s*(?:[@+][^\s:]*|-?\d+|\([^)]*\)|\[[^]]*\])?'
+        . '\s*([:;]?)(' . self::LIKELY_ITEM . '(?:,' . self::LIKELY_ITEM . ')*)(?:\*/)?$~s';
 
     /** @var list<array<array-key, mixed>> every issue of the run, for the receipt */
     private array $issues = [];
@@ -187,34 +197,67 @@ final class TestRun
     {
         $markers = [];
         $next_line = 0;
+        // where the docblocks of the next line of code start, or that line
+        $docblock_line = 0;
 
         foreach (array_reverse(PhpToken::tokenize($contents)) as $token) {
-            if ($token->is([T_COMMENT, T_DOC_COMMENT])
-                && preg_match('~^(//|#|/\*+)\s*(error):(.*)~si', $token->text, $comment)
-            ) {
-                // a comment alone on its line is about the next line of code
-                $before = (string) strrchr("\n" . substr($contents, 0, $token->pos), "\n");
-                $line = trim($before) === '' ? $next_line : $token->line;
+            if ($token->is([T_COMMENT, T_DOC_COMMENT]) && self::isAttempt($token->text)) {
+                $marker = '~^(?://|#)\s*error:(' . self::ITEM . '(?:,' . self::ITEM . ')*)$~s';
 
-                if (str_starts_with($comment[1], '/*') || $comment[2] !== 'error'
-                    || !preg_match('/^' . self::ITEM . '(?:,' . self::ITEM . ')*$/s', $comment[3])
-                ) {
-                    $markers[] = ['type' => '', 'text' => null, 'line' => 0, 'comment' => $token];
+                if (!preg_match($marker, $token->text, $list)) {
+                    $markers[] = ['type' => '', 'text' => null, 'first_line' => 0, 'line' => 0, 'comment' => $token];
                     continue;
                 }
 
-                preg_match_all('/' . self::ITEM . '(?:,|$)/s', $comment[3], $items, PREG_SET_ORDER);
+                // a comment alone on its line is about the next line of code and its docblock
+                $before = (string) strrchr("\n" . substr($contents, 0, $token->pos), "\n");
+                $lines = trim($before) === ''
+                    ? ['first_line' => $docblock_line, 'line' => $next_line]
+                    : ['first_line' => $token->line, 'line' => $token->line];
+
+                preg_match_all('/' . self::ITEM . '(?:,|$)/s', $list[1], $items, PREG_SET_ORDER);
 
                 foreach (array_reverse($items) as $item) {
                     $item = ['type' => $item[1] ?? '', 'text' => $item[2] ?? null];
-                    $markers[] = $item + ['line' => $line, 'comment' => $token];
+                    $markers[] = $item + $lines + ['comment' => $token];
                 }
+            } elseif ($token->id === T_DOC_COMMENT) {
+                $docblock_line = $token->line;
             } elseif (!$token->isIgnorable() && $token->id !== T_INLINE_HTML) {
-                $next_line = $token->line;
+                $next_line = $docblock_line = $token->line;
             }
         }
 
         return array_reverse($markers);
+    }
+
+    /**
+     * Whether a comment is meant as a marker, valid or not
+     *
+     * @psalm-pure
+     */
+    private static function isAttempt(string $comment): bool
+    {
+        if (preg_match('~^(?://|#|/\*+)\s*error:~', $comment)) {
+            return true;
+        }
+
+        if (!preg_match(self::ATTEMPT, $comment, $attempt)) {
+            return false;
+        }
+
+        [, $word, $separator, $items] = $attempt;
+        $lower = strtolower($word);
+
+        // `Error Handling` is a heading, `Error InvalidArgument` is not
+        if ($separator === '' && $word !== $lower && !preg_match('/^\s*[A-Z]\w*[a-z]\w*[A-Z]/', $items)) {
+            return false;
+        }
+
+        $typos = levenshtein($lower, 'error');
+
+        // other words are two letters off too: `mirror`, `arrow`, `prior`
+        return $typos <= 1 || ($typos === 2 && ($lower[0] === 'e' || $lower[0] === 'r'));
     }
 
     private function checkMarkers(string $path, string $contents): void
@@ -267,12 +310,13 @@ final class TestRun
      */
     private static function match(int $i, array $markers, array $issues, array &$matches, array &$tried): bool
     {
-        ['type' => $type, 'text' => $text, 'line' => $line] = $markers[$i];
+        ['type' => $type, 'text' => $text, 'first_line' => $first_line, 'line' => $line] = $markers[$i];
 
         foreach ($issues as $j => $issue) {
             if (!isset($tried[$j])
                 && $issue->severity === IssueData::SEVERITY_ERROR
-                && $issue->line_from === $line
+                && $issue->line_from >= $first_line
+                && $issue->line_from <= $line
                 && $issue->type === $type
                 && $type !== 'ParseError' // the parser may have dropped an assertType() call
                 && ($text === null || str_contains($issue->message, $text))
