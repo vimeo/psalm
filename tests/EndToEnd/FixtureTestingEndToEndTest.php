@@ -21,6 +21,7 @@ use function function_exists;
 use function glob;
 use function json_decode;
 use function mkdir;
+use function realpath;
 use function str_repeat;
 use function str_replace;
 use function strpos;
@@ -33,7 +34,7 @@ use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 use const PHP_EOL;
 
-/** @psalm-type Receipt = array{analyzed: list<string>, calls: array<string, array<int, mixed>>, issues: list<mixed>, failed_policy: ?string, ...} */
+/** @psalm-type Receipt = array{plugins: list<string>, plugin_files: array<string, string>, analyzed: list<string>, calls: array<string, array<int, mixed>>, issues: list<mixed>, failed_policy: ?string, ...} */
 final class FixtureTestingEndToEndTest extends TestCase
 {
     use PsalmRunnerTrait;
@@ -279,6 +280,38 @@ final class FixtureTestingEndToEndTest extends TestCase
         $process = $this->runTests(['--test', '--test-receipt=' . $cold]);
         $this->assertStringEndsWith('/cold.json already exists', trim($process->getErrorOutput()));
         $this->assertSame(1, $process->getExitCode());
+    }
+
+    public function testTheReceiptNamesTheFilesOfThePlugins(): void
+    {
+        $library = (string) file_get_contents($this->dir . '/vendor/library.php');
+        $autoload = (string) file_get_contents($this->dir . '/vendor/autoload.php');
+        $this->write([
+            'fixtures/A.php' => "<?php\n",
+            'other/autoload.php' => $autoload,
+            'other/library.php' => $library,
+            'plugins/FilePlugin.php' => "<?php\nfinal class FilePlugin {}",
+            'plugins/OptionPlugin.php' => "<?php\nfinal class OptionPlugin {}",
+        ]);
+
+        // another Composer installation has a class of the same name
+        foreach (['vendor', 'other'] as $vendor_dir) {
+            $receipt = $this->dir . '/' . $vendor_dir . '.json';
+            $this->assertRun(0, '', $this->runTests(
+                ['--test', '--test-receipt=' . $receipt, '--plugin=plugins/OptionPlugin.php'],
+                env: ['COMPOSER_VENDOR_DIR' => $vendor_dir],
+                plugins: '<plugin filename="fixtures/../plugins/FilePlugin.php"/>',
+            ));
+
+            $receipt = $this->readReceipt($receipt);
+            $this->assertSame(['SuitePlugin'], $receipt['plugins']);
+            $this->assertSame([
+                'SuitePlugin' => (string) realpath($this->dir . '/' . $vendor_dir . '/library.php'),
+                $this->dir . DIRECTORY_SEPARATOR . 'fixtures/../plugins/FilePlugin.php'
+                    => (string) realpath($this->dir . '/plugins/FilePlugin.php'),
+                'plugins/OptionPlugin.php' => (string) realpath($this->dir . '/plugins/OptionPlugin.php'),
+            ], $receipt['plugin_files']);
+        }
     }
 
     public function testAMismatchAloneFailsTheRun(): void
@@ -615,6 +648,7 @@ final class FixtureTestingEndToEndTest extends TestCase
         array $env = [],
         string $issue_handler = '',
         string $config = '',
+        string $plugins = '',
     ): Process {
         $this->write(['psalm.xml' => <<<XML
             <psalm $attributes allFunctionsGlobal="true" cacheDirectory="cache" errorBaseline="baseline.xml">
@@ -625,7 +659,7 @@ final class FixtureTestingEndToEndTest extends TestCase
                     <file name="Extra.php"/>
                     <ignoreFiles allowMissingFiles="true"><file name="fixtures/Ignored.inc"/></ignoreFiles>
                 </projectFiles>
-                <plugins><pluginClass class="SuitePlugin"/></plugins>
+                <plugins>$plugins<pluginClass class="SuitePlugin"/></plugins>
                 $config
                 <issueHandlers><UndefinedGlobalVariable errorLevel="info"/>$issue_handler</issueHandlers>
             </psalm>
