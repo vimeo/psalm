@@ -29,6 +29,8 @@ All plugin API versions with a list of contained breaking changes will be listed
 Stub files provide a way to override third-party type information when you cannot add Psalm's extended docblocks to the upstream source files directly.
 By convention, stub files have `.phpstub` extension to avoid IDEs treating them as actual php code.
 
+A stub of an existing class, interface, trait or enum only has to declare what it changes or adds. What it leaves out stays as in the original: the members, the parent class, the interfaces, `final`, `abstract` and `readonly`, and the docblock tags of the class, such as `@deprecated` or `@psalm-type`. So a stub can add an interface to a class or make it `final`, but it can't remove either.
+
 A `@return` tag or `@psalm-overload` tags in a stub method's docblock replace the original method's `@return $this` and `@psalm-overload` tags.
 
 ## Generating stubs
@@ -315,7 +317,7 @@ Do not declare:
 - a file that the plugin or Psalm writes: a run that changes it makes its own caches useless.
 - a pattern such as `**/*.twig`: it also lists `vendor`. Write `templates/**/*.twig`.
 
-Psalm refuses an [overlay](../overlays.md) of a declared file (`unsupported`). Other overlay answers list the plugin in `not_modelled`, unless it returned `only()`. So if `only()` misses a file, an answer can be wrong without a hint.
+Psalm refuses an [overlay](../overlays.md) of a declared file (`unsupported`). Other overlay answers list the plugin in `plugins_with_unknown_reads`, unless it returned `only()`. So if `only()` misses a file, an answer can be wrong without a hint.
 
 Psalm calls `getFileReads()` on every start, before `__invoke()`. `psalm-mcp` also calls it before each answer, and loads the project again if a declared file changed. The language server does not. Restart it after such a change.
 

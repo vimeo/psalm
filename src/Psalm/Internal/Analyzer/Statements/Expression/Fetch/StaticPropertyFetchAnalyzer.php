@@ -43,6 +43,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
 use function array_values;
@@ -510,12 +511,15 @@ final class StaticPropertyFetchAnalyzer
             $fq_class_name . '::$' . $prop_name,
         );
 
-        return TypeExpander::expandUnion(
+        return AtomicPropertyFetchAnalyzer::evaluateUndecidedConditionals(
             $codebase,
-            $type,
-            $self_class_storage->name,
-            $self_class_storage->name,
-            $self_class_storage->parent_class,
+            TypeExpander::expandUnion(
+                $codebase,
+                $type,
+                $self_class_storage->name,
+                $self_class_storage->name,
+                $self_class_storage->parent_class,
+            ),
         );
     }
 
@@ -725,7 +729,7 @@ final class StaticPropertyFetchAnalyzer
             $stmt_type = Type::combineUnionTypes($stmt_type, $fake_stmt_type, $codebase);
         }
 
-        if ($other_atomic_types) {
+        if ($other_atomic_types !== []) {
             // the types that name no class are fetched from together, so that an object among them, or next to
             // them, makes an invalid one only possibly invalid
             $fake_var_name = '__fake_var_' . (string) $stmt->getAttribute('startFilePos');
@@ -735,7 +739,9 @@ final class StaticPropertyFetchAnalyzer
                 $stmt_class->getAttributes(),
             );
 
-            $context->vars_in_scope['$' . $fake_var_name] = new Union($other_atomic_types);
+            $context->vars_in_scope['$' . $fake_var_name] = new Union($other_atomic_types, [
+                'kind_from_docblock' => $stmt_class_type->kind_from_docblock,
+            ]);
 
             $fake_instance_property = new VirtualPropertyFetch(
                 $fake_var,
@@ -889,6 +895,17 @@ final class StaticPropertyFetchAnalyzer
      */
     private static function getClassNamesFromClassStringType(Atomic $class_type): ?array
     {
+        if ($class_type instanceof TTemplateParamClass) {
+            $bound_objects = $class_type->getBoundNamedObjects();
+            if ($bound_objects !== null) {
+                $fq_class_names = [];
+                foreach ($bound_objects as $bound_object) {
+                    $fq_class_names[] = $bound_object->value;
+                }
+                return $fq_class_names;
+            }
+        }
+
         if ($class_type instanceof TClassString) {
             return $class_type->as_type !== null ? [$class_type->as_type->value] : null;
         }

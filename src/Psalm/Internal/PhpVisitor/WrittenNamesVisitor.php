@@ -85,6 +85,9 @@ final class WrittenNamesVisitor extends NodeVisitorAbstract
         return $names;
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     #[Override]
     public function enterNode(Node $node): ?int
     {

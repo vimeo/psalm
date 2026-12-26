@@ -54,7 +54,9 @@ use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Codebase\TaintedCall;
+use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\LanguageServer\PHPMarkdownContent;
 use Psalm\Internal\LanguageServer\PositionConverter;
 use Psalm\Internal\LanguageServer\Reference;
@@ -257,6 +259,9 @@ final class Codebase
 
     public CodeUseGraph $code_use_graph;
 
+    /** @internal */
+    public TypeTemplateLowerBounds $type_template_lower_bounds;
+
     public ?TaintFlowGraph $taint_flow_graph = null;
 
     /**
@@ -282,8 +287,8 @@ final class Codebase
     }
 
     /**
-     * The `new` of each class (lowercase) in the classes scanned: the class making it and the starts of its arguments,
-     * built once they all are (see StringStartScanner)
+     * The calls of the constructor of each class (lowercase) in the code scanned: the class making it (none outside
+     * classes) and the starts of its arguments, built once it all is (see StringStartScanner)
      *
      * @internal
      * @var array<string, list<array{string, string}>>|null
@@ -501,12 +506,15 @@ final class Codebase
             $this->classlikes,
         );
 
+        $this->type_template_lower_bounds = new TypeTemplateLowerBounds($this);
+
         $this->populator = new Populator(
             $providers->classlike_storage_provider,
             $providers->file_storage_provider,
             $this->classlikes,
             $providers->file_reference_provider,
             $progress,
+            $this->type_template_lower_bounds,
         );
 
         $this->loadAnalyzer();
@@ -1533,7 +1541,8 @@ final class Codebase
 
         Perf\Collector::stage('scan.populate');
 
-        if ($has_changes) {
+        // the deadline passed while scanning: what was scanned may name classes that weren't
+        if ($has_changes && !Deadline::hasStopped()) {
             $this->populateAfterScan($threads);
         }
 

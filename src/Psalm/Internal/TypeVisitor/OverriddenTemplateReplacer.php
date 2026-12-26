@@ -220,6 +220,13 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
         [$defining_class, $bound] = $this->addTemplate($name, $type->defining_class, $overridden_bound);
 
         if ($defining_class === $type->defining_class) {
+            $lower_bound = $this->overridden_storage->type_template_lower_bounds[$name] ?? null;
+
+            // `super E` of an interface is what the class gives `E`
+            if ($type instanceof TTemplateParam && $lower_bound !== null) {
+                $type = $type->replaceSuper($this->localize($lower_bound));
+            }
+
             return null;
         }
 
@@ -233,6 +240,8 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
                 $type->is_interface,
                 $type->is_enum,
                 $type->template_bound,
+                $type->narrowed_bounds,
+                $type->union_bound,
             );
 
             if (isset($this->own_signature->template_types[$name])) {

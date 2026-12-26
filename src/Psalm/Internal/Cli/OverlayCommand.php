@@ -81,7 +81,7 @@ use const STDIN;
  * @psalm-type Answer = array{
  *     Strategy::*|null,
  *     array{protocol: int, new_issues: list<IssueArray>, analyzed_files: list<string>, not_checked: list<string>,
- *         not_modelled: list<string>},
+ *         plugins_with_unknown_reads: list<string>},
  * }
  * @internal
  */
@@ -337,7 +337,7 @@ final class OverlayCommand
             $not_checked[] = 'purity_suggestions';
         }
 
-        $not_modelled = $config->getPluginFileReads()->getNotModelled();
+        $plugins_with_unknown_reads = $config->getPluginFileReads()->getPluginsWithUnknownReads();
 
         if (getenv(Strategy::DEBUG_ENV) === '1') {
             $populated = 0;
@@ -359,7 +359,7 @@ final class OverlayCommand
             $baseline,
             $registry_files,
             $not_checked,
-            $not_modelled,
+            $plugins_with_unknown_reads,
             $taint,
             $rebootstrap,
         );
@@ -491,7 +491,7 @@ final class OverlayCommand
             $write = null;
             $except = null;
 
-            if ($read) {
+            if ($read !== []) {
                 $timeout = $deadline !== null ? max(0.0, $deadline - microtime(true)) : 1.0;
                 @stream_select($read, $write, $except, (int) $timeout, (int) (fmod($timeout, 1.0) * 1_000_000.0));
             } else {

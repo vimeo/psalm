@@ -1462,8 +1462,8 @@ return array (
   array (
     0 => 'array<string, int>',
     -1 => 'array<array-key, mixed>|bool',
-    'values' => 'array<string, mixed>',
-    'unused=' => 'mixed',
+    'key' => 'array<string, mixed>',
+    'value=' => 'mixed',
     'ttl=' => 'int',
   ),
   'apcu_cache_info' => 
@@ -1524,7 +1524,7 @@ return array (
   array (
     0 => 'array<array-key, mixed>',
     -1 => 'array<array-key, mixed>|bool',
-    'keys' => 'array<array-key, string>',
+    'key' => 'array<array-key, string>',
   ),
   'apcu_fetch' => 
   array (
@@ -1570,8 +1570,8 @@ return array (
   array (
     0 => 'array<array-key, mixed>',
     -1 => 'array<array-key, mixed>|bool',
-    'values' => 'array<array-key, mixed>',
-    'unused=' => 'mixed',
+    'key' => 'array<array-key, mixed>',
+    'value=' => 'mixed',
     'ttl=' => 'int',
   ),
   'apcuiterator::__construct' => 
@@ -12461,7 +12461,7 @@ return array (
   array (
     0 => 'string',
     -1 => 'array<array-key, mixed>|string',
-    'input' => 'string',
+    'string' => 'string',
     'mode=' => '3|4',
   ),
   'countable::count' => 
@@ -14157,8 +14157,8 @@ return array (
   'dateperiod::__construct\'2' => 
   array (
     0 => 'void',
-    'iso' => 'string',
-    'options=' => 'int',
+    'start' => 'string',
+    'interval=' => 'int',
     -2 => 'none',
   ),
   'dateperiod::__serialize' => 
@@ -14267,7 +14267,7 @@ return array (
   'datetime::__construct\'1' => 
   array (
     0 => 'void',
-    'time' => 'null|string',
+    'datetime' => 'null|string',
     'timezone' => 'DateTimeZone|null',
     -2 => 'none',
   ),
@@ -15036,7 +15036,7 @@ return array (
   array (
     -1 => 'false|string',
     'key' => 'array<array-key, mixed>|string',
-    'skip' => 'resource',
+    'dba' => 'resource',
   ),
   'dba_firstkey' => 
   array (
@@ -45830,7 +45830,7 @@ return array (
     'string1' => 'string',
     'string2' => 'string',
     'insertion_cost' => 'int',
-    'repetition_cost' => 'int',
+    'replacement_cost' => 'int',
     'deletion_cost' => 'int',
   ),
   'libxml_clear_errors' => 
@@ -62144,7 +62144,7 @@ return array (
   array (
     -1 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_column' => 'int',
+    'fetchMode' => 'int',
     'colno=' => 'int',
     -2 => 'tentative',
   ),
@@ -62152,7 +62152,7 @@ return array (
   array (
     -1 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_class' => 'int',
+    'fetchMode' => 'int',
     'classname' => 'string',
     'constructorArgs' => 'array<array-key, mixed>',
     -2 => 'tentative',
@@ -62161,7 +62161,7 @@ return array (
   array (
     -1 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_into' => 'int',
+    'fetchMode' => 'int',
     'object' => 'object',
     -2 => 'tentative',
   ),
@@ -74562,7 +74562,7 @@ return array (
   'reflectionmethod::__construct\'1' => 
   array (
     0 => 'void',
-    'class_method' => 'string',
+    'objectOrMethod' => 'string',
     -2 => 'none',
   ),
   'reflectionmethod::__tostring' => 
@@ -75371,7 +75371,7 @@ return array (
   'reflectionproperty::setvalue\'1' => 
   array (
     -1 => 'void',
-    'value' => 'mixed',
+    'objectOrValue' => 'mixed',
     -2 => 'tentative',
   ),
   'reflectionreference::__clone' => 
@@ -77790,7 +77790,7 @@ return array (
   'session_set_cookie_params\'1' => 
   array (
     -1 => 'bool',
-    'options' => 'array{domain?: null|string, httponly?: bool|null, lifetime?: int|null, path?: null|string, samesite?: null|string, secure?: bool|null}',
+    'lifetime_or_options' => 'array{domain?: null|string, httponly?: bool|null, lifetime?: int|null, path?: null|string, samesite?: null|string, secure?: bool|null}',
   ),
   'session_set_save_handler' => 
   array (
@@ -77992,7 +77992,7 @@ return array (
     -1 => 'bool',
     'name' => 'string',
     'value=' => 'string',
-    'options=' => 'array<array-key, mixed>',
+    'expires_or_options=' => 'array<array-key, mixed>',
   ),
   'setleftfill' => 
   array (
@@ -78045,7 +78045,7 @@ return array (
     -1 => 'bool',
     'name' => 'string',
     'value=' => 'string',
-    'options=' => 'array<array-key, mixed>',
+    'expires_or_options=' => 'array<array-key, mixed>',
   ),
   'setrightfill' => 
   array (
@@ -95072,6 +95072,7 @@ return array (
     'uri=' => 'null|string',
     'uriOptions=' => 'array<array-key, mixed>',
     'driverOptions=' => 'array<array-key, mixed>',
+    'transport=' => 'Swoole\\RemoteObject\\Client|null',
     -2 => 'none',
   ),
   'swoole\\mongodb\\client::__get' => 
@@ -95145,6 +95146,279 @@ return array (
   'swoole\\mongodb\\client::valid' => 
   array (
     -1 => 'bool',
+  ),
+  'swoole\\mongodb\\clientpool::__construct' => 
+  array (
+    0 => 'void',
+    'size' => 'int',
+    'uri=' => 'null|string',
+    'uriOptions=' => 'array<array-key, mixed>',
+    'driverOptions=' => 'array<array-key, mixed>',
+    -2 => 'none',
+  ),
+  'swoole\\mongodb\\clientpool::close' => 
+  array (
+    -1 => 'void',
+  ),
+  'swoole\\mongodb\\clientpool::get' => 
+  array (
+    -1 => 'Swoole\\MongoDB\\Client',
+    'timeout=' => 'float',
+  ),
+  'swoole\\mongodb\\clientpool::withclient' => 
+  array (
+    -1 => 'mixed',
+    'callback' => 'callable[impure]',
+    'timeout=' => 'float',
+  ),
+  'swoole\\mongodb\\clientslot::__construct' => 
+  array (
+    0 => 'void',
+    'uri' => 'null|string',
+    'uriOptions' => 'array<array-key, mixed>',
+    'driverOptions' => 'array<array-key, mixed>',
+    -2 => 'none',
+  ),
+  'swoole\\mongodb\\clientslot::checkout' => 
+  array (
+    -1 => 'Swoole\\MongoDB\\Client',
+  ),
+  'swoole\\mongodb\\clientslot::current' => 
+  array (
+    -1 => 'Swoole\\MongoDB\\Client',
+  ),
+  'swoole\\mongodb\\cursorbatch::finitepipeline' => 
+  array (
+    -1 => 'bool',
+    'pipeline' => 'mixed',
+  ),
+  'swoole\\mongodb\\cursorbatch::read' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'cursor' => 'MongoDB\\Driver\\Cursor',
+    'start' => 'string',
+    'all=' => 'bool',
+  ),
+  'swoole\\mongodb\\cursorbatch::supports' => 
+  array (
+    -1 => 'bool',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    'options' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\cursorbuffer::__construct' => 
+  array (
+    0 => 'void',
+    'client' => 'Swoole\\RemoteObject\\Client',
+    'id' => 'int',
+    'typeMap' => 'array<array-key, mixed>',
+    -2 => 'none',
+  ),
+  'swoole\\mongodb\\cursorbuffer::advancebatch' => 
+  array (
+    -1 => 'void',
+  ),
+  'swoole\\mongodb\\cursorbuffer::call' => 
+  array (
+    -1 => 'bool',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    '&result' => 'mixed',
+  ),
+  'swoole\\mongodb\\cursorbuffer::fetch' => 
+  array (
+    -1 => 'void',
+    'all=' => 'bool',
+  ),
+  'swoole\\mongodb\\cursorbuffer::iterate' => 
+  array (
+    -1 => 'bool',
+    'method' => 'string',
+    '&result' => 'mixed',
+  ),
+  'swoole\\mongodb\\cursorbuffer::read' => 
+  array (
+    -1 => 'mixed',
+    'method' => 'string',
+  ),
+  'swoole\\mongodb\\cursorbuffer::settypemap' => 
+  array (
+    -1 => 'void',
+    'typemap' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\cursorbuffer::started' => 
+  array (
+    -1 => 'bool',
+  ),
+  'swoole\\mongodb\\cursorbuffer::supported' => 
+  array (
+    -1 => 'bool',
+  ),
+  'swoole\\mongodb\\cursorbuffer::toarray' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\remotecollection::call' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'client' => 'Swoole\\RemoteObject\\Client',
+    'id' => 'int',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\remotecollection::decode' => 
+  array (
+    -1 => 'void',
+    'client' => 'Swoole\\RemoteObject\\Client',
+    '&reply' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\remotecollection::encode' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\remotecollection::foriterator' => 
+  array (
+    -1 => 'null|string',
+    'iterator' => 'mixed',
+    'method' => 'string',
+  ),
+  'swoole\\mongodb\\remotecollection::formethod' => 
+  array (
+    -1 => 'null|string',
+    'method' => 'string',
+  ),
+  'swoole\\mongodb\\remotecollection::forobject' => 
+  array (
+    -1 => 'null|string',
+    'object' => 'mixed',
+  ),
+  'swoole\\mongodb\\remotecollection::init' => 
+  array (
+    -1 => 'void',
+  ),
+  'swoole\\mongodb\\remotecollection::invoke' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'object' => 'object',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    'context' => 'Swoole\\RemoteObject\\Context',
+  ),
+  'swoole\\mongodb\\remotecollection::iterate' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'iterator' => 'object',
+    'context' => 'Swoole\\RemoteObject\\Context',
+  ),
+  'swoole\\mongodb\\remotecollection::prepare' => 
+  array (
+    -1 => 'array<array-key, mixed>|null',
+    'collection' => 'MongoDB\\Collection',
+    'method' => 'string',
+    '&args' => 'array<array-key, mixed>',
+    'negotiated' => 'bool',
+  ),
+  'swoole\\mongodb\\remotecollection::proxy' => 
+  array (
+    -1 => 'null|string',
+    'class' => 'string',
+  ),
+  'swoole\\mongodb\\remotecollection::register' => 
+  array (
+    -1 => 'void',
+    'target' => 'string',
+    'methods' => 'array<array-key, mixed>',
+    'iterator' => 'string',
+    'operation' => 'string',
+  ),
+  'swoole\\mongodb\\remotecollection::registerproxy' => 
+  array (
+    -1 => 'void',
+    'class' => 'string',
+    'handler' => 'string',
+  ),
+  'swoole\\mongodb\\remotecollection::supportstypemap' => 
+  array (
+    -1 => 'bool',
+    'map' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\selectioncache::__construct' => 
+  array (
+    0 => 'void',
+    'client' => 'Swoole\\RemoteObject\\Client',
+    'root' => 'Swoole\\RemoteObject',
+    'database=' => 'null|string',
+    'collection=' => 'null|string',
+    -2 => 'none',
+  ),
+  'swoole\\mongodb\\selectioncache::call' => 
+  array (
+    -1 => 'bool',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    '&result' => 'mixed',
+  ),
+  'swoole\\mongodb\\selectioncache::checkconnection' => 
+  array (
+    -1 => 'void',
+  ),
+  'swoole\\mongodb\\selectioncache::defaultoptions' => 
+  array (
+    -1 => 'bool',
+    'args' => 'array<array-key, mixed>',
+    'required' => 'int',
+  ),
+  'swoole\\mongodb\\selectioncache::resolve' => 
+  array (
+    -1 => 'Swoole\\RemoteObject',
+  ),
+  'swoole\\mongodb\\selectioncache::select' => 
+  array (
+    -1 => 'Swoole\\RemoteObject',
+    'db' => 'string',
+    'collection' => 'null|string',
+    'property' => 'bool',
+  ),
+  'swoole\\mongodb\\valuecodec::decodevalue' => 
+  array (
+    -1 => 'object',
+    'raw' => 'string',
+  ),
+  'swoole\\mongodb\\valuecodec::pack' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'values' => 'array<array-key, mixed>',
+    'depth=' => 'int',
+  ),
+  'swoole\\mongodb\\valuecodec::unpack' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'payload' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\writesnapshot::__construct' => 
+  array (
+    0 => 'void',
+    'values' => 'array<array-key, mixed>',
+    -2 => 'none',
+  ),
+  'swoole\\mongodb\\writesnapshot::call' => 
+  array (
+    -1 => 'bool',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    '&result' => 'mixed',
+  ),
+  'swoole\\mongodb\\writesnapshot::capture' => 
+  array (
+    -1 => 'array<array-key, mixed>|null',
+    'result' => 'object',
+  ),
+  'swoole\\mongodb\\writesnapshot::encodeids' => 
+  array (
+    -1 => 'null|string',
+    'ids' => 'array<array-key, mixed>',
   ),
   'swoole\\multibytestringobject::__construct' => 
   array (
@@ -96865,6 +97139,7 @@ return array (
     0 => 'void',
     'coroutineId' => 'int',
     'clientId' => 'string',
+    'proxy=' => 'Swoole\\RemoteObject\\LocalProxy|null',
     -2 => 'none',
   ),
   'swoole\\remoteobject::__destruct' => 
@@ -96913,6 +97188,10 @@ return array (
   array (
     -1 => 'void',
     'property' => 'string',
+  ),
+  'swoole\\remoteobject::boundclient' => 
+  array (
+    -1 => 'Swoole\\RemoteObject\\Client',
   ),
   'swoole\\remoteobject::call' => 
   array (
@@ -96996,6 +97275,75 @@ return array (
   array (
     -1 => 'bool',
   ),
+  'swoole\\remoteobject\\adapter::call' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'client' => 'Swoole\\RemoteObject\\Client',
+    'id' => 'int',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+  ),
+  'swoole\\remoteobject\\adapter::decode' => 
+  array (
+    -1 => 'void',
+    'client' => 'Swoole\\RemoteObject\\Client',
+    '&reply' => 'array<array-key, mixed>',
+  ),
+  'swoole\\remoteobject\\adapter::encode' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+  ),
+  'swoole\\remoteobject\\adapter::foriterator' => 
+  array (
+    -1 => 'null|string',
+    'iterator' => 'mixed',
+    'method' => 'string',
+  ),
+  'swoole\\remoteobject\\adapter::formethod' => 
+  array (
+    -1 => 'null|string',
+    'method' => 'string',
+  ),
+  'swoole\\remoteobject\\adapter::forobject' => 
+  array (
+    -1 => 'null|string',
+    'object' => 'mixed',
+  ),
+  'swoole\\remoteobject\\adapter::invoke' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'object' => 'object',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    'context' => 'Swoole\\RemoteObject\\Context',
+  ),
+  'swoole\\remoteobject\\adapter::iterate' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'iterator' => 'object',
+    'context' => 'Swoole\\RemoteObject\\Context',
+  ),
+  'swoole\\remoteobject\\adapter::proxy' => 
+  array (
+    -1 => 'null|string',
+    'class' => 'string',
+  ),
+  'swoole\\remoteobject\\adapter::register' => 
+  array (
+    -1 => 'void',
+    'target' => 'string',
+    'methods' => 'array<array-key, mixed>',
+    'iterator' => 'string',
+    'operation' => 'string',
+  ),
+  'swoole\\remoteobject\\adapter::registerproxy' => 
+  array (
+    -1 => 'void',
+    'class' => 'string',
+    'handler' => 'string',
+  ),
   'swoole\\remoteobject\\client::__clone' => 
   array (
     0 => 'mixed',
@@ -97019,6 +97367,10 @@ return array (
     -1 => 'mixed',
     'fn' => 'string',
     '...args=' => 'mixed',
+  ),
+  'swoole\\remoteobject\\client::connectiontoken' => 
+  array (
+    -1 => 'WeakReference|null',
   ),
   'swoole\\remoteobject\\client::create' => 
   array (
@@ -97053,6 +97405,10 @@ return array (
   array (
     -1 => 'null|static',
     'clientId' => 'string',
+  ),
+  'swoole\\remoteobject\\client::pinconnection' => 
+  array (
+    -1 => 'void',
   ),
   'swoole\\remoteobject\\client::ping' => 
   array (
@@ -97092,6 +97448,17 @@ return array (
     -1 => 'mixed',
     'value' => 'string',
   ),
+  'swoole\\remoteobject\\context::decoderequest' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'body' => 'false|string',
+  ),
+  'swoole\\remoteobject\\context::encoderawrequest' => 
+  array (
+    -1 => 'string',
+    'params' => 'array<array-key, mixed>',
+    'field' => 'string',
+  ),
   'swoole\\remoteobject\\context::end' => 
   array (
     -1 => 'void',
@@ -97118,6 +97485,11 @@ return array (
   array (
     -1 => 'string',
     'name' => 'string',
+  ),
+  'swoole\\remoteobject\\context::rawfield' => 
+  array (
+    -1 => 'null|string',
+    'params' => 'array<array-key, mixed>',
   ),
   'swoole\\remoteobject\\exception::__construct' => 
   array (
@@ -97177,6 +97549,37 @@ return array (
   'swoole\\remoteobject\\exception::gettraceasstring' => 
   array (
     -1 => 'string',
+  ),
+  'swoole\\remoteobject\\localiterator::call' => 
+  array (
+    -1 => 'bool',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    '&result' => 'mixed',
+  ),
+  'swoole\\remoteobject\\localiterator::iterate' => 
+  array (
+    -1 => 'bool',
+    'method' => 'string',
+    '&result' => 'mixed',
+  ),
+  'swoole\\remoteobject\\localproxy::call' => 
+  array (
+    -1 => 'bool',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    '&result' => 'mixed',
+  ),
+  'swoole\\remoteobject\\localproxy::resolve' => 
+  array (
+    -1 => 'Swoole\\RemoteObject',
+  ),
+  'swoole\\remoteobject\\localresult::call' => 
+  array (
+    -1 => 'bool',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    '&result' => 'mixed',
   ),
   'swoole\\remoteobject\\server::__construct' => 
   array (
@@ -97281,6 +97684,7 @@ return array (
   array (
     -1 => 'array<array-key, mixed>',
     'ctx' => 'Swoole\\RemoteObject\\Context',
+    'key=' => 'string',
   ),
   'swoole\\remoteobject\\server::decodevalue' => 
   array (
@@ -97315,6 +97719,12 @@ return array (
   array (
     -1 => 'void',
     'fd' => 'int',
+  ),
+  'swoole\\remoteobject\\server::releaseids' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'ctx' => 'Swoole\\RemoteObject\\Context',
+    'field' => 'string',
   ),
   'swoole\\remoteobject\\server::releaseobject' => 
   array (
@@ -108078,7 +108488,7 @@ return array (
   array (
     -1 => 'bool',
     'namespace' => 'string',
-    'options' => 'array<array-key, mixed>',
+    'name' => 'array<array-key, mixed>',
     -2 => 'tentative',
   ),
   'xsltprocessor::setprofiling' => 

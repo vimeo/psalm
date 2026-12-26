@@ -70,6 +70,8 @@ final class UnsetAnalyzer
 
     /**
      * Whether unset() fetches $stmt to remove something from it, so that its being null is not an error
+     *
+     * @psalm-capabilities read-props
      */
     public static function isOnTargetChain(Context $context, PhpParser\Node\Expr $stmt): bool
     {
@@ -80,6 +82,8 @@ final class UnsetAnalyzer
      * Whether unsetting writes the property the expression fetches: when it's the expression unset() removes, or
      * holds the array an element is removed from. An element of an object (an ArrayAccess) is removed by its
      * offsetUnset(), charged as that call, and the property keeps holding the same object
+     *
+     * @psalm-capabilities read-props
      */
     public static function writesFetchedProperty(Context $context, PhpParser\Node\Expr $stmt, ?Union $type): bool
     {

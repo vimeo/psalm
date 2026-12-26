@@ -42,13 +42,17 @@ enum NullsafeChainState
     case ShortCircuitAndNull;
 
     /**
-     * Every null in the node's type is a `?->` short-circuit, but a link's own result is `mixed` or a template that
-     * may hold null: later links don't report the null, and a comparison with null doesn't narrow the receiver.
+     * Every null in the node's type is a `?->` short-circuit, but a link's own result is `mixed`, a template that
+     * may hold null or a type whose null is ignored (`@psalm-ignore-nullable-return`): later links don't report
+     * the null, and a comparison with null doesn't narrow the receiver.
      */
     case ShortCircuitAndPossiblyNull;
 
     private const ATTRIBUTE = 'psalm-nullsafe-chain';
 
+    /**
+     * @psalm-pure
+     */
     public static function of(Expr $node): self
     {
         /** @var ?self $state */
@@ -82,7 +86,9 @@ enum NullsafeChainState
      */
     public function afterLink(?Union $own_type, bool $own_nullable = false): self
     {
-        if ($own_nullable || ($own_type && self::holdsNull($own_type))) {
+        if ($own_nullable
+            || ($own_type && !$own_type->ignore_nullable_issues && self::holdsNull($own_type))
+        ) {
             return self::ShortCircuitAndNull;
         }
 
@@ -222,6 +228,6 @@ enum NullsafeChainState
             }
         }
 
-        return $value_types ? new Union($value_types) : null;
+        return $value_types !== [] ? new Union($value_types) : null;
     }
 }

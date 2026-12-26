@@ -15,6 +15,7 @@ use Psalm\Internal\Codebase\Reflection;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\ParamReplacementVisitor;
+use Psalm\Internal\Type\Comparator\LowerBoundProof;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -46,7 +47,9 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Storage\NamedArguments;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -58,6 +61,7 @@ use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_find;
+use function array_key_first;
 use function array_key_last;
 use function array_map;
 use function array_values;
@@ -66,6 +70,7 @@ use function count;
 use function implode;
 use function in_array;
 use function interface_exists;
+use function max;
 use function preg_match;
 use function preg_replace;
 use function reset;
@@ -180,6 +185,24 @@ final class MethodComparator
             $code_location,
             $suppressed_issues,
         );
+
+        if ($prevent_method_signature_mismatch
+            && $implementer_method_storage->type_template_lower_bounds !== []
+            && ($guide_method_storage->template_types ?? []) !== []
+        ) {
+            self::compareTemplateLowerBounds(
+                $codebase,
+                $implementer_classlike_storage,
+                $codebase->classlike_storage_provider->get($implementer_called_class_name),
+                $guide_classlike_storage,
+                $guide_method_storage,
+                $implementer_method_storage,
+                $cased_guide_method_id,
+                $cased_implementer_method_id,
+                $code_location,
+                $suppressed_issues,
+            );
+        }
 
         [$guide_signature_return_type, $guide_has_tentative_return_type] = self::getSignatureReturnType(
             $guide_classlike_storage,
@@ -605,6 +628,121 @@ final class MethodComparator
         return $parent_method_id !== null
             && $codebase->methods->hasStorage($parent_method_id)
             && $codebase->methods->getStorage($parent_method_id) === $guide_method_storage;
+    }
+
+    /**
+     * An override may lower or drop the lower bound of a method template (`@template U super Cat`), but not raise it
+     * or add one: it must take each type the parent method's template may be. The templates of the two methods
+     * correspond by position; one the parent method lacks is not compared. The lower bounds may name the templates of
+     * the classes declaring the methods, which the class compared (one using a trait, or inheriting the method) binds.
+     *
+     * @param array<string> $suppressed_issues
+     */
+    private static function compareTemplateLowerBounds(
+        Codebase $codebase,
+        ClassLikeStorage $implementer_classlike_storage,
+        ClassLikeStorage $called_class_storage,
+        ClassLikeStorage $guide_classlike_storage,
+        MethodStorage $guide_method_storage,
+        MethodStorage $implementer_method_storage,
+        string $cased_guide_method_id,
+        string $cased_implementer_method_id,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        $method_id = new MethodIdentifier(
+            $called_class_storage->name,
+            strtolower((string) $implementer_method_storage->cased_name),
+        );
+        // `self` and `parent` of a trait are those of the class using it, `static<...>` has the type arguments of the
+        // class declaring it
+        $bind = static function (
+            ClassLikeStorage $class_storage,
+            Union $type,
+        ) use (
+            $codebase,
+            $called_class_storage,
+            $method_id,
+        ): Union {
+            self::transformTemplates(
+                $codebase,
+                $called_class_storage,
+                $class_storage->name,
+                $type,
+                $called_class_storage->name,
+                $called_class_storage->name,
+                $called_class_storage->final,
+            );
+
+            if ($class_storage->is_trait) {
+                $class_storage = $codebase->classlike_storage_provider->get(
+                    $codebase->methods->getAppearingMethodId($method_id)->fq_class_name
+                        ?? $called_class_storage->name,
+                );
+            }
+
+            return TypeExpander::expandUnion(
+                $codebase,
+                $type,
+                $class_storage->name,
+                $called_class_storage->name,
+                $class_storage->parent_class,
+                true,
+                false,
+                $called_class_storage->final,
+            );
+        };
+        // the templates written in the docblocks, not those a conditional return type generates, by position
+        $guide_templates = [];
+
+        foreach ($guide_method_storage->template_types ?? [] as $template_name => $_) {
+            if (!str_starts_with($template_name, 'TGeneratedFromParam')) {
+                $guide_templates[] = $template_name;
+            }
+        }
+
+        $offset = 0;
+
+        foreach ($implementer_method_storage->template_types ?? [] as $template_name => $type_map) {
+            if (str_starts_with($template_name, 'TGeneratedFromParam')) {
+                continue;
+            }
+
+            $guide_template = $guide_templates[$offset++] ?? null;
+            $lower_bound = $codebase->type_template_lower_bounds->get(array_key_first($type_map), $template_name);
+
+            if ($lower_bound === null || $guide_template === null) {
+                continue;
+            }
+
+            $lower_bound = $bind($implementer_classlike_storage, $lower_bound);
+            $guide_lower_bound = $codebase->type_template_lower_bounds->get(
+                array_key_first($guide_method_storage->template_types[$guide_template] ?? []) ?? '',
+                $guide_template,
+            );
+
+            if ($guide_lower_bound !== null) {
+                $guide_lower_bound = $bind($guide_classlike_storage, $guide_lower_bound);
+
+                if (LowerBoundProof::isContainedBy($codebase, $lower_bound, $guide_lower_bound)) {
+                    continue;
+                }
+            }
+
+            IssueBuffer::maybeAdd(
+                new MethodSignatureMismatch(
+                    'Template ' . $template_name . ' of method ' . $cased_implementer_method_id
+                        . ' has the lower bound ' . $lower_bound->getId() . ', '
+                        . ($guide_lower_bound === null
+                            ? 'but the corresponding template of parent method ' . $cased_guide_method_id
+                                . ' has no lower bound'
+                            : 'which is not within the lower bound ' . $guide_lower_bound->getId()
+                                . ' of the corresponding template of parent method ' . $cased_guide_method_id),
+                    $code_location,
+                ),
+                $suppressed_issues + $called_class_storage->suppressed_issues,
+            );
+        }
     }
 
     /**
@@ -1765,42 +1903,22 @@ final class MethodComparator
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        $guide_self_storage = self::getGuideSelfStorage(
+        [$guide_param_signature_type, $implementer_param_signature_type] = self::expandSignatureParamTypes(
             $codebase,
             $guide_classlike_storage,
-            $guide_method_storage,
-            $implementer_class_storage,
-            $implementer_method_storage,
-        );
-
-        $guide_param_signature_type = $guide_param->signature_type
-            ? TypeExpander::expandUnion(
-                $codebase,
-                $guide_param->signature_type,
-                $guide_self_storage->name,
-                $guide_self_storage->name,
-                $guide_self_storage->parent_class,
-            )
-            : null;
-
-        $implementer_self_storage = self::getSelfStorage(
-            $codebase,
             $implementer_classlike_storage,
             $implementer_class_storage,
-        );
-        $implementer_param_signature_type = TypeExpander::expandUnion(
-            $codebase,
+            $guide_method_storage,
+            $implementer_method_storage,
+            $guide_param->signature_type,
             $implementer_param_signature_type,
-            $implementer_self_storage->name,
-            $implementer_self_storage->name,
-            $implementer_self_storage->parent_class,
         );
 
-        // a param without a type takes anything
-        if ($guide_param_signature_type === null
-            ? !$implementer_param_signature_type->isMixed()
-            : !self::isNativeTypeContainedBy($codebase, $guide_param_signature_type, $implementer_param_signature_type)
-        ) {
+        if (!self::isSignatureParamTypeAccepted(
+            $codebase,
+            $guide_param_signature_type,
+            $implementer_param_signature_type,
+        )) {
             $message = 'Argument ' . ($i + 1) . ' of '
                 . $cased_implementer_method_id
                 . ' has wrong type \''
@@ -1824,6 +1942,179 @@ final class MethodComparator
                 $suppressed_issues,
             );
         }
+    }
+
+    /**
+     * The native types of a param, null for none, with their `self` and `parent` resolved
+     *
+     * @return array{?Union, Union}
+     */
+    private static function expandSignatureParamTypes(
+        Codebase $codebase,
+        ClassLikeStorage $guide_classlike_storage,
+        ClassLikeStorage $implementer_classlike_storage,
+        ClassLikeStorage $implementer_class_storage,
+        MethodStorage $guide_method_storage,
+        MethodStorage $implementer_method_storage,
+        ?Union $guide_param_signature_type,
+        Union $implementer_param_signature_type,
+    ): array {
+        $guide_self_storage = self::getGuideSelfStorage(
+            $codebase,
+            $guide_classlike_storage,
+            $guide_method_storage,
+            $implementer_class_storage,
+            $implementer_method_storage,
+        );
+
+        $guide_param_signature_type = $guide_param_signature_type
+            ? TypeExpander::expandUnion(
+                $codebase,
+                $guide_param_signature_type,
+                $guide_self_storage->name,
+                $guide_self_storage->name,
+                $guide_self_storage->parent_class,
+            )
+            : null;
+
+        $implementer_self_storage = self::getSelfStorage(
+            $codebase,
+            $implementer_classlike_storage,
+            $implementer_class_storage,
+        );
+        $implementer_param_signature_type = TypeExpander::expandUnion(
+            $codebase,
+            $implementer_param_signature_type,
+            $implementer_self_storage->name,
+            $implementer_self_storage->name,
+            $implementer_self_storage->parent_class,
+        );
+
+        return [$guide_param_signature_type, $implementer_param_signature_type];
+    }
+
+    private static function isSignatureParamTypeAccepted(
+        Codebase $codebase,
+        ?Union $guide_param_signature_type,
+        Union $implementer_param_signature_type,
+    ): bool {
+        // a param without a type takes anything
+        return $guide_param_signature_type === null
+            ? $implementer_param_signature_type->isMixed()
+            : self::isNativeTypeContainedBy(
+                $codebase,
+                $guide_param_signature_type,
+                $implementer_param_signature_type,
+            );
+    }
+
+    /**
+     * Whether PHP accepts $type as the native type of the param at $offset of $method_id, which is either
+     * $guide_method_id or the $implementer_method_id that overrides it in $class_storage
+     */
+    public static function canDeclareParamType(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        MethodIdentifier $guide_method_id,
+        MethodIdentifier $implementer_method_id,
+        MethodIdentifier $method_id,
+        int $offset,
+        Union $type,
+    ): bool {
+        $guide_classlike_storage = $codebase->classlike_storage_provider->get($guide_method_id->fq_class_name);
+        $guide_method_storage = $codebase->methods->getStorage($guide_method_id);
+        $implementer_method_storage = $codebase->methods->getStorage($implementer_method_id);
+        $is_guide = strtolower((string) $guide_method_id) === strtolower((string) $method_id);
+        $guide_params = $guide_method_storage->params;
+        $implementer_params = $implementer_method_storage->params;
+
+        for ($i = $offset, $count = max(count($guide_params), count($implementer_params)); $i < $count; $i++) {
+            $guide_offset = self::getParamOffset($guide_params, $i);
+            $implementer_offset = self::getParamOffset($implementer_params, $i);
+
+            if ($guide_offset === null
+                || $implementer_offset === null
+                || ($is_guide ? $guide_offset : $implementer_offset) !== $offset
+            ) {
+                break;
+            }
+
+            $implementer_type = $is_guide ? $implementer_params[$implementer_offset]->signature_type : $type;
+
+            if ($implementer_type === null) {
+                // an override may leave the type out from PHP 7.2 on
+                if ($codebase->analysis_php_version_id < 7_02_00) {
+                    return false;
+                }
+
+                continue;
+            }
+
+            [$guide_type, $implementer_type] = self::expandSignatureParamTypes(
+                $codebase,
+                $guide_classlike_storage,
+                $codebase->classlike_storage_provider->get($implementer_method_id->fq_class_name),
+                $class_storage,
+                $guide_method_storage,
+                $implementer_method_storage,
+                $is_guide ? $type : self::getSignatureParamType(
+                    $codebase,
+                    $guide_classlike_storage,
+                    $guide_method_storage,
+                    $guide_offset,
+                ),
+                $implementer_type,
+            );
+
+            if (!self::isSignatureParamTypeAccepted($codebase, $guide_type, $implementer_type)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The offset of the param that takes the argument at $offset, which may be a variadic one before it
+     *
+     * @param list<FunctionLikeParameter> $params
+     * @psalm-mutation-free
+     */
+    private static function getParamOffset(array $params, int $offset): ?int
+    {
+        if (isset($params[$offset])) {
+            return $offset;
+        }
+
+        $last_offset = array_key_last($params);
+
+        return $last_offset !== null && $params[$last_offset]->is_variadic ? $last_offset : null;
+    }
+
+    private static function getSignatureParamType(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        MethodStorage $method_storage,
+        int $offset,
+    ): ?Union {
+        if ($class_storage->user_defined) {
+            return $method_storage->params[$offset]->signature_type;
+        }
+
+        $native_type = self::getNativeParamType(
+            $codebase,
+            $class_storage->name,
+            (string) $method_storage->cased_name,
+            $offset,
+        );
+
+        if ($native_type !== null) {
+            return $native_type;
+        }
+
+        return self::hasSignatureParamTypes($class_storage, $class_storage->name . '::' . $method_storage->cased_name)
+            ? $method_storage->params[$offset]->signature_type
+            : null;
     }
 
     /**
@@ -1938,7 +2229,14 @@ final class MethodComparator
 
         $is_coerced = $comparison_result->type_coerced && !$comparison_result->to_string_cast;
 
-        if ($is_coerced && !$guide_classlike_storage->user_defined) {
+        if ($is_coerced
+            && !$guide_classlike_storage->user_defined
+            && !self::isBoolOrIntRangeNarrowed(
+                $codebase,
+                $guide_method_storage_param_type,
+                $implementer_method_storage_param_type,
+            )
+        ) {
             return;
         }
 
@@ -1974,6 +2272,21 @@ final class MethodComparator
         }
 
         IssueBuffer::maybeAdd($issue, $suppressed_issues);
+    }
+
+    /**
+     * Whether the method takes only some values of a `bool` or an int range that the builtin method it overrides takes
+     */
+    private static function isBoolOrIntRangeNarrowed(
+        Codebase $codebase,
+        Union $guide_type,
+        Union $implementer_type,
+    ): bool {
+        return array_any(
+            $guide_type->getAtomicTypes(),
+            static fn(Atomic $part): bool => ($part::class === TBool::class || $part instanceof TIntRange)
+                && !UnionTypeComparator::isContainedBy($codebase, new Union([$part]), $implementer_type),
+        );
     }
 
     /**

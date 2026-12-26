@@ -6,11 +6,16 @@ namespace Psalm\Internal\Analyzer\Statements\TypeMismatch;
 
 use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\CodeIssue;
 use Psalm\IssueBuffer;
+use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
@@ -91,7 +96,7 @@ abstract class TypeMismatchReporter
      */
     final public function reportNullAndFalse(): bool
     {
-        if ($this->value_type->isNullable() && !$this->acceptsNull()) {
+        if (UnionTypeComparator::allowsNull($this->value_type) && !$this->acceptsNull()) {
             if ($this->value_type->isNull()) {
                 $this->add($this->nullIssue());
 
@@ -103,7 +108,7 @@ abstract class TypeMismatchReporter
             }
         }
 
-        if ($this->value_type->isFalsable() && !$this->acceptsFalse()) {
+        if (UnionTypeComparator::allowsFalse($this->value_type) && !$this->acceptsFalse()) {
             if ($this->value_type->isFalse()) {
                 $this->add($this->falseIssue());
 
@@ -246,15 +251,38 @@ abstract class TypeMismatchReporter
 
     protected function acceptsNull(): bool
     {
-        return $this->expected_type->isNullable() || $this->expectsTypeVariable();
+        return UnionTypeComparator::allowsNull($this->expected_type)
+            || $this->expectsTypeVariable()
+            || $this->templateAccepts(TNull::class);
     }
 
     protected function acceptsFalse(): bool
     {
-        return $this->expected_type->isFalsable()
-            || isset($this->expected_type->getAtomicTypes()['bool'])
-            || $this->expected_type->hasScalar()
-            || $this->expectsTypeVariable();
+        return self::typeAcceptsFalse($this->expected_type)
+            || $this->expectsTypeVariable()
+            || $this->templateAccepts(TFalse::class);
+    }
+
+    /**
+     * Whether a false value fits the type: a conditional type takes it if one of its branches does
+     *
+     * @psalm-pure
+     */
+    private static function typeAcceptsFalse(Union $type): bool
+    {
+        if ($type->isFalsable() || isset($type->getAtomicTypes()['bool']) || $type->hasScalar()) {
+            return true;
+        }
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TConditional
+                && (self::typeAcceptsFalse($atomic->if_type) || self::typeAcceptsFalse($atomic->else_type))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -267,6 +295,33 @@ abstract class TypeMismatchReporter
     {
         foreach ($this->expected_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTypeVariable) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the expected type is a template whose lower bound contains the value, so it takes the value whatever
+     * type it stands for
+     *
+     * @param class-string<TNull>|class-string<TFalse> $value_class
+     */
+    private function templateAccepts(string $value_class): bool
+    {
+        if ($this->statements_analyzer->codebase->type_template_lower_bounds->isEmpty()) {
+            return false;
+        }
+
+        foreach ($this->expected_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam
+                && AtomicTypeComparator::isContainedBy(
+                    $this->statements_analyzer->codebase,
+                    new $value_class(),
+                    $atomic_type,
+                )
+            ) {
                 return true;
             }
         }
