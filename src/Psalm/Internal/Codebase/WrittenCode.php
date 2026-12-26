@@ -118,7 +118,7 @@ final class WrittenCode
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $value */
-            $value = $node->$name;
+            $value = $node->{$name};
 
             /** @var mixed $child */
             foreach (is_array($value) ? $value : [$value] as $child) {
