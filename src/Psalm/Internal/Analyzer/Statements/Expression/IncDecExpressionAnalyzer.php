@@ -103,7 +103,14 @@ final class IncDecExpressionAnalyzer
         $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
 
         if ($stmt instanceof PostInc || $stmt instanceof PostDec) {
-            $statements_analyzer->node_data->setType($stmt, $stmt_var_type ?? Type::getMixed());
+            // the item of an empty array is never, but its increment runs, and gives the null the item was
+            $statements_analyzer->node_data->setType(
+                $stmt,
+                $stmt_var_type?->isNever()
+                    && ArithmeticOpAnalyzer::isItemOfAnArray($statements_analyzer->node_data, $stmt->var)
+                    ? Type::getNull()
+                    : $stmt_var_type ?? Type::getMixed(),
+            );
         }
 
         if (($stmt_var_type = $statements_analyzer->node_data->getType($stmt->var))
