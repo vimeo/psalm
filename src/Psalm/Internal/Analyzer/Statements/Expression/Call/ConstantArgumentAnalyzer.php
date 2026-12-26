@@ -183,7 +183,9 @@ final class ConstantArgumentAnalyzer
         }
 
         $codebase = $statements_analyzer->codebase;
-        $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject($expr->class, $statements_analyzer->getAliases());
+        $fq_class_name = $codebase->classlikes->getUnAliasedName(
+            ClassLikeAnalyzer::getFQCLNFromNameObject($expr->class, $statements_analyzer->getAliases()),
+        );
 
         if (!$codebase->classlikes->classOrInterfaceOrEnumExists($fq_class_name)) {
             return null;

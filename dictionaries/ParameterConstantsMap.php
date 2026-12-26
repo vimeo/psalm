@@ -4,6 +4,11 @@
 // a method) and parameter name: 'single' takes one of the constants, 'bitmask' any of them combined with `|`, except
 // those of an 'exclusiveGroups' group together. See ConstantArgumentAnalyzer.
 //
+// Changed from the original: these parameters take the combinations PHP accepts, $mode of PDOStatement::fetch()
+// (PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE), $type of PDOStatement::bindColumn(), bindParam() and bindValue()
+// (PDO::PARAM_STR | PDO::PARAM_INPUT_OUTPUT), $flags of array_unique() (SORT_STRING | SORT_FLAG_CASE), $flags of
+// SplPriorityQueue::setExtractFlags() and $priority of syslog() (a level and a facility).
+//
 // Taken from PHPStan's resources/constantToFunctionParameterMap.php (https://github.com/phpstan/phpstan-src), under its
 // license:
 //
@@ -289,12 +294,16 @@ return [
 
     'array_unique' => [
         'flags' => [
-            'type' => 'single',
+            'type' => 'bitmask',
             'constants' => [
                 'SORT_REGULAR',
                 'SORT_NUMERIC',
                 'SORT_STRING',
                 'SORT_LOCALE_STRING',
+                'SORT_FLAG_CASE',
+            ],
+            'exclusiveGroups' => [
+                ['SORT_REGULAR', 'SORT_NUMERIC', 'SORT_STRING', 'SORT_LOCALE_STRING'],
             ],
         ],
     ],
@@ -1199,7 +1208,7 @@ return [
 
     'syslog' => [
         'priority' => [
-            'type' => 'single',
+            'type' => 'bitmask',
             'constants' => [
                 'LOG_EMERG',
                 'LOG_ALERT',
@@ -1209,6 +1218,29 @@ return [
                 'LOG_NOTICE',
                 'LOG_INFO',
                 'LOG_DEBUG',
+                'LOG_AUTH',
+                'LOG_AUTHPRIV',
+                'LOG_CRON',
+                'LOG_DAEMON',
+                'LOG_KERN',
+                'LOG_LOCAL0',
+                'LOG_LOCAL1',
+                'LOG_LOCAL2',
+                'LOG_LOCAL3',
+                'LOG_LOCAL4',
+                'LOG_LOCAL5',
+                'LOG_LOCAL6',
+                'LOG_LOCAL7',
+                'LOG_LPR',
+                'LOG_MAIL',
+                'LOG_NEWS',
+                'LOG_SYSLOG',
+                'LOG_USER',
+                'LOG_UUCP',
+            ],
+            'exclusiveGroups' => [
+                ['LOG_EMERG', 'LOG_ALERT', 'LOG_CRIT', 'LOG_ERR', 'LOG_WARNING', 'LOG_NOTICE', 'LOG_INFO', 'LOG_DEBUG'],
+                ['LOG_AUTH', 'LOG_AUTHPRIV', 'LOG_CRON', 'LOG_DAEMON', 'LOG_KERN', 'LOG_LOCAL0', 'LOG_LOCAL1', 'LOG_LOCAL2', 'LOG_LOCAL3', 'LOG_LOCAL4', 'LOG_LOCAL5', 'LOG_LOCAL6', 'LOG_LOCAL7', 'LOG_LPR', 'LOG_MAIL', 'LOG_NEWS', 'LOG_SYSLOG', 'LOG_USER', 'LOG_UUCP'],
             ],
         ],
     ],
@@ -1940,7 +1972,7 @@ return [
 
     'PDOStatement::fetch' => [
         'mode' => [
-            'type' => 'single',
+            'type' => 'bitmask',
             'constants' => [
                 'PDO::FETCH_DEFAULT',
                 'PDO::FETCH_LAZY',
@@ -1960,6 +1992,23 @@ return [
                 'PDO::FETCH_SERIALIZE',
                 'PDO::FETCH_PROPS_LATE',
                 'PDO::FETCH_NAMED',
+            ],
+            'exclusiveGroups' => [
+                [
+                    'PDO::FETCH_DEFAULT',
+                    'PDO::FETCH_LAZY',
+                    'PDO::FETCH_ASSOC',
+                    'PDO::FETCH_NUM',
+                    'PDO::FETCH_BOTH',
+                    'PDO::FETCH_OBJ',
+                    'PDO::FETCH_BOUND',
+                    'PDO::FETCH_COLUMN',
+                    'PDO::FETCH_CLASS',
+                    'PDO::FETCH_INTO',
+                    'PDO::FETCH_FUNC',
+                    'PDO::FETCH_KEY_PAIR',
+                    'PDO::FETCH_NAMED',
+                ],
             ],
         ],
         'cursorOrientation' => [
@@ -2063,7 +2112,7 @@ return [
 
     'PDOStatement::bindColumn' => [
         'type' => [
-            'type' => 'single',
+            'type' => 'bitmask',
             'constants' => [
                 'PDO::PARAM_NULL',
                 'PDO::PARAM_BOOL',
@@ -2074,13 +2123,17 @@ return [
                 'PDO::PARAM_INPUT_OUTPUT',
                 'PDO::PARAM_STR_NATL',
                 'PDO::PARAM_STR_CHAR',
+            ],
+            'exclusiveGroups' => [
+                ['PDO::PARAM_NULL', 'PDO::PARAM_BOOL', 'PDO::PARAM_INT', 'PDO::PARAM_STR', 'PDO::PARAM_LOB', 'PDO::PARAM_STMT'],
+                ['PDO::PARAM_STR_NATL', 'PDO::PARAM_STR_CHAR'],
             ],
         ],
     ],
 
     'PDOStatement::bindParam' => [
         'type' => [
-            'type' => 'single',
+            'type' => 'bitmask',
             'constants' => [
                 'PDO::PARAM_NULL',
                 'PDO::PARAM_BOOL',
@@ -2092,12 +2145,16 @@ return [
                 'PDO::PARAM_STR_NATL',
                 'PDO::PARAM_STR_CHAR',
             ],
+            'exclusiveGroups' => [
+                ['PDO::PARAM_NULL', 'PDO::PARAM_BOOL', 'PDO::PARAM_INT', 'PDO::PARAM_STR', 'PDO::PARAM_LOB', 'PDO::PARAM_STMT'],
+                ['PDO::PARAM_STR_NATL', 'PDO::PARAM_STR_CHAR'],
+            ],
         ],
     ],
 
     'PDOStatement::bindValue' => [
         'type' => [
-            'type' => 'single',
+            'type' => 'bitmask',
             'constants' => [
                 'PDO::PARAM_NULL',
                 'PDO::PARAM_BOOL',
@@ -2108,6 +2165,10 @@ return [
                 'PDO::PARAM_INPUT_OUTPUT',
                 'PDO::PARAM_STR_NATL',
                 'PDO::PARAM_STR_CHAR',
+            ],
+            'exclusiveGroups' => [
+                ['PDO::PARAM_NULL', 'PDO::PARAM_BOOL', 'PDO::PARAM_INT', 'PDO::PARAM_STR', 'PDO::PARAM_LOB', 'PDO::PARAM_STMT'],
+                ['PDO::PARAM_STR_NATL', 'PDO::PARAM_STR_CHAR'],
             ],
         ],
     ],
@@ -2412,7 +2473,7 @@ return [
 
     'SplPriorityQueue::setExtractFlags' => [
         'flags' => [
-            'type' => 'single',
+            'type' => 'bitmask',
             'constants' => [
                 'SplPriorityQueue::EXTR_BOTH',
                 'SplPriorityQueue::EXTR_PRIORITY',

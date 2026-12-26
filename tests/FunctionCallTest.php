@@ -5461,7 +5461,16 @@ final class FunctionCallTest extends TestCase
                         public const DEPTH = 64;
                     }
 
-                    function run(string $json, int $flags, string $dir, \SplFileObject $file): void {
+                    function run(
+                        string $json,
+                        int $flags,
+                        string $dir,
+                        \SplFileObject $file,
+                        \PDOStatement $statement,
+                        \SplPriorityQueue $queue,
+                    ): void {
+                        $queue->setExtractFlags(\SplPriorityQueue::EXTR_DATA | \SplPriorityQueue::EXTR_PRIORITY);
+                        syslog(LOG_WARNING | LOG_LOCAL0, $json);
                         echo json_encode([
                             json_decode($json, true, 512, JSON_THROW_ON_ERROR),
                             json_decode($json, true, Limits::DEPTH, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING),
@@ -5471,6 +5480,9 @@ final class FunctionCallTest extends TestCase
                             json_encode(JSON_PRETTY_PRINT),
                             new \FilesystemIterator($dir, \RecursiveDirectoryIterator::SKIP_DOTS),
                             $file->flock(LOCK_SH),
+                            $statement->fetch(\PDO::FETCH_CLASS | \PDO::FETCH_PROPS_LATE),
+                            $statement->bindValue(1, $json, \PDO::PARAM_STR | \PDO::PARAM_STR_NATL),
+                            array_unique([$json], SORT_STRING | SORT_FLAG_CASE),
                         ]);
                     }',
             ],
