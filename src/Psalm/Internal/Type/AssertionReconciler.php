@@ -3088,6 +3088,40 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
+     * The intersection of the classes of two class-strings, as a class-string of it. A template class-string is
+     * narrowed bound by bound, as is_a() narrows it, so a bound that does not meet the assertion is dropped.
+     */
+    private static function intersectClassStrings(
+        Atomic $type_1_atomic,
+        Atomic $type_2_atomic,
+        Codebase $codebase,
+    ): ?Atomic {
+        if (!$type_1_atomic instanceof TClassString
+            || !$type_2_atomic instanceof TClassString
+            || $type_1_atomic->as_type === null
+            || $type_2_atomic->as_type === null
+        ) {
+            return null;
+        }
+
+        if ($type_1_atomic instanceof TTemplateParamClass) {
+            return self::narrowClassString(
+                $codebase,
+                $type_1_atomic,
+                $type_2_atomic->as_type,
+                [],
+                false,
+            );
+        }
+
+        $class_intersection = self::intersectNamedObjects($type_1_atomic->as_type, $type_2_atomic->as_type, $codebase);
+
+        return $class_intersection === null
+            ? null
+            : $type_1_atomic->setAs($class_intersection->value, $class_intersection);
+    }
+
+    /**
      * The intersection of objects neither of which contains the other: an interface and a class that can implement
      * it, or a subclass, which narrows the class part of an intersection and keeps the interfaces already known
      */
@@ -3744,7 +3778,8 @@ final class AssertionReconciler extends Reconciler
             $type_1_atomic,
             !($type_1_atomic instanceof TNamedObject && $type_2_atomic instanceof TNamedObject)
                 && !(($type_1_atomic instanceof TArray || $type_1_atomic instanceof TKeyedArray)
-                    && ($type_2_atomic instanceof TArray || $type_2_atomic instanceof TKeyedArray)),
+                    && ($type_2_atomic instanceof TArray || $type_2_atomic instanceof TKeyedArray))
+                && !($type_1_atomic instanceof TClassString && $type_2_atomic instanceof TClassString),
             false,
             $atomic_comparison_results,
         );
@@ -3776,7 +3811,7 @@ final class AssertionReconciler extends Reconciler
             $codebase,
             $resolved_type_1_atomic,
             $type_2_atomic,
-            $type_1_atomic instanceof TClassString && $type_2_atomic instanceof TClassString,
+            false,
             false,
             $atomic_comparison_results,
         );
@@ -3798,7 +3833,8 @@ final class AssertionReconciler extends Reconciler
             );
         }
 
-        $object_intersection = self::intersectNamedObjects($type_1_atomic, $type_2_atomic, $codebase);
+        $object_intersection = self::intersectNamedObjects($type_1_atomic, $type_2_atomic, $codebase)
+            ?? self::intersectClassStrings($type_1_atomic, $type_2_atomic, $codebase);
         if ($object_intersection !== null) {
             return $object_intersection;
         }
@@ -5522,58 +5558,70 @@ final class AssertionReconciler extends Reconciler
             }
         }
 
+        // the extra types of the new side are checked too: an asserted intersection must not hold an unrelated class
+        $new_names = [$new_type_part->value];
+
+        foreach ($new_type_part->extra_types as $extra_type) {
+            if ($extra_type instanceof TNamedObject) {
+                $new_names[] = $extra_type->value;
+            }
+        }
+
         foreach ($existing_names as $existing_name) {
-            if (!self::classLikeExists($codebase, $existing_name)
-                || !self::classLikeExists($codebase, $new_type_part->value)
-            ) {
-                if (!self::canBeIntersectedWithUnknown($codebase, $existing_name)
-                    || !self::canBeIntersectedWithUnknown($codebase, $new_type_part->value)
-                ) {
-                    return false;
-                }
-
-                continue;
-            }
-
-            if (!$codebase->classOrInterfaceExists($existing_name)
-                || !$codebase->classOrInterfaceExists($new_type_part->value)
-            ) {
-                continue;
-            }
-
-            $existing_storage = $codebase->classlike_storage_provider->get($existing_name);
-            $new_storage = $codebase->classlike_storage_provider->get($new_type_part->value);
-
-            $existing_is_class = !$existing_storage->is_interface && !$existing_storage->is_trait;
-            $new_is_class = !$new_storage->is_interface && !$new_storage->is_trait;
-
-            // only an enum implements UnitEnum, and an enum extends no class
-            if (($existing_is_class
-                    && !$existing_storage->is_enum
-                    && self::isOnlyImplementedByEnums($codebase, $new_type_part->value))
-                || ($new_is_class
-                    && !$new_storage->is_enum
-                    && self::isOnlyImplementedByEnums($codebase, $existing_name))
-            ) {
-                return false;
-            }
-
-            if ($existing_is_class && $new_is_class) {
-                if (!$codebase->classExtends($existing_name, $new_type_part->value)
-                    && !$codebase->classExtends($new_type_part->value, $existing_name)
-                    && strtolower($existing_name) !== strtolower($new_type_part->value)
-                ) {
-                    return false;
-                }
-            } elseif ($existing_is_class && $existing_storage->final) {
-                if (!$codebase->classImplements($existing_name, $new_type_part->value)) {
-                    return false;
-                }
-            } elseif ($new_is_class && $new_storage->final) {
-                if (!$codebase->classImplements($new_type_part->value, $existing_name)) {
+            foreach ($new_names as $new_name) {
+                if (!self::canBeIntersectedNames($codebase, $existing_name, $new_name)) {
                     return false;
                 }
             }
+        }
+
+        return true;
+    }
+
+    private static function canBeIntersectedNames(Codebase $codebase, string $existing_name, string $new_name): bool
+    {
+        if (!self::classLikeExists($codebase, $existing_name)
+            || !self::classLikeExists($codebase, $new_name)
+        ) {
+            return self::canBeIntersectedWithUnknown($codebase, $existing_name)
+                && self::canBeIntersectedWithUnknown($codebase, $new_name);
+        }
+
+        if (!$codebase->classOrInterfaceExists($existing_name)
+            || !$codebase->classOrInterfaceExists($new_name)
+        ) {
+            return true;
+        }
+
+        $existing_storage = $codebase->classlike_storage_provider->get($existing_name);
+        $new_storage = $codebase->classlike_storage_provider->get($new_name);
+
+        $existing_is_class = !$existing_storage->is_interface && !$existing_storage->is_trait;
+        $new_is_class = !$new_storage->is_interface && !$new_storage->is_trait;
+
+        // only an enum implements UnitEnum, and an enum extends no class
+        if (($existing_is_class
+                && !$existing_storage->is_enum
+                && self::isOnlyImplementedByEnums($codebase, $new_name))
+            || ($new_is_class
+                && !$new_storage->is_enum
+                && self::isOnlyImplementedByEnums($codebase, $existing_name))
+        ) {
+            return false;
+        }
+
+        if ($existing_is_class && $new_is_class) {
+            return $codebase->classExtends($existing_name, $new_name)
+                || $codebase->classExtends($new_name, $existing_name)
+                || strtolower($existing_name) === strtolower($new_name);
+        }
+
+        if ($existing_is_class && $existing_storage->final) {
+            return $codebase->classImplements($existing_name, $new_name);
+        }
+
+        if ($new_is_class && $new_storage->final) {
+            return $codebase->classImplements($new_name, $existing_name);
         }
 
         return true;
