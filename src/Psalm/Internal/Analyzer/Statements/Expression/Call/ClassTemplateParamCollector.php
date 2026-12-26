@@ -205,11 +205,13 @@ final class ClassTemplateParamCollector
             $non_trait_class_storage = $class_storage->is_trait ? $static_class_storage : $class_storage;
             $ancestor_method_ids = $non_trait_class_storage->overridden_method_ids[$method_name] ?? [];
 
-            // a constructor overrides none: the one a class inherits is found where it is declared
+            // a constructor overrides none: the one a class inherits is found where it is declared. A trait's method is
+            // the class's own, written with the templates the class gives the trait
             $declaring_method_id = $non_trait_class_storage->declaring_method_ids[$method_name] ?? null;
 
             if ($declaring_method_id !== null
                 && strtolower($declaring_method_id->fq_class_name) !== strtolower($non_trait_class_storage->name)
+                && !$codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)->is_trait
             ) {
                 $ancestor_method_ids[] = $declaring_method_id;
             }
