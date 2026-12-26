@@ -61,6 +61,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\TypeVisitor\ClassConstantReferenceCollector;
 use Psalm\Internal\TypeVisitor\GeneratedParamNamer;
 use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
 use Psalm\Internal\TypeVisitor\TypeChecker;
@@ -656,6 +657,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     : $cased_method_id,
             );
         }
+
+        $this->addReferencesOfDeclaredTypes($codebase, $storage, $params, $context);
 
         $check_stmts = $this->processParams(
             $statements_analyzer,
@@ -3132,6 +3135,42 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             new DeprecatedSyntax($message, new CodeLocation($this, $node)),
             $this->getSuppressedIssues(),
         );
+    }
+
+    /**
+     * Notes that the code uses the class constants and enum cases that the declared types of its params and return name
+     *
+     * @param list<FunctionLikeParameter> $params
+     */
+    private function addReferencesOfDeclaredTypes(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        array $params,
+        Context $context,
+    ): void {
+        foreach ($params as $param) {
+            if ($param->type !== null && $param->type_location !== null) {
+                ClassConstantReferenceCollector::addReferences(
+                    $codebase,
+                    $param->type,
+                    $context->self,
+                    $this->getParentFQCLN(),
+                    $param->type_location,
+                    $context,
+                );
+            }
+        }
+
+        if ($storage->return_type !== null && $storage->return_type_location !== null) {
+            ClassConstantReferenceCollector::addReferences(
+                $codebase,
+                $storage->return_type,
+                $context->self,
+                $this->getParentFQCLN(),
+                $storage->return_type_location,
+                $context,
+            );
+        }
     }
 
     /**

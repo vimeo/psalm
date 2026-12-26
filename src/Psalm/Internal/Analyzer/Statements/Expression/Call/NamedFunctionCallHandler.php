@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
+use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
@@ -51,6 +52,7 @@ use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TMixed;
@@ -69,6 +71,7 @@ use function array_map;
 use function array_pop;
 use function array_values;
 use function count;
+use function end;
 use function explode;
 use function extension_loaded;
 use function in_array;
@@ -368,6 +371,8 @@ final class NamedFunctionCallHandler
 
                 return;
             }
+
+            self::addReferencesToClassConstants($statements_analyzer, $first_arg, $context);
 
             $fq_const_name = self::getNamedConstant($statements_analyzer, $first_arg);
             $const_type = $fq_const_name === null
@@ -714,6 +719,65 @@ final class NamedFunctionCallHandler
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
+    }
+
+    /**
+     * The class constants and enum cases that constant() may read: those its argument names, or those of the class of
+     * `Foo::class . '::' . $name`
+     */
+    private static function addReferencesToClassConstants(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Arg $name_arg,
+        Context $context,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+        $name_type = $statements_analyzer->node_data->getType($name_arg->value);
+
+        if ($name_type !== null && $name_type->allStringLiterals()) {
+            foreach ($name_type->getAtomicTypes() as $atomic) {
+                if (!$atomic instanceof TLiteralString) {
+                    continue;
+                }
+
+                $name_parts = explode('::', ltrim($atomic->value, '\\'), 2);
+
+                if (count($name_parts) === 2) {
+                    $class_lc = strtolower($codebase->classlikes->getUnAliasedName($name_parts[0]));
+                    $location = new CodeLocation($statements_analyzer, $name_arg->value);
+
+                    $codebase->addReferenceToClass($class_lc, $location, $context);
+                    $codebase->addReferenceToClassConstant($class_lc, $name_parts[1], $location, $context);
+                }
+            }
+
+            return;
+        }
+
+        $operands = [];
+        $operand = $name_arg->value;
+
+        while ($operand instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
+            $operands[] = $operand->right;
+            $operand = $operand->left;
+        }
+
+        $separator = end($operands);
+        $class_type = $statements_analyzer->node_data->getType($operand);
+        $class = $class_type !== null && $class_type->isSingleAtomic() ? $class_type->getSingleAtomic() : null;
+        $fq_class_name = match (true) {
+            $class instanceof TLiteralClassString => $class->value,
+            $class instanceof TClassString && $class->as_type !== null => $class->as_type->value,
+            default => null,
+        };
+
+        ClassConstAnalyzer::addFetchOfAnyConstant(
+            $statements_analyzer,
+            $context,
+            $separator instanceof PhpParser\Node\Scalar\String_ && str_starts_with($separator->value, '::')
+                ? $fq_class_name
+                : null,
+            null,
+        );
     }
 
     /**

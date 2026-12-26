@@ -42,6 +42,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\TypeVisitor\ClassConstantReferenceCollector;
 use Psalm\Internal\TypeVisitor\ContainsConditionalVisitor;
 use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
 use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
@@ -553,6 +554,32 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\EnumCase) {
                 $case_storage = $storage->enum_cases[$stmt->name->name] ?? null;
+
+                // the value is a constant expression, which is not analysed
+                $fetches = (new NodeFinder())->findInstanceOf(
+                    $stmt->expr === null ? [] : [$stmt->expr],
+                    PhpParser\Node\Expr\ClassConstFetch::class,
+                );
+
+                foreach ($fetches as $fetch) {
+                    if ($fetch->class instanceof PhpParser\Node\Name
+                        && $fetch->name instanceof PhpParser\Node\Identifier
+                    ) {
+                        $fetched_class_lc = strtolower(match ($fetch->class->toLowerString()) {
+                            'self', 'static' => $this->fq_class_name,
+                            default => self::getFQCLNFromNameObject($fetch->class, $this->getAliases()),
+                        });
+                        $fetch_location = new CodeLocation($this, $fetch);
+
+                        $codebase->addReferenceToClass($fetched_class_lc, $fetch_location, $class_context);
+                        $codebase->addReferenceToClassConstant(
+                            $fetched_class_lc,
+                            $fetch->name->name,
+                            $fetch_location,
+                            $class_context,
+                        );
+                    }
+                }
 
                 if ($case_storage !== null) {
                     AttributesAnalyzer::analyze(
@@ -1766,6 +1793,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $statements_source,
                     $property_type_location,
                     $suppressed_issues,
+                );
+
+                ClassConstantReferenceCollector::addReferences(
+                    $codebase,
+                    $property_type,
+                    $fq_class_name,
+                    $storage->parent_class,
+                    $property_type_location,
+                    new Context($fq_class_name),
                 );
 
                 // the type of a promoted property is checked as that of the parameter

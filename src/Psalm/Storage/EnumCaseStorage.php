@@ -43,6 +43,10 @@ final class EnumCaseStorage implements HasAttributesInterface
          * @var 'int'|'string'|null
          */
         public ?string $non_literal_value_type = null,
+        /**
+         * @var array<int, string>
+         */
+        public array $suppressed_issues = [],
     ) {
     }
 

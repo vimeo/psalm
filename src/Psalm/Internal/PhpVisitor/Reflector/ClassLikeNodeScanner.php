@@ -2144,6 +2144,7 @@ final class ClassLikeNodeScanner
         if (!isset($storage->enum_cases[$stmt->name->name])) {
             $deprecated = false;
             $taint_source_types = 0;
+            $suppressed_issues = [];
 
             $attrs = $this->getAttributes($stmt->attrGroups, $storage);
 
@@ -2168,6 +2169,7 @@ final class ClassLikeNodeScanner
                 }
 
                 $taint_source_types = $this->getTaintSources($comments, $storage, $case_location, 'constant') ?? 0;
+                $suppressed_issues = DocblockParser::getSuppressedIssues($comments->tags['psalm-suppress'] ?? []);
             }
             $storage->enum_cases[$stmt->name->name] = new EnumCaseStorage(
                 $enum_value,
@@ -2176,6 +2178,7 @@ final class ClassLikeNodeScanner
                 $attrs,
                 $taint_source_types,
                 $non_literal_value_type,
+                $suppressed_issues,
             );
         } else {
             $this->file_storage->scan_issues[] = new DuplicateEnumCase(

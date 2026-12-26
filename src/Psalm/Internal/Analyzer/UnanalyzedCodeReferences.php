@@ -8,6 +8,7 @@ use PhpParser;
 use PhpParser\Node\Expr;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
@@ -90,6 +91,8 @@ final class UnanalyzedCodeReferences
                 }
             } elseif ($node instanceof Expr\New_) {
                 self::addReferenceToConstructor($node, $statements_analyzer, $context);
+            } elseif ($node instanceof Expr\ClassConstFetch) {
+                self::addReferenceToClassConstant($node, $statements_analyzer, $context);
             } elseif ($node instanceof PhpParser\Node\Scalar\String_) {
                 // the callable `'A::name'`
                 if (preg_match('/::(\w+)$/D', $node->value, $matches) === 1) {
@@ -308,6 +311,29 @@ final class UnanalyzedCodeReferences
         return false;
     }
 
+    private static function addReferenceToClassConstant(
+        Expr\ClassConstFetch $node,
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+    ): void {
+        $fq_class_name = $node->class instanceof PhpParser\Node\Name
+            ? self::getClassName($node->class, $statements_analyzer, $context)
+            : null;
+        $const_name = $node->name instanceof PhpParser\Node\Identifier ? $node->name->name : null;
+
+        if ($fq_class_name === null || $const_name === null) {
+            ClassConstAnalyzer::addFetchOfAnyConstant($statements_analyzer, $context, $fq_class_name, $const_name);
+        } elseif (strtolower($const_name) !== 'class') {
+            $statements_analyzer->codebase->addReferenceToClassConstant(
+                strtolower($fq_class_name),
+                $const_name,
+                null,
+                $context,
+                $statements_analyzer->getFilePath(),
+            );
+        }
+    }
+
     private static function addReferenceToConstructor(
         Expr\New_ $node,
         StatementsAnalyzer $statements_analyzer,
@@ -347,6 +373,7 @@ final class UnanalyzedCodeReferences
             || $node instanceof PhpParser\Node\Scalar\String_
             || $node instanceof Expr\Array_
             || $node instanceof Expr\New_
+            || $node instanceof Expr\ClassConstFetch
             || $node instanceof Expr\MethodCall
             || $node instanceof Expr\NullsafeMethodCall
             || $node instanceof Expr\StaticCall
