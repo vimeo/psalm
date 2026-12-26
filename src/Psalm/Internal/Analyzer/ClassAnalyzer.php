@@ -2051,6 +2051,20 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     )
                     : $property_type;
 
+                $property_storage = $codebase->properties->findStorage($fq_class_name . '::$' . $property_name);
+
+                // the tag only changes the type of a declared property, not whether it is initialized or can change
+                if ($property_storage !== null) {
+                    $declared_type = $class_context->vars_in_scope['$this->' . $property_name];
+                    $fleshed_out_type = $fleshed_out_type->setProperties([
+                        // a property without a native type is null until it is assigned
+                        'initialized' => $declared_type->initialized
+                            || ($property_storage->signature_type === null && $property_type->isNullable()),
+                        'from_property' => $declared_type->from_property,
+                        'has_mutations' => $declared_type->has_mutations,
+                    ]);
+                }
+
                 $class_context->vars_in_scope['$this->' . $property_name] = $fleshed_out_type;
             }
         }

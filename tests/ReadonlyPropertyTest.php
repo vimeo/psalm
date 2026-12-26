@@ -420,6 +420,63 @@ final class ReadonlyPropertyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'readonlyPropertyWithAPropertyTagSetInConstructor' => [
+                'code' => '<?php
+                    /** @property-read int $id */
+                    final class User {
+                        public readonly int $id;
+
+                        public function __construct(int $id) {
+                            $this->id = $id;
+                        }
+                    }
+
+                    /** @property int $id */
+                    final class Group {
+                        public readonly int $id;
+
+                        public function __construct(int $id) {
+                            $this->id = $id;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyWithAPropertyTagOfTheChildSetInTheConstructorOfTheParent' => [
+                'code' => '<?php
+                    class Registry {}
+                    final class SubRegistry extends Registry {}
+
+                    abstract class Base {
+                        protected readonly Registry $registry;
+
+                        public function __construct(Registry $registry) {
+                            $this->registry = $registry;
+                        }
+                    }
+
+                    /** @property SubRegistry $registry */
+                    final class Child extends Base {
+                        private readonly int $order;
+
+                        public function __construct(SubRegistry $registry, int $order) {
+                            parent::__construct($registry);
+                            $this->order = $order;
+                        }
+
+                        public function getOrder(): int {
+                            return $this->order;
+                        }
+
+                        public function getRegistry(): SubRegistry {
+                            return $this->registry;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'docblockReadonlyWithPrivateMutationsAllowedPropertySetInAnotherMethod' => [
                 'code' => '<?php
                     class A {
@@ -1015,6 +1072,22 @@ final class ReadonlyPropertyTest extends TestCase
                             $name = "p";
                             $this->$name = 1;
                             $this->{"p"} = 2;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29'
+                    . ' - A::$p is readonly and already initialised',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyWithAPropertyTagSetTwiceInConstructor' => [
+                'code' => '<?php
+                    /** @property-read int $p */
+                    final class A {
+                        public readonly int $p;
+
+                        public function __construct() {
+                            $this->p = 1;
+                            $this->p = 2;
                         }
                     }',
                 'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29'
