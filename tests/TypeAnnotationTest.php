@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\CodeLocation\Raw;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
@@ -183,6 +184,163 @@ final class TypeAnnotationTest extends TestCase
         }
 
         $this->assertSame(['box' => false, 'names' => true], $holds_no_object);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function providerRefusedTypeAlias(): iterable
+    {
+        yield 'malformed type' => [
+            'Refused = array{id: int name: string}',
+            'Refused',
+            'array{id: int name: string} is not a valid type: Unexpected space after int, in a type name',
+        ];
+        yield 'unfinished type' => ['Refused = list<int', 'Refused', 'Unterminated bracket'];
+        yield 'unfinished recursive type' => ['Refused = list<Refused', 'Refused', 'Unterminated bracket'];
+        yield 'template of the class' => [
+            'Refused = list<T>',
+            'Refused',
+            'Type alias Refused cannot use the template T of its class',
+        ];
+        yield 'malformed type with a template' => [
+            'Refused<U> = array{id: U name: string}',
+            'Refused<int>',
+            'array{id: U name: string} is not a valid type: Unexpected space after U, in a type name',
+        ];
+        yield 'malformed bound' => [
+            'Refused<U of array{id: int name: string}> = list<U>',
+            'Refused<int>',
+            'list<U> is not a valid type: Unexpected space after int, in a type name',
+        ];
+        yield 'recursive type with a template' => [
+            'Refused<U> = array{value: U, children: list<Refused<U>>}',
+            'Refused<int>',
+            'Type alias Refused has templates, so it cannot refer to itself',
+        ];
+    }
+
+    #[DataProvider('providerRefusedTypeAlias')]
+    public function testRefusedTypeAliasIsMixedAndLeavesTheOthers(string $alias, string $use, string $message): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            "<?php
+                /**
+                 * @template T
+                 * @psalm-type Before = array{a: int}
+                 * @psalm-type $alias
+                 * @psalm-type After = array{b: Before, c: $use}
+                 */
+                final class Source {
+                    /**
+                     * @param Before \$a
+                     * @param $use \$b
+                     * @param After \$c
+                     */
+                    public function f(\$a, \$b, \$c): void {
+                        /** @psalm-check-type-exact \$a = array{a: int} */;
+                        /** @psalm-check-type-exact \$b = mixed */;
+                        /** @psalm-check-type-exact \$c = array{b: array{a: int}, c: mixed} */;
+                    }
+                }
+
+                /** @psalm-import-type After from Source */
+                final class Importer {
+                    /** @param After \$a */
+                    public function f(\$a): void {
+                        /** @psalm-check-type-exact \$a = array{b: array{a: int}, c: mixed} */;
+                    }
+                }",
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertRefusedTypeAliasIsTheOnlyIssue($message);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerRefusedTypeAliasWithoutUse(): iterable
+    {
+        yield 'unclosed templates' => ['Refused<U = list<U', 'The templates of type alias Refused are not closed'];
+        yield 'invalid template' => ['Refused<1U> = list<int>', 'Type alias Refused has an invalid template 1U'];
+    }
+
+    #[DataProvider('providerRefusedTypeAliasWithoutUse')]
+    public function testTypeAliasWithRefusedTemplatesLeavesTheOthers(string $alias, string $message): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            "<?php
+                /**
+                 * @psalm-type Before = array{a: int}
+                 * @psalm-type $alias
+                 * @psalm-type After = array{b: Before}
+                 */
+                final class Source {
+                    /** @param After \$a */
+                    public function f(\$a): void {
+                        /** @psalm-check-type-exact \$a = array{b: array{a: int}} */;
+                    }
+                }",
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertRefusedTypeAliasIsTheOnlyIssue($message);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerRefusedTypeAliasOfAFunction(): iterable
+    {
+        yield 'malformed type' => [
+            'Refused = array{id: int name: string}',
+            'array{id: int name: string} is not a valid type: Unexpected space after int, in a type name',
+        ];
+        yield 'template' => [
+            'Refused<U> = list<U>',
+            'Type alias Refused has templates, which only a type alias of a class can have',
+        ];
+    }
+
+    #[DataProvider('providerRefusedTypeAliasOfAFunction')]
+    public function testRefusedTypeAliasOfAFunctionLeavesTheOthers(string $alias, string $message): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            "<?php
+                /**
+                 * @psalm-type Before = array{a: int}
+                 * @psalm-type $alias
+                 * @psalm-type After = array{b: Before}
+                 * @param After \$a
+                 */
+                function f(\$a): void {
+                    /** @psalm-check-type-exact \$a = array{b: array{a: int}} */;
+                }",
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertRefusedTypeAliasIsTheOnlyIssue($message);
+    }
+
+    private function assertRefusedTypeAliasIsTheOnlyIssue(string $message): void
+    {
+        $this->assertSame([['InvalidDocblock', $message]], array_map(
+            static fn(IssueData $issue): array => [$issue->type, $issue->message],
+            IssueBuffer::getIssuesDataForFile('somefile.php'),
+        ));
     }
 
     public function testTypeAliasOfItselfWithoutATypeAroundIsReportedOnce(): void
