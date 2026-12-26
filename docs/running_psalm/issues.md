@@ -333,6 +333,7 @@
  - [UnimplementedInterfaceMethod](issues/UnimplementedInterfaceMethod.md)
  - [UninitializedProperty](issues/UninitializedProperty.md)
  - [UnnecessaryVarAnnotation](issues/UnnecessaryVarAnnotation.md)
+ - [UnreachableCatch](issues/UnreachableCatch.md)
  - [UnrecognizedExpression](issues/UnrecognizedExpression.md)
  - [UnrecognizedStatement](issues/UnrecognizedStatement.md)
  - [UnresolvableConstant](issues/UnresolvableConstant.md)
