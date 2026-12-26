@@ -3575,6 +3575,103 @@ final class IssetTest extends TestCase
                         return $array;
                     }',
             ],
+            'nestedOffsetCheckedByIssetIsReadOnTheRightOfAnOr' => [
+                'code' => '<?php
+                    function foo(array $data): void {
+                        if (
+                            !isset($data["level1"]["level2"]["level3"]["level4"])
+                            || !is_string($data["level1"]["level2"]["level3"]["level4"])
+                        ) {
+                            throw new RuntimeException();
+                        }
+                    }',
+            ],
+            'arrayOfANestedOffsetCheckedByIssetCanBeRead' => [
+                'code' => '<?php
+                    function get(): array {
+                        return [];
+                    }
+
+                    $d = get();
+                    $b = isset($d["a"]["b"]["c"]) ? $d["a"]["b"] : null;',
+                'assertions' => [
+                    '$b' => 'ArrayAccess|array{c: mixed, ...<array-key, mixed>}|null',
+                ],
+            ],
+            'nestedOffsetOfAValueCheckedByIsArrayAndIssetIsRead' => [
+                'code' => '<?php
+                    function foo(array $rows): void {
+                        foreach ($rows as $row) {
+                            if (!is_array($row) || !isset($row["a"]["b"]["c"])) {
+                                continue;
+                            }
+
+                            echo (string) $row["a"]["b"]["c"];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'nestedOffsetOfAnArrayAccessCheckedByIssetIsRead' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, mixed> $d */
+                    function foo(ArrayAccess $d): string {
+                        if (!isset($d["a"]["b"])) {
+                            return "";
+                        }
+
+                        return (string) $d["a"]["b"];
+                    }',
+            ],
+            'nestedOffsetOfATypedArrayAccessCheckedByIssetIsRead' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, array<string, mixed>> $d */
+                    function foo(ArrayAccess $d): string {
+                        if (!isset($d["a"]["b"]["c"])) {
+                            return "";
+                        }
+
+                        return (string) $d["a"]["b"]["c"];
+                    }',
+            ],
+            'offsetOfAnArrayAccessWhoseOffsetsMayBeNullIsNarrowedByAnIssetOfItsOffset' => [
+                'code' => '<?php
+                    /** @return ArrayAccess<string, ?array<string, string>> */
+                    function rows(): ArrayAccess {
+                        return new ArrayObject([]);
+                    }
+
+                    $d = rows();
+                    $a = isset($d["a"]["b"]) ? $d["a"] : null;',
+                'assertions' => [
+                    '$a===' => 'array{b: string, ...<string, string>}|null',
+                ],
+            ],
+            'nestedOffsetOfAMixedValueCheckedByInstanceofAndIssetIsRead' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, mixed> */
+                    final class C implements ArrayAccess {
+                        public function offsetExists(mixed $o): bool {
+                            return true;
+                        }
+                        public function offsetGet(mixed $o): mixed {
+                            return null;
+                        }
+                        public function offsetSet(mixed $o, mixed $v): void {}
+                        public function offsetUnset(mixed $o): void {}
+                    }
+
+                    function foo(mixed $d): string {
+                        if ($d instanceof C && isset($d["a"]["b"])) {
+                            return (string) $d["a"]["b"];
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'issetOnStringArrayShouldInformArrayness' => [
                 'code' => '<?php
                     /**
