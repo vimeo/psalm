@@ -251,17 +251,44 @@ final class DoTest extends TestCase
                         }
                     }',
             ],
-            'doWhileConditionOnAnOffsetOfAMixedVariableDoesNotHoldAfterTheLoop' => [
+            'doWhileConditionOnAnOffsetOfAMixedVariableIsFalsyAfterTheLoop' => [
                 'code' => '<?php
-                    function f(mixed $m): void {
-                        do {
-                            echo "";
-                        } while ($m["x"]);
+                    /** @return mixed */
+                    function m() {
+                        return $_GET["m"];
+                    }
 
-                        if ($m["x"]) {}
-                    }',
-                'assertions' => [],
-                'ignored_issues' => ['MixedArrayAccess'],
+                    $m = m();
+                    do {
+                        echo "";
+                    } while ($m["x"]);
+
+                    $z = $m["x"];',
+                'assertions' => [
+                    '$z===' => 'empty-mixed',
+                ],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'doWhileConditionOnAnOffsetOfAMixedVariableSaysNothingAfterABreak' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function m() {
+                        return $_GET["m"];
+                    }
+
+                    $m = m();
+                    do {
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                    } while ($m["x"]);
+
+                    $z = $m["x"];',
+                'assertions' => [
+                    '$z===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedAssignment'],
                 'php_version' => '8.0',
             ],
             'doWhileOffsetOfAMixedVariableAssignedByTheBodyKeepsItsTypeAfterTheLoop' => [
@@ -272,7 +299,7 @@ final class DoTest extends TestCase
                         } while ($m["x"]);
 
                         $z = $m["x"];
-                        /** @psalm-check-type-exact $z = int<0, 1> */
+                        /** @psalm-check-type-exact $z = 0 */
                         echo $z;
                     }',
                 'assertions' => [],
@@ -2290,15 +2317,15 @@ final class DoTest extends TestCase
                     function mx(): mixed {
                         return json_decode("[]");
                     }
-                    function f(): void {
+                    function f(): int {
                         do {
                             /** @var mixed $row */
                             $row = mx();
                         } while (!isset($row["id"]));
-                        var_dump($row["id"]);
+                        return $row["id"];
                     }
                     PHP,
-                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:',
+                'error_message' => 'MixedReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

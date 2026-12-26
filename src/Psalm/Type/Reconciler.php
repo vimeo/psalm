@@ -2072,7 +2072,9 @@ class Reconciler
         string $var_id,
         string $descendant_id,
     ): bool {
-        return self::narrowingKeepsOffsetOfMixed($before, $after, $var_id, $descendant_id)
+        // a redundant assertion (`isset()` of an object holding the offset) leaves the value as it was
+        return ($before !== null && $after !== null && $after->equals($before, false, false))
+            || self::narrowingKeepsOffsetOfMixed($before, $after, $var_id, $descendant_id)
             || self::narrowingKeepsProperty($codebase, $before, $after, $var_id, $descendant_id);
     }
 
@@ -2765,6 +2767,14 @@ class Reconciler
                             // a check of the offset's value narrows what offsetGet() is declared to return; empty() is
                             // also true when offsetExists() is false, which says nothing of what offsetGet() gives
                             $new_base_type_candidate = $declared_offset_type;
+                        } elseif ($existing_key_type_part instanceof TMixed
+                            && ($has_inverted_isset || $has_inverted_key_exists)
+                        ) {
+                            // mixed may be an ArrayAccess, whose offsetGet() can give a value when offsetExists() is
+                            // false: nothing is known of the offset
+                            $has_object_array_access = true;
+
+                            return null;
                         } elseif (!$existing_key_type_part instanceof TKeyedArray) {
                             return Type::getMixed();
                         } elseif (str_starts_with($lookup_key, '$')

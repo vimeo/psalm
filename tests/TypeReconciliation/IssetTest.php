@@ -3861,10 +3861,7 @@ final class IssetTest extends TestCase
                         return;
                     }
 
-                    /**
-                     * @psalm-suppress MixedArrayAccess
-                     * @psalm-suppress MixedArgument
-                     */
+                    /** @psalm-suppress MixedArgument */
                     echo $payload["b"];',
             ],
             'noMixedMethodCallAfterIssetInAndCondition' => [
@@ -6022,6 +6019,114 @@ final class IssetTest extends TestCase
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.0',
             ],
+            'issetAndTypeOfOffsetOfMixedValueNarrowItWhereTheConditionIsFalse' => [
+                'code' => '<?php
+                    /** @param mixed $v */
+                    function afterReturn($v): void {
+                        if (!isset($v["bar"]) || !is_string($v["bar"])) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $v = ArrayAccess|array{bar: string, ...<array-key, mixed>} */;
+                    }
+
+                    function afterContinue(array $items): void {
+                        /** @var mixed $value */
+                        foreach ($items as $value) {
+                            if (!isset($value["bar"]) || !is_string($value["bar"])) {
+                                continue;
+                            }
+                            /** @psalm-check-type-exact $value = ArrayAccess|array{bar: string, ...<array-key, mixed>} */;
+                        }
+                    }
+
+                    /** @param mixed $v */
+                    function inElseAndElseif($v): void {
+                        if (!isset($v["bar"]) || !is_string($v["bar"])) {
+                        } elseif (rand(0, 1)) {
+                            /** @psalm-check-type-exact $v = ArrayAccess|array{bar: string, ...<array-key, mixed>} */;
+                        } else {
+                            /** @psalm-check-type-exact $v = ArrayAccess|array{bar: string, ...<array-key, mixed>} */;
+                        }
+                    }
+
+                    /** @param mixed $v */
+                    function inTernary($v): string {
+                        return !isset($v["bar"]) || !is_string($v["bar"]) ? "x" : $v["bar"];
+                    }',
+            ],
+            'issetOfAnOffsetOfAPropertyChainKeepsThePropertiesWhereTheConditionIsFalse' => [
+                'code' => '<?php
+                    interface HI {}
+
+                    final class H {
+                        public HI $handler;
+
+                        public function __construct(HI $handler) {
+                            $this->handler = $handler;
+                        }
+
+                        public function notIsset(string $r): string {
+                            if (!isset($this->handler->query->rels[$r])) {
+                                return "";
+                            } else {
+                                return (string) $this->handler->query->rels[$r];
+                            }
+                        }
+
+                        public function emptyOffset(): string {
+                            if (empty($this->handler->query->rels["base"])) {
+                                return "";
+                            } else {
+                                return (string) $this->handler->query->rels["base"];
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedPropertyFetch'],
+            ],
+            'issetAndTypeOfOffsetOfMixedValueNarrowItAfterALoop' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function dec() { return json_decode("[]", true); }
+
+                    /** @param mixed $v */
+                    function afterWhile($v): void {
+                        while (!isset($v["bar"]) || !is_string($v["bar"])) {
+                            $v = dec();
+                        }
+                        /** @psalm-check-type-exact $v = ArrayAccess|array{bar: string, ...<array-key, mixed>} */;
+                    }
+
+                    function afterDoWhile(): void {
+                        do {
+                            $v = dec();
+                        } while (!isset($v["bar"]) || !is_string($v["bar"]));
+                        /** @psalm-check-type-exact $v = ArrayAccess|array{bar: string, ...<array-key, mixed>} */;
+                    }
+
+                    /** @param mixed $v */
+                    function afterFor($v): void {
+                        for (; !isset($v["bar"]) || !is_string($v["bar"]);) {
+                            $v = dec();
+                        }
+                        /** @psalm-check-type-exact $v = ArrayAccess|array{bar: string, ...<array-key, mixed>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'conditionOnOffsetOfMixedValueStillNarrowsTheOtherAlternativeWhereItIsFalse' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): int {
+                        $a = rand(0, 1) ? null : rand();
+                        if ($a === null || !$m["x"]) {
+                            return 0;
+                        }
+                        return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
             'mixedValueCheckedWithIssetInAnElseifCanBeFetchedFrom' => [
                 'code' => '<?php
                     function f(mixed $config): void {
@@ -6471,6 +6576,101 @@ final class IssetTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess', 'MixedArrayOffset', 'MixedArrayAssignment'],
             ],
+            'nonEmptyMixedStaysNonEmptyAfterIssetOfAnOffsetWithANonLiteralKey' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function m() {
+                        return $_GET["m"];
+                    }
+
+                    function f(string $k): void {
+                        $m = m();
+                        if (!$m) {
+                            return;
+                        }
+                        if (!isset($m[$k])) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $m = non-empty-mixed */;
+                    }
+
+                    function g(string $k): void {
+                        $m = m();
+                        if (!$m) {
+                            return;
+                        }
+                        foreach ([1, 2] as $_) {
+                            if (empty($m[$k]["x"])) {
+                                continue;
+                            }
+                            echo 1;
+                        }
+                        /** @psalm-check-type-exact $m = non-empty-mixed */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedAssignment'],
+            ],
+            'issetOfAnOffsetOfAnArrayOrNullValueRemovesNull' => [
+                'code' => '<?php
+                    function f(?array $values): array {
+                        if (!isset($values["value"][0])) {
+                            return [];
+                        }
+
+                        return $values;
+                    }',
+                'assertions' => [],
+            ],
+            'failedIssetOfAnOffsetOfAMixedValueLeavesTheOffsetUntracked' => [
+                'code' => '<?php
+                    function f(mixed $v): void {
+                        if (isset($v["x"])) {
+                            return;
+                        }
+
+                        $r = $v["x"];
+                        /** @psalm-check-type-exact $r = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'offsetOfAMixedValueAfterADoWhileOnItsTypeCheckOfACoalesceToNullIsReadAsAfterAnIf' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function viaIf($m): string {
+                        if (is_string($m["k"] ?? null)) {
+                            return "";
+                        }
+
+                        return $m["k"];
+                    }
+
+                    /** @param mixed $m */
+                    function viaDoWhile($m, int $i): string {
+                        do {
+                            $i++;
+                        } while (is_string($m["k"] ?? null));
+
+                        return $m["k"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedReturnStatement'],
+            ],
+            'failedKeyExistsOfAnOffsetOfAMixedValueLeavesTheOffsetUntracked' => [
+                'code' => '<?php
+                    function f(mixed $v): void {
+                        if (array_key_exists("x", $v)) {
+                            return;
+                        }
+
+                        $r = $v["x"];
+                        /** @psalm-check-type-exact $r = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedAssignment', 'MixedArgument'],
+                'php_version' => '8.0',
+            ],
             'emptyOffsetOfSetMixedItemThenContinueKeepsTheArrayType' => [
                 'code' => '<?php
                     /** @return mixed */
@@ -6488,7 +6688,7 @@ final class IssetTest extends TestCase
                         $r = $result;
                     }',
                 'assertions' => [
-                    '$r===' => 'non-empty-array<array-key, mixed>|non-empty-mixed',
+                    '$r===' => 'non-empty-array<array-key, ArrayAccess|array{\'base hook\': non-empty-mixed, incomplete: true, ...<array-key, mixed>}|mixed>|non-empty-mixed',
                 ],
                 'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess', 'MixedArrayOffset', 'MixedArrayAssignment'],
             ],
@@ -6869,19 +7069,6 @@ final class IssetTest extends TestCase
                     }',
                 'error_message' => 'MixedReturnStatement',
                 'error_levels' => ['MixedArrayAccess', 'MixedAssignment'],
-            ],
-            'offsetOfAMixedValueAfterADoWhileOnItsTypeCheckOfACoalesceToNullIsReadAsAfterAnIf' => [
-                'code' => '<?php
-                    /** @param mixed $m */
-                    function f($m, int $i): string {
-                        do {
-                            $i++;
-                        } while (is_string($m["k"] ?? null));
-
-                        return $m["k"];
-                    }',
-                'error_message' => 'NullableReturnStatement',
-                'error_levels' => ['MixedArrayAccess', 'MixedReturnStatement'],
             ],
             'issetCastOffsetInvalidatedOnReassignment' => [
                 'code' => '<?php

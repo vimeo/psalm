@@ -681,7 +681,7 @@ final class IfConditionalAnalyzer
 
     /**
      * The clauses of the condition, where a clause on an offset or a property of a variable that is mixed in the body
-     * is unknown, a function returning those of its negation, and the clauses simplified
+     * is unknown, a function returning those of the negation of the condition as written, and the clauses simplified
      *
      * @param array<string, Union> $pre_condition_vars_in_scope
      * @return array{list<Clause>, Closure(): list<Clause>, list<Clause>}
@@ -735,22 +735,13 @@ final class IfConditionalAnalyzer
 
         $get_negated_clauses = static fn(): array => [
             ...FormulaGenerator::getNegatedFormula(
-                $simplified_if_clauses,
+                $if_clauses === $cond_clauses ? $simplified_if_clauses : Algebra::simplifyCNF($cond_clauses),
                 $cond,
                 $cond_object_id,
                 $context->self,
                 $statements_analyzer,
                 $codebase,
                 $rebuild_when_too_complicated,
-            ),
-            ...FormulaGenerator::getNegatedSetMixedVarClauses(
-                $cond_clauses,
-                $mixed_vars,
-                $cond,
-                $cond_object_id,
-                $context->self,
-                $statements_analyzer,
-                $codebase,
             ),
         ];
 
