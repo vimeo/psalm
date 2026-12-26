@@ -4846,6 +4846,8 @@ final class FunctionTemplateTest extends TestCase
                             return $x[0] ?? $e;
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['InfiniteRecursion'],
             ],
             'instanceCallOnTheMethodsOwnTemplateBindsItOnce' => [
                 'code' => '<?php
@@ -4861,6 +4863,8 @@ final class FunctionTemplateTest extends TestCase
                             return $x[0] ?? $e;
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['InfiniteRecursion'],
             ],
             'closureOfARecursiveCallTakesTheTemplateBound' => [
                 'code' => '<?php
@@ -4876,7 +4880,7 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['InfiniteRecursion'],
                 'php_version' => '8.0',
             ],
             'invariantArgumentOfARecursiveCallHoldingTheTemplate' => [
@@ -4902,7 +4906,7 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['InfiniteRecursion'],
                 'php_version' => '8.0',
             ],
             'recursiveCallGivenAUnionOfATemplateAndAnObjectHoldingIt' => [
@@ -4945,6 +4949,8 @@ final class FunctionTemplateTest extends TestCase
                             $this->instance($p);
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['InfiniteRecursion'],
             ],
             'recursiveCallSwappingItsTemplates' => [
                 'code' => '<?php
@@ -4969,6 +4975,8 @@ final class FunctionTemplateTest extends TestCase
                             return self::swap($p);
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['InfiniteRecursion'],
             ],
             'recursiveCallGivenAnInvariantArgument' => [
                 'code' => '<?php
@@ -4994,6 +5002,8 @@ final class FunctionTemplateTest extends TestCase
                             return self::wrapAny($i);
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['InfiniteRecursion'],
             ],
             'recursiveCallGivenACallableOfABoundedTemplate' => [
                 'code' => '<?php
@@ -5007,6 +5017,8 @@ final class FunctionTemplateTest extends TestCase
                             self::each($e, $f);
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['InfiniteRecursion'],
             ],
             'receiverBindingAClassTemplateToAListOfItself' => [
                 'code' => '<?php
@@ -8989,6 +9001,8 @@ final class FunctionTemplateTest extends TestCase
                         /** @psalm-check-type-exact $both = list{K, V} */;
                         return $both;
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['InfiniteRecursion'],
             ],
             'templateOrContainerOfItBindsTheItemsOfAnUnparameterisedArrayAndTheOtherPart' => [
                 'code' => '<?php

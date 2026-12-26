@@ -8586,7 +8586,7 @@ final class CallableTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['DeprecatedSyntax'],
+                'ignored_issues' => ['InfiniteRecursion', 'DeprecatedSyntax'],
             ],
             'callbackPairRelativeToTheCallingClassInAnyCase' => [
                 'code' => '<?php
@@ -8604,7 +8604,7 @@ final class CallableTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['DeprecatedSyntax'],
+                'ignored_issues' => ['InfiniteRecursion', 'DeprecatedSyntax'],
             ],
             'callbackRelativeToTheClassUsingTheTrait' => [
                 'code' => '<?php
@@ -8628,7 +8628,7 @@ final class CallableTest extends TestCase
                         public static function own(): void {}
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['DeprecatedSyntax'],
+                'ignored_issues' => ['InfiniteRecursion', 'DeprecatedSyntax'],
             ],
             'callbackRelativeToTheClassUsingTheTraitInAClosure' => [
                 'code' => '<?php

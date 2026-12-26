@@ -4908,6 +4908,8 @@ final class ConditionalReturnTypeTest extends TestCase
                             /** @psalm-check-type-exact $e = Model|Pivot */
                         });
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['InfiniteRecursion'],
             ],
             'closureParamOfAConditionalOnATemplateADefaultOrAnotherArgumentMayBindKeepsBothBranches' => [
                 'code' => '<?php

@@ -8333,6 +8333,8 @@ final class FunctionCallTest extends TestCase
 
                         foo($s);
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['InfiniteRecursion'],
             ],
             'htmlspecialcharsOfInvalidUtf8WithoutEntSubstituteIsEmpty' => [
                 'code' => <<<'PHP'
@@ -9290,7 +9292,7 @@ final class FunctionCallTest extends TestCase
                     }
                 ',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['InfiniteRecursion'],
                 'php_version' => '8.0',
             ],
             'passingStringableToStringableObjectParam' => [

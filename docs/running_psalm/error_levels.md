@@ -59,6 +59,7 @@ These issues have very low false-positive rates and indicate definite problems. 
  - [InaccessibleClassConstant](issues/InaccessibleClassConstant.md)
  - [InaccessibleMethod](issues/InaccessibleMethod.md)
  - [InaccessibleProperty](issues/InaccessibleProperty.md)
+ - [InfiniteRecursion](issues/InfiniteRecursion.md)
  - [InterfaceInstantiation](issues/InterfaceInstantiation.md)
  - [InvalidAttribute](issues/InvalidAttribute.md)
  - [InvalidEnumBackingType](issues/InvalidEnumBackingType.md)
