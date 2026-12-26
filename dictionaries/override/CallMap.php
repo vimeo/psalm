@@ -48098,6 +48098,10 @@ return array (
   array (
     0 => 'false|string',
   ),
+  'reflectionproperty::gethooks' => 
+  array (
+    0 => 'array{get?: ReflectionMethod, set?: ReflectionMethod}',
+  ),
   'reflectionproperty::getmodifiers' => 
   array (
     0 => 'int',
