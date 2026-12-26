@@ -136,6 +136,32 @@ final class IntRangeTest extends TestCase
                         }
                     }',
             ],
+            'comparisonOfCallResultsTheirRangesDoNotDecideIsNotReported' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function f(string $s, array $list): bool {
+                        while (strlen($s) > 3) {
+                            $s = substr($s, 1);
+                        }
+
+                        if (($n = strlen($s)) < 0) {
+                            return $n > 1;
+                        }
+
+                        return count($list) < 5 || strlen($s) >= 1;
+                    }
+
+                    function loop(): int {
+                        $i = 10;
+                        while (rand(0, 1)) {
+                            if ($i - 1 < 0) {
+                                break;
+                            }
+                            $i--;
+                        }
+                        return $i;
+                    }',
+            ],
             'orOfManyRangesNarrows' => [
                 'code' => '<?php
                     function scope(int $cp): void {
@@ -3075,6 +3101,51 @@ final class IntRangeTest extends TestCase
                         return 5;
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Type int<0, max> for $max is never < 0',
+            ],
+            'comparisonOfACallResultThatNeverHolds' => [
+                'code' => '<?php
+                    function f(string $s): int {
+                        if (strlen($s) < 0) {
+                            return 1;
+                        }
+                        return 2;
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - Docblock type int<0, max> is never < 0',
+            ],
+            'comparisonOfACallResultThatAlwaysHolds' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function f(array $list): int {
+                        if (count($list) >= 0) {
+                            return 1;
+                        }
+                        return 2;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - int<0, max> is always >= 0',
+            ],
+            'comparisonOfACallResultWithALiteralOnTheLeft' => [
+                'code' => '<?php
+                    function f(string $s): bool {
+                        return 0 > mb_strlen($s);
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - int<0, max> is never < 0',
+            ],
+            'negatedComparisonOfACallResultThatNeverHolds' => [
+                'code' => '<?php
+                    function f(string $s): int {
+                        if (!(mb_strlen($s) < 0)) {
+                            return 1;
+                        }
+                        return 2;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:31 - int<0, max> is never < 0',
+            ],
+            'comparisonOfTwoExpressionsTheirRangesDecide' => [
+                'code' => '<?php
+                    function f(string $s, string $t): bool {
+                        return mb_strlen($s) + 1 > -mb_strlen($t) - 1;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - int<1, max> is always > int<min, -1',
             ],
             'greaterThanPhpIntMaxIsImpossibleForInt' => [
                 'code' => '<?php
