@@ -65,11 +65,11 @@ final class TestRun
     private const LIKELY_ITEM = '\s*[A-Z]\w*(?:\s+"(?:(?!"\s*(?:,|\*/|$)).)+")?\s*';
 
     /**
-     * A word, maybe a position or a condition (`@-2`, `+1`, `(PHP 8)`), maybe a colon, and nothing but items
+     * A word, maybe a position or a condition (`@-2`, `+1`, `(PHP 8)`), maybe a separator, and nothing but items
      */
     private const ATTEMPT = '~^(?://+|#+|/\*[*\s]*)\s*@?(\w++)'
         . '\s*(?:[@+][^\s:]*|-?\d+|\([^)]*\)|\[[^]]*\])?'
-        . '\s*([:;]?)(' . self::LIKELY_ITEM . '(?:,' . self::LIKELY_ITEM . ')*)(?:\*/)?$~s';
+        . '\s*([:;=]?)(' . self::LIKELY_ITEM . '(?:,' . self::LIKELY_ITEM . ')*)(?:\*/)?$~s';
 
     /** @var list<array<array-key, mixed>> every issue of the run, for the receipt */
     private array $issues = [];
@@ -238,7 +238,7 @@ final class TestRun
      */
     private static function isAttempt(string $comment): bool
     {
-        if (preg_match('~^(?://|#|/\*+)\s*error:~', $comment)) {
+        if (preg_match('~^(?://|#|/\*+)\s*error:~i', $comment)) {
             return true;
         }
 
@@ -249,8 +249,10 @@ final class TestRun
         [, $word, $separator, $items] = $attempt;
         $lower = strtolower($word);
 
-        // `Error Handling` is a heading, `Error InvalidArgument` is not
-        if ($separator === '' && $word !== $lower && !preg_match('/^\s*[A-Z]\w*[a-z]\w*[A-Z]/', $items)) {
+        // `Error Handling` is a heading, `Error InvalidArgument` and `Error Trace, InvalidArgument` are not
+        if ($separator === '' && $word !== $lower
+            && preg_match('/^\s*(?![A-Z]\w*[a-z]\w*[A-Z])\w+\s*$/', $items)
+        ) {
             return false;
         }
 
