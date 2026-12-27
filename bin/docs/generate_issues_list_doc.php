@@ -12,7 +12,7 @@ if (!file_exists($issues_dir)) {
     throw new UnexpectedValueException("Issues documentation not found");
 }
 
-$issues_list = array_filter(array_map(function (string $issue_file) {
+$issues_list = array_filter(array_map(function (string $issue_file): string|false {
     if ($issue_file === "." || $issue_file === ".." || !str_ends_with($issue_file, ".md")) {
         return false;
     }

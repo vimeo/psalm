@@ -5026,6 +5026,9 @@ final class PropertyTypeTest extends TestCase
                             $n = self::$n;
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'staticArrayPropertyChangedByAMethodIsForgottenAfterTheCall' => [
                 'code' => '<?php
