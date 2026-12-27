@@ -546,7 +546,7 @@ final class ArrayFetchAnalyzer
                     || $context->inside_by_ref_offset
                     || !$stmt_var_type
                     || $stmt_var_type->hasMixed()
-                    || IssueBuffer::accepts(
+                    || IssueBuffer::acceptsOrRecords(
                         new PossiblyUndefinedArrayOffset(
                             'Possibly undefined array key '
                                 . ExpressionIdentifier::getNameForMessage($keyed_array_var_id, $stmt)
