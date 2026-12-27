@@ -47,6 +47,8 @@ use function count;
 use function ctype_digit;
 use function define;
 use function dirname;
+use function error_clear_last;
+use function error_get_last;
 use function explode;
 use function extension_loaded;
 use function file_exists;
@@ -58,6 +60,7 @@ use function getcwd;
 use function getenv;
 use function implode;
 use function in_array;
+use function ini_get;
 use function ini_get_all;
 use function ini_set;
 use function is_array;
@@ -1127,6 +1130,8 @@ final class CliUtils
             ini_set('display_startup_errors', '1');
 
             $memoryLimit = '-1';
+            $source = '--memory-limit';
+            $variable = self::chosenByOperator(getenv('PSALM_MEMORY_LIMIT'));
 
             if (array_key_exists('memory-limit', $options)) {
                 $memoryLimit = $options['memory-limit'];
@@ -1136,9 +1141,39 @@ final class CliUtils
                     fwrite(STDERR, 'Only one --memory-limit can be given' . PHP_EOL);
                     exit(1);
                 }
+            } elseif ($variable !== false && $variable !== '') {
+                $memoryLimit = $variable;
+                $source = 'PSALM_MEMORY_LIMIT';
             }
 
-            ini_set('memory_limit', (string) $memoryLimit);
+            $memoryLimit = (string) $memoryLimit;
+
+            // ErrorHandler would throw the warning of a value that PHP rejects or changes
+            error_clear_last();
+            $previous = @ini_set('memory_limit', $memoryLimit);
+            $warning = error_get_last();
+
+            // PHP 8.5 lowers the ini value to max_memory_limit but leaves the allocator at the old limit
+            $maximum = ini_get('max_memory_limit');
+
+            if ($maximum !== false && ini_get('memory_limit') === $maximum) {
+                @ini_set('memory_limit', $maximum);
+            }
+
+            error_clear_last();
+
+            if ($previous === false) {
+                fwrite(STDERR, $source . ': cannot set the memory limit to "' . $memoryLimit . '"' . PHP_EOL);
+                exit(1);
+            }
+
+            // the process that XdebugHandler restarts comes here again, after the first one printed this
+            $restarted = str_starts_with((string) getenv('PSALM_ALLOW_XDEBUG'), 'internal|')
+                || str_starts_with((string) getenv('PSALTER_ALLOW_XDEBUG'), 'internal|');
+
+            if ($warning !== null && !$restarted) {
+                fwrite(STDERR, $source . ': ' . $warning['message'] . PHP_EOL);
+            }
         }
     }
 
