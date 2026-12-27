@@ -101,7 +101,7 @@ final class ClassLikeStorageProvider
 
     /**
      * @return array<string, ClassLikeStorage>
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals
+     * @psalm-capabilities read-globals
      */
     public function getNew(): array
     {
@@ -179,7 +179,7 @@ final class ClassLikeStorageProvider
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     * @psalm-capabilities read-globals|write-globals
      */
     public function makeNew(string $fq_classlike_name_lc): void
     {

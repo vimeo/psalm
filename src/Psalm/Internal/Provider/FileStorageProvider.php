@@ -117,7 +117,7 @@ final class FileStorageProvider
 
     /**
      * @return array<string, FileStorage>
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals
+     * @psalm-capabilities read-globals
      */
     public function getNew(): array
     {
