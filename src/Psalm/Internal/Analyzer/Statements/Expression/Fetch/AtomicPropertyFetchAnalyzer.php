@@ -1452,9 +1452,7 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        if ($relevant_enum_case_names === null) {
-            $relevant_enum_case_names = array_keys($class_storage->enum_cases);
-        }
+        $relevant_enum_case_names ??= array_keys($class_storage->enum_cases);
 
         $statements_analyzer->node_data->setType(
             $stmt,
