@@ -778,6 +778,39 @@ final class PropertyTypeTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testRememberReadonlyPropertyWithAPropertyTagAfterCall(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Box {
+                    public int $v = 0;
+                }
+
+                function poke(Box $b): void {
+                    $b->v = 1;
+                }
+
+                /** @property-read ?int $own */
+                final class Holder {
+                    public function __construct(public readonly ?int $own) {}
+
+                    public function own(Box $b): int {
+                        if ($this->own === null) {
+                            return 0;
+                        }
+                        poke($b);
+                        return $this->own;
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testForgetReadonlyPropertyOfAWritablePropertyAfterCall(): void
     {
         Config::getInstance()->remember_property_assignments_after_call = false;
@@ -11633,6 +11666,61 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyWithoutANativeTypeAndANullablePropertyTagReadInConstructor' => [
+                'code' => '<?php
+                    /** @property int|null $p */
+                    final class A {
+                        public $p;
+
+                        public function __construct() {
+                            if ($this->p === null) {
+                                $this->p = 1;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPropertyType'],
+            ],
+            'propertyWithAPropertyTagOfAStubbedParentReadAfterItsConstructor' => [
+                'code' => '<?php
+                    final class Foo {
+                        public int $z = 0;
+                    }
+
+                    /** @extends ReflectionClass<Foo> */
+                    final class FooReflection extends ReflectionClass {
+                        private int $k;
+
+                        public function __construct(int $k) {
+                            parent::__construct(Foo::class);
+                            $this->k = $k;
+                            $class = $this->name;
+                            echo (new $class)->z;
+                        }
+
+                        public function getK(): int {
+                            return $this->k;
+                        }
+                    }',
+            ],
+            'narrowedMagicPropertyReadInAClosure' => [
+                'code' => '<?php
+                    /** @property int|null $p */
+                    final class A {
+                        public function __get(string $name): ?int {
+                            return $name === "p" ? 1 : null;
+                        }
+
+                        /** @return Closure(): ?int */
+                        public function read(): Closure {
+                            if ($this->p === null) {
+                                return fn(): ?int => null;
+                            }
+
+                            return fn(): ?int => $this->p;
+                        }
+                    }',
+            ],
             'uninitializedPropertyWithANativeTypeIsNotNull' => [
                 'code' => '<?php
                     final class A {
@@ -12858,6 +12946,24 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'RedundantPropertyInitializationCheck',
             ],
+            'initializationCheckOfAPropertyWithAPropertyTagInAMethodCalledAfterTheConstructor' => [
+                'code' => '<?php
+                    /** @property string $locale */
+                    final class Some {
+                        private string $locale;
+
+                        public function __construct(string $locale) {
+                            $this->locale = $locale;
+                        }
+
+                        public function reset(): void {
+                            if (!isset($this->locale)) {
+                                $this->locale = "";
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantPropertyInitializationCheck',
+            ],
             'issetOfAStaticPropertyOnAPossiblyNullObjectIsPossiblyNull' => [
                 'code' => '<?php
                     final class K {
@@ -13172,6 +13278,19 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
+            ],
+            'uninitializedPropertyWithAPropertyTagReadInConstructor' => [
+                'code' => '<?php
+                    /** @property-read string $p */
+                    final class A {
+                        public string $p;
+
+                        public function __construct() {
+                            echo $this->p;
+                            $this->p = "";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34',
             ],
             'propertyAMethodSetsReadInANestedArgumentOfTheCall' => [
                 'code' => '<?php
@@ -16562,6 +16681,17 @@ final class PropertyTypeTest extends TestCase
 
                         private function foo(): void {
                             $this->a = 5;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:4',
+            ],
+            'propertyWithAPropertyTagNotSetInConstructor' => [
+                'code' => '<?php
+                    /** @property-read int $a */
+                    final class A {
+                        public int $a;
+
+                        public function __construct() {
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:4',
