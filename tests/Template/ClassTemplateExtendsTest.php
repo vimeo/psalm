@@ -5658,6 +5658,63 @@ final class ClassTemplateExtendsTest extends TestCase
                         }
                     }',
             ],
+            'classStringPassedToAParentInterfaceUsesTheImplementingClassBinding' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Reader {
+                        /** @return T */
+                        public function read();
+                    }
+
+                    /**
+                     * @template K of object
+                     * @extends Reader<class-string<K>>
+                     */
+                    interface ClassReader extends Reader {}
+
+                    /** @implements ClassReader<Exception> */
+                    abstract class ExceptionReader implements ClassReader {}
+
+                    /** @psalm-type Failure = Error */
+                    final class Aliases {}
+
+                    /**
+                     * @psalm-import-type Failure from Aliases
+                     * @implements ClassReader<Exception|Failure>
+                     */
+                    abstract class ThrowableReader implements ClassReader {}
+
+                    /**
+                     * @template U of object
+                     * @implements ClassReader<U>
+                     */
+                    abstract class GenericReader implements ClassReader {}
+
+                    /** @extends GenericReader<RuntimeException> */
+                    abstract class RuntimeExceptionReader extends GenericReader {}
+
+                    /**
+                     * @template U
+                     * @implements ClassReader<Exception|(U is int ? Error : stdClass)>
+                     */
+                    abstract class ConditionalReader implements ClassReader {}
+
+                    /** @extends ConditionalReader<int> */
+                    abstract class IntReader extends ConditionalReader {}
+
+                    function mayBeError(IntReader $reader): bool {
+                        return $reader->read() === Error::class;
+                    }
+
+                    function read(ExceptionReader $one, ThrowableReader $either, RuntimeExceptionReader $child): void {
+                        $name = $one->read();
+                        /** @psalm-check-type-exact $name = class-string<Exception> */;
+                        $other = $either->read();
+                        /** @psalm-check-type-exact $other = class-string<Error>|class-string<Exception> */;
+                        $inherited = $child->read();
+                        /** @psalm-check-type-exact $inherited = class-string<RuntimeException> */;
+                    }',
+            ],
             'interfaceParentExtends' => [
                 'code' => '<?php
                     /** @template T */
