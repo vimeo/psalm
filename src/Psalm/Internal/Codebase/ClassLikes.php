@@ -1957,10 +1957,7 @@ final class ClassLikes
         bool $was_self = false,
     ): bool {
         // an anonymous class has no name to write, only `self` and `static`
-        if ($class_name_node instanceof VirtualNode
-            || ($this->classlike_storage_provider->has($fq_class_name)
-                && $this->classlike_storage_provider->get($fq_class_name)->anonymous)
-        ) {
+        if ($class_name_node instanceof VirtualNode || $this->isAnonymous($fq_class_name)) {
             return false;
         }
         [$calling_fq_class_name, $calling_method_id] = $this->getCodeAroundAnonymousClasses(
