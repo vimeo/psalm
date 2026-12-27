@@ -684,6 +684,8 @@ final class CleanedValuesTest extends TestCase
             echo str_replace(["<", ">", "\"", "\'", "`"], "", (string) $_GET["a"]);
             echo preg_replace("/[^a-z]/", "", $_GET["a"]);
             foreach (preg_replace("/[^a-z]+/", "", $_GET) as $key => $_) { echo $key; } // TaintedHtml, TaintedTextWithQuotes
+            echo preg_replace("{[^a-z]}", "", $_GET["a"], -1);
+            foreach (preg_replace("/[^a-z]/", ",", $_GET) as $key => $_) { echo $key; } // TaintedHtml, TaintedTextWithQuotes
             foreach (preg_replace("/[^a-z]/i", "", $_GET) as $key => $_) { echo $key; } // TaintedHtml, TaintedTextWithQuotes
 
             /**
@@ -697,6 +699,27 @@ final class CleanedValuesTest extends TestCase
         '];
 
         yield 'an item written through a reference' => ['<?php
+            /** @param array<string, array<string, mixed>> $rows */
+            function otherArray(array $rows): void {
+                if (preg_match("/^[0-9]+$/D", $_GET["k"])) {
+                    foreach ($rows as &$row) {
+                        $row["id"] = 1;
+                        echo $_GET["k"];
+                    }
+                    echo $_GET["k"];
+                }
+            }
+            function nested(): void {
+                $a = $_GET;
+                foreach ($a as &$b) {
+                    foreach ($b as &$c) {
+                        if (preg_match("/^[0-9]+$/D", $a["k"]["l"])) {
+                            $c = $_POST["b"];
+                            echo $a["k"]["l"]; // TaintedHtml, TaintedTextWithQuotes
+                        }
+                    }
+                }
+            }
             function value(): void {
                 $a = $_GET;
                 foreach ($a as &$value) {

@@ -107,14 +107,15 @@ final class NarrowedTaints
     }
 
     /**
-     * Forgets what checks said of the items in scope: one of them may be written, not known which
+     * Forgets what checks said of the items in scope whose key starts with $prefix: one of them may be written, not
+     * known which
      *
      * @psalm-capabilities read-props|write-props
      */
-    public static function forgetAll(Context $context): void
+    public static function forgetAll(Context $context, string $prefix = ''): void
     {
         foreach ($context->vars_in_scope as $var_id => $type) {
-            if ($type->narrowed_taints !== 0) {
+            if ($type->narrowed_taints !== 0 && str_starts_with($var_id, $prefix)) {
                 $context->vars_in_scope[$var_id] = $type->setProperties(['narrowed_taints' => 0]);
             }
         }
@@ -137,17 +138,42 @@ final class NarrowedTaints
             return;
         }
 
-        $var_id = is_string($root->name) ? '$' . $root->name : null;
+        if (self::isUnknownVariable($root)) {
+            self::forgetAll($context);
 
-        if (self::isUnknownVariable($root)
-            || ((isset($context->references_to_external_scope[$var_id])
-                    || isset($statements_analyzer->foreach_references[$var_id]))
-                // a parameter, a global or a captured variable is bound to one variable, not to an item in scope
-                && !isset($context->by_ref_param_out_nodes[$var_id])
-                && !isset($context->captured_by_ref[$var_id]))
+            return;
+        }
+
+        $var_id = '$' . (string) $root->name;
+
+        foreach ($statements_analyzer->foreach_references[$var_id] ?? [] as $array_id => $_) {
+            // the array may be an item itself
+            $is_reference = $array_id === ''
+                || isset($statements_analyzer->foreach_references[$array_id])
+                || isset($context->references_to_external_scope[$array_id]);
+            self::forgetAll($context, $is_reference ? '' : $array_id . '[');
+        }
+
+        if (isset($context->references_to_external_scope[$var_id])
+            && !isset($statements_analyzer->foreach_references[$var_id])
+            // a parameter, a global or a captured variable is bound to one variable, not to an item in scope
+            && !isset($context->by_ref_param_out_nodes[$var_id])
+            && !isset($context->captured_by_ref[$var_id])
         ) {
             self::forgetAll($context);
         }
+    }
+
+    /**
+     * The value variable of a `foreach` by reference is bound to the items of $array, to the last one after the loop
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    public static function bindToItems(string $value_var_id, Expr $array, StatementsAnalyzer $statements_analyzer): void
+    {
+        $root = self::getRootVariable($array);
+        $array_id = $root !== null && is_string($root->name) && $root->name !== 'GLOBALS' ? '$' . $root->name : '';
+        $statements_analyzer->foreach_references[$value_var_id][$array_id] = true;
     }
 
     /**
