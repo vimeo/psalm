@@ -279,6 +279,7 @@ final class TaintStore
                         : $cased_function_id,
                     $read['callable_param'],
                     $specialization_location,
+                    $storage,
                 );
             } else {
                 $read_node = DataFlowNode::getForAssignment(

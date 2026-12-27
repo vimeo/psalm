@@ -1596,6 +1596,7 @@ final class FunctionCallReturnTypeFetcher
                     $cased_method_id,
                     $param_offset,
                     $specialization_location,
+                    $storage,
                 );
                 $graph->addNode($read_node);
                 $argument_source_nodes[] = [$read_node, 'arg'];
