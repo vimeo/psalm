@@ -48,6 +48,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Union;
 use UnitEnum;
@@ -1777,7 +1778,7 @@ final class Populator
      * @param array<string, array<string, Union>> $parent_extended_params
      * @psalm-external-mutation-free
      */
-    private static function extendType(
+    private function extendType(
         Union $type,
         ClassLikeStorage $storage,
         array $parent_extended_params = [],
@@ -1785,7 +1786,7 @@ final class Populator
         $extended_types = [];
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateParam) {
+            if ($atomic_type instanceof TTemplateParam || $atomic_type instanceof TTemplateParamClass) {
                 $referenced_type
                     = $storage->template_extended_params[$atomic_type->defining_class][$atomic_type->param_name]
                         ?? null;
@@ -1795,14 +1796,30 @@ final class Populator
                 if ($referenced_type === null
                     && isset($parent_extended_params[$atomic_type->defining_class][$atomic_type->param_name])
                 ) {
-                    $referenced_type = self::extendType(
+                    $referenced_type = $this->extendType(
                         $parent_extended_params[$atomic_type->defining_class][$atomic_type->param_name],
                         $storage,
                         $parent_extended_params,
                     );
                 }
 
-                if ($referenced_type) {
+                if ($referenced_type === null) {
+                    $extended_types[] = $atomic_type;
+                } elseif ($atomic_type instanceof TTemplateParamClass) {
+                    if ($referenced_type->hasTypeAlias()) {
+                        $referenced_type = $this->resolveTypeAliases($referenced_type) ?? $referenced_type;
+                    }
+
+                    $types = $referenced_type->getAtomicTypes();
+                    $class_strings = TypeLocalizer::getClassStringsOf($types, $atomic_type);
+
+                    // A deferred type such as a conditional must not silently drop out of a union.
+                    if (count($class_strings) === count($types)) {
+                        $extended_types = [...$extended_types, ...$class_strings];
+                    } else {
+                        $extended_types[] = $atomic_type;
+                    }
+                } else {
                     // what the template is intersected with may name templates of another parent too
                     $extends = $atomic_type->extra_types === []
                         ? []
@@ -1819,8 +1836,6 @@ final class Populator
                             $extended_types[] = $atomic_type;
                         }
                     }
-                } else {
-                    $extended_types[] = $atomic_type;
                 }
             } else {
                 // a template of a class in between nested in a composed argument (`@extends Base<Box<TModel>>`)
@@ -2362,7 +2377,7 @@ final class Populator
                 if ($parent_storage->template_extended_params) {
                     foreach ($parent_storage->template_extended_params as $t_storage_class => $type_map) {
                         foreach ($type_map as $i => $type) {
-                            $storage->template_extended_params[$t_storage_class][$i] = self::extendType(
+                            $storage->template_extended_params[$t_storage_class][$i] = $this->extendType(
                                 $type,
                                 $storage,
                                 $parent_storage->template_extended_params,
