@@ -76,11 +76,13 @@ use Psalm\Plugin\EventHandler\Event\BeforeExpressionAnalysisEvent;
 use Psalm\Storage\Assertion;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
@@ -106,6 +108,11 @@ final class ExpressionAnalyzer
      * The attribute that carries a docblock suppressing issues in front of an argument to the argument's expression
      */
     public const ARGUMENT_DOCBLOCK_ATTRIBUTE = 'psalm-argument-docblock';
+
+    /**
+     * The attribute of the condition of `$condition ?: []`
+     */
+    public const REPLACED_BY_EMPTY_ARRAY_ATTRIBUTE = 'psalm-replaced-by-empty-array';
 
     /**
      * Whether an expression was given the attribute in this process. It is never reset, as the attribute stays on the
@@ -298,7 +305,7 @@ final class ExpressionAnalyzer
 
     /**
      * Records that the code uses the method a callable array or string names: wherever the value ends up, it may be
-     * called (see CodeUseGraph::EDGE_ESCAPE)
+     * called and its return value used (see CodeUseGraph::EDGE_ESCAPE)
      */
     private static function addCallableLiteralUse(
         StatementsAnalyzer $statements_analyzer,
@@ -354,7 +361,7 @@ final class ExpressionAnalyzer
                 $statements_analyzer,
                 $statements_analyzer->getFilePath(),
                 true,
-                false,
+                true,
             );
         } finally {
             $codebase->code_use_graph->leaveEscapingCode();
@@ -388,6 +395,21 @@ final class ExpressionAnalyzer
 
         // mixed already contains the other types: like mixed alone, it says nothing of what is compared
         $atomic_types = $type->getAtomicTypes();
+
+        // `$array_or_null ?: []` gives an empty array for each falsy value, the empty array included
+        if ($stmt->hasAttribute(self::REPLACED_BY_EMPTY_ARRAY_ATTRIBUTE)
+            && array_all(
+                $atomic_types,
+                static fn(Atomic $atomic): bool => $atomic instanceof TArray
+                    || $atomic instanceof TKeyedArray
+                    || $atomic instanceof TNull
+                    || $atomic instanceof TBool
+                    || $atomic->isTruthy(),
+            )
+        ) {
+            return;
+        }
+
         if (count($atomic_types) > 1
             && !(isset($atomic_types['mixed']) && $atomic_types['mixed']::class === TMixed::class)
         ) {
