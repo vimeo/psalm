@@ -766,6 +766,8 @@ final class StatementsProvider
      * A stub declares code for every PHP version psalm analyses, so it is read in the newest one: its `object` or
      * `mixed` is the type, not a class of that name. So is the code of a library: the installed release may need a
      * newer version than the oldest one the project supports.
+     *
+     * @psalm-pure
      */
     public static function getPhpVersionIdOfStubs(int $analysis_php_version_id): int
     {
