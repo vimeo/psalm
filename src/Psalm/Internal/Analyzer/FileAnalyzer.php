@@ -193,6 +193,9 @@ class FileAnalyzer extends SourceAnalyzer
             }
         }
 
+        $taint_flow_graph = $codebase->taint_flow_graph;
+        $outer_paths = $taint_flow_graph?->startFile($this->file_path);
+
         $this->node_data = new NodeDataProvider();
 
         $leftover_stmts = $this->populateCheckers($stmts);
@@ -244,6 +247,8 @@ class FileAnalyzer extends SourceAnalyzer
 
         $event = new AfterFileAnalysisEvent($this, $this->context, $file_storage, $codebase, $stmts);
         $codebase->config->eventDispatcher->dispatchAfterFileAnalysis($event);
+
+        $taint_flow_graph?->endFile($outer_paths);
 
         $this->clearClassLikeAnalyzers();
     }

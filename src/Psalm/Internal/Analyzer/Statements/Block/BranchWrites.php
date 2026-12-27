@@ -52,14 +52,12 @@ final class BranchWrites
      */
     public function mayAssignAsAWhole(string $var_id, bool $or_an_offset = false, bool $or_holder = false): bool
     {
-        if ($this->targets === null) {
-            $this->targets = FormulaGenerator::getExprsWrittenAsAWhole(
-                array_filter($this->nodes, static fn(Node $node): bool => $node instanceof Stmt),
-                false,
-                $this->statements_analyzer->node_data,
-                $this->iterated_by_reference,
-            );
-        }
+        $this->targets ??= FormulaGenerator::getExprsWrittenAsAWhole(
+            array_filter($this->nodes, static fn(Node $node): bool => $node instanceof Stmt),
+            false,
+            $this->statements_analyzer->node_data,
+            $this->iterated_by_reference,
+        );
 
         foreach ($this->targets as $target) {
             if ($this->isTarget($target, $var_id, $or_an_offset, $or_holder)) {

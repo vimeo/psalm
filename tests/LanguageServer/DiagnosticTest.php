@@ -92,7 +92,7 @@ final class DiagnosticTest extends AsyncTestCase
         </files>
         XML;
 
-    protected Codebase $codebase;
+    private Codebase $codebase;
     private FileReferenceCacheProvider $file_reference_cache;
     /** @psalm-suppress UnusedProperty used only by the parked jestRun helper */
     private int $increment = 0;

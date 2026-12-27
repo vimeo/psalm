@@ -1318,9 +1318,7 @@ final class Analyzer
      */
     public function getMixedCountsForFile(string $file_path): array
     {
-        if (!isset($this->mixed_counts[$file_path])) {
-            $this->mixed_counts[$file_path] = [0, 0];
-        }
+        $this->mixed_counts[$file_path] ??= [0, 0];
 
         return $this->mixed_counts[$file_path];
     }
@@ -1339,9 +1337,7 @@ final class Analyzer
      */
     public function incrementMixedCount(string $file_path): void
     {
-        if (!isset($this->mixed_counts[$file_path])) {
-            $this->mixed_counts[$file_path] = [0, 0];
-        }
+        $this->mixed_counts[$file_path] ??= [0, 0];
 
         ++$this->mixed_counts[$file_path][0];
     }
@@ -1367,9 +1363,7 @@ final class Analyzer
      */
     public function incrementNonMixedCount(string $file_path): void
     {
-        if (!isset($this->mixed_counts[$file_path])) {
-            $this->mixed_counts[$file_path] = [0, 0];
-        }
+        $this->mixed_counts[$file_path] ??= [0, 0];
 
         ++$this->mixed_counts[$file_path][1];
     }
