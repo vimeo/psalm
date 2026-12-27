@@ -108,7 +108,7 @@ final class Pool
             new ContextWorkerFactory(
                 contextFactory: new class implements ContextFactory {
                     /**
-                     * @psalm-mutation-free
+                     * @param positive-int $childConnectTimeout
                      */
                     public function __construct(
                         private readonly int $childConnectTimeout = 5,

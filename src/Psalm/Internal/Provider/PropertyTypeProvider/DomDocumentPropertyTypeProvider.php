@@ -15,13 +15,13 @@ use function strtolower;
 
 /**
  * @internal
- * @psalm-external-mutation-free
+ * @psalm-capabilities read-globals|write-globals
  */
 final class DomDocumentPropertyTypeProvider implements PropertyTypeProviderInterface
 {
     private static ?Union $cache = null;
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     #[Override]
     public static function getPropertyType(PropertyTypeProviderEvent $event): ?Union
