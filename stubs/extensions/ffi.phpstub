@@ -167,6 +167,16 @@ namespace FFI {
         }
 
         /**
+         * Calls the C function that a function pointer points to
+         *
+         * @param mixed ...$args
+         * @return mixed
+         */
+        public function __invoke(...$args)
+        {
+        }
+
+        /**
          * The value of a scalar C type (`cdata`), or a field of a struct or a union
          *
          * @return string|int|float|bool|\FFI\CData|null
