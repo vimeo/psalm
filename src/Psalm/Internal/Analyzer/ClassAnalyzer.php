@@ -1128,10 +1128,26 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ClassLikeStorage $storage,
         StatementsSource $statements_source,
     ): array {
-        $suppressed_issues = $member_storage->suppressed_issues + $declaring_storage->suppressed_issues;
-        $class_suppressed_issues = $storage->suppressed_issues + $statements_source->getSuppressedIssues();
+        return self::addSuppressedIssuesOfClass(
+            $member_storage->suppressed_issues + $declaring_storage->suppressed_issues,
+            $storage->suppressed_issues + $statements_source->getSuppressedIssues(),
+            $declaring_storage->location?->file_path === $storage->location?->file_path,
+        );
+    }
 
-        if ($declaring_storage->location?->file_path === $storage->location?->file_path) {
+    /**
+     * @param array<array-key, string> $suppressed_issues
+     * @param array<array-key, string> $class_suppressed_issues
+     * @param bool $is_same_file whether the class is in the file of the other suppressions
+     * @return array<array-key, string>
+     * @psalm-pure
+     */
+    private static function addSuppressedIssuesOfClass(
+        array $suppressed_issues,
+        array $class_suppressed_issues,
+        bool $is_same_file,
+    ): array {
+        if ($is_same_file) {
             return $suppressed_issues + $class_suppressed_issues;
         }
 
@@ -2853,11 +2869,22 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $statement_suppressed_issues,
         );
 
-        $suppressed_issues = $statement_suppressed_issues + $storage->suppressed_issues + $this->getSuppressedIssues();
+        $class_suppressed_issues = $storage->suppressed_issues + $this->getSuppressedIssues();
+        $is_same_file = $previous_trait_analyzer === null
+            || $previous_trait_analyzer->getFilePath() === $this->getFilePath();
+        $suppressed_issues = self::addSuppressedIssuesOfClass(
+            $statement_suppressed_issues,
+            $class_suppressed_issues,
+            $is_same_file,
+        );
 
         // a trait used by a trait is reported in that trait, so its suppressions apply too
         $use_suppressed_issues = $previous_trait_analyzer !== null
-            ? $statement_suppressed_issues + $previous_trait_analyzer->storage->suppressed_issues + $suppressed_issues
+            ? self::addSuppressedIssuesOfClass(
+                $statement_suppressed_issues + $previous_trait_analyzer->storage->suppressed_issues,
+                $class_suppressed_issues,
+                $is_same_file,
+            )
             : $suppressed_issues;
 
         $previous_context_include_location = $class_context->include_location;
