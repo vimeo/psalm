@@ -729,7 +729,7 @@ final class StaticPropertyFetchAnalyzer
             $stmt_type = Type::combineUnionTypes($stmt_type, $fake_stmt_type, $codebase);
         }
 
-        if ($other_atomic_types) {
+        if ($other_atomic_types !== []) {
             // the types that name no class are fetched from together, so that an object among them, or next to
             // them, makes an invalid one only possibly invalid
             $fake_var_name = '__fake_var_' . (string) $stmt->getAttribute('startFilePos');

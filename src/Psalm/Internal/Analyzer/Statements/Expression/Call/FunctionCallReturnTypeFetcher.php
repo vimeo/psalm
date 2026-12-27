@@ -86,6 +86,7 @@ use UnexpectedValueException;
 use function array_all;
 use function array_any;
 use function array_filter;
+use function array_key_first;
 use function array_map;
 use function array_values;
 use function count;
@@ -198,7 +199,7 @@ final class FunctionCallReturnTypeFetcher
         if (!$stmt_type) {
             if (!$in_call_map || ($is_stubbed && $function_storage?->return_type)) {
                 if ($function_storage && $function_storage->template_types) {
-                    self::fillBuiltinTemplates($codebase, $stmt, $function_id, $function_storage, $template_result);
+                    self::fillBuiltinTemplates($codebase, $stmt, $function_storage, $template_result);
                 }
 
                 try {
@@ -454,17 +455,13 @@ final class FunctionCallReturnTypeFetcher
         return $stmt_type;
     }
 
-    /**
-     * @param non-empty-string $function_id
-     */
     private static function fillBuiltinTemplates(
         Codebase $codebase,
         PhpParser\Node\Expr\FuncCall $stmt,
-        string $function_id,
         FunctionLikeStorage $function_storage,
         TemplateResult $template_result,
     ): void {
-        foreach ($function_storage->template_types ?? [] as $template_name => $_) {
+        foreach ($function_storage->template_types ?? [] as $template_name => $type_map) {
             if (isset($template_result->lower_bounds[$template_name])) {
                 continue;
             }
@@ -481,7 +478,7 @@ final class FunctionCallReturnTypeFetcher
             };
 
             $template_result->lower_bounds[$template_name] = [
-                'fn-' . strtolower($function_id) => [new TemplateBound($type)],
+                array_key_first($type_map) => [new TemplateBound($type)],
             ];
         }
     }

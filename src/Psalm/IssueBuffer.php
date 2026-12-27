@@ -1382,6 +1382,7 @@ final class IssueBuffer
         // runs), so cached taint sinks/sources keep matching after the analysis is reused from cache.
         if (!$stopped) {
             $project_analyzer->persistCustomTaints();
+            $project_analyzer->project_cache_provider?->collectGarbage($start_time);
         }
 
         $min_type_coverage = $codebase->config->min_type_coverage;
@@ -1518,7 +1519,7 @@ final class IssueBuffer
 
         $fixable_issue_counts = $show_suggestions ? self::getFixableIssues() : [];
 
-        if ($fixable_issue_counts) {
+        if ($fixable_issue_counts !== []) {
             $command = '--alter --issues=' . implode(',', array_keys($fixable_issue_counts)) . ' --dry-run';
 
             echo $separator
@@ -1594,7 +1595,7 @@ final class IssueBuffer
             ? self::countFixableIssues($issues_data, $show_info)
             : [];
 
-        if ($fixable_issue_counts) {
+        if ($fixable_issue_counts !== []) {
             echo '[*] ' . array_sum($fixable_issue_counts) . ' fixable with --alter --issues='
                 . implode(',', array_keys($fixable_issue_counts)) . ' (add --dry-run to preview)' . "\n";
         }
