@@ -243,7 +243,7 @@ foreach ($times as $time) {
 
 ### `@psalm-suppress SomeIssueName`
 
-This annotation is used to suppress issues. It can be used in function docblocks, class docblocks and also inline, applying to the following statement.
+This annotation is used to suppress issues. It can be used in function docblocks, class docblocks, on the `use` statement of a trait and also inline, applying to the following statement.
 
 Function docblock example:
 
