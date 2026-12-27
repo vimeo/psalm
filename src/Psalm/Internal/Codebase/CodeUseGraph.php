@@ -8,6 +8,7 @@ use Closure;
 use LogicException;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -385,7 +386,7 @@ final class CodeUseGraph
             return null;
         }
 
-        return self::functionLikeNode(strtolower($storage->cased_name));
+        return self::functionLikeNode(DataFlowNode::getFunctionLikeId($storage->cased_name, $storage));
     }
 
     /**
@@ -1428,6 +1429,15 @@ final class CodeUseGraph
         foreach ($this->file_nodes[$file_path] ?? [] as $node_id => $_) {
             if (!isset($keep_nodes[$node_id])) {
                 $this->removeReferencesFrom($node_id);
+            }
+        }
+
+        if ($this->record_edges) {
+            foreach ($this->mutation_info as $node_id => $info) {
+                if ($info['location']->file_path === $file_path && !isset($keep_nodes[$node_id])) {
+                    unset($this->mutation_info[$node_id]);
+                    $this->mutation_levels = null;
+                }
             }
         }
     }
