@@ -3791,6 +3791,68 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'groupOfACoalescedValueWithConstantOrNegativeLabels' => [
+                'code' => '<?php
+                    final class K {
+                        const A = "a";
+                        const Z = "z";
+                    }
+
+                    function f(?string $s, ?int $i): void {
+                        switch ($s ?? K::Z) {
+                            case K::A:
+                            case "b":
+                            case "c":
+                                /** @psalm-check-type-exact $s = "a"|"b"|"c" */
+                                echo 1;
+                        }
+
+                        switch ($i ?? -1) {
+                            case 5:
+                                echo 0;
+                            case -2:
+                            case 1:
+                                /** @psalm-check-type-exact $i = -2|1|5 */
+                                echo 1;
+                        }
+                    }',
+            ],
+            'variableAssignedInALaterLabelOfACoalescedValue' => [
+                'code' => '<?php
+                    function g(): string {
+                        return "b";
+                    }
+
+                    function f(?string $s): void {
+                        $x = null;
+                        switch ($s ?? "") {
+                            case "":
+                            case ($x = g()):
+                                /** @psalm-check-type-exact $x = null|string */
+                                echo 1;
+                        }
+
+                        switch ($s ?? "") {
+                            case "a":
+                            case ($s = "b"):
+                            case "c":
+                                /** @psalm-check-type-exact $s = "a"|"b" */
+                                echo 1;
+                        }
+                    }',
+            ],
+            'groupOfAnOffsetThatMayBeMissingHoldingItsDefault' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function f(array $a, string $k): void {
+                        switch ($a[$k] ?? "a") {
+                            case "a":
+                            case "b":
+                                $x = $a[$k] ?? null;
+                                /** @psalm-check-type-exact $x = "a"|"b"|null */
+                        }
+                    }',
+            ],
             'switchManyGetClass' => [
                 'code' => '<?php
                     class A {}
@@ -4935,6 +4997,48 @@ final class SwitchTypeTest extends TestCase
                     }',
                 'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:22:25 - $a: non-empty-array{a?: int|mixed|string, b?: float|string',
+            ],
+            'variableAssignedInALaterLabelOfACoalescedValueMayBeUndefined' => [
+                'code' => '<?php
+                    function g(): string {
+                        return "b";
+                    }
+
+                    function f(?string $s): void {
+                        switch ($s ?? "") {
+                            case "":
+                            case ($x = g()):
+                                echo $x;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'impossibleLabelInAGroupOfACoalescedCall' => [
+                'code' => '<?php
+                    /** @return "a"|"b"|null */
+                    function g(): ?string {
+                        return rand(0, 1) ? "a" : null;
+                    }
+
+                    switch (g() ?? "") {
+                        case "a":
+                        case "zz":
+                            echo 1;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'impossibleGroupOfACoalescedValue' => [
+                'code' => '<?php
+                    /** @param "a"|"b"|null $s */
+                    function f(?string $s): void {
+                        switch ($s ?? "") {
+                            case "yy":
+                            case "ww":
+                                echo 1;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => ['RedundantConditionGivenDocblockType'],
             ],
             'impossibleCaseOfAnOffsetTheConditionAssigns' => [
                 'code' => '<?php
