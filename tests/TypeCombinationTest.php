@@ -54,6 +54,7 @@ use function implode;
 use function in_array;
 use function ini_get;
 use function ini_set;
+use function min;
 use function range;
 
 final class TypeCombinationTest extends TestCase
@@ -724,22 +725,34 @@ final class TypeCombinationTest extends TestCase
     public function testParentNodesOfAnEntryOfThousandsOfKeyedArraysAreCombinedOnce(): void
     {
         $arrays = [];
+        $arrays_without_nodes = [];
         $node_ids = [];
 
-        for ($i = 0; $i < 5_000; $i++) {
+        for ($i = 0; $i < 2_000; $i++) {
             $node = DataFlowNode::getForAssignment('$v' . $i, new Raw('', 'f', 'f', $i, $i));
             $node_ids[] = $node->id;
             $arrays[] = TKeyedArray::make(['k' => Type::getString()->setParentNodes([$node->id => $node])]);
+            $arrays_without_nodes[] = TKeyedArray::make(['k' => Type::getString()]);
         }
 
-        $start = hrtime(true);
-        $array = TypeCombiner::combine($arrays)->getArray();
-        $nanoseconds = hrtime(true) - $start;
+        $nanoseconds = [];
+        $nanoseconds_without_nodes = [];
 
-        $this->assertInstanceOf(TKeyedArray::class, $array);
-        $this->assertSame($node_ids, array_keys($array->properties['k']->parent_nodes));
-        // going through the nodes held for each of the arrays makes 12 million steps
-        $this->assertLessThan(2_000_000_000, $nanoseconds);
+        for ($i = 0; $i < 3; $i++) {
+            $start = hrtime(true);
+            TypeCombiner::combine($arrays_without_nodes);
+            $nanoseconds_without_nodes[] = hrtime(true) - $start;
+
+            $start = hrtime(true);
+            $array = TypeCombiner::combine($arrays)->getArray();
+            $nanoseconds[] = hrtime(true) - $start;
+
+            $this->assertInstanceOf(TKeyedArray::class, $array);
+            $this->assertSame($node_ids, array_keys($array->properties['k']->parent_nodes));
+        }
+
+        // going through the nodes held for each of the arrays takes tens of times longer than combining the types
+        $this->assertLessThan(10 * min($nanoseconds_without_nodes), min($nanoseconds));
     }
 
     public function testEntriesOfKeyedArraysHoldingAsManyLiteralsAsTheLimitAreNotWidened(): void
