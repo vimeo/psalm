@@ -41495,7 +41495,7 @@ return array (
       'new' => 
       array (
         0 => 'false|string',
-        'document' => 'DOMDocument',
+        'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
       ),
     ),
     'zip_entry_close' => 
