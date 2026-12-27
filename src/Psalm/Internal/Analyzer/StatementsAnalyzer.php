@@ -489,7 +489,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         ?Context $global_context = null,
         ?int $block_start = null,
     ): ?bool {
-        if (!$stmts) {
+        if ($stmts === []) {
             return null;
         }
 
@@ -936,7 +936,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && self::contains($node->expr, $stopping_expr) ? -1 : $position;
 
             /** @var mixed $sub_nodes */
-            $sub_nodes = $node->$name;
+            $sub_nodes = $node->{$name};
 
             foreach (is_array($sub_nodes) ? $sub_nodes : [$sub_nodes] as $sub_node) {
                 if (!$sub_node instanceof PhpParser\Node
@@ -1314,7 +1314,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     ): void {
         foreach ($checked_types as [$check_type_line, $is_exact]) {
             [$checked_var, $check_type_string] = array_map(
-                'trim',
+                trim(...),
                 explode('=', self::joinDocblockLines($check_type_line), 2),
             ) + ['', ''];
 
@@ -1624,7 +1624,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             );
         }
 
-        if ($new_issues) {
+        if ($new_issues !== []) {
             $this->removeSuppressedIssues($new_issues);
         }
 

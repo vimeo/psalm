@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
@@ -213,7 +214,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
     ): TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject {
         $first = array_shift($rest);
 
-        return $rest ? $first->setIntersectionTypes([...$first->getIntersectionTypes(), ...$rest]) : $first;
+        return $rest !== [] ? $first->setIntersectionTypes([...$first->getIntersectionTypes(), ...$rest]) : $first;
     }
 
     /**
@@ -447,7 +448,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 static fn(Atomic $part): bool => !$part instanceof TIterable,
             );
 
-            if ($other_parts) {
+            if ($other_parts !== []) {
                 // last, so that `static` is still iterable
                 $other_parts = self::intersectMembers([
                     ...$other_parts,
@@ -1294,7 +1295,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                         );
                     }
 
-                    if ($context->check_methods) {
+                    if ($context->check_methods && !GuardedClasses::isMethodChecked($context, $stmt->name)) {
                         // `object` and an object shape are known types that have no method table; the wording is
                         // that of the whole receiver, so that all its parts give one message
                         $known_type = $lhs_type_part instanceof TObject

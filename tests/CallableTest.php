@@ -2080,6 +2080,36 @@ final class CallableTest extends TestCase
                         }
                     }',
             ],
+            'closureReturningAValueWhoseNullOrFalseIsIgnoredFitsACallableReturningAString' => [
+                'code' => '<?php
+                    /**
+                     * @return string|null
+                     * @psalm-ignore-nullable-return
+                     */
+                    function clean(string $s) {
+                        return $s === "" ? null : $s;
+                    }
+
+                    /**
+                     * @return string|false
+                     * @psalm-ignore-falsable-return
+                     */
+                    function cleanOrFalse(string $s) {
+                        return $s === "" ? false : $s;
+                    }
+
+                    /** @param callable(string): string $callback */
+                    function apply(callable $callback): void {
+                        echo $callback("a");
+                    }
+
+                    apply(fn(string $s) => clean($s));
+                    apply(fn(string $s) => cleanOrFalse($s));
+                    apply(function (string $s) {
+                        return clean($s);
+                    });
+                    apply("clean");',
+            ],
             'iterableFoundCallableIsACallable' => [
                 'code' => '<?php
                     function setCallback(callable $c): void {}
@@ -4342,6 +4372,8 @@ final class CallableTest extends TestCase
                     '$byName===' => 'list<int>',
                     '$byFirstClassCallable===' => 'list<int>',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'arrayCallableOfAnIntersectionWithTheMethodInTheFirstPart' => [
                 'code' => '<?php
@@ -5627,6 +5659,9 @@ final class CallableTest extends TestCase
                             ];
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'inferTemplateOfHighOrderFunctionArgWrittenWithParent' => [
                 'code' => '<?php
@@ -5660,6 +5695,9 @@ final class CallableTest extends TestCase
                             return [map([1, 2], parent::wrap(...)), map([1, 2], parent::FN)];
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'inferTemplateOfAStringCallableNamingAnAliasOfAClassInheritingTheMethod' => [
                 'code' => '<?php
@@ -5751,6 +5789,8 @@ final class CallableTest extends TestCase
                     '$c===' => 'list<list<1|2>>',
                     '$d===' => 'list<list<1|2>>',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'highOrderMethodArgBindsTheTemplatesOfTheClassItExtends' => [
                 'code' => '<?php
@@ -6905,6 +6945,119 @@ final class CallableTest extends TestCase
                 'assertions' => [
                     '$result1===' => 'list<1|2|3>',
                     '$result2===' => 'list<1|2|3>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'argumentsOfAFunctionReturningAClosureJoinWhatTheOuterCallGives' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     * @param A $a
+                     * @param callable(A): B $ab
+                     * @return B
+                     */
+                    function pipe(mixed $a, callable $ab): mixed
+                    {
+                        return $ab($a);
+                    }
+                    /**
+                     * @template T
+                     * @param T $default
+                     * @return Closure(T|null): T
+                     */
+                    function orElse(mixed $default): Closure
+                    {
+                        return fn(mixed $value) => $value ?? $default;
+                    }
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Closure(list<T>): list<T>
+                     */
+                    function append(mixed $item = null): Closure
+                    {
+                        return fn(array $list) => [...$list, $item];
+                    }
+                    /**
+                     * @template T
+                     * @param T ...$items
+                     * @return Closure(list<T>): list<T>
+                     */
+                    function appendAll(mixed ...$items): Closure
+                    {
+                        return fn(array $list) => [...$list, ...array_values($items)];
+                    }
+                    /**
+                     * @template T
+                     * @param callable(T): bool $matches
+                     * @param T $default
+                     * @return Closure(list<T>): T
+                     */
+                    function findOr(callable $matches, mixed $default = null): Closure
+                    {
+                        return fn(array $list) => array_values(array_filter($list, $matches))[0] ?? $default;
+                    }
+                    /** @var int|null $nullable */
+                    $nullable = null;
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    /** @var list<string> $strings */
+                    $strings = [];
+                    $or_else = pipe($nullable, orElse("x"));
+                    $given = pipe($ints, append("x"));
+                    $omitted = pipe($ints, append());
+                    $spread = pipe($ints, appendAll(...$strings));
+                    $find_or = pipe($ints, findOr("is_int"));',
+                'assertions' => [
+                    '$or_else===' => "'x'|int",
+                    '$given===' => "list<'x'|int>",
+                    '$omitted===' => 'list<int|null>',
+                    '$spread===' => 'list<int|string>',
+                    '$find_or===' => 'int|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'inferTypeWhenACallableStringOrATemplateDefaultSaysNothingAboutTheParam' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     * @param A $a
+                     * @param callable(A): B $ab
+                     * @return B
+                     */
+                    function pipe(mixed $a, callable $ab): mixed
+                    {
+                        return $ab($a);
+                    }
+                    /**
+                     * @template A
+                     * @param callable(A): void $callback
+                     * @return Closure(list<A>): list<A>
+                     */
+                    function iterate(callable $callback): Closure
+                    {
+                        return fn(array $list) => $list;
+                    }
+                    /**
+                     * @template A = string
+                     * @param callable(A): void $callback
+                     * @return Closure(list<A>): list<A>
+                     */
+                    function iterateWithDefault(callable $callback): Closure
+                    {
+                        return fn(array $list) => $list;
+                    }
+                    $string = pipe([1, 2], iterate("var_dump"));
+                    $default = pipe([1, 2], iterateWithDefault("var_dump"));
+                    $default_closure = pipe([1, 2], iterateWithDefault(function (): void {}));',
+                'assertions' => [
+                    '$string===' => 'list<1|2>',
+                    '$default===' => 'list<1|2>',
+                    '$default_closure===' => 'list<1|2>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -9050,7 +9203,7 @@ final class CallableTest extends TestCase
                     int_int_int_int(withVariadic(...));',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'onlyVariadicClosureAssignability' => [
                 'code' => '<?php
@@ -9073,7 +9226,7 @@ final class CallableTest extends TestCase
                     ints(sum(...));',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'callableArrayTypes' => [
                 'code' => '<?php
@@ -9450,13 +9603,22 @@ final class CallableTest extends TestCase
                     /** @var Countable&(callable-object(int): string) */
                     $d = get();
                     /** @var object&pure-callable(int): string */
-                    $e = get();',
+                    $e = get();
+                    /** @var (Closure(int): string)&Countable */
+                    $f = get();
+                    /** @var Countable&(Closure(): string) */
+                    $g = get();
+                    /** @var Closure&Countable */
+                    $h = get();',
                 'assertions' => [
                     '$a===' => 'callable-object(int):string',
                     '$b===' => 'callable-object<T>(T):T',
                     '$c===' => 'Countable&callable-object',
                     '$d===' => 'Countable&(callable-object(int):string)',
                     '$e===' => 'callable-object[pure](int):string',
+                    '$f===' => '(Closure[impure](int):string)&Countable',
+                    '$g===' => 'Countable&(Closure[impure]():string)',
+                    '$h===' => 'Closure[impure]&Countable',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -10283,6 +10445,24 @@ final class CallableTest extends TestCase
                         takesIntToString($o);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'closureAddingANullToAValueWhoseNullIsIgnoredIsInvalidForACallableReturningAString' => [
+                'code' => '<?php
+                    /**
+                     * @return string|null
+                     * @psalm-ignore-nullable-return
+                     */
+                    function clean(string $s) {
+                        return $s === "" ? null : $s;
+                    }
+
+                    /** @param callable(string): string $callback */
+                    function apply(callable $callback): void {
+                        echo $callback("a");
+                    }
+
+                    apply(fn(string $s) => $s === "x" ? null : clean($s));',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:27',
             ],
             'isCallableOfAnObjectShapeFoundCallable' => [
                 'code' => '<?php
@@ -13695,7 +13875,7 @@ final class CallableTest extends TestCase
                     int_int_int_int_string(add(...));',
                 'error_message' => 'InvalidScalarArgument',
                 'error_levels' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'onlyVariadicFirstClassCallableIsCheckedAgainstEveryParam' => [
                 'code' => '<?php
@@ -13710,7 +13890,7 @@ final class CallableTest extends TestCase
                     int_string(sum(...));',
                 'error_message' => 'Argument 1 of int_string expects callable[impure](int, string):int',
                 'error_levels' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'onlyVariadicFunctionNameIsCheckedAgainstEveryParam' => [
                 'code' => '<?php

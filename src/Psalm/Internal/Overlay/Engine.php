@@ -33,27 +33,27 @@ use const STDERR;
  * @psalm-import-type Removed from RuntimeDeclarations
  * @internal
  */
-final class Engine
+final readonly class Engine
 {
     /**
      * @param array<string, string> $project_files
      * @param array<string, array<string, array{o: int, s: array<int, string>}>> $baseline
      * @param list<string> $registry_files files whose functions and constants the scan registered globally
      * @param list<string> $not_checked the passes over the whole project the configuration runs
-     * @param list<string> $not_modelled the names of the plugins that may read more than they declare
+     * @param list<string> $plugins_with_unknown_reads the names of the plugins that may read more than they declare
      * @param bool $taint whether the configuration runs a taint analysis
      * @param Closure(): ProjectAnalyzer $rebootstrap a new, configured, unscanned ProjectAnalyzer
      */
     public function __construct(
-        public readonly ProjectAnalyzer $project_analyzer,
-        public readonly array $project_files,
-        public readonly ReferenceIndex $index,
-        private readonly array $baseline,
-        private readonly array $registry_files,
-        private readonly array $not_checked,
-        private readonly array $not_modelled,
-        private readonly bool $taint,
-        private readonly Closure $rebootstrap,
+        public ProjectAnalyzer $project_analyzer,
+        public array $project_files,
+        public ReferenceIndex $index,
+        private array $baseline,
+        private array $registry_files,
+        private array $not_checked,
+        private array $plugins_with_unknown_reads,
+        private bool $taint,
+        private Closure $rebootstrap,
     ) {
     }
 
@@ -262,7 +262,7 @@ final class Engine
             $this->baseline,
             $this->registry_files,
             $this->not_checked,
-            $this->not_modelled,
+            $this->plugins_with_unknown_reads,
             $this->taint,
             $this->rebootstrap,
         );
@@ -301,7 +301,7 @@ final class Engine
      * @param list<IssueArray> $base_issues
      * @param list<IssueArray> $overlay_issues
      * @return array{protocol: int, new_issues: list<IssueArray>, analyzed_files: list<string>,
-     *     not_checked: list<string>, not_modelled: list<string>}
+     *     not_checked: list<string>, plugins_with_unknown_reads: list<string>}
      */
     public function buildEnvelope(Request $request, array $files, array $base_issues, array $overlay_issues): array
     {
@@ -335,7 +335,7 @@ final class Engine
             $new_issues,
             array_map(static fn(string $file): string => self::relativePath($config, $file), $files),
             $request->whole_project ? [] : $this->not_checked,
-            $this->not_modelled,
+            $this->plugins_with_unknown_reads,
         );
     }
 

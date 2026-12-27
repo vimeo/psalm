@@ -148,6 +148,23 @@ final class AtomicTypeComparator
                 && $container_type_part->defining_class === $input_type_part->defining_class;
         }
 
+        if ($container_type_part instanceof TTemplateParam) {
+            // a value of its lower bound fits a template; in a lower bound proof a template contains only that and
+            // itself (whatever type it stands for, not what its upper bound allows)
+            if (self::isContainedByLowerBound($codebase, $input_type_part, $container_type_part)) {
+                return true;
+            }
+
+            if (LowerBoundProof::isRunning()) {
+                return $input_type_part instanceof TTemplateParam
+                    && self::isTemplateWithinTemplate($codebase, $input_type_part, $container_type_part);
+            }
+        } elseif ($container_type_part instanceof TTemplateParamClass && LowerBoundProof::isRunning()) {
+            return $input_type_part instanceof TTemplateParamClass
+                && $input_type_part->param_name === $container_type_part->param_name
+                && $input_type_part->defining_class === $container_type_part->defining_class;
+        }
+
         if ($input_type_part instanceof Scalar && $container_type_part instanceof Scalar) {
             return ScalarTypeComparator::isContainedBy(
                 $codebase,
@@ -1891,11 +1908,15 @@ final class AtomicTypeComparator
     /**
      * A list has every key below the highest it has, so it can only be identical to a shape that allows all the
      * keys below the highest int key the shape requires (`array{0: int, 2: int}` is not a list).
+     *
+     * @param bool $for_coercion whether the items the list declares are already compared, and the type of its other
+     *                           items may also be coerced to the one the shape declares
      */
-    private static function listCanHaveTheRequiredKeysOf(
+    public static function listCanHaveTheRequiredKeysOf(
         Codebase $codebase,
         TKeyedArray $list,
         TKeyedArray $other,
+        bool $for_coercion = false,
     ): bool {
         if (!$list->is_list) {
             return true;
@@ -1929,13 +1950,28 @@ final class AtomicTypeComparator
             }
 
             if ($list_item !== null
+                && !($for_coercion && isset($list->properties[$key]))
                 && !UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $list_item, $other_item)
+                && !($for_coercion && self::canBeCoerced($codebase, $list_item, $other_item))
             ) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    private static function canBeCoerced(Codebase $codebase, Union $input, Union $container): bool
+    {
+        $comparison_result = new TypeComparisonResult();
+
+        return UnionTypeComparator::isContainedBy(
+            $codebase,
+            $input,
+            $container,
+            union_comparison_result: $comparison_result,
+        )
+            || $comparison_result->type_coerced === true;
     }
 
     private static function canShapeBeIdenticalToArray(
@@ -2079,6 +2115,60 @@ final class AtomicTypeComparator
             if ($other->fallback_params === null
                 || !self::canItemBeIn($codebase, $key, $property, $other->fallback_params)
             ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether a template is within another whatever they stand for: it is the same one, no less narrowed, or its upper
+     * bound is within the other (`B of A` is within `A`)
+     */
+    private static function isTemplateWithinTemplate(
+        Codebase $codebase,
+        TTemplateParam $input,
+        TTemplateParam $container,
+    ): bool {
+        if ($input->param_name === $container->param_name && $input->defining_class === $container->defining_class) {
+            return array_diff_key($container->extra_types, $input->extra_types) === []
+                && ($container->as->isMixed()
+                    || $container->as->getId() === $input->as->getId()
+                    || LowerBoundProof::isContainedBy($codebase, $input->as, $container->as));
+        }
+
+        return !$input->as->isMixed()
+            && LowerBoundProof::isContainedBy($codebase, $input->as, new Union([$container]));
+    }
+
+    /**
+     * Whether every value of the input is a value of the template, whatever type the template stands for: the input
+     * is within the lower bound of the template (`@template T super Cat`), within what the template is narrowed to
+     * (`T as string`), and within the types it is intersected with
+     */
+    private static function isContainedByLowerBound(
+        Codebase $codebase,
+        Atomic $input_type_part,
+        TTemplateParam $template,
+    ): bool {
+        $lower_bound = $template->super
+            ?? $codebase->type_template_lower_bounds->get($template->defining_class, $template->param_name);
+
+        if ($lower_bound === null) {
+            return false;
+        }
+
+        $input_type = new Union([$input_type_part]);
+
+        if (!LowerBoundProof::isContainedBy($codebase, $input_type, $lower_bound)
+            || (!$template->as->isMixed() && !LowerBoundProof::isContainedBy($codebase, $input_type, $template->as))
+        ) {
+            return false;
+        }
+
+        foreach ($template->extra_types as $extra_type) {
+            if (!self::isContainedBy($codebase, $input_type_part, $extra_type)) {
                 return false;
             }
         }

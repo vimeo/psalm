@@ -384,7 +384,8 @@ final class Context
     public array $negated_phantom_classes = [];
 
     /**
-     * A list of functions checked with function_exists
+     * The functions, and the methods whatever their class (`::method`, `::$` when their name isn't known), checked with
+     * function_exists, method_exists and is_callable
      *
      * @var array<lowercase-string,true>
      */
@@ -404,6 +405,15 @@ final class Context
      * @var array<string,bool>
      */
     public array $negated_phantom_files = [];
+
+    /**
+     * The files the code before this point included in this scope and in the same block: the variables they set are
+     * still there, while a branch, a loop or a try may forget them
+     *
+     * @internal
+     * @var array<string, true>
+     */
+    public array $included_files = [];
 
     /**
      * A list of clauses in Conjunctive Normal Form
@@ -674,6 +684,8 @@ final class Context
     public function __clone()
     {
         Perf\Collector::work('context.clones');
+
+        $this->included_files = [];
 
         if ($this->references_in_scope) {
             $this->vars_in_scope = self::copyVarsInScope($this->vars_in_scope);
@@ -1287,7 +1299,7 @@ final class Context
             $keys[] = $key;
         }
 
-        if (!$keys) {
+        if ($keys === []) {
             return;
         }
 
@@ -1383,7 +1395,7 @@ final class Context
             }
 
             $rebinding = self::findReferenceRebinding(
-                array_map(static fn(string $name): mixed => $node->$name, $node->getSubNodeNames()),
+                array_map(static fn(string $name): mixed => $node->{$name}, $node->getSubNodeNames()),
                 $var_id,
             );
 
@@ -1648,7 +1660,7 @@ final class Context
         $references = array_keys($this->references_in_scope, $var_id, true);
         unset($this->referenced_counts[$var_id]);
 
-        if (!$references) {
+        if ($references === []) {
             return;
         }
 
@@ -3073,7 +3085,7 @@ final class Context
             }
         }
 
-        if (!$vars_to_remove) {
+        if ($vars_to_remove === []) {
             return;
         }
 
