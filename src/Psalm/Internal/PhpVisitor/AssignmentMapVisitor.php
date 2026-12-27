@@ -243,11 +243,13 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
                     $node->expr->expr,
                     ExpressionIdentifier::getRootVarId($node->expr->var, $this->this_class_name),
                 );
-            } elseif ($node->expr instanceof PhpParser\Node\Expr\AssignOp
-                || $node->expr instanceof PhpParser\Node\Expr\PostInc
-                || $node->expr instanceof PhpParser\Node\Expr\PostDec
-                || $node->expr instanceof PhpParser\Node\Expr\PreInc
-                || $node->expr instanceof PhpParser\Node\Expr\PreDec
+            } elseif (($node->expr instanceof PhpParser\Node\Expr\AssignOp
+                    || $node->expr instanceof PhpParser\Node\Expr\PostInc
+                    || $node->expr instanceof PhpParser\Node\Expr\PostDec
+                    || $node->expr instanceof PhpParser\Node\Expr\PreInc
+                    || $node->expr instanceof PhpParser\Node\Expr\PreDec)
+                // the item of `$a[$k] .= $b` is read from the array, which other statements may write
+                && !$node->expr->var instanceof PhpParser\Node\Expr\ArrayDimFetch
             ) {
                 $this->addWrittenNode($node->expr->var);
             }

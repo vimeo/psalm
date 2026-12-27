@@ -1232,6 +1232,38 @@ final class FixtureTestingEndToEndTest extends TestCase
         yield 'no Composer installation' => [['composer.json' => '{}'], 'Could not find any composer autoloaders'];
     }
 
+    public function testRelativeExpectedTypeMismatchShowsResolvedType(): void
+    {
+        $this->write([
+            'fixtures/Relative.php' => <<<'PHP'
+                <?php
+
+                namespace Shop {
+                    final class Cart {}
+                }
+
+                namespace App {
+                    use function Psalm\Testing\assertType;
+
+                    assertType('Shop\Cart', new \Shop\Cart());
+                    assertType('\Shop\Cart', new \Shop\Cart());
+
+                    function nullable(?\Shop\Cart $cart): void
+                    {
+                        assertType('?Shop\Cart', $cart);
+                    }
+                }
+                PHP,
+        ]);
+
+        $this->assertRun(
+            2,
+            "ERROR fixtures/Relative.php:10:5 AssertTypeMismatch: Expected App\\Shop\\Cart, actual Shop\\Cart\n"
+                . "ERROR fixtures/Relative.php:15:9 AssertTypeMismatch: Expected App\\Shop\\Cart|null, actual Shop\\Cart|null\n",
+            $this->runTests(['--threads=1', '--test']),
+        );
+    }
+
     /**
      * @param array<string, string> $files
      */

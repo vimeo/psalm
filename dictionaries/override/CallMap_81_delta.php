@@ -1147,6 +1147,78 @@ return array (
         'options=' => 'array<array-key, mixed>',
       ),
     ),
+    'imagechar' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'int',
+        'x' => 'int',
+        'y' => 'int',
+        'char' => 'string',
+        'color' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'GdFont|int',
+        'x' => 'int',
+        'y' => 'int',
+        'char' => 'string',
+        'color' => 'int',
+      ),
+    ),
+    'imagecharup' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'int',
+        'x' => 'int',
+        'y' => 'int',
+        'char' => 'string',
+        'color' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'GdFont|int',
+        'x' => 'int',
+        'y' => 'int',
+        'char' => 'string',
+        'color' => 'int',
+      ),
+    ),
+    'imagefontheight' => 
+    array (
+      'old' => 
+      array (
+        0 => 'int',
+        'font' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'int',
+        'font' => 'GdFont|int',
+      ),
+    ),
+    'imagefontwidth' => 
+    array (
+      'old' => 
+      array (
+        0 => 'int',
+        'font' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'int',
+        'font' => 'GdFont|int',
+      ),
+    ),
     'imageloadfont' => 
     array (
       'old' => 
@@ -1158,6 +1230,52 @@ return array (
       array (
         0 => 'GdFont|false',
         'filename' => 'string',
+      ),
+    ),
+    'imagestring' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'int',
+        'x' => 'int',
+        'y' => 'int',
+        'string' => 'string',
+        'color' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'GdFont|int',
+        'x' => 'int',
+        'y' => 'int',
+        'string' => 'string',
+        'color' => 'int',
+      ),
+    ),
+    'imagestringup' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'int',
+        'x' => 'int',
+        'y' => 'int',
+        'string' => 'string',
+        'color' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'GdFont|int',
+        'x' => 'int',
+        'y' => 'int',
+        'string' => 'string',
+        'color' => 'int',
       ),
     ),
     'imap_append' => 

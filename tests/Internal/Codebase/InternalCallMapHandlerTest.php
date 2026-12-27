@@ -50,8 +50,8 @@ use function preg_match;
 use function print_r;
 use function str_contains;
 use function str_ends_with;
+use function str_starts_with;
 use function strcmp;
-use function strncmp;
 use function strpos;
 use function substr;
 use function version_compare;
@@ -572,7 +572,7 @@ final class InternalCallMapHandlerTest extends TestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     private function isIgnored(string $functionName): bool
     {
@@ -590,7 +590,7 @@ final class InternalCallMapHandlerTest extends TestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     private function isReturnTypeOnlyIgnored(string $functionName): bool
     {
@@ -608,7 +608,7 @@ final class InternalCallMapHandlerTest extends TestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     private function isUnreflectableIgnored(string $functionName): bool
     {
@@ -762,13 +762,13 @@ final class InternalCallMapHandlerTest extends TestCase
             ];
 
             do {
-                if (strncmp($normalizedKey, '...', 3) === 0) {
+                if (str_starts_with($normalizedKey, '...')) {
                     $normalizedEntry['variadic'] = true;
                     $normalizedKey = substr($normalizedKey, 3);
                     continue;
                 }
 
-                if (strncmp($normalizedKey, '&', 1) === 0) {
+                if (str_starts_with($normalizedKey, '&')) {
                     $normalizedEntry['byRef'] = true;
                     $normalizedKey = substr($normalizedKey, 1);
                     continue;

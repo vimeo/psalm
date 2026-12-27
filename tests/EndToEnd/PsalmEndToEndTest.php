@@ -6,6 +6,7 @@ namespace Psalm\Tests\EndToEnd;
 
 use Composer\Autoload\ClassLoader;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RequiresPhp;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Psalm\Tests\Config\Plugin\ReportableFilePlugin;
 use Psalm\Tests\TemporaryDirectory;
@@ -1491,6 +1492,24 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         yield 'an empty path' => [['-c', ''], ''];
     }
 
+    public function testAReportOfAnUnknownFormatIsReportedWithoutACrash(): void
+    {
+        $this->runPsalmInit(1);
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '-c=' . self::$tmpDir . '/psalm.xml', '--report=report.unknown'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $output = $process->getOutput() . $process->getErrorOutput();
+        $this->assertSame(1, $process->getExitCode(), $output);
+        $this->assertStringContainsString('Unknown report format report.unknown', $process->getErrorOutput());
+        $this->assertStringNotContainsString('Uncaught', $output);
+        $this->assertStringNotContainsString('crashed', $output);
+    }
+
     public function testPsalm(): void
     {
         $this->runPsalmInit(1);
@@ -2880,40 +2899,13 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     public function testRefactorAppliesMemoryLimitBeforeProjectSetup(): void
     {
-        $memory_limit_file = self::$tmpDir . '/refactor-memory-limit.txt';
-        $prepend_file = self::$tmpDir . '/refactor-memory-limit-prepend.php';
-        file_put_contents(
-            $prepend_file,
-            "<?php\nregister_shutdown_function(static function (): void {\n"
-                . "    file_put_contents(\n"
-                . "        " . var_export($memory_limit_file, true) . ", (string) ini_get('memory_limit')\n"
-                . "    );\n"
-                . "});\n",
+        [$process, $memory_limit] = $this->runRecordingTheMemoryLimit(
+            'psalm-refactor',
+            ['--memory-limit=32M', '--root=missing-project'],
         );
 
-        try {
-            $process = self::newProcess(
-                [
-                    PHP_BINARY,
-                    '-d',
-                    'auto_prepend_file=' . $prepend_file,
-                    __DIR__ . '/../../psalm-refactor',
-                    '--memory-limit=32M',
-                    '--root=missing-project',
-                ],
-                self::$tmpDir,
-                self::agentEnvVarsToUnset(),
-            );
-            $process->run();
-
-            $this->assertSame('32M', file_get_contents($memory_limit_file));
-            $this->assertStringContainsString('Could not locate root directory', $process->getErrorOutput());
-        } finally {
-            unlink($prepend_file);
-            if (file_exists($memory_limit_file)) {
-                unlink($memory_limit_file);
-            }
-        }
+        $this->assertSame('32M', $memory_limit);
+        $this->assertStringContainsString('Could not locate root directory', $process->getErrorOutput());
     }
 
     #[DataProvider('provideCommandsWithAMemoryLimit')]
@@ -2943,54 +2935,178 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     public function testRefactorHonoursUseIniDefaults(): void
     {
-        $memory_limit_file = self::$tmpDir . '/refactor-ini-defaults-memory-limit.txt';
-        $prepend_file = self::$tmpDir . '/refactor-ini-defaults-prepend.php';
-        file_put_contents(
-            $prepend_file,
-            "<?php\nregister_shutdown_function(static function (): void {\n"
-                . "    file_put_contents(\n"
-                . "        " . var_export($memory_limit_file, true) . ", (string) ini_get('memory_limit')\n"
-                . "    );\n"
-                . "});\n",
+        [$process, $memory_limit] = $this->runRecordingTheMemoryLimit(
+            'psalm-refactor',
+            ['--use-ini-defaults', '--root=missing-project'],
+            ['-d', 'memory_limit=64M'],
         );
 
-        try {
-            $process = self::newProcess(
-                [
-                    PHP_BINARY,
-                    '-d',
-                    'memory_limit=64M',
-                    '-d',
-                    'auto_prepend_file=' . $prepend_file,
-                    __DIR__ . '/../../psalm-refactor',
-                    '--use-ini-defaults',
-                    '--root=missing-project',
-                ],
-                self::$tmpDir,
-                self::agentEnvVarsToUnset(),
-            );
-            $process->run();
-
-            $this->assertSame('64M', file_get_contents($memory_limit_file));
-            $this->assertStringContainsString('Could not locate root directory', $process->getErrorOutput());
-        } finally {
-            unlink($prepend_file);
-            if (file_exists($memory_limit_file)) {
-                unlink($memory_limit_file);
-            }
-        }
+        $this->assertSame('64M', $memory_limit);
+        $this->assertStringContainsString('Could not locate root directory', $process->getErrorOutput());
     }
 
     public function testPsalterHonoursUseIniDefaults(): void
     {
-        $memory_limit_file = self::$tmpDir . '/psalter-ini-defaults-memory-limit.txt';
-        $prepend_file = self::$tmpDir . '/psalter-ini-defaults-prepend.php';
+        [$process, $memory_limit] = $this->runRecordingTheMemoryLimit(
+            'psalter',
+            ['--use-ini-defaults', '--issues=all', '--root=missing-project'],
+            ['-d', 'memory_limit=64M'],
+        );
+
+        $this->assertStringContainsString('Could not locate root directory', $process->getErrorOutput());
+        $this->assertSame('64M', $memory_limit);
+    }
+
+    #[DataProvider('provideCommandsThatReadTheMemoryLimitVariable')]
+    public function testTheMemoryLimitVariableIsApplied(string $command): void
+    {
+        [$process, $memory_limit] = $this->runRecordingTheMemoryLimit(
+            $command,
+            ['--root=missing-project'],
+            env: ['PSALM_MEMORY_LIMIT' => '512M'],
+        );
+
+        $this->assertSame('512M', $memory_limit, $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideCommandsThatReadTheMemoryLimitVariable(): iterable
+    {
+        yield 'psalm' => ['psalm'];
+        yield 'psalter' => ['psalter'];
+        yield 'psalm-refactor' => ['psalm-refactor'];
+        yield 'psalm-language-server' => ['psalm-language-server'];
+        yield 'psalm-mcp' => ['psalm-mcp'];
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideMemoryLimitPrecedence')]
+    public function testMemoryLimitPrecedence(array $args, string $variable, string $expected): void
+    {
+        [$process, $memory_limit] = $this->runRecordingTheMemoryLimit(
+            'psalm',
+            [...$args, '--root=missing-project'],
+            // a maximum of php.ini would replace -1
+            ['-d', 'max_memory_limit=-1', '-d', 'memory_limit=64M'],
+            ['PSALM_MEMORY_LIMIT' => $variable],
+        );
+
+        $this->assertSame($expected, $memory_limit, $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string, string}>
+     * @psalm-pure
+     */
+    public static function provideMemoryLimitPrecedence(): iterable
+    {
+        yield 'the option wins over the variable' => [['--memory-limit=1G'], '512M', '1G'];
+        yield 'an empty variable counts as unset' => [[], '', '-1'];
+        yield '--use-ini-defaults ignores the variable' => [['--use-ini-defaults'], '512M', '64M'];
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideInvalidMemoryLimits')]
+    public function testAnInvalidMemoryLimitIsAnError(array $args, string $variable, string $message): void
+    {
+        [$process] = $this->runRecordingTheMemoryLimit('psalm', $args, env: ['PSALM_MEMORY_LIMIT' => $variable]);
+
+        $this->assertSame(1, $process->getExitCode(), $process->getOutput());
+        $this->assertSame($message . PHP_EOL, $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string, string}>
+     * @psalm-pure
+     */
+    public static function provideInvalidMemoryLimits(): iterable
+    {
+        yield 'variable' => [[], 'abc', 'PSALM_MEMORY_LIMIT: cannot set the memory limit to "abc"'];
+        yield 'option' => [['--memory-limit=4GB'], '', '--memory-limit: cannot set the memory limit to "4GB"'];
+    }
+
+    #[RequiresPhp('>= 8.5.0')]
+    public function testAMemoryLimitAboveTheMaximumIsReportedOnceAndTheRunGoesOn(): void
+    {
+        $this->runPsalmInit(1);
+
+        // a whole run, as Psalm may restart itself and read the variable again
+        $process = self::newProcess(
+            [PHP_BINARY, '-d', 'max_memory_limit=8G', $this->psalm, '--no-cache', '--no-progress'],
+            self::$tmpDir,
+            [...self::agentEnvVarsToUnset(), 'PSALM_MEMORY_LIMIT' => '14G'],
+        );
+        $process->run();
+
+        $this->assertSame(
+            'PSALM_MEMORY_LIMIT: Failed to set memory_limit to 15032385536 bytes.'
+                . ' Setting to max_memory_limit instead (currently: 8589934592 bytes)' . PHP_EOL,
+            $process->getErrorOutput(),
+            $process->getOutput(),
+        );
+        $this->assertContains($process->getExitCode(), [0, 2], $process->getOutput());
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>}>
+     * @psalm-pure
+     */
+    public static function provideMemoryLimitsAboveTheMaximum(): iterable
+    {
+        yield 'a variable above the maximum' => [['PSALM_MEMORY_LIMIT' => '256M']];
+        yield 'no variable' => [[]];
+    }
+
+    /**
+     * @param array<string, string> $env
+     */
+    #[RequiresPhp('>= 8.5.0')]
+    #[DataProvider('provideMemoryLimitsAboveTheMaximum')]
+    public function testTheMaximumMemoryLimitCanBeUsed(array $env): void
+    {
+        [$process, $memory_limit] = $this->runRecordingTheMemoryLimit(
+            'psalm',
+            ['--root=missing-project'],
+            ['-d', 'memory_limit=64M', '-d', 'max_memory_limit=128M'],
+            $env,
+            "str_repeat('x', 90 * 1024 * 1024);",
+        );
+
+        $this->assertSame('128M', $memory_limit);
+        $this->assertStringContainsString('Could not locate root directory', $process->getErrorOutput());
+        $this->assertStringNotContainsString('Allowed memory size', $process->getOutput() . $process->getErrorOutput());
+    }
+
+    /**
+     * @param list<string> $args
+     * @param list<string> $php_options
+     * @param array<string, string> $env
+     * @param string $on_shutdown PHP code the process runs when it ends
+     * @return array{Process, string} the process and the memory limit it ended with
+     */
+    private function runRecordingTheMemoryLimit(
+        string $command,
+        array $args,
+        array $php_options = [],
+        array $env = [],
+        string $on_shutdown = '',
+    ): array {
+        $memory_limit_file = self::$tmpDir . '/memory-limit.txt';
+        $prepend_file = self::$tmpDir . '/memory-limit-prepend.php';
         file_put_contents(
             $prepend_file,
             "<?php\nregister_shutdown_function(static function (): void {\n"
                 . "    file_put_contents(\n"
                 . "        " . var_export($memory_limit_file, true) . ", (string) ini_get('memory_limit')\n"
                 . "    );\n"
+                . "    " . $on_shutdown . "\n"
                 . "});\n",
         );
 
@@ -2998,22 +3114,18 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             $process = self::newProcess(
                 [
                     PHP_BINARY,
-                    '-d',
-                    'memory_limit=64M',
+                    ...$php_options,
                     '-d',
                     'auto_prepend_file=' . $prepend_file,
-                    $this->psalter,
-                    '--use-ini-defaults',
-                    '--issues=all',
-                    '--root=missing-project',
+                    __DIR__ . '/../../' . $command,
+                    ...$args,
                 ],
                 self::$tmpDir,
-                self::agentEnvVarsToUnset(),
+                [...self::agentEnvVarsToUnset(), ...$env],
             );
             $process->run();
 
-            $this->assertStringContainsString('Could not locate root directory', $process->getErrorOutput());
-            $this->assertSame('64M', file_get_contents($memory_limit_file));
+            return [$process, (string) file_get_contents($memory_limit_file)];
         } finally {
             unlink($prepend_file);
             if (file_exists($memory_limit_file)) {

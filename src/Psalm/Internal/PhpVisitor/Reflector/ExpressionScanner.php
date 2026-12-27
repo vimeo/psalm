@@ -556,7 +556,7 @@ final class ExpressionScanner
      * others write no global and no property of their arguments.
      *
      * @return list<lowercase-string>
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|read-globals|write-globals
      */
     private static function getCalleeIds(
         Codebase $codebase,

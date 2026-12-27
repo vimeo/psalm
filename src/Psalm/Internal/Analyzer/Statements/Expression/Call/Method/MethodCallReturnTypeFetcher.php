@@ -47,6 +47,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\TaintKind;
@@ -372,6 +373,8 @@ final class MethodCallReturnTypeFetcher
             $return_type = TypeVariableTracker::resolveTypeVariables($return_type, $codebase);
         }
 
+        $return_type = self::getCasesOfAnInstance($declaring_method_id ?? $method_id, $return_type);
+
         return self::taintReturnType(
             $statements_analyzer,
             $stmt,
@@ -383,6 +386,28 @@ final class MethodCallReturnTypeFetcher
             $template_result,
             $return_type,
         );
+    }
+
+    /**
+     * The return type of a `cases()` called on an instance: an enum with an instance has a case, so it isn't empty
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getCasesOfAnInstance(MethodIdentifier $declaring_method_id, Union $return_type): Union
+    {
+        if ($declaring_method_id->method_name !== 'cases'
+            || !in_array(strtolower($declaring_method_id->fq_class_name), ['unitenum', 'backedenum'], true)
+        ) {
+            return $return_type;
+        }
+
+        $types = [];
+
+        foreach ($return_type->getAtomicTypes() as $atomic) {
+            $types[] = $atomic instanceof TKeyedArray && $atomic->is_list ? $atomic->setNonEmpty() : $atomic;
+        }
+
+        return $return_type->setTypes($types);
     }
 
     /**
