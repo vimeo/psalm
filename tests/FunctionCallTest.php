@@ -12926,6 +12926,20 @@ final class FunctionCallTest extends TestCase
                     }',
                 'error_message' => 'NullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:34 - Not expecting null argument passed by reference',
             ],
+            'newVariableForANativeMixedByRefParamWithADocblockTypeIsANullArgument' => [
+                'code' => '<?php
+                    /** @param string $error */
+                    function check(mixed &$error): void {
+                        $error = "bad";
+                    }
+
+                    function f(): void {
+                        check($error);
+                    }',
+                'error_message' => 'NullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:31 - Not expecting null argument passed by reference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'intCastByRef' => [
                 'code' => '<?php
                     function foo(int &$i) : void {}
