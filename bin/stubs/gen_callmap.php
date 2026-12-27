@@ -231,7 +231,7 @@ foreach ($customDiffs as $version => $customDiff) {
         $customMap[$func] = $sub['old'];
     }
 
-    $prevVersion = array_search($version, $versions)-1;
+    $prevVersion = array_search($version, $versions, true)-1;
     if ($prevVersion < 0) {
         throw new AssertionError("No prevVersion for $version");
     }

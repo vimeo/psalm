@@ -525,6 +525,33 @@ final class EmptyTest extends TestCase
                         return empty($arg["foo"]);
                     }',
             ],
+            'emptyOnRequiredKeyOfAnUnsealedShape' => [
+                'code' => '<?php
+                    /** @param array{foo: array, ...} $arg */
+                    function anyRest(array $arg): bool {
+                        return empty($arg["foo"]);
+                    }
+
+                    /** @param array{foo: array, ...<string, int>} $arg */
+                    function typedRest(array $arg): bool {
+                        return empty($arg["foo"]);
+                    }
+
+                    /** @param array{1: array, ...} $arg */
+                    function numericStringKey(array $arg): bool {
+                        return empty($arg["1"]);
+                    }
+
+                    /** @param array{foo: array{bar: string, ...}, ...} $arg */
+                    function nested(array $arg): bool {
+                        return empty($arg["foo"]["bar"]);
+                    }
+
+                    /** @param non-empty-list<string> $arg */
+                    function firstOfANonEmptyList(array $arg): bool {
+                        return empty($arg[0]);
+                    }',
+            ],
             'nonEmptyMixedMayStillBeAnyTruthyValue' => [
                 'code' => '<?php
                     /** @var mixed $foo */
@@ -2144,6 +2171,30 @@ final class EmptyTest extends TestCase
             'emptyOnKeyOfUnsealedArrayIsRisky' => [
                 'code' => '<?php
                     /** @param array<string, string> $arg */
+                    function foo(array $arg): bool {
+                        return empty($arg["foo"]);
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison',
+            ],
+            'emptyOnOptionalKeyOfAnUnsealedShapeIsRisky' => [
+                'code' => '<?php
+                    /** @param array{foo?: array, ...} $arg */
+                    function foo(array $arg): bool {
+                        return empty($arg["foo"]);
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison',
+            ],
+            'emptyOnFirstItemOfAListIsRisky' => [
+                'code' => '<?php
+                    /** @param list<string> $arg */
+                    function foo(array $arg): bool {
+                        return empty($arg[0]);
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison',
+            ],
+            'emptyOnUndeclaredKeyOfAnUnsealedShapeIsRisky' => [
+                'code' => '<?php
+                    /** @param array{bar: string, ...<string, string>} $arg */
                     function foo(array $arg): bool {
                         return empty($arg["foo"]);
                     }',
