@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\EndToEnd;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psalm\Tests\TemporaryDirectory;
 
@@ -242,6 +243,79 @@ final class ConflictingAutoloaderTest extends TestCase
 
         self::assertStringContainsString('No errors found!', $this->analyse());
         self::assertSame('1', file_get_contents($this->project_dir . '/loaded.txt'));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerConditionsThatDeclareNothing(): iterable
+    {
+        $function = 'function createChannelPair(int $_size = 0): void {}';
+
+        yield 'if with braces' => ["if (\PHP_VERSION_ID < 80000) { $function }"];
+        yield 'if' => ["if (\PHP_VERSION_ID < 80000): $function endif;"];
+        yield 'if with parentheses and a closure in the condition' => [
+            "if ((function (): bool { return \PHP_VERSION_ID < (int) '80000'; })()): $function endif;",
+        ];
+        yield 'elseif' => ["if (\PHP_VERSION_ID < 70000): elseif (\PHP_VERSION_ID < 80000): $function endif;"];
+        yield 'else' => ["if (\PHP_VERSION_ID >= 80000): else: $function endif;"];
+        yield 'else if' => [
+            "if (\PHP_VERSION_ID >= 80000) {} else if (\PHP_VERSION_ID < 80000): $function endif;",
+        ];
+        yield 'nested if' => [
+            "if (\PHP_VERSION_ID < 80000): if (\PHP_VERSION_ID > 1): endif; $function endif;",
+        ];
+        yield 'if after a loop and a ternary' => [
+            "\$i = 0; do { ++\$i; } while (\$i < 2); \$i = \$i ? (1) : 2; if (\$i) \$i = 1; "
+                . "if (\PHP_VERSION_ID < 80000): $function endif;",
+        ];
+        yield 'if around HTML' => ["if (\PHP_VERSION_ID < 80000): ?> <?php $function endif ?> <?php "];
+        yield 'while' => ["while (\PHP_VERSION_ID < 80000): $function endwhile;"];
+        yield 'for' => ["for (; \PHP_VERSION_ID < 80000;): $function endfor;"];
+        yield 'foreach' => ["foreach ([] as \$_): $function endforeach;"];
+        yield 'switch' => ["switch (\PHP_VERSION_ID): case 80000: $function endswitch;"];
+    }
+
+    #[DataProvider('providerConditionsThatDeclareNothing')]
+    public function testAFileThatDeclaresAFunctionOfPsalmUnderAConditionIsStillRequired(string $condition): void
+    {
+        $this->write('composer.json', '{"autoload": {"files": ["init.php"]}}');
+        $this->write(
+            'init.php',
+            "<?php\nnamespace Amp\\Sync;\n\n$condition\n\nfunction acme_helper(): int { return 1; }\n",
+        );
+        $this->write('loaded.php', "<?php\nfile_put_contents(__DIR__ . '/loaded.txt', (string) \\Amp\\Sync\\acme_helper());\n");
+        $this->write('src/run.php', "<?php\nnamespace Acme;\n\necho \\Amp\\Sync\\acme_helper();\n");
+        $this->dumpAutoload();
+
+        self::assertStringContainsString('No errors found!', $this->analyse());
+        self::assertSame('1', file_get_contents($this->project_dir . '/loaded.txt'));
+    }
+
+    public function testAFunctionAfterAnAlternativeSyntaxIsUnconditional(): void
+    {
+        // amphp/sync 2 declares createChannelPair() in src/functions.php
+        $this->installPackage('amphp/sync', ['lib/functions.php' => <<<'PHP'
+            <?php
+            namespace Amp\Sync;
+
+            foreach ([1] as $i):
+                if ($i > 1):
+                    \define('ACME_BIG', true);
+                else:
+                    \define('ACME_SMALL', true);
+                endif;
+            endforeach;
+
+            function createChannelPair(string $two): string
+            {
+                return $two;
+            }
+            PHP]);
+        $this->write('src/run.php', "<?php\nnamespace Acme;\n\necho \\Amp\\Sync\\createChannelPair('two');\n");
+
+        self::assertStringContainsString('No errors found!', $this->analyse());
     }
 
     /**
