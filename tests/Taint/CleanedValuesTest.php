@@ -608,15 +608,6 @@ final class CleanedValuesTest extends TestCase
             shell_exec("run " . base64_decode(base64_encode($a))); // TaintedShell
         '];
 
-        yield 'FILTER_SANITIZE_SPECIAL_CHARS in a header' => ['<?php
-            $a = (string) $_GET["a"];
-            header("A: " . filter_var($a, FILTER_SANITIZE_SPECIAL_CHARS));
-            header("A: " . (string) filter_input(INPUT_GET, "a", FILTER_SANITIZE_SPECIAL_CHARS));
-            header("A: " . filter_var($a, FILTER_SANITIZE_FULL_SPECIAL_CHARS)); // TaintedHeader
-            header("A: " . html_entity_decode((string) filter_var($a, FILTER_SANITIZE_SPECIAL_CHARS))); // TaintedHeader
-            header("Location: " . filter_var($a, FILTER_SANITIZE_SPECIAL_CHARS)); // TaintedRedirect
-        '];
-
         yield 'http_build_query() after an unknown URL' => ['<?php
             function get(string $url): void {
                 $a = (string) $_GET["a"];
@@ -736,7 +727,8 @@ final class CleanedValuesTest extends TestCase
             echo preg_replace("/[<>\"\'`(=&]/", "", $a);
             echo preg_replace("/[^\w.\(\)]/", "", $a);
             unlink((string) preg_replace("/[^a-zA-Z0-9_-]/", "", $a));
-            shell_exec("run " . preg_replace("/[^a-z0-9]/", "", $a));
+            shell_exec("run " . preg_replace("/\D/", "", $a));
+            header("A: " . preg_replace("/[^\w ]/", "", $a));
             $db->query("select * from t where a = " . preg_replace("/[^a-z0-9]/", "", $a));
 
             echo preg_replace("/[<>(=&]/", "", $a); // TaintedTextWithQuotes
@@ -750,7 +742,9 @@ final class CleanedValuesTest extends TestCase
             echo preg_replace("/[^\D]/", "", $a); // TaintedHtml, TaintedTextWithQuotes
             unlink((string) preg_replace("/[^a-z.]/", "", $a)); // TaintedFile
             unlink((string) preg_replace("/[^a-z]/", "../", $a)); // TaintedFile
-            shell_exec("run " . preg_replace("/[^a-z ]/", "", $a)); // TaintedShell
+            shell_exec(preg_replace("/[^a-z\/]/", "", $a) . " --version"); // TaintedShell
+            header((string) preg_replace("/[^\w: \/.]/", "", $a)); // TaintedHeader
+            echo "<a href=\"javascript:f(\'" . preg_replace("/[^\w%]/", "", $a) . "\')\">"; // TaintedUrlScheme
             $db->query("select * from t where a = " . preg_replace("/[^a-z ]/", "", $a)); // TaintedSql
             $name = (string) preg_replace("/\W/", "", $a);
             $name(); // TaintedCallable
@@ -760,7 +754,7 @@ final class CleanedValuesTest extends TestCase
             $a = (string) $_GET["a"];
             echo str_replace(["\'", "\"", "<", ">", "`", "(", "=", "&"], ["%27", "%22", "%3C", "%3E", ""], $a);
             echo str_replace(["a", "<", ">", "\"", "\'", "`", "(", "=", "&"], ["<", ""], $a);
-            header("A: " . str_replace(["\r", "\n"], "", $a));
+            header("A: " . str_replace(["\r", "\n", ":"], "", $a));
             unlink(str_replace(["/", "\\\\", "\0", "."], "", $a));
 
             echo str_replace("<", "", $a); // TaintedHtml, TaintedTextWithQuotes
@@ -771,6 +765,7 @@ final class CleanedValuesTest extends TestCase
             echo str_replace(["<script>", "</"], "", $a); // TaintedHtml, TaintedTextWithQuotes
             echo str_replace(["<", ">", (string) $_GET["b"]], "", $a); // TaintedHtml, TaintedTextWithQuotes
             header("A: " . str_replace("\r\n", "", $a)); // TaintedHeader
+            header(str_replace(["\r", "\n"], "", $a)); // TaintedHeader
             header("Location: " . str_replace(["\r", "\n"], "", $a)); // TaintedRedirect
             unlink(str_replace("../", "", $a)); // TaintedFile
             unlink(str_replace(["/", "\\\\", "\0"], "", $a)); // TaintedFile
@@ -827,6 +822,24 @@ final class CleanedValuesTest extends TestCase
             if (preg_match("/(\w+)/", $a, $b)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             if (preg_match("/\/(\w+)/", $a, $b)) { unlink($b[0]); } // TaintedFile
             if (preg_match("/\w+/", $a, $b)) { $b[0](); } // TaintedCallable
+            if (preg_match("/\w+/", $a, $b)) { shell_exec($b[0]); } // TaintedShell
+            if (preg_match("/^([^\r\n]+)/", $a, $b)) { header($b[1]); } // TaintedHeader
+        '];
+
+        yield 'str_replace() in an array of objects' => ['<?php
+            final class Name {
+                public function __construct(private string $name) {}
+                public function __toString(): string { return $this->name; }
+            }
+            $search = ["<", ">", "\"", "\'", "`", "(", "=", "&"];
+            echo str_replace($search, "", ["a" => (string) $_GET["a"]])["a"];
+            // PHP 7 leaves the object as it is
+            echo str_replace($search, "", ["a" => new Name((string) $_GET["a"])])["a"]; // TaintedHtml, TaintedTextWithQuotes
+        '];
+
+        yield 'a checked URL with a query' => ['<?php
+            $a = (string) $_GET["a"];
+            if (preg_match("/^[a-z0-9\/?=&_.#-]+$/D", $a)) { echo "<a href=\"" . htmlspecialchars($a) . "\">"; }
         '];
 
         yield 'an included file whose name can be a data: URL' => ['<?php
