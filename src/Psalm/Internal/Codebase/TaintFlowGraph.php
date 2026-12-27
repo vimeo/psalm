@@ -64,10 +64,12 @@ use function array_fill_keys;
 use function array_filter;
 use function array_flip;
 use function array_intersect_key;
+use function array_key_exists;
 use function array_keys;
 use function array_pop;
 use function array_reverse;
 use function array_slice;
+use function array_unique;
 use function array_values;
 use function count;
 use function end;
@@ -569,6 +571,21 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $impure_functions = [];
 
     /**
+     * The files whose analysis was started in this process: file path => true
+     *
+     * @var array<string, true>
+     */
+    private array $analysed_files = [];
+
+    /**
+     * In an analysis of a file analysed before, the paths it has added again, as they were before it, and null for
+     * those it was the first to add (see startFile()): from id => to id => path
+     *
+     * @var ?array<string, array<string, ?Path>>
+     */
+    private ?array $earlier_paths = null;
+
+    /**
      * @psalm-capabilities read-props
      */
     public function __construct()
@@ -856,6 +873,7 @@ final class TaintFlowGraph extends DataFlowGraph
                     $step_node = $next_node;
                 }
 
+                $this->keepEarlierPath($step_node->id, $to->id);
                 parent::addPath(
                     $step_node,
                     $to,
@@ -870,6 +888,7 @@ final class TaintFlowGraph extends DataFlowGraph
             return;
         }
 
+        $this->keepEarlierPath($from->id, $to->id);
         parent::addPath(
             $from,
             $to,
@@ -879,6 +898,57 @@ final class TaintFlowGraph extends DataFlowGraph
             $position_removed_taints,
             $restored_taints,
         );
+    }
+
+    /**
+     * Starts an analysis of a file, which may have been analysed before, by itself or in another file including it:
+     * a path it adds again replaces one it has added itself (see addPath()), not one of an earlier analysis.
+     *
+     * @return ?array<string, array<string, ?Path>> what to give to endFile()
+     * @psalm-external-mutation-free
+     */
+    public function startFile(string $file_path): ?array
+    {
+        $outer_paths = $this->earlier_paths;
+        $this->earlier_paths = isset($this->analysed_files[$file_path]) ? [] : null;
+        $this->analysed_files[$file_path] = true;
+
+        return $outer_paths;
+    }
+
+    /**
+     * Ends the analysis of a file: a flow can take the paths of any of its analyses, as those of the graphs of two
+     * workers (see mergePath())
+     *
+     * @param ?array<string, array<string, ?Path>> $outer_paths what startFile() returned
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function endFile(?array $outer_paths): void
+    {
+        $earlier_paths = $this->earlier_paths ?? [];
+        $this->earlier_paths = $outer_paths;
+
+        foreach ($earlier_paths as $from_id => $paths) {
+            $from = $this->nodes[$from_id] ?? $this->sources[$from_id] ?? null;
+
+            foreach ($paths as $to_id => $path) {
+                if ($path !== null && $path !== $this->forward_edges[$from_id][$to_id]) {
+                    $this->mergePath($from_id, $from, $to_id, $path);
+                }
+            }
+        }
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    private function keepEarlierPath(string $from_id, string $to_id): void
+    {
+        if ($this->earlier_paths !== null
+            && !array_key_exists($to_id, $this->earlier_paths[$from_id] ?? [])
+        ) {
+            $this->earlier_paths[$from_id][$to_id] = $this->forward_edges[$from_id][$to_id] ?? null;
+        }
     }
 
     /**
@@ -907,7 +977,8 @@ final class TaintFlowGraph extends DataFlowGraph
      * Adds a path between two nodes from the graph of another worker (see addGraph()), which may have added one
      * already, from another file: then a flow can take either. Whichever came first, so that the resolution doesn't
      * depend on the order the workers' graphs are merged in. (The analysis of a file adds a path again to replace
-     * it, e.g. with the taints a call escapes: see addPath().)
+     * it, e.g. with the taints a call escapes: see addPath(). An earlier analysis of the file is as another worker:
+     * see endFile().)
      *
      * Two paths of the same type are merged into one: a flow keeps the taints either keeps, and gets those
      * either adds or gives back. Two paths of different types aren't: they handle open assignments differently (see
@@ -1674,11 +1745,38 @@ final class TaintFlowGraph extends DataFlowGraph
         ?DataFlowNode $data_sink,
         array $data,
     ): void {
-        $this->hashes[$result->id] = [
+        $this->recordHash($result->id, [
             'function' => $function_id,
             'is_secret' => $is_secret,
             'data' => $data_sink ? [$data_sink->id, $this->table->encode($data_sink), array_keys($data)] : null,
-        ];
+        ]);
+    }
+
+    /**
+     * Records a hash, with what the other analyses of its call hashed: those of a file included by several others
+     *
+     * @param array{
+     *     function: string,
+     *     is_secret: bool,
+     *     data: array{string, string|DataFlowNode, list<string>}|null,
+     * } $hash
+     * @psalm-external-mutation-free
+     */
+    private function recordHash(string $id, array $hash): void
+    {
+        $known = $this->hashes[$id] ?? null;
+
+        if ($known !== null) {
+            $hash['is_secret'] = $hash['is_secret'] || $known['is_secret'];
+
+            if ($hash['data'] === null) {
+                $hash['data'] = $known['data'];
+            } elseif ($known['data'] !== null) {
+                $hash['data'][2] = array_values(array_unique([...$known['data'][2], ...$hash['data'][2]]));
+            }
+        }
+
+        $this->hashes[$id] = $hash;
     }
 
     /**
@@ -2302,6 +2400,8 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['canonical_paths'],
             $data['empty_arrays'],
             $data['empty_dispatches'],
+            $data['analysed_files'],
+            $data['earlier_paths'],
         );
 
         $ids = [];
@@ -2472,7 +2572,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
         /** @psalm-suppress MixedAssignment, DynamicPropertyAssignment */
         foreach ($data as $property => $value) {
-            $this->$property = $value;
+            $this->{$property} = $value;
         }
     }
 
@@ -2515,9 +2615,7 @@ final class TaintFlowGraph extends DataFlowGraph
     private static function importRows(array &$into, array $rows, array $strings, array $files): void
     {
         foreach ($rows as $id => $row) {
-            if (!isset($into[$id])) {
-                $into[$id] = NodeTable::import($row, $strings, $files);
-            }
+            $into[$id] ??= NodeTable::import($row, $strings, $files);
         }
     }
 
@@ -2563,15 +2661,11 @@ final class TaintFlowGraph extends DataFlowGraph
         self::mergeMaps($this->comparison_paths, $other->comparison_paths);
 
         foreach ($other->hashes as $id => $hash) {
-            if (isset($this->hashes[$id])) {
-                continue;
-            }
-
             if ($hash['data'] !== null) {
                 $hash['data'][1] = $import($hash['data'][1]);
             }
 
-            $this->hashes[$id] = $hash;
+            $this->recordHash($id, $hash);
         }
     }
 
