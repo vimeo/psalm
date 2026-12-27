@@ -328,7 +328,7 @@ final class IssueBufferTest extends TestCase
 
     public function testPrintSuccessMessageWorks(): void
     {
-        $project_analyzer = $this->createMock(ProjectAnalyzer::class);
+        $project_analyzer = $this->createStub(ProjectAnalyzer::class);
         $project_analyzer->stdout_report_options = new ReportOptions;
         ob_start();
         IssueBuffer::printSuccessMessage($project_analyzer);

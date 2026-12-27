@@ -29,8 +29,8 @@ function readProfile(string $file): array
 
     try {
         $profile = readJsonFile($file);
-    } catch (RuntimeException) {
-        throw new RuntimeException('invalid JSON');
+    } catch (RuntimeException $e) {
+        throw new RuntimeException('invalid JSON', previous: $e);
     }
 
     if (!in_array($profile['schema'] ?? null, [1, 2], true) || !is_array($profile['files'] ?? null)
