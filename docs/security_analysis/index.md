@@ -273,7 +273,7 @@ if (!preg_match('/[^a-z0-9]/', $name)) {
 if (!preg_match('/[^a-z0-9]/u', $name)) {
     echo $name; // TaintedHtml: preg_match() returns false for invalid UTF-8, compare it to 0
 }
-if (preg_match('/id=(\w+)/', $name, $matches)) {
+if (preg_match('/id-(\w+)/', $name, $matches)) {
     echo $matches[1]; // no issue
 }
 if (in_array($name, ['asc', 'desc'])) {
