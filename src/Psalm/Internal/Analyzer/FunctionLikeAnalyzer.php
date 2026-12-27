@@ -1290,7 +1290,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         return in_array($method_name_lc, ['__construct', '__unserialize', '__wakeup', '__clone'], true)
             || ($method_name_lc === 'unserialize'
                 && $class_name !== null
-                && isset($codebase->classlikes->getStorageFor($class_name)?->class_implements['serializable']));
+                && isset($codebase->classlikes->getStorageFor($class_name)->class_implements['serializable']));
     }
 
     /**
