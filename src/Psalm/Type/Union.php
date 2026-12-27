@@ -339,9 +339,7 @@ class Union implements TypeNode
         $obj = null;
         foreach ($properties as $key => $value) {
             if ($this->{$key} !== $value) {
-                if ($obj === null) {
-                    $obj = clone $this;
-                }
+                $obj ??= clone $this;
                 $obj->{$key} = $value;
             }
         }
