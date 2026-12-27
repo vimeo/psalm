@@ -139,7 +139,7 @@ final class ReturnTypeVariables
         }
 
         return $callee instanceof MethodIdentifier
-            ? ($codebase->methods->getDeclaringMethodId($callee) ?? $callee)->fq_class_name
+            ? ($codebase->methods->getAppearingMethodId($callee) ?? $callee)->fq_class_name
             : null;
     }
 
