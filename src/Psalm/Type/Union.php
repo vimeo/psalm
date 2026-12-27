@@ -136,7 +136,7 @@ class Union implements TypeNode
      */
     protected static function readProperty(self $union, string $name): mixed
     {
-        return $union->$name;
+        return $union->{$name};
     }
 
     /**
@@ -339,9 +339,7 @@ class Union implements TypeNode
         $obj = null;
         foreach ($properties as $key => $value) {
             if ($this->{$key} !== $value) {
-                if ($obj === null) {
-                    $obj = clone $this;
-                }
+                $obj ??= clone $this;
                 $obj->{$key} = $value;
             }
         }
