@@ -176,14 +176,11 @@ final class TClosure extends TNamedObject
             && $this->canExpressIntersectionTypesInPhp($analysis_php_version_id);
     }
 
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithArgTypes(
         TemplateResult $template_result,
         ?Codebase $codebase,
-    ): self {
+    ): static {
         $replaced = $this->replaceCallableTemplateTypesWithArgTypes($template_result, $codebase);
         $intersection = $this->replaceIntersectionTemplateTypesWithArgTypes($template_result, $codebase);
         if (!$replaced && $intersection === null) {
@@ -205,9 +202,6 @@ final class TClosure extends TNamedObject
         );
     }
 
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithStandins(
         TemplateResult $template_result,
@@ -220,7 +214,7 @@ final class TClosure extends TNamedObject
         bool $replace = true,
         bool $add_lower_bound = false,
         int $depth = 0,
-    ): self {
+    ): static {
         $replaced = $this->replaceCallableTemplateTypesWithStandins(
             $template_result,
             $codebase,
