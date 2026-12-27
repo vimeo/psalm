@@ -66,7 +66,8 @@ final class Base64Characters
             return [0, 0];
         }
 
-        $taints = PatternCharacters::getTaintsOfTextNotIn($characters[0]);
+        $taints = PatternCharacters::getTaintsOfTextNotIn($characters[0])
+            | PatternCharacters::getTaintsNotIn($characters[0]);
 
         return [
             (($taints & TaintKind::INPUT_FILE) !== 0 ? TaintKind::INPUT_FILE | TaintKind::SHADOW_FILE : 0)

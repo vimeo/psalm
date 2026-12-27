@@ -55,7 +55,8 @@ final class PatternCharacters
         TaintKind::INPUT_XPATH_LITERAL => '\'"',
         // `..` is the parent directory wherever the path puts it
         TaintKind::INPUT_FILE => "/\\.\0",
-        TaintKind::INPUT_INCLUDE => "/\\.\0",
+        // `data:,code` needs a colon only
+        TaintKind::INPUT_INCLUDE => "/\\.\0:",
         TaintKind::INPUT_UNSERIALIZE => ':',
         TaintKind::INPUT_URL_COMPONENT => "/?&#%=;+\\ ",
         // a URL path resolves `%2e` as a dot, so `%2e%2e` is a `..` segment too
@@ -157,13 +158,15 @@ final class PatternCharacters
     }
 
     /**
-     * The same, with those of text put in a command: `sql` and `shell`
+     * The same, with those of text put in a command: `sql` and `shell`. `html` is kept if the text can be code or an
+     * attribute, for which a script or a tag needs no `<` or quote: `alert(1)`, `onclick=a`, `&#40;`.
      *
      * @psalm-pure
      */
     public static function getTaintsOfTextNotIn(string $characters): int
     {
-        return self::getTaintsNotIn($characters)
+        return (self::getTaintsNotIn($characters)
+                & (strpbrk($characters, '(=&') === false ? TaintKind::ALL : ~TaintKind::INPUT_HTML))
             | (strpbrk($characters, '\'"`\\') === false ? TaintKind::INPUT_SQL : 0)
             | (self::holdsOnly($characters, self::SQL_SAFE_CHARACTERS) ? TaintKind::INPUT_SQL_UNQUOTED : 0)
             | (self::holdsOnly($characters, self::SHELL_SAFE_CHARACTERS) ? TaintKind::INPUT_SHELL : 0);

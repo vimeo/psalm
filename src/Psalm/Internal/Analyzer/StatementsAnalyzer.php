@@ -44,6 +44,7 @@ use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
 use Psalm\Internal\Analyzer\Statements\UnusedExpressionAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
+use Psalm\Internal\Codebase\NarrowedTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\Crash\CrashContext;
@@ -145,6 +146,13 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * Whether a variable is bound by reference to one that isn't known (`$a = &$$name`)
      */
     public bool $has_reference_to_unknown_variable = false;
+
+    /**
+     * The variables that something Psalm doesn't follow holds a reference to, or to an item of
+     *
+     * @var array<string, true>
+     */
+    public array $kept_references = [];
 
     /**
      * The value variables of the `foreach` by reference analysed, with the variables holding the arrays iterated over,
@@ -1494,6 +1502,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
             }
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Label) {
             // a goto anywhere in the function may go to it
+            NarrowedTaints::forgetAll($context);
+
             if ($context->collect_initializations) {
                 $context->has_returned = false;
             }

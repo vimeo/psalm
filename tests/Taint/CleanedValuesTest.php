@@ -483,12 +483,15 @@ final class CleanedValuesTest extends TestCase
             echo preg_replace("/[^0-9a-z,]+/i", "_", $a);
             echo preg_replace("/\W/", "", $a);
             echo preg_replace("/\D+/", "", $a);
-            echo preg_replace("/[<>\"\'`]/", "", $a);
+            echo preg_replace("/[<>\"\'`(=&]/", "", $a);
+            echo preg_replace("/[^\w.\(\)]/", "", $a);
             unlink((string) preg_replace("/[^a-zA-Z0-9_-]/", "", $a));
             shell_exec("run " . preg_replace("/[^a-z0-9]/", "", $a));
             $db->query("select * from t where a = " . preg_replace("/[^a-z0-9]/", "", $a));
 
-            echo preg_replace("/[<>]/", "", $a); // TaintedTextWithQuotes
+            echo preg_replace("/[<>(=&]/", "", $a); // TaintedTextWithQuotes
+            echo preg_replace("/[<>\"\'`]/", "", $a); // TaintedHtml
+            echo preg_replace("/[^a-z().]/", "", $a); // TaintedHtml
             echo preg_replace("/[^a-z<>]/", "", $a); // TaintedHtml
             echo preg_replace("/[^a-z]{2,}/", "", $a); // TaintedHtml, TaintedTextWithQuotes
             echo preg_replace("/[^a-z]*x/", "", $a); // TaintedHtml, TaintedTextWithQuotes
@@ -505,12 +508,15 @@ final class CleanedValuesTest extends TestCase
 
         yield 'str_replace() of characters' => ['<?php
             $a = (string) $_GET["a"];
-            echo str_replace(["\'", "\"", "<", ">", "`"], ["%27", "%22", "%3C", "%3E", ""], $a);
-            echo str_replace(["a", "<", ">", "\"", "\'", "`"], ["<", ""], $a);
+            echo str_replace(["\'", "\"", "<", ">", "`", "(", "=", "&"], ["%27", "%22", "%3C", "%3E", ""], $a);
+            echo str_replace(["a", "<", ">", "\"", "\'", "`", "(", "=", "&"], ["<", ""], $a);
             header("A: " . str_replace(["\r", "\n"], "", $a));
             unlink(str_replace(["/", "\\\\", "\0", "."], "", $a));
 
             echo str_replace("<", "", $a); // TaintedHtml, TaintedTextWithQuotes
+            echo "<script>var a = " . str_replace(["<", ">", "\"", "\'", "`"], "", $a) . "</script>"; // TaintedHtml
+            echo "<div " . str_replace(["<", ">", "\"", "\'", "`", "("], "", $a) . ">"; // TaintedHtml
+            echo "<p onclick=\"" . str_replace(["<", ">", "\"", "\'", "`", "(", "="], "", $a) . "\">"; // TaintedHtml
             echo str_replace(["<", ">", "a"], ["", "", "<"], $a); // TaintedHtml, TaintedTextWithQuotes
             echo str_replace(["<script>", "</"], "", $a); // TaintedHtml, TaintedTextWithQuotes
             echo str_replace(["<", ">", (string) $_GET["b"]], "", $a); // TaintedHtml, TaintedTextWithQuotes
@@ -522,15 +528,17 @@ final class CleanedValuesTest extends TestCase
 
         yield 'characters refused by preg_match() or strpbrk()' => ['<?php
             $a = (string) $_GET["a"];
-            if (!preg_match("/[<>\"\'`]/", $a)) { echo $a; }
+            if (!preg_match("/[<>\"\'`(=&]/", $a)) { echo $a; }
             if (!preg_match("/[^a-z0-9]/i", $a)) { echo $a; }
             if (preg_match("/\W/", $a) === 0) { echo $a; }
             if (preg_match("/\W/", $a) == 0) { echo $a; }
             if (preg_match("/\W/", $a) !== 1) { echo $a; }
             if (preg_match("/[^a-z]/u", $a) === 0) { echo $a; }
-            if (!strpbrk($a, "<>\"\'`")) { echo $a; }
-            if (strpbrk($a, "<>\"\'`0") === false) { echo $a; }
+            if (!strpbrk($a, "<>\"\'`(=&")) { echo $a; }
+            if (strpbrk($a, "<>\"\'`(=&0") === false) { echo $a; }
 
+            if (!preg_match("/[<>\"\'`]/", $a)) { echo $a; } // TaintedHtml
+            if (!strpbrk($a, "<>\"\'`")) { echo $a; } // TaintedHtml
             if (preg_match("/[^a-z0-9]/", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             if (preg_match("/\W/", $a) !== 0) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             if (preg_match("/\W/", $a) === false) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
@@ -561,6 +569,7 @@ final class CleanedValuesTest extends TestCase
             foreach ($b as $c) { echo $c[0]; }
 
             if (preg_match("/<(\w+)>/", $a, $b)) { echo $b[1]; } // TaintedHtml
+            if (preg_match("/([a-z().]+)/", $a, $b)) { echo $b[1]; } // TaintedHtml
             if (preg_match("/(.+)/", $a, $b)) { echo $b[1]; } // TaintedHtml, TaintedTextWithQuotes
             if (preg_match("/(\S+)/", $a, $b)) { echo $b[1]; } // TaintedHtml, TaintedTextWithQuotes
             if (preg_match("/(?=(.*))a/", $a, $b)) { echo $b[1]; } // TaintedHtml, TaintedTextWithQuotes
@@ -570,15 +579,26 @@ final class CleanedValuesTest extends TestCase
             if (preg_match("/\w+/", $a, $b)) { $b[0](); } // TaintedCallable
         '];
 
+        yield 'an included file whose name can be a data: URL' => ['<?php
+            $a = (string) $_GET["a"];
+            include str_replace(["/", "\\\\", "\0", "."], "", $a); // TaintedInclude
+            if (!strpbrk($a, "/\\\\.\0")) { include $a; } // TaintedInclude
+            if (preg_match("/^[\w:, ]+$/D", $a)) { include $a; } // TaintedInclude
+            include str_replace(["/", "\\\\", "\0", ".", ":"], "", $a);
+            include "lang/" . preg_replace("/[^a-z-]/", "", $a);
+        '];
+
         yield 'request paths in a URL attribute' => ['<?php
             echo "<form action=\"" . htmlspecialchars($_SERVER["PHP_SELF"]) . "\">";
-            echo "<form action=\"" . htmlspecialchars((string) $_SERVER["REQUEST_URI"]) . "\">";
-            echo "<form action=\"" . htmlspecialchars((string) $_SERVER["REDIRECT_REQUEST_URI"]) . "\">";
+            echo "<form action=\"" . htmlspecialchars((string) $_SERVER["REDIRECT_PHP_SELF"]) . "\">";
 
             echo "<form action=\"" . $_SERVER["PHP_SELF"] . "\">"; // TaintedHtml, TaintedTextWithQuotes
             header("Location: " . (string) $_SERVER["REQUEST_URI"]); // TaintedRedirect
             file_get_contents((string) $_SERVER["REQUEST_URI"]); // TaintedFile, TaintedSSRF
-            $path = (string) $_SERVER["PATH_INFO"];
+            // `//evil.example/` chooses the host
+            echo "<form action=\"" . htmlspecialchars((string) $_SERVER["REQUEST_URI"]) . "\">"; // TaintedUrlScheme
+            echo "<a href=\"" . htmlspecialchars((string) $_SERVER["PATH_INFO"]) . "\">"; // TaintedUrlScheme
+            $path = (string) $_SERVER["PHP_SELF"];
             echo "<a href=\"" . htmlspecialchars(substr($path, 1)) . "\">"; // TaintedUrlScheme
             echo "<a href=\"" . htmlspecialchars(ltrim($path, "/")) . "\">"; // TaintedUrlScheme
             echo "<a href=\"" . htmlspecialchars(explode("/", $path)[1] ?? "") . "\">"; // TaintedUrlScheme
@@ -652,7 +672,7 @@ final class CleanedValuesTest extends TestCase
             if (!preg_match("/[^a-z]/", $a)) { echo $a["b"]; } // TaintedHtml, TaintedTextWithQuotes
             if (!strpbrk($a, "<>\"\'")) { echo $a["b"]; } // TaintedHtml, TaintedTextWithQuotes
             if (preg_match("/[^a-z]/", $a) === 0) { echo $a; }
-            if (strpbrk($a, "<>\"\'`") === false) { echo $a; }
+            if (strpbrk($a, "<>\"\'`(=&") === false) { echo $a; }
             $b = (string) $_GET["b"];
             if (!preg_match("/[^a-z]/", $b)) { echo $b; }
         ', '7.4'];
@@ -681,7 +701,7 @@ final class CleanedValuesTest extends TestCase
             }
             nested($_GET);
 
-            echo str_replace(["<", ">", "\"", "\'", "`"], "", (string) $_GET["a"]);
+            echo str_replace(["<", ">", "\"", "\'", "`", "(", "=", "&"], "", (string) $_GET["a"]);
             echo preg_replace("/[^a-z]/", "", $_GET["a"]);
             foreach (preg_replace("/[^a-z]+/", "", $_GET) as $key => $_) { echo $key; } // TaintedHtml, TaintedTextWithQuotes
             echo preg_replace("{[^a-z]}", "", $_GET["a"], -1);
@@ -693,7 +713,7 @@ final class CleanedValuesTest extends TestCase
              * @param T $a
              */
             function template(string $a): void {
-                echo str_replace(["<", ">", "\"", "\'", "`"], "", $a);
+                echo str_replace(["<", ">", "\"", "\'", "`", "(", "=", "&"], "", $a);
             }
             template((string) $_GET["a"]);
         '];
@@ -777,10 +797,129 @@ final class CleanedValuesTest extends TestCase
             }
         '];
 
+        yield 'an item written through a reference something else keeps' => ['<?php
+            final class Holder {
+                /** @var array<string, mixed> */
+                public array $held = [];
+                public string $item = "";
+                /** @param array<string, mixed> $a */
+                public function __construct(array &$a) { $this->held = &$a; }
+                public function bind(string &$a): void { $this->item = &$a; }
+                public function next(): void {
+                    $this->held["k"] = $_POST["b"];
+                    $this->item = (string) $_POST["b"];
+                }
+                /** @param array<string, mixed> $a */
+                public static function read(array &$a): void {}
+            }
+            /** @param array<string, mixed> $a */
+            function generate(array &$a): Generator {
+                yield 1;
+                $a["k"] = $_POST["b"];
+                yield 2;
+            }
+            function object(): void {
+                $a = $_GET;
+                $holder = new Holder($a);
+                if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    $holder->next();
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function item(Holder $holder): void {
+                $a = ["k" => (string) $_GET["a"]];
+                $holder->bind($a["k"]);
+                if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    $holder->next();
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function generator(): void {
+                $a = $_GET;
+                $generator = generate($a);
+                $generator->current();
+                if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    $generator->next();
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function notKept(): void {
+                $a = $_GET;
+                Holder::read($a);
+                sort($a);
+                if (preg_match("/^[0-9]+$/D", $a[0])) {
+                    echo $a[0];
+                }
+            }
+        '];
+
+        yield 'an item written through a destructuring by reference' => ['<?php
+            function byList(): void {
+                $a = [(string) $_GET["a"]];
+                [&$b] = $a;
+                if (preg_match("/^[0-9]+$/D", $a[0])) {
+                    $b = $_POST["b"];
+                    echo $a[0]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function byKey(): void {
+                $a = $_GET;
+                ["k" => &$b] = $a;
+                if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    $b = $_POST["b"];
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function byForeach(): void {
+                $a = [[(string) $_GET["a"]]];
+                foreach ($a as [&$b]) {}
+                if (preg_match("/^[0-9]+$/D", $a[0][0])) {
+                    $b = $_POST["b"];
+                    echo $a[0][0]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+        '];
+
+        yield 'an item written before a goto back to its read' => ['<?php
+            function back(): void {
+                $a = $_GET;
+                if (!preg_match("/^[0-9]+$/D", $a["k"])) {
+                    return;
+                }
+                echo $a["k"];
+                read:
+                echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                $a["k"] = $_POST["b"];
+                if (rand(0, 1)) {
+                    goto read;
+                }
+            }
+        '];
+
+        yield 'an item written by a function that writes local variables, before PHP 8' => ['<?php
+            function parse(): void {
+                $a = $_GET;
+                if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    echo $a["k"];
+                    parse_str((string) $_POST["b"]);
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function code(string $code): void {
+                $a = $_GET;
+                if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    assert(is_string($code));
+                    echo $a["k"];
+                    assert($code);
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+        ', '7.4'];
+
         yield 'a scheme whose colon is an entity' => ['<?php
             $a = (string) $_GET["a"];
-            echo "<a href=\"" . preg_replace("/[^\w;=\/]/", "", $a) . "\">";
-            echo "<a href=\"" . preg_replace("/[^\w&;=\/]/", "", $a) . "\">"; // TaintedUrlScheme
+            echo "<a href=\"" . preg_replace("/[^\w;\/]/", "", $a) . "\">";
+            echo "<a href=\"" . preg_replace("/[^\w&;\/]/", "", $a) . "\">"; // TaintedHtml, TaintedUrlScheme
         '];
     }
 }

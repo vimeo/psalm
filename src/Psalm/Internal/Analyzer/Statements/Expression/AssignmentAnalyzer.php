@@ -3088,6 +3088,10 @@ final class AssignmentAnalyzer
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt);
         NarrowedTaints::forgetWrittenBy($stmt, $context, $statements_analyzer);
 
+        if ($may_keep_reference) {
+            NarrowedTaints::keepReferenceTo($stmt, $statements_analyzer);
+        }
+
         $source = $statements_analyzer->getSource();
 
         if ($stmt instanceof PhpParser\Node\Expr\Variable
@@ -3792,6 +3796,11 @@ final class AssignmentAnalyzer
                 $offset_value,
                 Type::getMixed(),
             )->parent_nodes);
+        }
+
+        if ($item->byRef) {
+            // the array destructured isn't known here: it may be an item of another one
+            $statements_analyzer->has_reference_to_unknown_variable = true;
         }
 
         if ($item->byRef
