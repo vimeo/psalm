@@ -149,13 +149,15 @@ final class StaticPropertyFetchAnalyzer
         Context $context,
     ): void {
         $codebase = $statements_analyzer->codebase;
-        [, $calling_method_id] = $codebase->classlikes->getCodeAroundAnonymousClasses(
+        [$calling_fq_class_name, $calling_method_id] = $codebase->classlikes->getCodeAroundAnonymousClasses(
             $statements_analyzer,
             $context->calling_method_id,
         );
 
-        // the class of `$object::$property` is not a name in the code
+        // the class of `$object::$property` is not a name in the code, and `self`, `static` and `parent` in an
+        // anonymous class move with it (the anonymous class has no name to write)
         if ($class instanceof VirtualNode
+            || ($class->isSpecialClassName() && $calling_fq_class_name !== $statements_analyzer->getFQCLN())
             || $calling_method_id === null
             || !isset($codebase->methods_to_move[$calling_method_id])
         ) {
