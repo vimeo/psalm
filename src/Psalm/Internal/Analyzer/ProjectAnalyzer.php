@@ -253,17 +253,13 @@ final class ProjectAnalyzer
         ?Progress $progress = null,
         ?Codebase $codebase = null,
     ) {
-        if ($progress === null) {
-            $progress = new VoidProgress();
-        }
+        $progress ??= new VoidProgress();
 
-        if ($codebase === null) {
-            $codebase = new Codebase(
-                $config,
-                $providers,
-                $progress,
-            );
-        }
+        $codebase ??= new Codebase(
+            $config,
+            $providers,
+            $progress,
+        );
 
         $this->parser_cache_provider = $providers->parser_cache_provider;
         $this->project_cache_provider = $providers->project_cache_provider;
