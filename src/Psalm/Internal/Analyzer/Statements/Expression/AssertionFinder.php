@@ -34,7 +34,6 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
-use Psalm\Internal\Codebase\ReplacedCharacters;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Codebase\UrlHosts;
@@ -5188,8 +5187,7 @@ final class AssertionFinder
 
         return self::getAssertionsOfHeldCharacters(
             $is_zero
-                || (preg_match('/u[a-zA-Z]*$/D', $pattern) !== 1
-                    && !self::mayBeRefusedArray($subject_arg->value, $source))
+                || preg_match('/u[a-zA-Z]*$/D', $pattern) !== 1
                 ? PatternCharacters::getCharactersOfTextWithout($pattern)
                 : null,
             $subject_arg->value,
@@ -5228,7 +5226,7 @@ final class AssertionFinder
         return self::getAssertionsOfHeldCharacters(
             // what is found can be the falsy '0'
             $not_false
-                || (!str_contains($characters, '0') && !self::mayBeRefusedArray($string_arg->value, $source))
+                || !str_contains($characters, '0')
                 ? count_chars($characters, 4)
                 : null,
             $string_arg->value,
@@ -5236,20 +5234,6 @@ final class AssertionFinder
             $this_class_name,
             true,
         );
-    }
-
-    /**
-     * Whether the value given to a string parameter may be an array, for which a builtin returns false or null before
-     * PHP 8, and throws since
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function mayBeRefusedArray(PhpParser\Node\Expr $value, StatementsAnalyzer $source): bool
-    {
-        $type = $source->node_data->getType($value);
-
-        return $source->getCodebase()->analysis_php_version_id < 8_00_00
-            && ($type?->from_docblock === true || ReplacedCharacters::mayBeArray($type));
     }
 
     /**
@@ -5263,7 +5247,12 @@ final class AssertionFinder
         ?string $this_class_name,
         bool $negated,
     ): array {
-        $removed_taints = $characters !== null ? PatternCharacters::getTaintsOfTextNotIn($characters) : 0;
+        // before PHP 8, preg_match() returns false and strpbrk() null for an array, instead of throwing
+        if ($characters === null || $source->getCodebase()->analysis_php_version_id < 8_00_00) {
+            return [];
+        }
+
+        $removed_taints = PatternCharacters::getTaintsOfTextNotIn($characters);
         $var_id = $removed_taints !== 0 ? self::getStringFormVarId($value, $this_class_name, $source) : null;
 
         return $var_id === null ? [] : [[$var_id => [[new MatchesPattern($removed_taints, $negated)]]]];

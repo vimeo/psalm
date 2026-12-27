@@ -268,7 +268,7 @@ $name = (string) $_GET['name'];
 final class File { public const TYPES = ['csv' => 'text/csv', 'pdf' => 'application/pdf']; }
 
 if (!preg_match('/[^a-z0-9]/', $name)) {
-    echo $name; // no issue
+    echo $name; // no issue, TaintedHtml before PHP 8: preg_match() returned false for an array
 }
 if (!preg_match('/[^a-z0-9]/u', $name)) {
     echo $name; // TaintedHtml: preg_match() returns false for invalid UTF-8, compare it to 0

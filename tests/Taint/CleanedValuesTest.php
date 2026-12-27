@@ -430,19 +430,18 @@ final class CleanedValuesTest extends TestCase
             if (!preg_match("{[^a-z}]}", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
         '];
 
-        yield 'an array given to a function that refuses it, before PHP 8' => ['<?php
+        yield 'characters refused by preg_match() or strpbrk(), before PHP 8' => ['<?php
             /** @param string $a */
             function documented($a): void {
+                if (!$a) { return; }
                 if (!preg_match("/[^a-z]/", $a)) { echo $a["b"]; } // TaintedHtml, TaintedTextWithQuotes
+                if (!strpbrk($a, "<>\"\'")) { echo $a["b"]; } // TaintedHtml, TaintedTextWithQuotes
             }
             documented($_GET["a"]);
-            $a = $_GET["a"];
-            if (!preg_match("/[^a-z]/", $a)) { echo $a["b"]; } // TaintedHtml, TaintedTextWithQuotes
-            if (!strpbrk($a, "<>\"\'")) { echo $a["b"]; } // TaintedHtml, TaintedTextWithQuotes
-            if (preg_match("/[^a-z]/", $a) === 0) { echo $a; }
-            if (strpbrk($a, "<>\"\'`(=&") === false) { echo $a; }
-            $b = (string) $_GET["b"];
-            if (!preg_match("/[^a-z]/", $b)) { echo $b; }
+            $a = (string) $_GET["a"];
+            if (!preg_match("/[^a-z]/", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (preg_match("/[^a-z]/", $a) === 0) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (strpbrk($a, "<>\"\'`(=&") === false) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
         ', '7.4'];
 
         yield 'the keys of an array whose characters are replaced' => ['<?php
