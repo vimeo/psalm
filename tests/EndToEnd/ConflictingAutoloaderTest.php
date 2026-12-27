@@ -249,7 +249,7 @@ final class ConflictingAutoloaderTest extends TestCase
      * @return iterable<string, array{string}>
      * @psalm-pure
      */
-    public static function providerConditionsThatDeclareNothing(): iterable
+    public static function providerCodeThatDoesNotDeclareTheFunction(): iterable
     {
         $function = 'function createChannelPair(int $_size = 0): void {}';
 
@@ -275,15 +275,28 @@ final class ConflictingAutoloaderTest extends TestCase
         yield 'for' => ["for (; \PHP_VERSION_ID < 80000;): $function endfor;"];
         yield 'foreach' => ["foreach ([] as \$_): $function endforeach;"];
         yield 'switch' => ["switch (\PHP_VERSION_ID): case 80000: $function endswitch;"];
+
+        $method = 'public static function createChannelPair(): void {}';
+
+        foreach (['EndIf', 'EndWhile', 'EndFor', 'EndForeach', 'EndSwitch'] as $name) {
+            yield "method after an enum case $name" => ["enum Step { case $name; $method }"];
+        }
+        yield 'method after a constant and a method named like keywords' => [
+            "final class Step { const ENDIF = 1; static function endWhile(): void {} $method }",
+        ];
+        yield 'method after uses of names that are keywords' => [
+            'final class Step { const ENDIF = 1, ENDFOR = self::ENDIF; static function run(int $endif): void'
+                . " { self::run(endif: self::ENDFOR); } $method }",
+        ];
     }
 
-    #[DataProvider('providerConditionsThatDeclareNothing')]
-    public function testAFileThatDeclaresAFunctionOfPsalmUnderAConditionIsStillRequired(string $condition): void
+    #[DataProvider('providerCodeThatDoesNotDeclareTheFunction')]
+    public function testAFileThatOnlyDeclaresAFunctionOfPsalmUnderAConditionOrAsAMethodIsStillRequired(string $code): void
     {
         $this->write('composer.json', '{"autoload": {"files": ["init.php"]}}');
         $this->write(
             'init.php',
-            "<?php\nnamespace Amp\\Sync;\n\n$condition\n\nfunction acme_helper(): int { return 1; }\n",
+            "<?php\nnamespace Amp\\Sync;\n\n$code\n\nfunction acme_helper(): int { return 1; }\n",
         );
         $this->write('loaded.php', "<?php\nfile_put_contents(__DIR__ . '/loaded.txt', (string) \\Amp\\Sync\\acme_helper());\n");
         $this->write('src/run.php', "<?php\nnamespace Acme;\n\necho \\Amp\\Sync\\acme_helper();\n");
@@ -307,6 +320,36 @@ final class ConflictingAutoloaderTest extends TestCase
                     \define('ACME_SMALL', true);
                 endif;
             endforeach;
+
+            function createChannelPair(string $two): string
+            {
+                return $two;
+            }
+            PHP]);
+        $this->write('src/run.php', "<?php\nnamespace Acme;\n\necho \\Amp\\Sync\\createChannelPair('two');\n");
+
+        self::assertStringContainsString('No errors found!', $this->analyse());
+    }
+
+    public function testAFunctionAfterNamesThatAreKeywordsIsUnconditional(): void
+    {
+        // amphp/sync 2 declares createChannelPair() in src/functions.php
+        $this->installPackage('amphp/sync', ['lib/functions.php' => <<<'PHP'
+            <?php
+            namespace Amp\Sync;
+
+            final class Query
+            {
+                public static function if(bool $condition): bool
+                {
+                    return $condition;
+                }
+
+                public static function while(bool $condition): bool
+                {
+                    return $condition ? self::if(false) : true;
+                }
+            }
 
             function createChannelPair(string $two): string
             {
