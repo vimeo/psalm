@@ -974,11 +974,6 @@
       <code><![CDATA[$this->tmpIni]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Fork/ScannerTask.php">
-    <PossiblyUnusedMethod>
-      <code><![CDATA[__construct]]></code>
-    </PossiblyUnusedMethod>
-  </file>
   <file src="src/Psalm/Internal/LanguageServer/EmitterInterface.php">
     <MissingInterfaceImmutableAnnotation>
       <code><![CDATA[EmitterInterface]]></code>
@@ -1731,11 +1726,6 @@
       <code><![CDATA[#[Override]]]></code>
     </ImmutableDependency>
   </file>
-  <file src="src/Psalm/Storage/ClassConstantStorage.php">
-    <MutableDependency>
-      <code><![CDATA[CustomMetadataTrait]]></code>
-    </MutableDependency>
-  </file>
   <file src="src/Psalm/Storage/EnumCaseStorage.php">
     <ImpureMethodCall>
       <code><![CDATA[ConstantTypeResolver::resolveUnion($classlikes, $this->value)]]></code>
@@ -1756,11 +1746,6 @@
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$this_var_id]]></code>
     </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Storage/UnserializeMemoryUsageSuppressionTrait.php">
-    <ImpureFunctionCall>
-      <code><![CDATA[__unserialize]]></code>
-    </ImpureFunctionCall>
   </file>
   <file src="src/Psalm/Type.php">
     <RiskyTruthyFalsyComparison>
