@@ -920,6 +920,23 @@ final class CleanedValuesTest extends TestCase
                     echo $_GET["k"];
                 }
             }
+            function &query(): array {
+                return $_GET;
+            }
+            function returned(): void {
+                ["k" => &$b] = query();
+                if (preg_match("/^[0-9]+$/D", $_GET["k"])) {
+                    $b = $_POST["b"];
+                    echo $_GET["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function returnedWhole(): void {
+                $b = &query();
+                if (preg_match("/^[0-9]+$/D", $_GET["k"])) {
+                    $b["k"] = $_POST["b"];
+                    echo $_GET["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
             function byForeach(): void {
                 $a = [[(string) $_GET["a"]]];
                 foreach ($a as [&$b]) {}
