@@ -16,6 +16,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateLowerBoundInference;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
@@ -139,7 +140,13 @@ final class HighOrderFunctionArgHandler
             }
         }
 
-        return $input_function_template_result;
+        // a template of the callable with a lower bound takes it too, as a call of the callable infers it
+        return TemplateLowerBoundInference::preview(
+            $statements_analyzer->getCodebase(),
+            $input_function_template_result,
+            $input_function->getCallableId(),
+            of_callable: true,
+        );
     }
 
     public static function enhanceCallableArgType(

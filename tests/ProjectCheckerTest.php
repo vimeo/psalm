@@ -36,7 +36,6 @@ use Psalm\Type\Union;
 use function array_map;
 use function explode;
 use function file_put_contents;
-use function get_class;
 use function getcwd;
 use function ksort;
 use function microtime;
@@ -886,7 +885,7 @@ function checkDirRegression(): int
             /**
              * @return void
              * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
-             * @psalm-external-mutation-free
+             * @psalm-capabilities write-globals
              */
             #[Override]
             public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event)
@@ -907,7 +906,7 @@ function checkDirRegression(): int
             ),
         );
 
-        $hook_class = get_class($hook);
+        $hook_class = $hook::class;
 
         $this->project_analyzer->getCodebase()->config->eventDispatcher->after_codebase_populated[] = $hook_class;
         $hook::$called = false;
