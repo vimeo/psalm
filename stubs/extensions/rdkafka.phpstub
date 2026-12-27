@@ -203,6 +203,29 @@ namespace {
     }
 
     /**
+     * @param int $err Error code
+     *
+     * @return string|null Returns the name of the error.
+     */
+    function rd_kafka_err2name($err)
+    {
+    }
+
+    /**
+     * @return list<array{code: int, name: string|null, desc: string|null}>
+     */
+    function rd_kafka_get_err_descs()
+    {
+    }
+
+    /**
+     * @return int Returns the number of threads used by librdkafka.
+     */
+    function rd_kafka_thread_cnt()
+    {
+    }
+
+    /**
      * @param int $errnox A system errno
      *
      * @return int Returns a kafka error code as an integer.
@@ -293,17 +316,19 @@ namespace {
          * @param int $low
          * @param int $high
          * @param int $timeout_ms
+         *
+         * @return void
          */
         public function queryWatermarkOffsets($topic, $partition, &$low, &$high, $timeout_ms)
         {
         }
 
         /**
-         * @param array $topicPartitions
+         * @param array $topic_partitions
          * @param int $timeout_ms
          * @return array
          */
-        public function offsetsForTimes($topicPartitions, $timeout_ms)
+        public function offsetsForTimes($topic_partitions, $timeout_ms)
         {
         }
 
@@ -700,7 +725,7 @@ namespace RdKafka {
 
         /**
          * @param bool $all_topics
-         * @param KafkaConsumerTopic|null $only_topic
+         * @param Topic|null $only_topic
          * @param int $timeout_ms
          *
          * @return Metadata
@@ -746,22 +771,22 @@ namespace RdKafka {
         }
 
         /**
-         * @param TopicPartition[] $topicPartitions
+         * @param TopicPartition[] $topic_partitions
          * @param int $timeout_ms Timeout in milliseconds
          *
          * @return TopicPartition[]
          * @throws Exception
          */
-        public function getCommittedOffsets($topicPartitions, $timeout_ms)
+        public function getCommittedOffsets($topic_partitions, $timeout_ms)
         {
         }
 
         /**
-         * @param array $topicPartitions
+         * @param array $topic_partitions
          * @param int $timeout_ms
          * @return array
          */
-        public function offsetsForTimes($topicPartitions, $timeout_ms)
+        public function offsetsForTimes($topic_partitions, $timeout_ms)
         {
         }
 
@@ -771,18 +796,20 @@ namespace RdKafka {
          * @param int $low
          * @param int $high
          * @param int $timeout_ms
+         *
+         * @return void
          */
         public function queryWatermarkOffsets($topic, $partition, &$low, &$high, $timeout_ms)
         {
         }
 
         /**
-         * @param array $topics
+         * @param array $topic_partitions
          *
          * @return array
          * @throws Exception
          */
-        public function getOffsetPositions($topics)
+        public function getOffsetPositions($topic_partitions)
         {
         }
 
@@ -867,12 +894,12 @@ namespace RdKafka {
         /**
          * @param string $message
          * @param int $code
-         * @param string $errorString
+         * @param string $error_string
          * @param bool $isFatal
          * @param bool $isRetriable
          * @param bool $transactionRequiresAbort
          */
-        public function __construct($message, $code, $errorString, $isFatal, $isRetriable, $transactionRequiresAbort)
+        public function __construct($message, $code, $error_string, $isFatal, $isRetriable, $transactionRequiresAbort)
         {
             parent::__construct($message, $code);
         }
@@ -969,14 +996,14 @@ namespace RdKafka {
     class Metadata
     {
         /**
-         * @return \RdKafka\Metadata\Collection|\RdKafka\Metadata\Broker[]
+         * @return \RdKafka\Metadata\Collection<\RdKafka\Metadata\Broker>
          */
         public function getBrokers()
         {
         }
 
         /**
-         * @return \RdKafka\Metadata\Collection|\RdKafka\Metadata\Topic[]
+         * @return \RdKafka\Metadata\Collection<\RdKafka\Metadata\Topic>
          */
         public function getTopics()
         {
@@ -1017,12 +1044,12 @@ namespace RdKafka {
         }
 
         /**
-         * @param int $timeoutMs
+         * @param int $timeout_ms
          *
          * @return void
          * @throws KafkaErrorException
          */
-        public function initTransactions(int $timeoutMs)
+        public function initTransactions(int $timeout_ms)
         {
         }
 
@@ -1035,22 +1062,22 @@ namespace RdKafka {
         }
 
         /**
-         * @param int $timeoutMs
+         * @param int $timeout_ms
          *
          * @return void
          * @throws KafkaErrorException
          */
-        public function commitTransaction(int $timeoutMs)
+        public function commitTransaction(int $timeout_ms)
         {
         }
 
         /**
-         * @param int $timeoutMs
+         * @param int $timeout_ms
          *
          * @return void
          * @throws KafkaErrorException
          */
-        public function abortTransaction(int $timeoutMs)
+        public function abortTransaction(int $timeout_ms)
         {
         }
     }
@@ -1084,6 +1111,7 @@ namespace RdKafka {
          * @param int|null $timestamp_ms
          * @param string|null $msg_opaque
          *
+         * @return void
          * @throws Exception
          */
         public function producev(
@@ -1251,10 +1279,14 @@ namespace RdKafka\Metadata {
         }
     }
 
+    /**
+     * @template-covariant T
+     * @implements \Iterator<int, T>
+     */
     class Collection implements \Iterator, \Countable
     {
         /**
-         * @return mixed
+         * @return T
          */
         public function current()
         {
@@ -1320,14 +1352,14 @@ namespace RdKafka\Metadata {
         }
 
         /**
-         * @return Collection
+         * @return Collection<int>
          */
         public function getReplicas()
         {
         }
 
         /**
-         * @return Collection
+         * @return Collection<int>
          */
         public function getIsrs()
         {
@@ -1344,7 +1376,7 @@ namespace RdKafka\Metadata {
         }
 
         /**
-         * @return Partition[]
+         * @return Collection<Partition>
          */
         public function getPartitions()
         {

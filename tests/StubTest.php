@@ -2576,6 +2576,22 @@ final class StubTest extends DeferredAnalyzerTestCase
                     $partition = (new RdKafka\TopicPartition("topic", 0))->setOffset(5);
 
                     return $producer->poll(10) + ($partition->getErr() ?? 0);
+                }
+
+                function describe(RdKafka\KafkaConsumer $consumer, RdKafka\Topic $topic): int
+                {
+                    $count = 0;
+                    foreach ($consumer->getMetadata(false, $topic, timeout_ms: 10)->getTopics() as $metadata) {
+                        $count += $metadata->getPartitions()->count();
+                        foreach ($metadata->getPartitions() as $partition) {
+                            $count += array_sum(iterator_to_array($partition->getReplicas()));
+                        }
+                    }
+
+                    $consumer->getCommittedOffsets(topic_partitions: [], timeout_ms: 10);
+                    echo rd_kafka_err2name($count) ?? count(rd_kafka_get_err_descs());
+
+                    return $count + rd_kafka_thread_cnt();
                 }',
         );
 
