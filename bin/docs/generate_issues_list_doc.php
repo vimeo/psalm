@@ -13,7 +13,7 @@ if (!file_exists($issues_dir)) {
 }
 
 $issues_list = array_filter(array_map(function (string $issue_file) {
-    if ($issue_file === "." || $issue_file === ".." || substr($issue_file, -3) !== ".md") {
+    if ($issue_file === "." || $issue_file === ".." || !str_ends_with($issue_file, ".md")) {
         return false;
     }
 

@@ -127,14 +127,14 @@ final class DocumentationTest extends TestCase
             for ($i = 0, $j = count($file_lines); $i < $j; ++$i) {
                 $current_line = $file_lines[$i];
 
-                if (substr($current_line, 0, 6) === '```php' && $current_issue) {
+                if (str_starts_with($current_line, '```php') && $current_issue) {
                     $current_block = '';
                     ++$i;
 
                     do {
                         $current_block .= $file_lines[$i] . "\n";
                         ++$i;
-                    } while (substr($file_lines[$i], 0, 3) !== '```' && $i < $j);
+                    } while (!str_starts_with($file_lines[$i], '```') && $i < $j);
 
                     $issue_code[$current_issue][] = trim($current_block);
 
