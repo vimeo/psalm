@@ -146,6 +146,7 @@ use function array_filter;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
+use function array_merge_recursive;
 use function array_push;
 use function array_unshift;
 use function array_values;
@@ -270,16 +271,17 @@ final class AssertionFinder
             $source,
         );
 
-        $call_assertions = $inside_conditional
-            && ($conditional->expr instanceof PhpParser\Node\Expr\FuncCall
+        $is_call = ($conditional->expr instanceof PhpParser\Node\Expr\FuncCall
                 || $conditional->expr instanceof PhpParser\Node\Expr\MethodCall
                 || $conditional->expr instanceof PhpParser\Node\Expr\StaticCall)
-            && !$conditional->expr->isFirstClassCallable()
-                ? self::getConditionalCallAssertions($conditional->expr, $this_class_name, $source)
-                : null;
+            && !$conditional->expr->isFirstClassCallable();
 
-        // only the first assertions are nested, and those that negate `@psalm-assert-if-false` ones only hold
-        // where it is the only tag
+        $call_assertions = $inside_conditional && $is_call
+            ? self::getConditionalCallAssertions($conditional->expr, $this_class_name, $source)
+            : null;
+
+        // where nothing is asserted if true, scraping the call gives the negation of an `@psalm-assert-if-false` tag
+        // where there is one
         if ($call_assertions !== null
             && ($call_assertions[0] !== [] || !$call_assertions[3] || count($call_assertions[1]) !== 1)
         ) {
@@ -300,7 +302,13 @@ final class AssertionFinder
 
         if ($var_name) {
             if ($candidate_if_types) {
-                $if_types[$var_name] = [[new NestedAssertions($candidate_if_types[0])]];
+                // all of a call's hold; of another expression only the first is taken, so what a comparison says as a
+                // whole where it holds has to come as one
+                $nested_types = $is_call ? array_merge_recursive(...$candidate_if_types) : $candidate_if_types[0];
+
+                $if_types[$var_name] = [[new NestedAssertions(
+                    self::withoutAssertionsOnOverwritten($nested_types, $var_name),
+                )]];
             } else {
                 $if_types[$var_name] = [[new Truthy()]];
             }
@@ -318,6 +326,39 @@ final class AssertionFinder
         }
 
         return $if_types !== [] ? [$if_types] : [];
+    }
+
+    /**
+     * Leaves out what was asserted of the previous value of the assigned variable, also in a chained assignment
+     *
+     * @param array<string, list<list<Assertion>>> $types
+     * @return array<string, list<list<Assertion>>>
+     * @psalm-pure
+     */
+    private static function withoutAssertionsOnOverwritten(array $types, string $assigned_var_id): array
+    {
+        $kept = $types;
+
+        foreach ($types as $var_id => $anded_types) {
+            $changed = FormulaGenerator::isChangedByAnyAssigned($var_id, [$assigned_var_id => true]);
+            $nested = $anded_types[0][0] ?? null;
+
+            // what a repeated assignment to the same variable nests is about other variables
+            if ($nested instanceof NestedAssertions && (!$changed || $var_id === $assigned_var_id)) {
+                $kept[$var_id] = [[new NestedAssertions(
+                    self::withoutAssertionsOnOverwritten($nested->assertions, $assigned_var_id),
+                )]];
+            } elseif ($changed) {
+                unset($kept[$var_id]);
+            }
+        }
+
+        // what is left must not be negated alone, as it doesn't tell what made the call return false
+        if (count($kept) < count($types)) {
+            $kept[$assigned_var_id] = [[new Any()]];
+        }
+
+        return $kept;
     }
 
     /**
@@ -1912,8 +1953,22 @@ final class AssertionFinder
 
         return [
             ...self::getTypesOfRules($expr, $if_true_assertions ?? [], $this_class_name, $source),
-            ...self::getTypesOfRules($expr, $if_false_assertions ?? [], $this_class_name, $source, true),
+            ...(self::isIfFalseNegatable($expr, $source)
+                ? self::getTypesOfRules($expr, $if_false_assertions ?? [], $this_class_name, $source, true)
+                : []),
         ];
+    }
+
+    /**
+     * Whether a call not returning false says something of one variable: it says only that not all of its
+     * `@psalm-assert-if-false` tags hold, on any receiver, so there has to be one tag, which every receiver makes
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isIfFalseNegatable(PhpParser\Node\Expr\CallLike $expr, StatementsAnalyzer $source): bool
+    {
+        return count($source->node_data->getIfFalseAssertions($expr) ?? []) === 1
+            && $source->node_data->getAssertionsOfSomeTargets($expr)[1] === [];
     }
 
     /**
@@ -3838,25 +3893,17 @@ final class AssertionFinder
         ) {
             $coalesced_types = [$coalesced_with_default[0] => $coalesced_with_default[1]];
             $if_types = $negated ? self::getNegatedAssertions([$coalesced_types]) : [$coalesced_types];
-        } elseif (!$value && $strict && self::canBeFalsyButNotFalse($base_conditional, $source)) {
-            // `preg_match() !== false` is also true when it found no match, and `=== false` false, so only the
-            // assertions a function declares for when it doesn't return false (`strpos() !== false`) hold
-            $base_assertions = ($base_conditional instanceof PhpParser\Node\Expr\FuncCall
-                    || $base_conditional instanceof PhpParser\Node\Expr\MethodCall
-                    || $base_conditional instanceof PhpParser\Node\Expr\StaticCall)
-                && !$base_conditional->isFirstClassCallable()
-                ? self::processCustomAssertion($base_conditional, $this_class_name, $source)
-                : [];
-
-            $if_types = $operand_holds ? $base_assertions : self::getNegatedAssertions($base_assertions);
-            $if_types = self::addCallAssertion(
-                $if_types,
-                $has_conditional_assertions ? $call_var_id : null,
-                self::isBoolVariable($base_conditional, $source) ? new Falsy() : new IsType(new TFalse()),
-                $negated,
-            );
         } else {
-            if ($base_conditional instanceof PhpParser\Node\Expr\FuncCall
+            if (!$value && $strict && self::canBeFalsyButNotFalse($base_conditional, $source)) {
+                // `preg_match() !== false` is also true when it found no match, and `=== false` false, so only the
+                // assertions a function declares for when it doesn't return false (`strpos() !== false`) hold
+                $base_assertions = ($base_conditional instanceof PhpParser\Node\Expr\FuncCall
+                        || $base_conditional instanceof PhpParser\Node\Expr\MethodCall
+                        || $base_conditional instanceof PhpParser\Node\Expr\StaticCall)
+                    && !$base_conditional->isFirstClassCallable()
+                    ? self::processCustomAssertion($base_conditional, $this_class_name, $source)
+                    : [];
+            } elseif ($base_conditional instanceof PhpParser\Node\Expr\FuncCall
                 && !$base_conditional->isFirstClassCallable()
             ) {
                 $base_assertions = self::processFunctionCall(
@@ -3905,7 +3952,16 @@ final class AssertionFinder
                 )));
             }
 
-            $if_types = $operand_holds ? $base_assertions : self::getNegatedAssertions($base_assertions);
+            $if_types = $operand_holds
+                ? $base_assertions
+                : self::getAssertionsOfFailedCondition(
+                    $base_conditional,
+                    $base_assertions,
+                    // a bool call is left to the formula of the comparison
+                    !$value && $strict && !self::isBoolVariable($base_conditional, $source),
+                    $this_class_name,
+                    $source,
+                );
             $if_types = self::addCallAssertion(
                 $if_types,
                 $has_conditional_assertions ? $call_var_id : null,
@@ -3977,6 +4033,50 @@ final class AssertionFinder
         $if_types[] = [$call_var_id => [[self::withPolarity($assertion, $negated)]]];
 
         return $if_types;
+    }
+
+    /**
+     * The assertions of an operand compared with a bool not holding. Where a call returned false, every
+     * `@psalm-assert-if-false` tag holds; otherwise the negation of those of it holding, unless that leaves out tags.
+     *
+     * @param list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>> $base_assertions
+     * @return list<array<string, non-empty-list<non-empty-list<Assertion>>>>
+     */
+    private static function getAssertionsOfFailedCondition(
+        PhpParser\Node\Expr $operand,
+        array $base_assertions,
+        bool $returned_false,
+        ?string $this_class_name,
+        FileSource $source,
+    ): array {
+        if ($operand instanceof PhpParser\Node\Expr\CallLike
+            && $source instanceof StatementsAnalyzer
+            && ($source->node_data->getIfFalseAssertions($operand) ?? []) !== []
+        ) {
+            // not with `@psalm-assert-if-true` tags: an assignment of the comparison would then lose what their
+            // negation says where the call didn't return false
+            if ($returned_false
+                && ($source->node_data->getIfTrueAssertions($operand) ?? []) === []
+                && ($if_false_types = self::getConditionalCallAssertions($operand, $this_class_name, $source)[1] ?? [])
+            ) {
+                // as one, as an assignment of the comparison only takes the first
+                $holding = [];
+
+                foreach ($if_false_types as $types) {
+                    foreach ($types as $var_id => $anded_types) {
+                        $holding[$var_id] = [...($holding[$var_id] ?? []), ...$anded_types];
+                    }
+                }
+
+                return [$holding];
+            }
+
+            if (!self::isIfFalseNegatable($operand, $source)) {
+                return [];
+            }
+        }
+
+        return self::getNegatedAssertions($base_assertions);
     }
 
     /**

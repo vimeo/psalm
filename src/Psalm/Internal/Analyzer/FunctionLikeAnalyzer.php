@@ -56,6 +56,7 @@ use Psalm\Internal\Type\IterationPurity;
 use Psalm\Internal\Type\PurityWildcardPaths;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateLowerBoundDeclaration;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
@@ -443,6 +444,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $storage->template_types ?? [],
             $storage->template_defaults,
             $storage->template_default_locations,
+            $context->self,
+            $context->parent,
+            ($storage instanceof MethodStorage ? $storage->defining_fqcln . '::' : '') . $storage->cased_name,
+            $this->getSuppressedIssues(),
+        );
+
+        TemplateLowerBoundDeclaration::check(
+            $this,
+            $storage,
             $context->self,
             $context->parent,
             ($storage instanceof MethodStorage ? $storage->defining_fqcln . '::' : '') . $storage->cased_name,
@@ -4892,6 +4902,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && $codebase->classlike_storage_provider->get($static_class)->final;
 
             foreach ($storage->params as $param) {
+                // the next analysis of the closure, e.g. in the next pass of a loop, infers the types of the
+                // parameters in the storage again, which must not change the type given here
+                $param = clone $param;
                 $closure_params[] = $param->type
                     ? $param->setType(TypeExpander::expandUnion(
                         $codebase,

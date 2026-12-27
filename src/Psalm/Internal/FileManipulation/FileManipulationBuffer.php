@@ -332,13 +332,9 @@ final class FileManipulationBuffer
                 $code_migration->source_end,
             );
 
-            if (!isset($code_migration_manipulations[$code_migration->source_file_path])) {
-                $code_migration_manipulations[$code_migration->source_file_path] = [];
-            }
+            $code_migration_manipulations[$code_migration->source_file_path] ??= [];
 
-            if (!isset($code_migration_manipulations[$code_migration->destination_file_path])) {
-                $code_migration_manipulations[$code_migration->destination_file_path] = [];
-            }
+            $code_migration_manipulations[$code_migration->destination_file_path] ??= [];
 
             $delete_file_manipulation = new FileManipulation(
                 $code_migration->source_start + $start_offset,
