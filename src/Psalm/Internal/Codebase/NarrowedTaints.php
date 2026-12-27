@@ -84,8 +84,11 @@ final class NarrowedTaints
         Context $context,
         StatementsAnalyzer $statements_analyzer,
     ): bool {
+        $root_id = explode('[', $key, 2)[0];
+
         if ($statements_analyzer->has_reference_to_unknown_variable
-            || $statements_analyzer->isCapturedByReference(explode('[', $key, 2)[0])
+            || isset($statements_analyzer->kept_references[$root_id])
+            || $statements_analyzer->isCapturedByReference($root_id)
         ) {
             return true;
         }
@@ -186,6 +189,24 @@ final class NarrowedTaints
         $root = self::getRootVariable($expr);
 
         if ($root !== null && self::getKnownVarId($root) === null) {
+            $statements_analyzer->has_reference_to_unknown_variable = true;
+        }
+    }
+
+    /**
+     * No check of an item of the array holding $expr is kept once something else can write it: a variable of a
+     * destructuring by reference, or an object or a generator a call gives a reference to
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    public static function keepReferenceTo(Expr $expr, StatementsAnalyzer $statements_analyzer): void
+    {
+        $root = self::getRootVariable($expr);
+        $root_id = $root !== null ? self::getKnownVarId($root) : null;
+
+        if ($root_id !== null) {
+            $statements_analyzer->kept_references[$root_id] = true;
+        } elseif ($root !== null) {
             $statements_analyzer->has_reference_to_unknown_variable = true;
         }
     }

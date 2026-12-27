@@ -289,7 +289,8 @@ if (filter_var($name, FILTER_VALIDATE_IP)) {
 
 unlink('/data/' . preg_replace('/[^a-z0-9]/', '', $name)); // no issue
 unlink('/data/' . preg_replace('/[^a-z0-9.]/', '', $name)); // TaintedFile
-echo str_replace(['<', '>', '"', "'", '`'], '', $name); // no issue
+echo str_replace(['<', '>', '"', "'", '`', '(', '=', '&'], '', $name); // no issue
+echo str_replace(['<', '>', '"', "'", '`'], '', $name); // TaintedHtml: `alert(1)` in a script
 echo str_replace('<script>', '', $name); // TaintedHtml
 ```
 

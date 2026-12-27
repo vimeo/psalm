@@ -54,12 +54,6 @@ final class ServerVariableTaints
     ];
 
     /**
-     * The entries that start with a `/` for the requests a browser makes, and so can't choose the scheme of a URL. They
-     * can start with `//`, which chooses its host.
-     */
-    private const PATH_KEYS = ['REQUEST_URI', 'PHP_SELF', 'PATH_INFO', 'ORIG_PATH_INFO'];
-
-    /**
      * @psalm-pure
      */
     public static function isUserControlled(string $key): bool
@@ -70,14 +64,15 @@ final class ServerVariableTaints
     }
 
     /**
-     * The taints the entry can't carry as long as it stays whole (see TaintShadows): `substr($_SERVER['PATH_INFO'], 1)`
-     * can start with `javascript:`
+     * The taints the entry can't carry as long as it stays whole (see TaintShadows): `PHP_SELF` starts with the path of
+     * the script, but `substr($_SERVER['PHP_SELF'], 11)` can start with `javascript:`. `REQUEST_URI` and `PATH_INFO`
+     * can start with `//`, which chooses the host of a URL.
      *
      * @psalm-pure
      */
     public static function getTaintsRemovedWhileWhole(string $key): int
     {
-        return in_array(self::withoutRedirectPrefix($key), self::PATH_KEYS, true) ? TaintKind::INPUT_URL_SCHEME : 0;
+        return self::withoutRedirectPrefix($key) === 'PHP_SELF' ? TaintKind::INPUT_URL_SCHEME : 0;
     }
 
     /**
