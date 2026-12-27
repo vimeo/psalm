@@ -1870,6 +1870,148 @@ final class ClassTest extends TestCase
                     action(new OldA());
                     action(new OldAChild());',
             ],
+            'classAliasInIsAOnMixed' => [
+                'code' => '<?php
+                    class Category {
+                        /** @var list<int> */
+                        public array $children = [];
+                        public function id(): int { return 1; }
+                    }
+                    class_alias(Category::class, "OldCategory");
+
+                    function byString(mixed $c): int {
+                        return is_a($c, "OldCategory") ? count($c->children) : 0;
+                    }
+                    function byConstant(mixed $c): int {
+                        return is_a($c, OldCategory::class) ? $c->id() : 0;
+                    }
+                    function bySubclass(mixed $c): int {
+                        return is_subclass_of($c, OldCategory::class, false) ? $c->id() : 0;
+                    }
+                    function write(mixed $c): void {
+                        if (is_a($c, OldCategory::class)) {
+                            $c->children = [1];
+                        }
+                    }
+                    /** @return Category|class-string<Category>|null */
+                    function orClassString(mixed $c): Category|string|null {
+                        return is_a($c, OldCategory::class, true) ? $c : null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ArgumentTypeCoercion', 'MixedArgument'],
+                'php_version' => '8.0',
+            ],
+            'classAliasComparedWithTheClassOfMixed' => [
+                'code' => '<?php
+                    class Category {
+                        public function id(): int { return 1; }
+                    }
+                    class_alias(Category::class, "OldCategory");
+
+                    function byGetClass(mixed $c): int {
+                        return get_class($c) === OldCategory::class ? $c->id() : 0;
+                    }
+                    function byGetDebugType(mixed $c): int {
+                        return get_debug_type($c) === OldCategory::class ? $c->id() : 0;
+                    }
+                    function bySwitch(mixed $c): int {
+                        switch (get_class($c)) {
+                            case OldCategory::class:
+                                return $c->id();
+                            default:
+                                return 0;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.0',
+            ],
+            'classAliasInIsAOnUndefinedProperty' => [
+                'code' => '<?php
+                    class Category {
+                        public function id(): int { return 1; }
+                    }
+                    class_alias(Category::class, "OldCategory");
+                    class Registry {}
+
+                    function f(): int {
+                        return is_a(Registry::$category, OldCategory::class) ? Registry::$category->id() : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedPropertyFetch'],
+            ],
+            'classAliasInNewOfAString' => [
+                'code' => '<?php
+                    class Category {
+                        public function id(): int { return 1; }
+                    }
+                    class_alias(Category::class, "OldCategory");
+
+                    function f(): int {
+                        $name = "OldCategory";
+                        $category = new $name;
+
+                        return $category->id();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidStringClass'],
+            ],
+            'classAliasOfAnInterfaceOnAnObject' => [
+                'code' => '<?php
+                    class Category {}
+                    interface HasId { public function id(): int; }
+                    class_alias(HasId::class, "OldHasId");
+
+                    function byIsA(Category $c): int {
+                        return is_a($c, OldHasId::class) ? $c->id() : 0;
+                    }
+                    function byInstanceofString(Category $c): int {
+                        $name = OldHasId::class;
+
+                        return $c instanceof $name ? $c->id() : 0;
+                    }',
+            ],
+            'classAliasOfAnInterfaceOnAClassString' => [
+                'code' => '<?php
+                    interface HasId { public function id(): int; }
+                    class_alias(HasId::class, "OldHasId");
+
+                    /** @param class-string $s */
+                    function f(string $s): int {
+                        return is_subclass_of($s, OldHasId::class) ? (new $s)->id() : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsafeInstantiation'],
+            ],
+            'classAliasOnAClassStringOfATemplate' => [
+                'code' => '<?php
+                    class Category {}
+                    class_alias(Category::class, "OldCategory");
+
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $s
+                     */
+                    function f(string $s): void {
+                        if (is_a($s, OldCategory::class, true)) {
+                            new $s();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsafeInstantiation'],
+            ],
+            'classAliasOfAnInterfaceOnThisInATrait' => [
+                'code' => '<?php
+                    interface HasId { public function id(): int; }
+                    class_alias(HasId::class, "OldHasId");
+
+                    trait Identified {
+                        public function get(): int {
+                            return is_a($this, OldHasId::class) ? $this->id() : 0;
+                        }
+                    }
+                    final class WithoutId { use Identified; }',
+            ],
             'classAliasStaticProperty' => [
                 'code' => '<?php
                     class A {

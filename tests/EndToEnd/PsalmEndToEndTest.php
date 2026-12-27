@@ -6,6 +6,7 @@ namespace Psalm\Tests\EndToEnd;
 
 use Composer\Autoload\ClassLoader;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RequiresPhp;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Psalm\Tests\Config\Plugin\ReportableFilePlugin;
 use Psalm\Tests\TemporaryDirectory;
@@ -27,9 +28,12 @@ use function file_put_contents;
 use function fwrite;
 use function getenv;
 use function getmypid;
+use function glob;
 use function in_array;
+use function is_link;
 use function json_decode;
 use function json_encode;
+use function link;
 use function ltrim;
 use function microtime;
 use function mkdir;
@@ -213,6 +217,22 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             ],
             'loading the plugin file %aPlugin.php: the code it ran called exit() or die().'
                 . ' The last file it included is %aPlugin.php',
+        ];
+        $plugin = static fn(string $interface, string $method): array => [
+            'composer.json' => '{"autoload":{"classmap":["lib/"],"files":["boot.php"]}}',
+            'psalm.xml' => $config('<pluginClass class="Plugin"/>'),
+            'lib/Plugin.php' => "<?php\nfinal class Plugin implements Psalm\\Plugin\\$interface {\n$method\n}\n",
+        ];
+        yield 'exit in the constructor of a plugin' => [
+            $plugin('PluginInterface', 'public function __construct() { exit(0); }'),
+            'constructing the plugin Plugin: the code it ran called exit() or die().',
+        ];
+        yield 'exit where a plugin registers its hooks' => [
+            $plugin(
+                'PluginEntryPointInterface',
+                'public function __invoke($registration, $config = null): void { exit(0); }',
+            ),
+            'initializing the plugin Plugin: the code it ran called exit() or die().',
         ];
         yield 'exit in the class of a plugin another autoloader finds' => [
             [
@@ -622,6 +642,234 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         yield 'flags' => [['--no-cache', '-m', 'src', '3']];
         yield 'an option with a value' => [['src', '3', '--threads=1']];
         yield 'a value after a space' => [['-r', '.', 'src', '3']];
+        yield 'the level as an option' => [['--error-level=3']];
+        yield 'the level as an option, with a source directory' => [['src', '--error-level', '3']];
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideInvalidInitArguments')]
+    public function testInitRejectsInvalidArguments(array $args, string $message): void
+    {
+        $process = self::newProcess([PHP_BINARY, $this->psalm, ...$args], self::$tmpDir, self::agentEnvVarsToUnset());
+        $process->run();
+
+        $this->assertSame(1, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertStringContainsString($message . PHP_EOL, $process->getErrorOutput());
+        $this->assertFileDoesNotExist(self::$tmpDir . '/psalm.xml');
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string}>
+     * @psalm-pure
+     */
+    public static function provideInvalidInitArguments(): iterable
+    {
+        $level = '--error-level expects a number from 1 to 8';
+
+        yield 'a value' => [
+            ['--init=3'],
+            '--init takes no value: use psalm --init [source_dir] [--error-level=LEVEL]',
+        ];
+        yield 'an error level out of range' => [['--init', '--error-level=9'], $level];
+        yield 'two error levels' => [['--init', '--error-level=1', '--error-level=2'], $level];
+        yield 'an argument out of range' => [
+            ['--init', 'src', '9'],
+            'Config strictness must be a number between 1 and 8 inclusive',
+        ];
+        yield 'the level as an argument and an option' => [
+            ['--init', 'src', '3', '--error-level=3'],
+            'Give the level of --init once: as its second argument or with --error-level',
+        ];
+        yield 'a value of one of several' => [
+            ['--init=3', '--init', '--error-level=5'],
+            '--init takes no value: use psalm --init [source_dir] [--error-level=LEVEL]',
+        ];
+        yield 'force without init' => [['--force'], '--force needs --init'];
+        yield 'two roots' => [
+            ['--init', '--error-level=3', '--root=src', '--root=src'],
+            'Only one --root can be given',
+        ];
+    }
+
+    #[DataProvider('provideConfigNames')]
+    public function testInitReplacesAConfigOnlyWithForce(string $name): void
+    {
+        $config = self::$tmpDir . '/' . $name;
+        file_put_contents($config, 'old');
+
+        try {
+            $command = [PHP_BINARY, $this->psalm, '--init', '--error-level=3'];
+            $refused = self::newProcess($command, self::$tmpDir, self::agentEnvVarsToUnset());
+            $refused->run();
+            $after_refused = file_get_contents($config);
+
+            $forced = self::newProcess([...$command, '--force'], self::$tmpDir, self::agentEnvVarsToUnset());
+            $forced->run();
+            $after_forced = (string) file_get_contents($config);
+            $configs = glob(self::$tmpDir . '/psalm*xml*');
+        } finally {
+            unlink($config);
+        }
+
+        $this->assertSame(1, $refused->getExitCode());
+        $this->assertStringContainsString(
+            $name . ' already exists in the current directory: add --force to replace it' . PHP_EOL,
+            $refused->getErrorOutput(),
+        );
+        $this->assertSame('old', $after_refused);
+
+        $this->assertSame(0, $forced->getExitCode(), $forced->getErrorOutput());
+        $this->assertStringContainsString('Created ' . $name . ' with errorLevel 3', $forced->getOutput());
+        $this->assertStringContainsString('errorLevel="3"', $after_forced);
+        $this->assertSame([$config], $configs);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideConfigNames(): iterable
+    {
+        yield 'psalm.xml' => ['psalm.xml'];
+        yield 'psalm.xml.dist' => ['psalm.xml.dist'];
+        yield 'psalm.dist.xml' => ['psalm.dist.xml'];
+    }
+
+    #[DataProvider('provideConfigNames')]
+    public function testInitPicksTheLevelWhenItReplacesAConfig(string $name): void
+    {
+        $config = self::$tmpDir . '/' . $name;
+        file_put_contents($config, 'old');
+
+        try {
+            $output = $this->runPsalm(['--init', '--force'], self::$tmpDir, false, false)['STDOUT'];
+            $contents = (string) file_get_contents($config);
+        } finally {
+            unlink($config);
+        }
+
+        $this->assertStringContainsString('Created ' . $name . ' with errorLevel ', $output);
+        $this->assertStringContainsString('(picked from the issues found', $output);
+        $this->assertStringContainsString('<projectFiles>', $contents);
+        $this->assertFileDoesNotExist(self::$tmpDir . '/psalm.xml');
+    }
+
+    public function testInitDoesNotTakeAValueOfForceForConsent(): void
+    {
+        file_put_contents(self::$tmpDir . '/psalm.xml', 'old');
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--init', '--error-level=3', '--force=false'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertStringContainsString('--force takes no value' . PHP_EOL, $process->getErrorOutput());
+        $this->assertSame('old', file_get_contents(self::$tmpDir . '/psalm.xml'));
+    }
+
+    public function testInitKeepsAConfigThatAppearsDuringTheAnalysis(): void
+    {
+        // the class loader is asked for the class while Psalm scans the file that uses it
+        $project_dir = self::createNestedProject(<<<'PHP'
+            return new class extends Composer\Autoload\ClassLoader {
+                public function findFile($class)
+                {
+                    if ($class === 'MissingClass') {
+                        file_put_contents(dirname(__DIR__) . '/psalm.xml.dist', 'new');
+                    }
+                    return parent::findFile($class);
+                }
+            };
+            PHP);
+        file_put_contents($project_dir . '/src/a.php', '<?php new MissingClass();');
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--init', '--no-cache', '--threads=1'],
+            $project_dir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertStringContainsString('Scanning files', $process->getErrorOutput());
+        $this->assertStringContainsString('psalm.xml.dist already exists', $process->getErrorOutput());
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertSame('new', file_get_contents($project_dir . '/psalm.xml.dist'));
+        $this->assertFileDoesNotExist($project_dir . '/psalm.xml');
+    }
+
+    public function testInitReplacesAConfigAtOnce(): void
+    {
+        $project_dir = self::createNestedProject('return $loader;');
+        file_put_contents($project_dir . '/psalm.xml', 'old');
+        // another name of the same file: it would show a write into it
+        link($project_dir . '/psalm.xml', $project_dir . '/old.xml');
+
+        $this->runPsalm(['--init', '--error-level=3', '--force'], $project_dir, false, false);
+
+        $this->assertSame('old', file_get_contents($project_dir . '/old.xml'));
+        $this->assertStringContainsString(
+            'errorLevel="3"',
+            (string) file_get_contents($project_dir . '/psalm.xml'),
+        );
+    }
+
+    public function testInitReplacesTheConfigALinkPointsTo(): void
+    {
+        $project_dir = self::createNestedProject('return $loader;');
+        mkdir($project_dir . '/config');
+        file_put_contents($project_dir . '/config/shared.xml', 'old');
+        if (!@symlink('config/shared.xml', $project_dir . '/psalm.xml')) {
+            $this->markTestSkipped('Cannot create a symlink');
+        }
+
+        $this->runPsalm(['--init', '--error-level=3', '--force'], $project_dir, false, false);
+
+        $this->assertTrue(is_link($project_dir . '/psalm.xml'));
+        $this->assertStringContainsString(
+            'errorLevel="3"',
+            (string) file_get_contents($project_dir . '/config/shared.xml'),
+        );
+    }
+
+    public function testInitIgnoresTheConfigOfAParentDirectory(): void
+    {
+        $project_dir = self::createNestedProject('return $loader;');
+        file_put_contents(self::$tmpDir . '/psalm.xml', 'parent');
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--init', '--error-level=3'],
+            $project_dir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertFileExists($project_dir . '/psalm.xml');
+        $this->assertSame('parent', file_get_contents(self::$tmpDir . '/psalm.xml'));
+    }
+
+    /**
+     * @param string $autoload_code the end of its vendor/autoload.php, after $loader is set
+     * @return string a project in the src directory, which tearDown() removes
+     */
+    private static function createNestedProject(string $autoload_code): string
+    {
+        $project_dir = self::$tmpDir . '/src/project';
+        mkdir($project_dir . '/src', 0777, true);
+        mkdir($project_dir . '/vendor');
+        file_put_contents($project_dir . '/composer.json', '{}');
+        file_put_contents(
+            $project_dir . '/vendor/autoload.php',
+            '<?php $loader = require ' . var_export(self::$tmpDir . '/vendor/autoload.php', true) . ";\n"
+                . $autoload_code,
+        );
+
+        return $project_dir;
     }
 
     public function testInitCiReportsADirectoryItCannotCreate(): void
@@ -2633,40 +2881,13 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     public function testRefactorAppliesMemoryLimitBeforeProjectSetup(): void
     {
-        $memory_limit_file = self::$tmpDir . '/refactor-memory-limit.txt';
-        $prepend_file = self::$tmpDir . '/refactor-memory-limit-prepend.php';
-        file_put_contents(
-            $prepend_file,
-            "<?php\nregister_shutdown_function(static function (): void {\n"
-                . "    file_put_contents(\n"
-                . "        " . var_export($memory_limit_file, true) . ", (string) ini_get('memory_limit')\n"
-                . "    );\n"
-                . "});\n",
+        [$process, $memory_limit] = $this->runRecordingTheMemoryLimit(
+            'psalm-refactor',
+            ['--memory-limit=32M', '--root=missing-project'],
         );
 
-        try {
-            $process = self::newProcess(
-                [
-                    PHP_BINARY,
-                    '-d',
-                    'auto_prepend_file=' . $prepend_file,
-                    __DIR__ . '/../../psalm-refactor',
-                    '--memory-limit=32M',
-                    '--root=missing-project',
-                ],
-                self::$tmpDir,
-                self::agentEnvVarsToUnset(),
-            );
-            $process->run();
-
-            $this->assertSame('32M', file_get_contents($memory_limit_file));
-            $this->assertStringContainsString('Could not locate root directory', $process->getErrorOutput());
-        } finally {
-            unlink($prepend_file);
-            if (file_exists($memory_limit_file)) {
-                unlink($memory_limit_file);
-            }
-        }
+        $this->assertSame('32M', $memory_limit);
+        $this->assertStringContainsString('Could not locate root directory', $process->getErrorOutput());
     }
 
     #[DataProvider('provideCommandsWithAMemoryLimit')]
@@ -2696,54 +2917,178 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     public function testRefactorHonoursUseIniDefaults(): void
     {
-        $memory_limit_file = self::$tmpDir . '/refactor-ini-defaults-memory-limit.txt';
-        $prepend_file = self::$tmpDir . '/refactor-ini-defaults-prepend.php';
-        file_put_contents(
-            $prepend_file,
-            "<?php\nregister_shutdown_function(static function (): void {\n"
-                . "    file_put_contents(\n"
-                . "        " . var_export($memory_limit_file, true) . ", (string) ini_get('memory_limit')\n"
-                . "    );\n"
-                . "});\n",
+        [$process, $memory_limit] = $this->runRecordingTheMemoryLimit(
+            'psalm-refactor',
+            ['--use-ini-defaults', '--root=missing-project'],
+            ['-d', 'memory_limit=64M'],
         );
 
-        try {
-            $process = self::newProcess(
-                [
-                    PHP_BINARY,
-                    '-d',
-                    'memory_limit=64M',
-                    '-d',
-                    'auto_prepend_file=' . $prepend_file,
-                    __DIR__ . '/../../psalm-refactor',
-                    '--use-ini-defaults',
-                    '--root=missing-project',
-                ],
-                self::$tmpDir,
-                self::agentEnvVarsToUnset(),
-            );
-            $process->run();
-
-            $this->assertSame('64M', file_get_contents($memory_limit_file));
-            $this->assertStringContainsString('Could not locate root directory', $process->getErrorOutput());
-        } finally {
-            unlink($prepend_file);
-            if (file_exists($memory_limit_file)) {
-                unlink($memory_limit_file);
-            }
-        }
+        $this->assertSame('64M', $memory_limit);
+        $this->assertStringContainsString('Could not locate root directory', $process->getErrorOutput());
     }
 
     public function testPsalterHonoursUseIniDefaults(): void
     {
-        $memory_limit_file = self::$tmpDir . '/psalter-ini-defaults-memory-limit.txt';
-        $prepend_file = self::$tmpDir . '/psalter-ini-defaults-prepend.php';
+        [$process, $memory_limit] = $this->runRecordingTheMemoryLimit(
+            'psalter',
+            ['--use-ini-defaults', '--issues=all', '--root=missing-project'],
+            ['-d', 'memory_limit=64M'],
+        );
+
+        $this->assertStringContainsString('Could not locate root directory', $process->getErrorOutput());
+        $this->assertSame('64M', $memory_limit);
+    }
+
+    #[DataProvider('provideCommandsThatReadTheMemoryLimitVariable')]
+    public function testTheMemoryLimitVariableIsApplied(string $command): void
+    {
+        [$process, $memory_limit] = $this->runRecordingTheMemoryLimit(
+            $command,
+            ['--root=missing-project'],
+            env: ['PSALM_MEMORY_LIMIT' => '512M'],
+        );
+
+        $this->assertSame('512M', $memory_limit, $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideCommandsThatReadTheMemoryLimitVariable(): iterable
+    {
+        yield 'psalm' => ['psalm'];
+        yield 'psalter' => ['psalter'];
+        yield 'psalm-refactor' => ['psalm-refactor'];
+        yield 'psalm-language-server' => ['psalm-language-server'];
+        yield 'psalm-mcp' => ['psalm-mcp'];
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideMemoryLimitPrecedence')]
+    public function testMemoryLimitPrecedence(array $args, string $variable, string $expected): void
+    {
+        [$process, $memory_limit] = $this->runRecordingTheMemoryLimit(
+            'psalm',
+            [...$args, '--root=missing-project'],
+            // a maximum of php.ini would replace -1
+            ['-d', 'max_memory_limit=-1', '-d', 'memory_limit=64M'],
+            ['PSALM_MEMORY_LIMIT' => $variable],
+        );
+
+        $this->assertSame($expected, $memory_limit, $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string, string}>
+     * @psalm-pure
+     */
+    public static function provideMemoryLimitPrecedence(): iterable
+    {
+        yield 'the option wins over the variable' => [['--memory-limit=1G'], '512M', '1G'];
+        yield 'an empty variable counts as unset' => [[], '', '-1'];
+        yield '--use-ini-defaults ignores the variable' => [['--use-ini-defaults'], '512M', '64M'];
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideInvalidMemoryLimits')]
+    public function testAnInvalidMemoryLimitIsAnError(array $args, string $variable, string $message): void
+    {
+        [$process] = $this->runRecordingTheMemoryLimit('psalm', $args, env: ['PSALM_MEMORY_LIMIT' => $variable]);
+
+        $this->assertSame(1, $process->getExitCode(), $process->getOutput());
+        $this->assertSame($message . PHP_EOL, $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string, string}>
+     * @psalm-pure
+     */
+    public static function provideInvalidMemoryLimits(): iterable
+    {
+        yield 'variable' => [[], 'abc', 'PSALM_MEMORY_LIMIT: cannot set the memory limit to "abc"'];
+        yield 'option' => [['--memory-limit=4GB'], '', '--memory-limit: cannot set the memory limit to "4GB"'];
+    }
+
+    #[RequiresPhp('>= 8.5.0')]
+    public function testAMemoryLimitAboveTheMaximumIsReportedOnceAndTheRunGoesOn(): void
+    {
+        $this->runPsalmInit(1);
+
+        // a whole run, as Psalm may restart itself and read the variable again
+        $process = self::newProcess(
+            [PHP_BINARY, '-d', 'max_memory_limit=8G', $this->psalm, '--no-cache', '--no-progress'],
+            self::$tmpDir,
+            [...self::agentEnvVarsToUnset(), 'PSALM_MEMORY_LIMIT' => '14G'],
+        );
+        $process->run();
+
+        $this->assertSame(
+            'PSALM_MEMORY_LIMIT: Failed to set memory_limit to 15032385536 bytes.'
+                . ' Setting to max_memory_limit instead (currently: 8589934592 bytes)' . PHP_EOL,
+            $process->getErrorOutput(),
+            $process->getOutput(),
+        );
+        $this->assertContains($process->getExitCode(), [0, 2], $process->getOutput());
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>}>
+     * @psalm-pure
+     */
+    public static function provideMemoryLimitsAboveTheMaximum(): iterable
+    {
+        yield 'a variable above the maximum' => [['PSALM_MEMORY_LIMIT' => '256M']];
+        yield 'no variable' => [[]];
+    }
+
+    /**
+     * @param array<string, string> $env
+     */
+    #[RequiresPhp('>= 8.5.0')]
+    #[DataProvider('provideMemoryLimitsAboveTheMaximum')]
+    public function testTheMaximumMemoryLimitCanBeUsed(array $env): void
+    {
+        [$process, $memory_limit] = $this->runRecordingTheMemoryLimit(
+            'psalm',
+            ['--root=missing-project'],
+            ['-d', 'memory_limit=64M', '-d', 'max_memory_limit=128M'],
+            $env,
+            "str_repeat('x', 90 * 1024 * 1024);",
+        );
+
+        $this->assertSame('128M', $memory_limit);
+        $this->assertStringContainsString('Could not locate root directory', $process->getErrorOutput());
+        $this->assertStringNotContainsString('Allowed memory size', $process->getOutput() . $process->getErrorOutput());
+    }
+
+    /**
+     * @param list<string> $args
+     * @param list<string> $php_options
+     * @param array<string, string> $env
+     * @param string $on_shutdown PHP code the process runs when it ends
+     * @return array{Process, string} the process and the memory limit it ended with
+     */
+    private function runRecordingTheMemoryLimit(
+        string $command,
+        array $args,
+        array $php_options = [],
+        array $env = [],
+        string $on_shutdown = '',
+    ): array {
+        $memory_limit_file = self::$tmpDir . '/memory-limit.txt';
+        $prepend_file = self::$tmpDir . '/memory-limit-prepend.php';
         file_put_contents(
             $prepend_file,
             "<?php\nregister_shutdown_function(static function (): void {\n"
                 . "    file_put_contents(\n"
                 . "        " . var_export($memory_limit_file, true) . ", (string) ini_get('memory_limit')\n"
                 . "    );\n"
+                . "    " . $on_shutdown . "\n"
                 . "});\n",
         );
 
@@ -2751,22 +3096,18 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             $process = self::newProcess(
                 [
                     PHP_BINARY,
-                    '-d',
-                    'memory_limit=64M',
+                    ...$php_options,
                     '-d',
                     'auto_prepend_file=' . $prepend_file,
-                    $this->psalter,
-                    '--use-ini-defaults',
-                    '--issues=all',
-                    '--root=missing-project',
+                    __DIR__ . '/../../' . $command,
+                    ...$args,
                 ],
                 self::$tmpDir,
-                self::agentEnvVarsToUnset(),
+                [...self::agentEnvVarsToUnset(), ...$env],
             );
             $process->run();
 
-            $this->assertStringContainsString('Could not locate root directory', $process->getErrorOutput());
-            $this->assertSame('64M', file_get_contents($memory_limit_file));
+            return [$process, (string) file_get_contents($memory_limit_file)];
         } finally {
             unlink($prepend_file);
             if (file_exists($memory_limit_file)) {
