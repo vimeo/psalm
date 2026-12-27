@@ -214,7 +214,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
     ): TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject {
         $first = array_shift($rest);
 
-        return $rest ? $first->setIntersectionTypes([...$first->getIntersectionTypes(), ...$rest]) : $first;
+        return $rest !== [] ? $first->setIntersectionTypes([...$first->getIntersectionTypes(), ...$rest]) : $first;
     }
 
     /**
@@ -448,7 +448,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 static fn(Atomic $part): bool => !$part instanceof TIterable,
             );
 
-            if ($other_parts) {
+            if ($other_parts !== []) {
                 // last, so that `static` is still iterable
                 $other_parts = self::intersectMembers([
                     ...$other_parts,

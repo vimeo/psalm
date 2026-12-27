@@ -15,6 +15,7 @@ use Psalm\Internal\Codebase\Reflection;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\ParamReplacementVisitor;
+use Psalm\Internal\Type\Comparator\LowerBoundProof;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -60,6 +61,7 @@ use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_find;
+use function array_key_first;
 use function array_key_last;
 use function array_map;
 use function array_values;
@@ -203,6 +205,13 @@ final class MethodComparator
         $this->checkForObviousMethodMismatches($implementer_visibility);
 
         $this->checkCapabilities();
+
+        if ($this->prevent_method_signature_mismatch
+            && $this->implementer_method_storage->type_template_lower_bounds !== []
+            && ($this->guide_method_storage->template_types ?? []) !== []
+        ) {
+            $this->compareTemplateLowerBounds();
+        }
 
         [$guide_signature_return_type, $guide_has_tentative_return_type] = self::getSignatureReturnType(
             $this->guide_classlike_storage,
@@ -472,6 +481,111 @@ final class MethodComparator
         return $parent_method_id !== null
             && $this->codebase->methods->hasStorage($parent_method_id)
             && $this->codebase->methods->getStorage($parent_method_id) === $this->guide_method_storage;
+    }
+
+    /**
+     * An override may lower or drop the lower bound of a method template (`@template U super Cat`), but not raise it
+     * or add one: it must take each type the parent method's template may be. The templates of the two methods
+     * correspond by position; one the parent method lacks is not compared. The lower bounds may name the templates of
+     * the classes declaring the methods, which the class compared (one using a trait, or inheriting the method) binds.
+     */
+    private function compareTemplateLowerBounds(): void
+    {
+        $codebase = $this->codebase;
+        $called_class_storage = $codebase->classlike_storage_provider->get($this->implementer_called_class_name);
+        $method_id = new MethodIdentifier(
+            $called_class_storage->name,
+            strtolower((string) $this->implementer_method_storage->cased_name),
+        );
+        // `self` and `parent` of a trait are those of the class using it, `static<...>` has the type arguments of the
+        // class declaring it
+        $bind = static function (
+            ClassLikeStorage $class_storage,
+            Union $type,
+        ) use (
+            $codebase,
+            $called_class_storage,
+            $method_id,
+        ): Union {
+            self::transformTemplates(
+                $codebase,
+                $called_class_storage,
+                $class_storage->name,
+                $type,
+                $called_class_storage->name,
+                $called_class_storage->name,
+                $called_class_storage->final,
+            );
+
+            if ($class_storage->is_trait) {
+                $class_storage = $codebase->classlike_storage_provider->get(
+                    $codebase->methods->getAppearingMethodId($method_id)->fq_class_name
+                        ?? $called_class_storage->name,
+                );
+            }
+
+            return TypeExpander::expandUnion(
+                $codebase,
+                $type,
+                $class_storage->name,
+                $called_class_storage->name,
+                $class_storage->parent_class,
+                true,
+                false,
+                $called_class_storage->final,
+            );
+        };
+        // the templates written in the docblocks, not those a conditional return type generates, by position
+        $guide_templates = [];
+
+        foreach ($this->guide_method_storage->template_types ?? [] as $template_name => $_) {
+            if (!str_starts_with($template_name, 'TGeneratedFromParam')) {
+                $guide_templates[] = $template_name;
+            }
+        }
+
+        $offset = 0;
+
+        foreach ($this->implementer_method_storage->template_types ?? [] as $template_name => $type_map) {
+            if (str_starts_with($template_name, 'TGeneratedFromParam')) {
+                continue;
+            }
+
+            $guide_template = $guide_templates[$offset++] ?? null;
+            $lower_bound = $codebase->type_template_lower_bounds->get(array_key_first($type_map), $template_name);
+
+            if ($lower_bound === null || $guide_template === null) {
+                continue;
+            }
+
+            $lower_bound = $bind($this->implementer_classlike_storage, $lower_bound);
+            $guide_lower_bound = $codebase->type_template_lower_bounds->get(
+                array_key_first($this->guide_method_storage->template_types[$guide_template] ?? []) ?? '',
+                $guide_template,
+            );
+
+            if ($guide_lower_bound !== null) {
+                $guide_lower_bound = $bind($this->guide_classlike_storage, $guide_lower_bound);
+
+                if (LowerBoundProof::isContainedBy($codebase, $lower_bound, $guide_lower_bound)) {
+                    continue;
+                }
+            }
+
+            IssueBuffer::maybeAdd(
+                new MethodSignatureMismatch(
+                    'Template ' . $template_name . ' of method ' . $this->cased_implementer_method_id
+                        . ' has the lower bound ' . $lower_bound->getId() . ', '
+                        . ($guide_lower_bound === null
+                            ? 'but the corresponding template of parent method ' . $this->cased_guide_method_id
+                                . ' has no lower bound'
+                            : 'which is not within the lower bound ' . $guide_lower_bound->getId()
+                                . ' of the corresponding template of parent method ' . $this->cased_guide_method_id),
+                    $this->code_location,
+                ),
+                $this->suppressed_issues + $called_class_storage->suppressed_issues,
+            );
+        }
     }
 
     /**
