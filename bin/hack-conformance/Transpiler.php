@@ -116,8 +116,6 @@ final class Transpiler
         'true', 'false', 'null',
     ];
 
-    private const TRIVIA = ['whitespace', 'end_of_line', 'single_line_comment', 'delimited_comment'];
-
     /** @var array<string, array<string, mixed>> classes by lowercase name */
     private array $classes = [];
 
