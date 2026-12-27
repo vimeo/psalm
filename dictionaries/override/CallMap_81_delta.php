@@ -6219,7 +6219,7 @@ return array (
       'old' => 
       array (
         0 => 'false|string',
-        'document' => 'DOMDocument',
+        'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
       ),
       'new' => 
       array (
