@@ -917,7 +917,7 @@ final class AssignmentAnalyzer
             );
         }
 
-        NarrowedTaints::forgetWrittenBy($root_expr, $context);
+        NarrowedTaints::forgetWrittenBy($root_expr, $context, $statements_analyzer);
 
         if ($assign_value) {
             if ($var_id && $assign_value instanceof PhpParser\Node\Expr\Closure) {
@@ -2393,6 +2393,8 @@ final class AssignmentAnalyzer
             return true;
         }
 
+        NarrowedTaints::bindTo($stmt->expr, $statements_analyzer);
+
         if ($lhs_var_id === null || $rhs_var_id === null) {
             NarrowedTaints::forgetAll($context);
 
@@ -3080,7 +3082,7 @@ final class AssignmentAnalyzer
         // a condition holding the call is then known to assign the argument (see FormulaGenerator::getAssignedVarIds())
         $statements_analyzer->node_data->markWrittenByReference($stmt);
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt);
-        NarrowedTaints::forgetWrittenBy($stmt, $context);
+        NarrowedTaints::forgetWrittenBy($stmt, $context, $statements_analyzer);
 
         $source = $statements_analyzer->getSource();
 

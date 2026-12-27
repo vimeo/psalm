@@ -13,6 +13,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
+use function explode;
 use function is_string;
 use function str_contains;
 use function str_ends_with;
@@ -73,7 +74,7 @@ final class NarrowedTaints
     }
 
     /**
-     * Whether an array holding what is read at $key is a reference, or has one, as a static variable has: a write
+     * Whether an array holding what is read at $key is a reference, or may have one, as a static variable has: a write
      * through the other one doesn't change the type of $key
      *
      * @psalm-capabilities read-props
@@ -83,8 +84,15 @@ final class NarrowedTaints
         Context $context,
         StatementsAnalyzer $statements_analyzer,
     ): bool {
+        if ($statements_analyzer->has_reference_to_unknown_variable
+            || $statements_analyzer->isCapturedByReference(explode('[', $key, 2)[0])
+        ) {
+            return true;
+        }
+
         foreach ([
             $context->references_in_scope,
+            $context->references_to_external_scope,
             $context->referenced_counts,
             $statements_analyzer->byref_uses,
         ] as $references) {
@@ -113,20 +121,69 @@ final class NarrowedTaints
     }
 
     /**
-     * Forgets what checks said of the items in scope if $expr is written and can be any variable, or an item of any:
-     * `$$name`, `$GLOBALS['a']`
+     * Forgets what checks said of the items in scope if $expr is written and can be any variable, or an item of any, as
+     * the value variable of a `foreach` by reference is
      *
      * @psalm-capabilities read-props|write-props
      */
-    public static function forgetWrittenBy(Expr $expr, Context $context): void
+    public static function forgetWrittenBy(
+        Expr $expr,
+        Context $context,
+        StatementsAnalyzer $statements_analyzer,
+    ): void {
+        $root = self::getRootVariable($expr);
+
+        if ($root === null) {
+            return;
+        }
+
+        $var_id = is_string($root->name) ? '$' . $root->name : null;
+
+        if (self::isUnknownVariable($root)
+            || ((isset($context->references_to_external_scope[$var_id])
+                    || isset($statements_analyzer->foreach_references[$var_id]))
+                // a parameter, a global or a captured variable is bound to one variable, not to an item in scope
+                && !isset($context->by_ref_param_out_nodes[$var_id])
+                && !isset($context->captured_by_ref[$var_id]))
+        ) {
+            self::forgetAll($context);
+        }
+    }
+
+    /**
+     * No check of an item is kept once a variable is bound to $expr, if it can be any variable: writes to it don't tell
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    public static function bindTo(Expr $expr, StatementsAnalyzer $statements_analyzer): void
+    {
+        $root = self::getRootVariable($expr);
+
+        if ($root !== null && self::isUnknownVariable($root)) {
+            $statements_analyzer->has_reference_to_unknown_variable = true;
+        }
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function getRootVariable(Expr $expr): ?Variable
     {
         while ($expr instanceof ArrayDimFetch) {
             $expr = $expr->var;
         }
 
-        if ($expr instanceof Variable && (!is_string($expr->name) || $expr->name === 'GLOBALS')) {
-            self::forgetAll($context);
-        }
+        return $expr instanceof Variable ? $expr : null;
+    }
+
+    /**
+     * Whether it is `$$name` or an item of `$GLOBALS`
+     *
+     * @psalm-mutation-free
+     */
+    private static function isUnknownVariable(Variable $root): bool
+    {
+        return !is_string($root->name) || $root->name === 'GLOBALS';
     }
 
     /**

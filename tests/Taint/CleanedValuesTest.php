@@ -653,7 +653,8 @@ final class CleanedValuesTest extends TestCase
             if (!strpbrk($a, "<>\"\'")) { echo $a["b"]; } // TaintedHtml, TaintedTextWithQuotes
             if (preg_match("/[^a-z]/", $a) === 0) { echo $a; }
             if (strpbrk($a, "<>\"\'`") === false) { echo $a; }
-            if (!preg_match("/[^a-z]/", (string) $_GET["b"])) { echo "b"; }
+            $b = (string) $_GET["b"];
+            if (!preg_match("/[^a-z]/", $b)) { echo $b; }
         ', '7.4'];
 
         yield 'the keys of an array whose characters are replaced' => ['<?php
@@ -682,6 +683,75 @@ final class CleanedValuesTest extends TestCase
 
             echo str_replace(["<", ">", "\"", "\'", "`"], "", (string) $_GET["a"]);
             echo preg_replace("/[^a-z]/", "", $_GET["a"]);
+            foreach (preg_replace("/[^a-z]+/", "", $_GET) as $key => $_) { echo $key; } // TaintedHtml, TaintedTextWithQuotes
+            foreach (preg_replace("/[^a-z]/i", "", $_GET) as $key => $_) { echo $key; } // TaintedHtml, TaintedTextWithQuotes
+
+            /**
+             * @template T of string
+             * @param T $a
+             */
+            function template(string $a): void {
+                echo str_replace(["<", ">", "\"", "\'", "`"], "", $a);
+            }
+            template((string) $_GET["a"]);
+        '];
+
+        yield 'an item written through a reference' => ['<?php
+            function value(): void {
+                $a = $_GET;
+                foreach ($a as &$value) {
+                    if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                        echo $a["k"];
+                        $value = $_POST["b"];
+                        echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                    }
+                }
+                $value = "";
+                if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    $value = $_POST["b"];
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function register(callable $f): void {
+                $GLOBALS["f"] = $f;
+            }
+            function closure(): void {
+                $a = $_GET;
+                register(function () use (&$a): void { $a["k"] = $_POST["b"]; });
+                if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    ($GLOBALS["f"])();
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function fill(): void {
+                global $global;
+                $global["k"] = (string) $_GET["b"];
+            }
+            /** @param array<string, string> $a */
+            function parameter(array &$a): void {
+                $a["k"] = (string) $_GET["a"];
+                if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    fill();
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            $global = [];
+            parameter($global);
+            function unknown(string $name): void {
+                $a = $_GET;
+                $b = &$$name;
+                if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    $b = $_POST;
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function bound(string $name): void {
+                $a = $_GET;
+                if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    global $$name;
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
         '];
 
         yield 'a scheme whose colon is an entity' => ['<?php
