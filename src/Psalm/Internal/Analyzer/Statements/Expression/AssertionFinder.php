@@ -58,6 +58,7 @@ use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
 use Psalm\Node\Expr\BinaryOp\VirtualNotIdentical;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualPropertyFetch;
+use Psalm\Node\VirtualNode;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Any;
 use Psalm\Storage\Assertion\ArrayKeyExists;
@@ -6016,9 +6017,11 @@ final class AssertionFinder
         $left_type = $source->node_data->getType($conditional->left);
         $right_type = $source->node_data->getType($conditional->right);
 
-        // an operand that writes a variable may change what the other one is
+        // the negation of a condition builds the opposite comparison, and an operand that writes a variable may change
+        // what the other one is
         if ($left_type === null
             || $right_type === null
+            || $conditional instanceof VirtualNode
             || FormulaGenerator::getAssignedVarIds($conditional, $this_class_name, $source->node_data) !== []
         ) {
             return;
