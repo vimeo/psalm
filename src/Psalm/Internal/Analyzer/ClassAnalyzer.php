@@ -3537,7 +3537,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $comments = $stmt->getComments();
 
-        if ($comments) {
+        if ($comments !== []) {
             $start = $comments[0]->getStartFilePos();
         }
 

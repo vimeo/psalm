@@ -14831,6 +14831,37 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:36 - Cannot access protected property B::$prop from context C',
             ],
+            'protectedPropertyOfAClassWhoseParentIsMissingReadInAConstructor' => [
+                'code' => '<?php
+                    final class Comment extends Missing {
+                        protected string $uri = "";
+                    }
+
+                    final class Note {
+                        protected string $to;
+                        public function __construct(Comment $comment) {
+                            $this->to = $comment->uri;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:41',
+                'error_levels' => ['UndefinedClass', 'MissingDependency', 'UnanalyzedCode'],
+            ],
+            'protectedPropertyOfAClassWhoseParentIsMissingWrittenInAConstructor' => [
+                'code' => '<?php
+                    final class Comment extends Missing {
+                        protected string $uri = "";
+                    }
+
+                    final class Note {
+                        protected string $to;
+                        public function __construct(Comment $comment) {
+                            $comment->uri = "a";
+                            $this->to = "b";
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29',
+                'error_levels' => ['UndefinedClass', 'MissingDependency', 'UnanalyzedCode'],
+            ],
             'privatePropertyOfATraitIsInaccessibleFromAnotherClassUsingIt' => [
                 'code' => '<?php
                     trait T
