@@ -7678,6 +7678,44 @@ final class CallableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RedundantCondition'],
             ],
+            'xmlHandlersNamedAfterMethodsOfTheObjectOfTheParser' => [
+                'code' => '<?php
+                    final class Reader {
+                        public function parse(string $xml): void {
+                            $parser = xml_parser_create();
+                            xml_set_object($parser, $this);
+                            xml_set_element_handler($parser, "onStart", "onEnd");
+                            xml_set_character_data_handler($parser, "onData");
+                            xml_parse($parser, $xml);
+                        }
+
+                        public function onStart(XMLParser $parser, string $name): void {}
+                        public function onEnd(XMLParser $parser, string $name): void {}
+                        public function onData(XMLParser $parser, string $data): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+                'php_version' => '8.3',
+            ],
+            'xmlHandlersNamedAfterMethodsOfTheObjectOfTheParserWithPhp84' => [
+                'code' => '<?php
+                    final class Reader {
+                        public function parse(string $xml): void {
+                            $parser = xml_parser_create();
+                            xml_set_object($parser, $this);
+                            xml_set_element_handler($parser, "onStart", "onEnd");
+                            xml_set_character_data_handler($parser, "onData");
+                            xml_parse($parser, $xml);
+                        }
+
+                        public function onStart(XMLParser $parser, string $name): void {}
+                        public function onEnd(XMLParser $parser, string $name): void {}
+                        public function onData(XMLParser $parser, string $data): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+                'php_version' => '8.4',
+            ],
             'nativeFunctionNameGivenForAStringOrACallable' => [
                 'code' => '<?php
                     /** @param callable(string, string):bool|string|null $c */
@@ -13003,6 +13041,57 @@ final class CallableTest extends TestCase
                         }
                     }',
                 'error_message' => 'expects a public static callable, but a non-static callable provided',
+            ],
+            'xmlHandlerNamingNeitherAFunctionNorAMethodOfTheClass' => [
+                'code' => '<?php
+                    final class Reader {
+                        public function parse(string $xml): void {
+                            $parser = xml_parser_create();
+                            xml_set_character_data_handler($parser, "onDatta");
+                            xml_parse($parser, $xml);
+                        }
+
+                        public function onData(XMLParser $parser, string $data): void {}
+                    }',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:69',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'methodNameGivenToAUserFunctionNamedAsAnXmlOne' => [
+                'code' => '<?php
+                    function xml_set_mine(callable $handler): void { $handler("a"); }
+
+                    final class Reader {
+                        public function parse(): void {
+                            xml_set_mine("onData");
+                        }
+
+                        public function onData(string $data): void { echo $data; }
+                    }',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'xmlHandlerNamingAMissingFunctionOutsideAClass' => [
+                'code' => '<?php
+                    $parser = xml_parser_create();
+                    xml_set_element_handler($parser, "onStart", null);',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:54',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'xmlHandlerNamingAMissingMethodInAPair' => [
+                'code' => '<?php
+                    final class Reader {
+                        public function parse(string $xml): void {
+                            $parser = xml_parser_create();
+                            xml_set_character_data_handler($parser, [$this, "onData"]);
+                            xml_parse($parser, $xml);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
             'nonStaticSessionHandlerNamedByAParentClass' => [
                 'code' => '<?php
