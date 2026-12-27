@@ -547,6 +547,7 @@ final class UnionTypeComparator
                 // a closure that only what it returns, which is unknown, keeps from the `callable(T): bool` of a
                 // `(callable(T): bool)|T` is that callable, not an item
                 if (($input_type_part instanceof TCallable || $input_type_part instanceof TClosure)
+                    && ($input_type_part->return_type === null || $input_type_part->return_type->hasMixed())
                     && array_any(
                         $failed_results,
                         static fn(TypeComparisonResult $result): bool => $result->type_coerced_from_mixed === true,
