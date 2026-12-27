@@ -3174,7 +3174,33 @@ final class AssignmentAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-            self::assignArrayItemByRef($statements_analyzer, $stmt, $by_ref_out_type, $context);
+            $item_out_type = $by_ref_out_type;
+
+            if (!$out_type_holds_value
+                && ($arg_type = $statements_analyzer->node_data->getType($stmt)) !== null
+                && $arg_type->parent_nodes
+            ) {
+                $item_id = ExpressionIdentifier::getExtendedVarId(
+                    $stmt,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                ) ?? 'array item';
+
+                $item_out_type = $item_out_type->addParentNodes(
+                    $statements_analyzer->data_flow_graph && $statements_analyzer->taint_flow_graph
+                        ? $statements_analyzer->taint_flow_graph->changeParameters(
+                            $statements_analyzer->data_flow_graph,
+                            $arg_type->parent_nodes,
+                            DataFlowNode::getForAssignment(
+                                $item_id . ' after a call',
+                                new CodeLocation($statements_analyzer, $stmt),
+                            ),
+                        )
+                        : $arg_type->parent_nodes,
+                );
+            }
+
+            self::assignArrayItemByRef($statements_analyzer, $stmt, $item_out_type, $context);
         }
 
         if ($var_id) {

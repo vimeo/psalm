@@ -17113,6 +17113,16 @@ final class TaintTest extends TestCase
                     read_value($values["read"]);
                     echo $values["other"];',
             ],
+            'noTaintOnArrayItemOverwrittenByRefInAnalyzedFunction' => [
+                'code' => '<?php // --taint-analysis
+                    function clear_value(string &$value): void {
+                        $value = "";
+                    }
+
+                    $values = ["k" => (string) $_GET["b"]];
+                    clear_value($values["k"]);
+                    echo $values["k"];',
+            ],
             'dontTaintACurlOptionArrayEntryNotChoosingTheDestinationNorWrittenIntoTheRequest' => [
                 'code' => '<?php // --taint-analysis
                     $value = (string) $_GET["value"];
@@ -45777,6 +45787,26 @@ final class TaintTest extends TestCase
                     $values = ["read" => ""];
                     read_value($values["read"]);
                     echo $values["read"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintKeptOnArrayItemPassedByRefToCallable' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param callable(string &):void $load */
+                    function arrayItem(callable $load): void {
+                        $a = ["k" => (string) $_GET["b"]];
+                        $load($a["k"]);
+                        echo $a["k"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintKeptOnDynamicArrayItemPassedByRefToCallable' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param callable(string &):void $load */
+                    function arrayItem(callable $load, string $k): void {
+                        $a = [$k => (string) $_GET["b"]];
+                        $load($a[$k]);
+                        echo $a[$k];
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'taintStaticPropertyPassedByRef' => [
