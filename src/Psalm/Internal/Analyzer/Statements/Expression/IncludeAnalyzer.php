@@ -17,7 +17,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
-use Psalm\Internal\Codebase\NarrowedTaints;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -379,9 +378,9 @@ final class IncludeAnalyzer
     }
 
     /**
-     * A file that is not analyzed may read and write every variable of the scope including it, and fill the arrays it
-     * has empty: reading their items gives values Psalm doesn't know, while appending to them still builds on the empty
-     * array. A superglobal can only be put back to its usual type.
+     * A file that is not analyzed may read every variable of the scope including it, and fill the arrays it has empty:
+     * reading their items gives values Psalm doesn't know, while appending to them still builds on the empty array. A
+     * superglobal can only be put back to its usual type.
      */
     private static function markScopeSeenByUnanalyzedFile(
         StatementsAnalyzer $statements_analyzer,
@@ -389,7 +388,6 @@ final class IncludeAnalyzer
         Context $context,
     ): void {
         $statements_analyzer->markVariablesInScopeUsed($context);
-        NarrowedTaints::forgetAll($context);
 
         foreach ($context->vars_in_scope as $var_id => $type) {
             if (!$type->isEmptyArray()) {
