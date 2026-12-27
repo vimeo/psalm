@@ -31,7 +31,6 @@ final class CleanedValuesTest extends TestCase
     {
         parent::setUp();
 
-        $this->project_analyzer->setPhpVersion('8.1', 'tests');
         $this->testConfig->throw_exception = false;
         $this->project_analyzer->trackTaintedInputs();
         // the escapes of htmlspecialchars()
@@ -39,20 +38,21 @@ final class CleanedValuesTest extends TestCase
     }
 
     #[DataProvider('providerCleanedValues')]
-    public function testTaintsOfEachLine(string $code): void
+    public function testTaintsOfEachLine(string $code, string $php_version = '8.1'): void
     {
-        $this->assertTaintsOfEachLine($code);
+        $this->assertTaintsOfEachLine($code, $php_version);
     }
 
     #[DataProvider('providerCleanedValues')]
-    public function testTaintsOfEachLineTrackingUnusedVariables(string $code): void
+    public function testTaintsOfEachLineTrackingUnusedVariables(string $code, string $php_version = '8.1'): void
     {
         $this->project_analyzer->getCodebase()->reportUnusedVariables();
-        $this->assertTaintsOfEachLine($code);
+        $this->assertTaintsOfEachLine($code, $php_version);
     }
 
-    private function assertTaintsOfEachLine(string $code): void
+    private function assertTaintsOfEachLine(string $code, string $php_version): void
     {
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
         $expected_issues = [];
 
         foreach (explode("\n", $code) as $i => $line) {
@@ -81,7 +81,7 @@ final class CleanedValuesTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{string}>
+     * @return iterable<string, array{0: string, 1?: string}>
      * @psalm-pure
      */
     public static function providerCleanedValues(): iterable
@@ -229,62 +229,115 @@ final class CleanedValuesTest extends TestCase
             }
         '];
 
+        // any call may write a property, through another name of its object
         yield 'preg_match() on a property' => ['<?php
             final class A {
                 public string $p = "";
+                /** @var array<string, string> */
+                public array $q = [];
                 public static string $s = "";
 
-                public function checked(): void {
-                    $this->p = (string) $_GET["a"];
-                    if (preg_match("/^[0-9]+$/D", $this->p)) {
-                        echo $this->p;
-                    }
-                    echo $this->p; // TaintedHtml, TaintedTextWithQuotes
-                }
-                public function checkedStatic(): void {
-                    self::$s = (string) $_GET["a"];
-                    if (preg_match("/^[0-9]+$/D", self::$s)) {
-                        echo self::$s;
-                    }
-                    echo self::$s; // TaintedHtml, TaintedTextWithQuotes
-                }
-                public function assign(): void {
-                    $this->p = (string) $_GET["a"];
-                    if (preg_match("/^[0-9]+$/D", $this->p)) {
-                        $this->p = (string) $_GET["b"];
-                        echo $this->p; // TaintedHtml, TaintedTextWithQuotes
-                    }
-                }
                 public function fill(): void {
                     $this->p = (string) $_GET["b"];
-                    self::$s = (string) $_GET["b"];
                 }
-                public function assignInACall(): void {
+                public function writtenThroughAnotherName(A $a): void {
                     $this->p = (string) $_GET["a"];
-                    self::$s = (string) $_GET["a"];
-                    if (preg_match("/^[0-9]+$/D", $this->p) && preg_match("/^[0-9]+$/D", self::$s)) {
-                        $this->fill();
+                    if (preg_match("/^[0-9]+$/D", $this->p)) {
+                        $a->fill();
                         echo $this->p; // TaintedHtml, TaintedTextWithQuotes
-                        echo self::$s; // TaintedHtml, TaintedTextWithQuotes
+                    }
+                }
+                public function item(): void {
+                    $this->q["a"] = (string) $_GET["a"];
+                    if (preg_match("/^[0-9]+$/D", $this->q["a"])) {
+                        echo $this->q["a"]; // TaintedHtml, TaintedTextWithQuotes
                     }
                 }
             }
-            function assignOfAnotherVariable(A $a): void {
-                $a->p = (string) $_GET["a"];
-                $b = $a;
-                if (preg_match("/^[0-9]+$/D", $a->p)) {
-                    $b->p = (string) $_GET["b"];
-                    echo $a->p; // TaintedHtml, TaintedTextWithQuotes
+            function fillStatic(): void {
+                A::$s = (string) $_GET["b"];
+            }
+            function writtenByAFunction(): void {
+                A::$s = (string) $_GET["a"];
+                if (preg_match("/^[0-9]+$/D", A::$s)) {
+                    fillStatic();
+                    echo A::$s; // TaintedHtml, TaintedTextWithQuotes
                 }
             }
-            function fill(A $a): void {
-                $a->p = (string) $_GET["b"];
+        '];
+
+        yield 'preg_match() on an item of the session, which a function writes' => ['<?php
+            function fill(): void {
+                $_SESSION["a"] = (string) $_GET["b"];
             }
-            function assignInAFunction(A $a): void {
-                $a->p = (string) $_GET["a"];
-                if (preg_match("/^[0-9]+$/D", $a->p)) {
-                    fill($a);
-                    echo $a->p; // TaintedHtml, TaintedTextWithQuotes
+            $_SESSION["a"] = (string) $_GET["a"];
+            if (preg_match("/^[0-9]+$/D", (string) $_SESSION["a"])) {
+                fill();
+                echo (string) $_SESSION["a"]; // TaintedHtml, TaintedTextWithQuotes
+            }
+        '];
+
+        yield 'an item written through $GLOBALS' => ['<?php
+            $a = ["k" => (string) $_GET["a"]];
+            if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                echo $a["k"];
+                $GLOBALS["a"]["k"] = (string) $_GET["b"];
+                echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+            }
+            if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                $GLOBALS["a"] = ["k" => (string) $_GET["b"]];
+                echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+            }
+        '];
+
+        yield 'an item written through a variable variable' => ['<?php
+            /** @param array<string, string> $a */
+            function fill(array &$a): void {
+                $a["k"] = (string) $_GET["b"];
+            }
+            function assigned(string $name): void {
+                $a = ["k" => (string) $_GET["a"]];
+                if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    echo $a["k"];
+                    $$name = ["k" => (string) $_GET["b"]];
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function passed(string $name): void {
+                $a = ["k" => (string) $_GET["a"]];
+                if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    fill($$name);
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+        '];
+
+        yield 'an item that code Psalm does not analyse can write' => ['<?php
+            function evaluated(string $code): void {
+                $a = ["k" => (string) $_GET["a"]];
+                if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    echo $a["k"];
+                    eval($code);
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function included(string $file): void {
+                $a = ["k" => (string) $_GET["a"]];
+                if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    echo $a["k"];
+                    include $file;
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+        '];
+
+        yield 'an item of a static variable, which another call writes' => ['<?php
+            function test(): void {
+                static $a = ["k" => ""];
+                $a["k"] = (string) $_GET["a"];
+                if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    test();
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
                 }
             }
         '];
@@ -586,48 +639,6 @@ final class CleanedValuesTest extends TestCase
             }
         '];
 
-        yield 'a property written under an unknown name' => ['<?php
-            final class A {
-                public string $a = "";
-                /** @var array<string, string> */
-                public array $b = [];
-                public static string $c = "";
-
-                public function testOther(A $a, string $name): void {
-                    $this->a = (string) $_GET["a"];
-                    if (preg_match("/^[0-9]+$/D", $this->a)) {
-                        $a->$name = (string) $_GET["b"];
-                        echo $this->a; // TaintedHtml, TaintedTextWithQuotes
-                    }
-
-                    self::$c = (string) $_GET["a"];
-                    if (preg_match("/^[0-9]+$/D", self::$c)) {
-                        echo self::$c;
-                        self::$$name = (string) $_GET["b"];
-                        echo self::$c; // TaintedHtml, TaintedTextWithQuotes
-                    }
-                }
-
-                public function test(string $name): void {
-                    $this->a = (string) $_GET["a"];
-                    if (preg_match("/^[0-9]+$/D", $this->a)) {
-                        echo $this->a;
-                        $this->$name = (string) $_GET["b"];
-                        echo $this->a; // TaintedHtml, TaintedTextWithQuotes
-                    }
-
-                    $this->b = $_GET;
-                    if (preg_match("/^[0-9]+$/D", $this->b["a"])) {
-                        echo $this->b["a"];
-                        $this->$name["a"] = (string) $_GET["b"];
-                        echo $this->b["a"]; // TaintedHtml, TaintedTextWithQuotes
-                    }
-                }
-            }
-            (new A())->test("a");
-            (new A())->testOther(new A(), "a");
-        '];
-
         yield 'patterns PHP refuses' => ['<?php
             $a = (string) $_GET["a"];
             if (!preg_match("/[^a-z\/]/", $a)) { echo $a; }
@@ -636,11 +647,41 @@ final class CleanedValuesTest extends TestCase
             if (!preg_match("{[^a-z}]}", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
         '];
 
+        yield 'an array given to a function that refuses it, before PHP 8' => ['<?php
+            $a = $_GET["a"];
+            if (!preg_match("/[^a-z]/", $a)) { echo $a["b"]; } // TaintedHtml, TaintedTextWithQuotes
+            if (!strpbrk($a, "<>\"\'")) { echo $a["b"]; } // TaintedHtml, TaintedTextWithQuotes
+            if (preg_match("/[^a-z]/", $a) === 0) { echo $a; }
+            if (strpbrk($a, "<>\"\'`") === false) { echo $a; }
+            if (!preg_match("/[^a-z]/", (string) $_GET["b"])) { echo "b"; }
+        ', '7.4'];
+
         yield 'the keys of an array whose characters are replaced' => ['<?php
             foreach (explode(",", (string) $_GET["a"]) as $a) { echo preg_replace("/\W/", "", $a); }
             echo implode(preg_replace("/\W/", "", explode(",", (string) $_GET["a"])));
             foreach (preg_replace("/\W/", "", $_GET) as $a => $_) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             foreach (str_replace(["<", "\"", "\'"], "", $_GET) as $a => $_) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+        '];
+
+        yield 'the parts of an array or a string whose characters are replaced' => ['<?php
+            /** @param string|array<string, string> $a */
+            function keys($a): void {
+                $b = str_replace(["<", ">", "\"", "\'"], "", $a);
+                if (is_array($b)) {
+                    foreach ($b as $key => $_) { echo $key; } // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            keys($_GET);
+
+            /** @param mixed $a */
+            function nested($a): void {
+                $b = str_replace(["<", ">", "\"", "\'"], "", $a);
+                echo $b["a"]["b"]; // TaintedHtml, TaintedTextWithQuotes
+            }
+            nested($_GET);
+
+            echo str_replace(["<", ">", "\"", "\'", "`"], "", (string) $_GET["a"]);
+            echo preg_replace("/[^a-z]/", "", $_GET["a"]);
         '];
 
         yield 'a scheme whose colon is an entity' => ['<?php

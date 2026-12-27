@@ -9,6 +9,7 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\NarrowedTaints;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\ImpureFunctionCall;
@@ -72,5 +73,8 @@ final class EvalAnalyzer
 
         $context->check_classes = false;
         $context->check_variables = false;
+
+        // the evaluated code can write any variable
+        NarrowedTaints::forgetAll($context);
     }
 }
