@@ -70,6 +70,7 @@ use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
@@ -549,7 +550,7 @@ final class ArgumentAnalyzer
             );
         }
 
-        // only read for a mixed argument, so it is expanded on demand
+        // expanded on demand, as few arguments need it
         $signature_type = $function_param->signature_type;
         $fleshed_out_signature_type = $signature_type
             ? static fn(): Union => TypeExpander::expandUnion(
@@ -2048,10 +2049,7 @@ final class ArgumentAnalyzer
      */
     private static function castsToANumericString(Union $input_type, Union $param_type, Union $signature_type): bool
     {
-        $signature_atomic_types = $signature_type->getAtomicTypes();
-        unset($signature_atomic_types['null']);
-
-        if (count($signature_atomic_types) !== 1 || !isset($signature_atomic_types['string'])) {
+        if (!$signature_type->isSingleAndMaybeNullable() || !isset($signature_type->getAtomicTypes()['string'])) {
             return false;
         }
 
@@ -2061,14 +2059,23 @@ final class ArgumentAnalyzer
             }
         }
 
+        $has_number = false;
+
         foreach ($input_type->getAtomicTypes() as $input_atomic_type) {
+            // a null or a false next to a number is reported on its own
+            if ($input_atomic_type instanceof TNull || $input_atomic_type instanceof TFalse) {
+                continue;
+            }
+
             // a numeric string already fits, so a union with one only possibly mismatches
             if (!$input_atomic_type instanceof TInt && !$input_atomic_type instanceof TFloat) {
                 return false;
             }
+
+            $has_number = true;
         }
 
-        return true;
+        return $has_number;
     }
 
     /**

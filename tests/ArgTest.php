@@ -3079,6 +3079,36 @@ final class ArgTest extends TestCase
                     numeric(1.5);',
                 'error_message' => 'InvalidScalarArgument',
             ],
+            'nullableIntForANativeStringDocumentedNumericStringIsAScalarMismatch' => [
+                'code' => '<?php
+                    /** @param numeric-string $number */
+                    function numeric(string $number): void { echo $number; }
+
+                    function f(?int $i): void {
+                        numeric($i);
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33 - Argument 1 of '
+                    . 'numeric expects numeric-string, but int|null provided',
+            ],
+            'intOrFalseForANativeStringDocumentedNumericStringIsAScalarMismatch' => [
+                'code' => '<?php
+                    /** @param numeric-string $number */
+                    function numeric(string $number): void { echo $number; }
+
+                    function f(string $file): void {
+                        numeric(filesize($file));
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33 - Argument 1 of '
+                    . 'numeric expects numeric-string, but false|int provided',
+            ],
+            'nullForANativeStringDocumentedNumericStringIsInvalid' => [
+                'code' => '<?php
+                    /** @param numeric-string $number */
+                    function numeric(string $number): void { echo $number; }
+
+                    numeric(null);',
+                'error_message' => 'NullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+            ],
             'boolForANativeStringDocumentedNumericStringIsInvalid' => [
                 'code' => '<?php
                     /** @param numeric-string $number */
