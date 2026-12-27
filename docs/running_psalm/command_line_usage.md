@@ -60,6 +60,18 @@ is preserved between runs.
 
 Running them together (e.g. `--threads=8 --diff`) will result in the fastest possible Psalm run.
 
+## Memory limit
+
+Psalm runs without a memory limit unless you give one with `--memory-limit` or the `PSALM_MEMORY_LIMIT` environment variable:
+
+```bash
+export PSALM_MEMORY_LIMIT=4G
+./vendor/bin/psalm                   # 4G
+./vendor/bin/psalm --memory-limit=8G # 8G, the option wins
+```
+
+The limit applies to each process, so a run with N workers can use more than that in total. `--use-ini-defaults` ignores the variable.
+
 ## Testing what Psalm reports
 
 `--test` tests a plugin, stubs or a config against fixtures: PHP files that say which types and errors Psalm has to find in them. Put them into `fixtures/` next to the config:
