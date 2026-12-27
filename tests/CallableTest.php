@@ -7663,6 +7663,25 @@ final class CallableTest extends TestCase
                 'ignored_issues' => ['DeprecatedFunction'],
                 'php_version' => '8.3',
             ],
+            'xmlHandlersNamedAfterMethodsOfTheObjectOfTheParserWithPhp84' => [
+                'code' => '<?php
+                    final class Reader {
+                        public function parse(string $xml): void {
+                            $parser = xml_parser_create();
+                            xml_set_object($parser, $this);
+                            xml_set_element_handler($parser, "onStart", "onEnd");
+                            xml_set_character_data_handler($parser, "onData");
+                            xml_parse($parser, $xml);
+                        }
+
+                        public function onStart(XMLParser $parser, string $name): void {}
+                        public function onEnd(XMLParser $parser, string $name): void {}
+                        public function onData(XMLParser $parser, string $data): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+                'php_version' => '8.4',
+            ],
             'nativeFunctionNameGivenForAStringOrACallable' => [
                 'code' => '<?php
                     /** @param callable(string, string):bool|string|null $c */
@@ -13001,6 +13020,21 @@ final class CallableTest extends TestCase
                         public function onData(XMLParser $parser, string $data): void {}
                     }',
                 'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:69',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'methodNameGivenToAUserFunctionNamedAsAnXmlOne' => [
+                'code' => '<?php
+                    function xml_set_mine(callable $handler): void { $handler("a"); }
+
+                    final class Reader {
+                        public function parse(): void {
+                            xml_set_mine("onData");
+                        }
+
+                        public function onData(string $data): void { echo $data; }
+                    }',
+                'error_message' => 'UndefinedFunction',
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
