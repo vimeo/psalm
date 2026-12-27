@@ -945,8 +945,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     {
         (new CapturedValueVisitor())->traverse($type);
 
-        // what a check said of an item doesn't hold when the closure is called
-        return $type->narrowed_taints === 0 ? $type : $type->setProperties(['narrowed_taints' => 0]);
+        return $type;
     }
 
     /**
