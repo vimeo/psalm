@@ -1290,6 +1290,33 @@ final class TryCatchTest extends TestCase
                         }
                     }',
             ],
+            'catchOfExceptionAfterThrowableIsReachableBeforePhp7' => [
+                'code' => '<?php
+                    /** @param callable $work */
+                    function run($work) {
+                        try {
+                            $work();
+                        } catch (Throwable $e) {
+                        } catch (Exception $e) {
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType'],
+                'php_version' => '5.6',
+            ],
+            'catchOfParseErrorAfterCompileErrorIsReachableBeforePhp73' => [
+                'code' => '<?php
+                    function run(callable $work): void {
+                        try {
+                            $work();
+                        } catch (CompileError $e) {
+                        } catch (ParseError $e) {
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.2',
+            ],
             'conditionHoldsAfterATryWhoseCatchBreaksEvenIfABranchThatThrowsChangedIt' => [
                 'code' => '<?php
                     final class File
@@ -4371,6 +4398,32 @@ final class TryCatchTest extends TestCase
                         }
                     }',
                 'error_message' => 'UnreachableCatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:34 - RuntimeException is already caught by the earlier catch of Exception',
+            ],
+            'catchOfExceptionAfterThrowableIsUnreachableFromPhp71' => [
+                'code' => '<?php
+                    function run(callable $work): void {
+                        try {
+                            $work();
+                        } catch (Throwable $e) {
+                        } catch (Exception $e) {
+                        }
+                    }',
+                'error_message' => 'UnreachableCatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34 - Exception is already caught by the earlier catch of Throwable',
+                'error_levels' => [],
+                'php_version' => '7.1',
+            ],
+            'catchOfParseErrorAfterCompileErrorIsUnreachableFromPhp73' => [
+                'code' => '<?php
+                    function run(callable $work): void {
+                        try {
+                            $work();
+                        } catch (CompileError $e) {
+                        } catch (ParseError $e) {
+                        }
+                    }',
+                'error_message' => 'UnreachableCatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34 - ParseError is already caught by the earlier catch of CompileError',
+                'error_levels' => [],
+                'php_version' => '7.3',
             ],
             'eachClassOfAMultiCatchIsCheckedAgainstTheEarlierCatches' => [
                 'code' => '<?php
