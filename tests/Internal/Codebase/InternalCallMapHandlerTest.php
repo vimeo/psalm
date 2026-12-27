@@ -299,6 +299,28 @@ final class InternalCallMapHandlerTest extends TestCase
         }
     }
 
+    /**
+     * Without the extension, which has no stub, no code can name the class
+     */
+    public function testXsltProcessorTransformsAnyDocumentObject(): void
+    {
+        /** @var array<string, array<string, array<string>>> $call_maps */
+        $call_maps = [
+            '7.0' => require dirname(__DIR__, 3) . '/dictionaries/CallMap_70.php',
+            '8.0' => require dirname(__DIR__, 3) . '/dictionaries/CallMap_80.php',
+            '8.5' => require dirname(__DIR__, 3) . '/dictionaries/CallMap_85.php',
+        ];
+
+        foreach ($call_maps as $version => $call_map) {
+            foreach (['transformtodoc', 'transformtouri', 'transformtoxml'] as $method) {
+                $signature = $call_map['xsltprocessor::' . $method];
+                $document = $signature['document'] ?? $signature['doc'] ?? null;
+
+                $this->assertSame('DOMNode|Dom\\Node|SimpleXMLElement', $document, "$method with PHP $version");
+            }
+        }
+    }
+
     public function testGetCallablesFromCallmapRemovesRwPrefixFromParameterNames(): void
     {
         $entries = InternalCallMapHandler::getCallablesFromCallMap('collator_sort'); // has &rw_array parameter as second parameter
