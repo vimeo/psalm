@@ -118,6 +118,62 @@ final class LibraryPhpVersionTest extends TestCase
         );
     }
 
+    public function testCodeTheAnalysedVersionDoesNotCompileIsNotReportedInATrait(): void
+    {
+        $this->analyzeWithLibrary(
+            '7.4',
+            'final class Settings {
+                public bool $debug = false;
+            }
+
+            const SETTINGS = new Settings();
+
+            interface HasLimit {
+                const LIMIT = 3;
+            }
+
+            trait Sized {
+                #[\Override]
+                final public const LIMIT = 3;
+
+                #[\DelayedTargetValidation]
+                #[\SensitiveParameter]
+                private int $level = 1;
+
+                public function limit(string $name): string {
+                    return (string) static::{$name};
+                }
+
+                public function level(): int {
+                    return $this->level;
+                }
+
+                /** @return static */
+                public function copy() {
+                    return clone($this, []);
+                }
+
+                /** @return \Closure(int): string */
+                public function replacer(): \Closure {
+                    return str_repeat("a", ?);
+                }
+
+                public function debug(): void {
+                    SETTINGS->debug = true;
+                }
+
+                public function __clone(): void {}
+            }',
+            'final class Collection implements \Lib\HasLimit {
+                use \Lib\Sized;
+            }
+
+            $collection = (new Collection())->copy();
+            $collection->debug();
+            echo $collection->limit("LIMIT") . $collection->level() . $collection->replacer()(2);',
+        );
+    }
+
     public function testNameReservedInTheNewestVersion(): void
     {
         $this->analyzeWithLibrary(

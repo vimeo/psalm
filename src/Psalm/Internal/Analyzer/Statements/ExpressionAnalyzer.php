@@ -57,7 +57,7 @@ use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
-use Psalm\Internal\PhpVisitor\Reflector\TypeHintResolver;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
@@ -941,6 +941,6 @@ final class ExpressionAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         return $codebase->analysis_php_version_id >= 8_00_00
-            || TypeHintResolver::getPhpVersionIdOfHints($codebase, $statements_analyzer->getFilePath()) >= 8_00_00;
+            || StatementsProvider::getPhpVersionIdOfFile($codebase, $statements_analyzer->getFilePath()) >= 8_00_00;
     }
 }

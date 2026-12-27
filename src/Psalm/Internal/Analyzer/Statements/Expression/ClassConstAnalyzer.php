@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\AmbiguousConstantInheritance;
@@ -349,7 +350,9 @@ final class ClassConstAnalyzer
 
         $statements_analyzer->node_data->setType($stmt, Type::getMixed());
 
-        if ($stmt->name instanceof PhpParser\Node\Expr && $codebase->analysis_php_version_id < 8_03_00) {
+        if ($stmt->name instanceof PhpParser\Node\Expr
+            && StatementsProvider::getPhpVersionIdOfFile($codebase, $statements_analyzer->getFilePath()) < 8_03_00
+        ) {
             IssueBuffer::maybeAdd(
                 new ParseError(
                     'Dynamically fetching class constants and enums requires PHP 8.3',
@@ -1236,7 +1239,8 @@ final class ClassConstAnalyzer
 
             if ($const_storage->stmt_location !== null
                 && $const_storage->final
-                && $codebase->analysis_php_version_id < 8_01_00
+                && StatementsProvider::getPhpVersionIdOfFile($codebase, $const_storage->stmt_location->file_path)
+                    < 8_01_00
             ) {
                 IssueBuffer::maybeAdd(
                     new ParseError(
@@ -1553,7 +1557,7 @@ final class ClassConstAnalyzer
 
             if ($const_storage->location
                 && $const_storage !== $interface_const_storage
-                && $codebase->analysis_php_version_id < 8_01_00
+                && StatementsProvider::getPhpVersionIdOfFile($codebase, $const_storage->location->file_path) < 8_01_00
             ) {
                 $interface_overrides[strtolower($interface)] = new OverriddenInterfaceConstant(
                     "{$class_storage->name}::{$const_name} cannot override constant from $interface",

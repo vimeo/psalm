@@ -50,6 +50,7 @@ use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Scanner\VarDocblockComment;
 use Psalm\Internal\Type\AtomicParts;
@@ -564,7 +565,10 @@ final class AssignmentAnalyzer
      */
     public static function checkConstantObjectWrite(StatementsAnalyzer $statements_analyzer, Expr $assign_var): void
     {
-        if ($statements_analyzer->codebase->analysis_php_version_id >= 8_06_00) {
+        if (StatementsProvider::getPhpVersionIdOfFile(
+            $statements_analyzer->codebase,
+            $statements_analyzer->getFilePath(),
+        ) >= 8_06_00) {
             return;
         }
 
