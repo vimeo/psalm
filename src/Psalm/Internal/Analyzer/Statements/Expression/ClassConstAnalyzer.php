@@ -341,17 +341,15 @@ final class ClassConstAnalyzer
         return $analyzed;
     }
 
-    public static function analyzeFetch(
+    private static function checkPhpVersionOfDynamicFetch(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\ClassConstFetch $stmt,
-        Context $context,
-    ): bool {
-        $codebase = $statements_analyzer->codebase;
-
-        $statements_analyzer->node_data->setType($stmt, Type::getMixed());
-
+    ): void {
         if ($stmt->name instanceof PhpParser\Node\Expr
-            && StatementsProvider::getPhpVersionIdOfFile($codebase, $statements_analyzer->getFilePath()) < 8_03_00
+            && StatementsProvider::getPhpVersionIdOfFile(
+                $statements_analyzer->codebase,
+                $statements_analyzer->getFilePath(),
+            ) < 8_03_00
         ) {
             IssueBuffer::maybeAdd(
                 new ParseError(
@@ -361,6 +359,18 @@ final class ClassConstAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
+    }
+
+    public static function analyzeFetch(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ClassConstFetch $stmt,
+        Context $context,
+    ): bool {
+        $codebase = $statements_analyzer->codebase;
+
+        $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+
+        self::checkPhpVersionOfDynamicFetch($statements_analyzer, $stmt);
 
         $is_class_name = $stmt->name instanceof PhpParser\Node\Identifier
             && $stmt->name->toLowerString() === 'class';
