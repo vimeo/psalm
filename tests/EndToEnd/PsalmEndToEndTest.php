@@ -26,12 +26,15 @@ use function preg_replace;
 use function readdir;
 use function rmdir;
 use function str_replace;
+use function substr_count;
 use function sys_get_temp_dir;
 use function tempnam;
 use function unlink;
+use function var_export;
 
 use const DIRECTORY_SEPARATOR;
 use const PHP_BINARY;
+use const PHP_EOL;
 
 /**
  * Tests some of the most important use cases of the psalm and psalter commands, by launching a new
@@ -377,6 +380,142 @@ final class PsalmEndToEndTest extends TestCase
         $result = $this->runPsalm(['--no-progress'], self::$tmpDir);
 
         $this->assertSame('', $result['STDERR']);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function provideCommandsThatReadTheMemoryLimitVariable(): iterable
+    {
+        yield 'psalm' => ['psalm'];
+        yield 'psalter' => ['psalter'];
+        yield 'psalm-refactor' => ['psalm-refactor'];
+        yield 'psalm-language-server' => ['psalm-language-server'];
+    }
+
+    /**
+     * @dataProvider provideCommandsThatReadTheMemoryLimitVariable
+     */
+    public function testTheMemoryLimitVariableIsApplied(string $command): void
+    {
+        [$process, $memory_limit] = $this->runRecordingTheMemoryLimit($command, [], [], '512M');
+
+        $this->assertSame('512M', $memory_limit, $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string, string}>
+     */
+    public static function provideMemoryLimitPrecedence(): iterable
+    {
+        yield 'the option wins over the variable' => [['--memory-limit=1G'], '512M', '1G'];
+        yield 'an empty variable counts as unset' => [[], '', '-1'];
+        yield '--use-ini-defaults ignores the variable' => [['--use-ini-defaults'], '512M', '64M'];
+    }
+
+    /**
+     * @dataProvider provideMemoryLimitPrecedence
+     * @param list<string> $args
+     */
+    public function testMemoryLimitPrecedence(array $args, string $variable, string $expected): void
+    {
+        [$process, $memory_limit] = $this->runRecordingTheMemoryLimit(
+            'psalm',
+            $args,
+            // a maximum of php.ini would replace -1
+            ['-d', 'max_memory_limit=-1', '-d', 'memory_limit=64M'],
+            $variable,
+        );
+
+        $this->assertSame($expected, $memory_limit, $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string, string}>
+     */
+    public static function provideInvalidMemoryLimits(): iterable
+    {
+        yield 'variable' => [[], 'abc', 'PSALM_MEMORY_LIMIT: cannot set the memory limit to "abc"'];
+        yield 'option' => [['--memory-limit=4GB'], '', '--memory-limit: cannot set the memory limit to "4GB"'];
+    }
+
+    /**
+     * @dataProvider provideInvalidMemoryLimits
+     * @param list<string> $args
+     */
+    public function testAnInvalidMemoryLimitIsAnError(array $args, string $variable, string $message): void
+    {
+        [$process] = $this->runRecordingTheMemoryLimit('psalm', $args, [], $variable);
+
+        $this->assertSame(1, $process->getExitCode(), $process->getOutput());
+        $this->assertSame($message . PHP_EOL, $process->getErrorOutput());
+    }
+
+    /**
+     * @requires PHP >= 8.5.0
+     */
+    public function testAMemoryLimitAboveTheMaximumIsReportedOnceAndTheRunGoesOn(): void
+    {
+        $this->runPsalmInit(1);
+
+        // a whole run, as Psalm may restart itself and read the variable again
+        $process = new Process(
+            [PHP_BINARY, '-d', 'max_memory_limit=8G', $this->psalm, '--no-cache', '--no-progress'],
+            self::$tmpDir,
+            ['PSALM_MEMORY_LIMIT' => '14G'] + self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(1, substr_count($process->getErrorOutput(), 'PSALM_MEMORY_LIMIT: Failed to set memory_limit'));
+        $this->assertContains($process->getExitCode(), [0, 2], $process->getErrorOutput());
+    }
+
+    /**
+     * @param list<string> $args
+     * @param list<string> $php_options
+     * @return array{Process, string} the process and the memory limit it ended with
+     */
+    private function runRecordingTheMemoryLimit(
+        string $command,
+        array $args,
+        array $php_options,
+        string $variable,
+    ): array {
+        $memory_limit_file = self::$tmpDir . '/memory-limit.txt';
+        $prepend_file = self::$tmpDir . '/memory-limit-prepend.php';
+        file_put_contents(
+            $prepend_file,
+            "<?php\nregister_shutdown_function(static function (): void {\n"
+                . "    file_put_contents(\n"
+                . "        " . var_export($memory_limit_file, true) . ", (string) ini_get('memory_limit')\n"
+                . "    );\n"
+                . "});\n",
+        );
+
+        try {
+            $process = new Process(
+                [
+                    PHP_BINARY,
+                    ...$php_options,
+                    '-d',
+                    'auto_prepend_file=' . $prepend_file,
+                    __DIR__ . '/../../' . $command,
+                    ...$args,
+                    '--root=missing-project',
+                ],
+                self::$tmpDir,
+                ['PSALM_MEMORY_LIMIT' => $variable] + self::agentEnvVarsToUnset(),
+            );
+            $process->run();
+
+            return [$process, (string) file_get_contents($memory_limit_file)];
+        } finally {
+            unlink($prepend_file);
+
+            if (file_exists($memory_limit_file)) {
+                unlink($memory_limit_file);
+            }
+        }
     }
 
     public function testRefactorAcceptsNoProgressOption(): void

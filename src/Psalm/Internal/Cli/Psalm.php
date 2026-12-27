@@ -1637,7 +1637,8 @@ final class Psalm
                 Use PHP-provided ini defaults for memory and error display
 
             --memory-limit=LIMIT
-                Use a specific memory limit. Cannot be combined with --use-ini-defaults
+                Use a specific memory limit for each process. Cannot be combined with --use-ini-defaults.
+                Without it, the PSALM_MEMORY_LIMIT environment variable sets the limit, else there is none
 
             --disable-extension=[extension]
                 Used to disable certain extensions while Psalm is running.
