@@ -60,6 +60,7 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_diff_key;
 use function explode;
 use function in_array;
@@ -1260,13 +1261,8 @@ final class ExistingAtomicStaticCallAnalyzer
             foreach ($self_class_storage->template_extended_params as $template_fq_class_name => $extended_types) {
                 foreach ($extended_types as $type_key => $extended_type) {
                     if (isset($found_generic_params[$type_key][$template_fq_class_name])) {
-                        // through the classes in between, whose templates are not those of the calling class
                         $found_generic_params[$type_key][$template_fq_class_name]
-                            = ClassTemplateParamCollector::getExtendedType(
-                                $self_class_storage,
-                                $template_fq_class_name,
-                                $type_key,
-                            ) ?? $extended_type;
+                            = self::resolveTemplatesOfAncestors($codebase, $extended_type, $self_class_storage);
                         continue;
                     }
 
@@ -1318,6 +1314,43 @@ final class ExistingAtomicStaticCallAnalyzer
         }
 
         return $found_generic_params;
+    }
+
+    /**
+     * The type a class extends a template with, in terms of its own templates: those of the classes in between are
+     * replaced by what each of them is extended with
+     */
+    private static function resolveTemplatesOfAncestors(
+        Codebase $codebase,
+        Union $extended_type,
+        ClassLikeStorage $class_storage,
+    ): Union {
+        $bindings = [];
+
+        foreach ($class_storage->template_extended_params ?? [] as $ancestor => $extended_types) {
+            foreach ($extended_types as $template_name => $type) {
+                $bindings[$template_name][$ancestor] = $type;
+            }
+        }
+
+        // a step per ancestor at most: classes that extend each other bind their templates to one another
+        foreach ($class_storage->template_extended_params ?? [] as $_) {
+            if (!array_any(
+                $extended_type->getTemplateTypes(),
+                static fn(TTemplateParam $template): bool
+                    => isset($bindings[$template->param_name][$template->defining_class]),
+            )) {
+                break;
+            }
+
+            $extended_type = TemplateInferredTypeReplacer::replace(
+                $extended_type,
+                new TemplateResult([], $bindings),
+                $codebase,
+            );
+        }
+
+        return $extended_type;
     }
 
     /**
