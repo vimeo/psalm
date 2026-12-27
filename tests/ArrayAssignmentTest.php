@@ -41,7 +41,7 @@ final class ArrayAssignmentTest extends TestCase
 
         $this->analyzeFile('somefile.php', $context);
 
-        $this->assertFalse(isset($context->vars_in_scope['$foo[\'a\']']));
+        $this->assertArrayNotHasKey('$foo[\'a\']', $context->vars_in_scope);
     }
 
     public function testCallForgetsTheItemUnderAKeyTakenFromASuperglobal(): void
