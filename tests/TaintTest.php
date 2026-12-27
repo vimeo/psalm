@@ -44848,7 +44848,7 @@ final class TaintTest extends TestCase
             ],
             'taintPregMatchMatches' => [
                 'code' => '<?php // --taint-analysis
-                    preg_match("/id=(.+)/", (string) $_GET["value"], $matches);
+                    preg_match("/id=(\\w+)/", (string) $_GET["value"], $matches);
                     echo $matches[1];',
                 'error_message' => 'TaintedHtml',
             ],

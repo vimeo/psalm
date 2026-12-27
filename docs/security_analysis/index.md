@@ -266,7 +266,7 @@ Replacing characters says which ones are left, and so does what a pattern matche
 <?php
 $name = (string) $_GET['name'];
 
-if (preg_match('/id=(\w+)/', $name, $matches)) {
+if (preg_match('/id-(\w+)/', $name, $matches)) {
     echo $matches[1]; // no issue
 }
 
