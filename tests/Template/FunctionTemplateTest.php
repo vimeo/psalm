@@ -194,6 +194,69 @@ final class FunctionTemplateTest extends TestCase
         self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
     }
 
+    public function testUnionOfGenericObjectsWithValuesOutsideTheBoundReportsOnlyTheValues(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface Foo {}
+                interface Bar {}
+
+                /**
+                 * @template TKey
+                 * @template TValue
+                 */
+                interface Arrayable {}
+
+                /**
+                 * @template TKey
+                 * @template TValue
+                 * @extends Arrayable<TKey, TValue>
+                 * @extends IteratorAggregate<TKey, TValue>
+                 */
+                interface Coll extends Arrayable, IteratorAggregate {}
+
+                /**
+                 * @template TKey
+                 * @template TValue of object
+                 * @param Arrayable<TKey, TValue>|iterable<TKey, TValue> $items
+                 */
+                function objects($items): void {}
+
+                /**
+                 * @template TKey
+                 * @template TValue of Foo
+                 * @param Arrayable<TKey, class-string<TValue>>|iterable<TKey, class-string<TValue>> $items
+                 */
+                function classes($items): void {}
+
+                /**
+                 * @param Coll<int, string>|Coll<array-key, string> $strings
+                 * @param Coll<int, class-string<Bar>>|Coll<array-key, class-string<Bar>> $classes
+                 */
+                function test(Coll $strings, Coll $classes): void {
+                    objects($strings);
+                    classes($classes);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'Argument 1 of objects expects Arrayable<mixed, object>|iterable<mixed, object>, but '
+                    . 'Coll<array-key, string>|Coll<int, string> provided',
+                'Argument 1 of classes expects Arrayable<mixed, class-string<Foo>>|iterable<mixed, class-string<Foo>>, '
+                    . 'but Coll<array-key, class-string<Bar>>|Coll<int, class-string<Bar>> provided',
+            ],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
+    }
+
     public function testChainedOffsetAccessReportsTheOffsetTheTypeHasNothingAt(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -5033,6 +5096,109 @@ final class FunctionTemplateTest extends TestCase
                         return fromArrayableOrIterable($c);
                     }',
                 'php_version' => '8.0',
+            ],
+            'unionOfGenericObjectsWithMixedValuesForBoundedTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @extends Arrayable<TKey, TValue>
+                     * @extends IteratorAggregate<TKey, TValue>
+                     */
+                    interface Coll extends Arrayable, IteratorAggregate {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue of object
+                     * @param Arrayable<TKey, TValue>|iterable<TKey, TValue> $items
+                     */
+                    function own($items): void {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue of object
+                     * @param iterable<TKey, TValue>|Arrayable<TKey, TValue> $items
+                     */
+                    function swapped($items): void {}
+
+                    /**
+                     * @param Coll<int, mixed>|Coll<array-key, mixed> $mixed
+                     * @param Coll<int, mixed>|Coll<array-key, object> $partly_mixed
+                     */
+                    function test(Coll $mixed, Coll $partly_mixed): void {
+                        own($mixed);
+                        swapped($mixed);
+                        own($partly_mixed);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgumentTypeCoercion'],
+            ],
+            'unionOfGenericObjectsWithMixedValuesInGenericObjectForBoundedTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @extends Arrayable<TKey, TValue>
+                     * @extends IteratorAggregate<TKey, TValue>
+                     */
+                    interface Coll extends Arrayable, IteratorAggregate {}
+
+                    /** @template T */
+                    interface Box {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue of object
+                     * @param Arrayable<TKey, Box<TValue>>|iterable<TKey, Box<TValue>> $items
+                     */
+                    function boxes($items): void {}
+
+                    /** @param Coll<int, Box<mixed>>|Coll<array-key, Box<mixed>> $items */
+                    function test(Coll $items): void {
+                        boxes($items);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgumentTypeCoercion'],
+            ],
+            'unionOfGenericObjectsWithValuesOutsideTheBoundOnlyIterableTakes' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @extends Arrayable<TKey, TValue>
+                     * @extends IteratorAggregate<TKey, TValue>
+                     */
+                    interface Coll extends Arrayable, IteratorAggregate {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue of object
+                     * @param Arrayable<TKey, TValue>|iterable<TKey, string> $items
+                     */
+                    function own($items): void {}
+
+                    /** @param Coll<int, string>|Coll<array-key, string> $items */
+                    function test(Coll $items): void {
+                        own($items);
+                    }',
             ],
             'templateIntersectionLeft' => [
                 'code' => '<?php
@@ -15217,6 +15383,233 @@ final class FunctionTemplateTest extends TestCase
                         return fromBagOrStringIterable($bag);
                     }',
                 'error_message' => 'Incompatible types found for T',
+            ],
+            'unionOfGenericObjectsForIterableOfIntersectedTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @extends Arrayable<TKey, TValue>
+                     * @extends IteratorAggregate<TKey, TValue>
+                     */
+                    interface Coll extends Arrayable, IteratorAggregate {}
+                    interface Foo {}
+                    interface Bar {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue of object
+                     * @param Arrayable<TKey, TValue>|iterable<TKey, TValue&Foo> $items
+                     */
+                    function own($items): void {}
+
+                    /** @param Coll<int, Bar>|Coll<array-key, Bar> $items */
+                    function test(Coll $items): void {
+                        own($items);
+                    }',
+                'error_message' => 'Incompatible types found for TKey (must have only one of int, array-key',
+            ],
+            'unionOfGenericObjectsWithValuesOutsideTheBoundOfIterable' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @extends Arrayable<TKey, TValue>
+                     * @extends IteratorAggregate<TKey, TValue>
+                     */
+                    interface Coll extends Arrayable, IteratorAggregate {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @template TString of string
+                     * @param Arrayable<TKey, TValue>|iterable<TKey, TString> $items
+                     */
+                    function own($items): void {}
+
+                    /** @param Coll<int, object>|Coll<array-key, object> $items */
+                    function test(Coll $items): void {
+                        own($items);
+                    }',
+                'error_message' => 'Incompatible types found for TKey (must have only one of int, array-key',
+            ],
+            'unionOfGenericObjectsWithValuesPartlyMixedOutsideTheBoundOfIterable' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @extends Arrayable<TKey, TValue>
+                     * @extends IteratorAggregate<TKey, TValue>
+                     */
+                    interface Coll extends Arrayable, IteratorAggregate {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @param Arrayable<TKey, TValue>|iterable<TKey, iterable<int, object>> $items
+                     */
+                    function own($items): void {}
+
+                    /** @param Coll<int, array<string, mixed>>|Coll<array-key, array<string, mixed>> $items */
+                    function test(Coll $items): void {
+                        own($items);
+                    }',
+                'error_message' => 'Incompatible types found for TKey (must have only one of int, array-key',
+            ],
+            'genericObjectWithMixedValuesForBoundedTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @implements Arrayable<TKey, TValue>
+                     * @implements IteratorAggregate<TKey, TValue>
+                     */
+                    abstract class Base implements Arrayable, IteratorAggregate {
+                        /** @param Arrayable<TKey, TValue>|iterable<TKey, TValue> $items */
+                        final public function __construct($items) {}
+                    }
+
+                    /**
+                     * @template TKey
+                     * @template TModel of object
+                     * @extends Base<TKey, TModel>
+                     */
+                    abstract class Models extends Base {
+                        /** @param Models<int, TModel> $models */
+                        abstract public function load(Models $models): void;
+
+                        /** @param Base<int, mixed> $items */
+                        public function test(Base $items): void {
+                            $this->load(new static($items));
+                        }
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'genericObjectWithMixedInValuesItsClassGivesForBoundedTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /** @template-covariant T */
+                    interface Box {}
+
+                    /**
+                     * @extends Arrayable<int, Box<mixed>>
+                     * @extends IteratorAggregate<int, Box<mixed>>
+                     */
+                    interface Boxes extends Arrayable, IteratorAggregate {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue of Box<object>
+                     */
+                    final class Coll {
+                        /** @param Arrayable<TKey, TValue>|iterable<TKey, TValue> $items */
+                        public function __construct($items) {}
+                    }
+
+                    /** @param Coll<int, Box<Exception>> $coll */
+                    function take(Coll $coll): void {}
+
+                    function test(Boxes $boxes): void {
+                        take(new Coll($boxes));
+                    }',
+                'error_message' => 'Argument 1 of take expects Coll<int, Box<Exception>>, but parent type '
+                    . 'Coll<int, Box<mixed>> provided',
+            ],
+            'genericObjectWithMixedValuesOrValueForBoundedTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @extends Arrayable<TKey, TValue>
+                     * @extends IteratorAggregate<TKey, TValue>
+                     */
+                    interface Base extends Arrayable, IteratorAggregate {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue of object
+                     */
+                    final class Coll {
+                        /** @param TValue|Arrayable<TKey, TValue>|iterable<TKey, TValue> $items */
+                        public function __construct($items) {}
+                    }
+
+                    /** @param Coll<int, Exception> $coll */
+                    function take(Coll $coll): void {}
+
+                    /** @param Base<int, mixed>|Exception $items */
+                    function test(object $items): void {
+                        take(new Coll($items));
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'unionOfGenericObjectsForIterableOfTheTemplateOfTheClass' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @extends Arrayable<TKey, TValue>
+                     * @extends IteratorAggregate<TKey, TValue>
+                     */
+                    interface Coll extends Arrayable, IteratorAggregate {}
+
+                    /** @template T */
+                    final class Repository {
+                        /**
+                         * @template TKey
+                         * @param Arrayable<TKey, string>|iterable<TKey, T> $items
+                         */
+                        public function own($items): void {}
+
+                        /** @param Coll<int, string>|Coll<array-key, string> $items */
+                        public function test(Coll $items): void {
+                            $this->own(...)($items);
+                        }
+                    }',
+                'error_message' => 'Incompatible types found for TKey (must have only one of int, array-key',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'templateBoundedByItselfRejectsACallableOfAnotherType' => [
                 'code' => '<?php
