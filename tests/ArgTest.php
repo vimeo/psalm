@@ -2734,6 +2734,45 @@ final class ArgTest extends TestCase
                     }',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34',
             ],
+            'arrayOfMixedWithKeysOfATypeTheShapeNeverHasIsAMixedCoercion' => [
+                'code' => '<?php
+                    /** @param array{id: int, ...<string, int>} $row */
+                    function open(array $row): void {}
+
+                    /** @param array<int|string, mixed> $a */
+                    function b(array $a): void {
+                        open($a);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30',
+            ],
+            'arrayWithTemplateKeysOfATypeTheShapeNeverHasIsACoercion' => [
+                'code' => '<?php
+                    /** @param array{id: int, name: string} $row */
+                    function shape(array $row): void {}
+
+                    /**
+                     * @template K of int|string
+                     * @param array<K, int|string> $a
+                     */
+                    function t(array $a): void {
+                        shape($a);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:31',
+            ],
+            'arrayWithOnlyTemplateKeysOfATypeTheShapeNeverHasIsInvalid' => [
+                'code' => '<?php
+                    /** @param array{id: int, name: string} $row */
+                    function shape(array $row): void {}
+
+                    /**
+                     * @template K of int
+                     * @param array<K, int|string> $a
+                     */
+                    function t(array $a): void {
+                        shape($a);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:31',
+            ],
             'arrayWithOnlyKeysOfATypeTheShapeNeverHasIsInvalid' => [
                 'code' => '<?php
                     /** @param array{id: int, name: string} $row */
