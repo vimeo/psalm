@@ -14,7 +14,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
-use function str_contains;
+use function preg_match;
 
 /**
  * Only the namespace axis selects DOMNameSpaceNode objects
@@ -51,7 +51,8 @@ final class DomXPathQueryReturnTypeProvider implements MethodReturnTypeProviderI
         }
 
         foreach ($expression_type->getAtomicTypes() as $atomic_type) {
-            if (!$atomic_type instanceof TLiteralString || str_contains($atomic_type->value, 'namespace')) {
+            // the namespace axis, which XPath lets have whitespace before `::`, not `namespace-uri()`
+            if (!$atomic_type instanceof TLiteralString || preg_match('/namespace\s*::/', $atomic_type->value) === 1) {
                 return null;
             }
         }
