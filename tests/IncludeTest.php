@@ -1860,6 +1860,46 @@ final class IncludeTest extends TestCase
         );
     }
 
+    public function testIssetAfterIncludingAFileThatIncludesAnUnanalyzedOneIsNotReported(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+        $codebase->config->skip_checks_on_unresolvable_includes = false;
+
+        $main = (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php';
+        $loader = (string) getcwd() . DIRECTORY_SEPARATOR . 'loader.php';
+
+        $this->addFile($main, '<?php
+            function settings(): mixed {
+                include __DIR__ . "/loader.php";
+                return $settings ?? null;
+            }
+
+            function plainRead(): void {
+                include __DIR__ . "/loader.php";
+                echo (string) $plain;
+            }');
+        $this->addFile($loader, '<?php
+            /** @psalm-suppress MissingFile */
+            include __DIR__ . "/settings.local.php";');
+
+        $codebase->scanner->addFilesToShallowScan([$loader => $loader]);
+        $codebase->addFilesToAnalyze([$main => $main]);
+        $codebase->scanFiles();
+
+        $file_analyzer = new FileAnalyzer($this->project_analyzer, $main, $codebase->config->shortenFileName($main));
+        $file_analyzer->analyze();
+
+        $this->assertSame(
+            ['UndefinedVariable: Cannot find referenced variable $plain'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($main),
+            ),
+        );
+    }
+
     /**
      * Regression test: InterfaceAnalyzer must not crash when storage was
      * overwritten by a class with the same FQCN (e.g. loaded via reflection
