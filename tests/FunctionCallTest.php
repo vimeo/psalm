@@ -8207,6 +8207,38 @@ final class FunctionCallTest extends TestCase
                     '$existing===' => 'array<array-key, mixed>',
                 ],
             ],
+            'execReplacesWhatIsNoArray' => [
+                'code' => '<?php
+                    $string = "";
+                    exec("ls", $string);
+                    $false = false;
+                    exec("ls", $false);
+                    $empty = [];
+                    exec("ls", $empty);
+                    exec("ls", $undefined);
+                    $filled = ["a" => 1];
+                    exec("ls", $filled);
+                    /** @var array<string> */
+                    $maybe_empty = $_GET["lines"];
+                    exec("ls", $maybe_empty);
+
+                    $code = "";
+                    exec("ls", $lines, $code);
+                    $other_code = false;
+                    exec("ls", $lines, $other_code);
+
+                    echo $string[0] ?? "";',
+                'assertions' => [
+                    '$string' => 'list<string>',
+                    '$false' => 'list<string>',
+                    '$empty' => 'list<string>',
+                    '$undefined' => 'list<string>',
+                    '$filled' => 'array<array-key, mixed>',
+                    '$code' => 'int',
+                    '$other_code' => 'int',
+                    '$maybe_empty' => 'array<array-key, mixed>',
+                ],
+            ],
             'array_is_list' => [
                 'code' => '<?php
                     function getArray() : array {
