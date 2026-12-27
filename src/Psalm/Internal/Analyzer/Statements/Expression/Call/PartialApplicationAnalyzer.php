@@ -32,6 +32,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\InvalidNamedArgument;
@@ -167,7 +168,10 @@ final class PartialApplicationAnalyzer
 
     public static function checkPhpVersion(StatementsAnalyzer $statements_analyzer, PartialApplication $stmt): void
     {
-        if ($statements_analyzer->codebase->analysis_php_version_id < 8_06_00) {
+        if (StatementsProvider::getPhpVersionIdOfFile(
+            $statements_analyzer->codebase,
+            $statements_analyzer->getFilePath(),
+        ) < 8_06_00) {
             IssueBuffer::maybeAdd(
                 new ParseError(
                     'Partial function application requires PHP 8.6',
