@@ -64,6 +64,9 @@ final class ArraySpliceReturnTypeProvider implements FunctionReturnTypeProviderI
             $array_type = new TArray($array_type->type_params, $array_type->from_docblock);
         }
 
-        return new Union([ArrayFunctionArgumentsAnalyzer::renumberIntKeys($array_type, 0)]);
+        return new Union([ArrayFunctionArgumentsAnalyzer::renumberIntKeys(
+            $array_type,
+            $statements_source->getCodebase()->config->max_shaped_array_size,
+        )]);
     }
 }
