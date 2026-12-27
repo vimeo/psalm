@@ -15,6 +15,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\TemplateVariance;
@@ -27,11 +28,15 @@ use Psalm\Type\Union;
 use function array_filter;
 use function array_keys;
 use function array_map;
+use function array_pop;
+use function array_push;
+use function array_search;
 use function array_slice;
 use function count;
 use function implode;
 use function min;
 use function str_starts_with;
+use function strtolower;
 
 /**
  * @internal
@@ -68,6 +73,12 @@ final class ReturnTypeVariables
                 && $codebase->classlike_storage_provider->has($class_name)
             ) {
                 $storage = $codebase->classlike_storage_provider->get($class_name);
+                $receiver_storage = $atomic_type->value === 'static'
+                    && $callee instanceof MethodIdentifier
+                    && strtolower($callee->fq_class_name) !== strtolower($class_name)
+                    && $codebase->classlike_storage_provider->has($callee->fq_class_name)
+                    ? $codebase->classlike_storage_provider->get($callee->fq_class_name)
+                    : null;
                 $template_names = array_keys($storage->template_types ?? []);
                 $type_params = $atomic_type->type_params;
                 $types_of_the_object = $atomic_type->type_params;
@@ -85,13 +96,16 @@ final class ReturnTypeVariables
                         && str_starts_with($template->defining_class, 'fn-')
                         && isset($template_result->lower_bounds[$template->param_name][$template->defining_class])
                         && isset($template_names[$offset])
-                        && $storage->getTemplateVariance($offset) === TemplateVariance::Invariant
+                        && self::isInvariantTemplate($storage, $offset, $template_names[$offset], $receiver_storage)
                         && $atomic_type->getProjection($offset) === null
                         && !self::isPartOfAnother($template, $types_of_the_object)
                         && self::isOnlyGivenValues($statements_analyzer, $stmt, $callee, $template, $template_result)
                     ) {
-                        if (!isset(
-                            NewAnalyzer::getUnconstrainableTemplates($codebase, $storage)[$template_names[$offset]],
+                        if (!self::isUnconstrainableTemplate(
+                            $codebase,
+                            $storage,
+                            $template_names[$offset],
+                            $receiver_storage,
                         )) {
                             $type_params[$offset] = self::getTypeVariable(
                                 $statements_analyzer,
@@ -141,6 +155,124 @@ final class ReturnTypeVariables
         return $callee instanceof MethodIdentifier
             ? ($codebase->methods->getAppearingMethodId($callee) ?? $callee)->fq_class_name
             : null;
+    }
+
+    /**
+     * Whether the template is invariant on the method's class or on a template of the `static` receiver
+     * that maps to it through `@extends`.
+     *
+     * @psalm-mutation-free
+     */
+    private static function isInvariantTemplate(
+        ClassLikeStorage $storage,
+        int $offset,
+        string $template_name,
+        ?ClassLikeStorage $receiver_storage,
+    ): bool {
+        if ($storage->getTemplateVariance($offset) === TemplateVariance::Invariant) {
+            return true;
+        }
+
+        if ($receiver_storage === null) {
+            return false;
+        }
+
+        $receiver_template_names = array_keys($receiver_storage->template_types ?? []);
+
+        foreach (self::getMappedReceiverTemplates($storage, $template_name, $receiver_storage) as $receiver_template) {
+            $receiver_offset = array_search($receiver_template, $receiver_template_names, true);
+
+            if ($receiver_offset !== false
+                && $receiver_storage->getTemplateVariance($receiver_offset) === TemplateVariance::Invariant
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a template of the method's class cannot be constrained on the returned object. For `static<...>`, a
+     * subclass receiver may still constrain a template it passes on through `@extends`.
+     *
+     * @psalm-mutation-free
+     */
+    private static function isUnconstrainableTemplate(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        string $template_name,
+        ?ClassLikeStorage $receiver_storage,
+    ): bool {
+        if (!isset(NewAnalyzer::getUnconstrainableTemplates($codebase, $storage)[$template_name])) {
+            return false;
+        }
+
+        if ($receiver_storage === null) {
+            return true;
+        }
+
+        $receiver_unconstrainable = NewAnalyzer::getUnconstrainableTemplates($codebase, $receiver_storage);
+
+        foreach (self::getMappedReceiverTemplates($storage, $template_name, $receiver_storage) as $receiver_template) {
+            if (!isset($receiver_unconstrainable[$receiver_template])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Templates of $receiver_storage that it passes on (directly or through intermediate ancestors)
+     * to $storage's $template_name.
+     *
+     * @return list<string>
+     * @psalm-mutation-free
+     */
+    private static function getMappedReceiverTemplates(
+        ClassLikeStorage $storage,
+        string $template_name,
+        ClassLikeStorage $receiver_storage,
+    ): array {
+        $extended_type = $receiver_storage->template_extended_params[$storage->name][$template_name] ?? null;
+
+        if ($extended_type === null) {
+            return [];
+        }
+
+        $receiver_class_lc = strtolower($receiver_storage->name);
+        $seen = [];
+        $pending = $extended_type->getTemplateTypes();
+        $mapped = [];
+
+        while ($pending) {
+            $template_type = array_pop($pending);
+            $defining_class_lc = strtolower($template_type->defining_class);
+
+            if ($defining_class_lc === $receiver_class_lc) {
+                $mapped[$template_type->param_name] = true;
+
+                continue;
+            }
+
+            $seen_key = $defining_class_lc . '::' . $template_type->param_name;
+
+            if (isset($seen[$seen_key])) {
+                continue;
+            }
+
+            $seen[$seen_key] = true;
+
+            $next_extended_type = $receiver_storage->template_extended_params[$template_type->defining_class]
+                [$template_type->param_name] ?? null;
+
+            if ($next_extended_type !== null) {
+                array_push($pending, ...$next_extended_type->getTemplateTypes());
+            }
+        }
+
+        return array_keys($mapped);
     }
 
     /**
