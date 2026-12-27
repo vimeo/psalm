@@ -147,9 +147,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public bool $has_reference_to_unknown_variable = false;
 
     /**
-     * The value variables of the `foreach` by reference analysed, bound to the last item after the loop
+     * The value variables of the `foreach` by reference analysed, with the variables holding the arrays iterated over,
+     * '' for another expression
      *
-     * @var array<string, true>
+     * @var array<string, array<string, true>>
      */
     public array $foreach_references = [];
 
