@@ -16,7 +16,6 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ConditionIssueFactory;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -330,14 +329,11 @@ final class IfConditionalAnalyzer
         );
 
         // get all the var ids that were referenced in the conditional, but not assigned or otherwise changed in it (a
-        // write to an offset of theirs): the operands after the change checked them against the new type already. The
-        // type of an assigned variable assumes the whole condition, so its offsets go too
-        $cond_referenced_var_ids = AndAnalyzer::removeAssignedVarIds(
-            array_diff_key(
-                $cond_referenced_var_ids,
-                array_diff_assoc($outer_context->parent_remove_vars, $pre_remove_vars),
-            ),
+        // write to an offset of theirs): the operands after the change checked them against the new type already
+        $cond_referenced_var_ids = array_diff_key(
+            $cond_referenced_var_ids,
             $assigned_in_conditional_var_ids,
+            array_diff_assoc($outer_context->parent_remove_vars, $pre_remove_vars),
         );
 
         $cond_referenced_var_ids = [...$newish_var_ids, ...$cond_referenced_var_ids];

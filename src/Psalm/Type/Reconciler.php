@@ -442,7 +442,7 @@ class Reconciler
 
             // an offset already in scope (narrowed by an earlier condition) is set where its arrays always have it
             if ($did_type_exist) {
-                $offsets_are_set = self::offsetsAreAlwaysSet($key, $types_before_reconciling);
+                $offsets_are_set = self::offsetsAreAlwaysSet($codebase, $key, $types_before_reconciling);
             }
 
             // a sealed shape has no key it doesn't list (the first pass of a loop doesn't have all keys yet)
@@ -617,8 +617,7 @@ class Reconciler
                         && !$is_equality
                         && !$inside_loop
                         && !$result_type->possibly_undefined
-                        && !$result_type->isNullable()
-                        && !$result_type->hasMixed()
+                        && !self::mayHoldNull($result_type)
                     ) {
                         self::triggerIssueForImpossible(
                             $result_type,
@@ -3135,10 +3134,12 @@ class Reconciler
      * Whether each array that holds the offset of a key (`$a['b']['c']`) always had that offset before the assertions
      *
      * @param array<string, Union> $types_before_reconciling
-     * @psalm-external-mutation-free
      */
-    private static function offsetsAreAlwaysSet(string $key, array $types_before_reconciling): bool
-    {
+    private static function offsetsAreAlwaysSet(
+        Codebase $codebase,
+        string $key,
+        array $types_before_reconciling,
+    ): bool {
         $key_parts = self::breakUpPathIntoParts($key);
         $base_key = array_shift($key_parts);
 
@@ -3151,9 +3152,13 @@ class Reconciler
             return false;
         }
 
-        // the array is a property (`$this->a['k']`)
+        // the array is a property (`$this->a['k']`). Whether one read through `__get()` is set is up to `__isset()`
         while ($key_parts && ($key_parts[0] === '->' || $key_parts[0] === '::$')) {
             $base_key .= array_shift($key_parts) . (string) array_shift($key_parts);
+
+            if (self::isReadThroughMagicGetter($codebase, $base_key, $types_before_reconciling)) {
+                return false;
+            }
         }
 
         if (!$key_parts) {
