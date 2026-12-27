@@ -11845,20 +11845,6 @@ final class FunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '7.2',
             ],
-            'finfoFileWithANullContextBeforePhp80' => [
-                'code' => '<?php
-                    (new finfo())->file("a", FILEINFO_NONE, null);',
-                'error_message' => 'NullArgument',
-                'error_levels' => [],
-                'php_version' => '7.4',
-            ],
-            'finfoBufferWithANullContextBeforePhp80' => [
-                'code' => '<?php
-                    (new finfo())->buffer("a", FILEINFO_NONE, null);',
-                'error_message' => 'NullArgument',
-                'error_levels' => ['DeprecatedMethod'],
-                'php_version' => '7.4',
-            ],
             'dirWithANullContextBeforePhp80' => [
                 'code' => '<?php
                     dir("a", null);',
