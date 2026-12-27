@@ -2278,10 +2278,14 @@ final class FunctionCallTest extends TestCase
                         $nodes = $xpath->query($flag ? "//a" : "//b");
                         $ofASubclass = $path->query("//a");
                         $namespaces = $xpath->query("//namespace::*");
+                        $namespaceUri = $xpath->query("//*[namespace-uri()=\'urn:x\']");
+                        $spacedAxis = $xpath->query("//namespace :: *");
                         $unknown = $xpath->query($any);
                         /** @psalm-check-type-exact $nodes = DOMNodeList<DOMNode>|false */
                         /** @psalm-check-type-exact $ofASubclass = DOMNodeList<DOMNode>|false */
                         /** @psalm-check-type-exact $namespaces = DOMNodeList<DOMNameSpaceNode|DOMNode>|false */
+                        /** @psalm-check-type-exact $namespaceUri = DOMNodeList<DOMNode>|false */
+                        /** @psalm-check-type-exact $spacedAxis = DOMNodeList<DOMNameSpaceNode|DOMNode>|false */
                         /** @psalm-check-type-exact $unknown = DOMNodeList<DOMNameSpaceNode|DOMNode>|false */
                     }',
                 'assertions' => [],
