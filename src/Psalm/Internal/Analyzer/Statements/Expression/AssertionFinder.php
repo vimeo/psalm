@@ -5580,8 +5580,6 @@ final class AssertionFinder
     /**
      * The expression whose value `@$expr` is, but for one that reads an item or a property: the `@` says that it may be
      * missing, whatever its docblock says
-     *
-     * @psalm-capabilities read-props
      */
     private static function withoutErrorSuppress(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
     {
