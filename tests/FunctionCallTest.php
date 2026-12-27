@@ -3994,7 +3994,7 @@ final class FunctionCallTest extends TestCase
                      * @param resource|null $context
                      * @param resource $finfo
                      *
-                     * @psalm-suppress DeprecatedFunction the context of finfo_file() is deprecated since PHP 8.5
+                     * @psalm-suppress DeprecatedFunction the context of finfo_buffer() is deprecated since PHP 8.5
                      */
                     function f($context, $finfo): void {
                         file_put_contents("a", "b", LOCK_EX, null);
@@ -4024,6 +4024,7 @@ final class FunctionCallTest extends TestCase
                         unlink("a", $context);
                         rmdir("a", $context);
                         readfile("a", false, $context);
+                        fopen("a", "r", false, $context);
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -11836,6 +11837,27 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'NullArgument',
                 'error_levels' => [],
                 'php_version' => '7.2',
+            ],
+            'fopenWithANullContextBeforePhp73' => [
+                'code' => '<?php
+                    fopen("a", "r", false, null);',
+                'error_message' => 'NullArgument',
+                'error_levels' => [],
+                'php_version' => '7.2',
+            ],
+            'finfoFileWithANullContextBeforePhp80' => [
+                'code' => '<?php
+                    (new finfo())->file("a", FILEINFO_NONE, null);',
+                'error_message' => 'NullArgument',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'finfoBufferWithANullContextBeforePhp80' => [
+                'code' => '<?php
+                    (new finfo())->buffer("a", FILEINFO_NONE, null);',
+                'error_message' => 'NullArgument',
+                'error_levels' => ['DeprecatedMethod'],
+                'php_version' => '7.4',
             ],
             'dirWithANullContextBeforePhp80' => [
                 'code' => '<?php
