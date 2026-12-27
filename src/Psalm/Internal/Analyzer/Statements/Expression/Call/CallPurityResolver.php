@@ -240,21 +240,20 @@ final class CallPurityResolver
      * getCallCapabilities()): its capabilities, with those that depend on its arguments
      * ({@see FunctionLikeStorage::$conditional_capabilities}) resolved for the arguments of the call
      *
-     * @param bool $is_named_function whether $storage is a function, rather than a method or a closure
+     * @param FunctionLikeStorage $storage of a method or a named function: a closure may have a `$this`
      * @return CapabilitySet
      */
     public static function getOwnCapabilities(
         Codebase $codebase,
         FunctionLikeStorage $storage,
         ?TemplateResult $template_result,
-        bool $is_named_function = false,
     ): int {
         $capabilities = self::getDeclaredCapabilities($codebase, $storage, $template_result);
 
         // without a `$this`, it may only write that of a closure it is given
         if (($capabilities & Capabilities::WRITE_THIS_PROPS) !== 0
             && $capabilities !== Capabilities::ALL
-            && ($is_named_function || ($storage instanceof MethodStorage && $storage->is_static))
+            && (!$storage instanceof MethodStorage || $storage->is_static)
             && !self::takesCallable($storage)
         ) {
             return $capabilities & ~Capabilities::WRITE_THIS_PROPS;
