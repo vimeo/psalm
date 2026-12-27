@@ -22,6 +22,15 @@ final class ExtSimplexmlStubTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'simplexml_import_dom accepts SimpleXMLElement on PHP 8.1' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $xml = simplexml_import_dom(new SimpleXMLElement('<root/>'));
+                    PHP,
+                'assertions' => ['$xml===' => 'SimpleXMLElement|null'],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'simplexml_import_dom accepts a node of the Dom namespace on PHP 8.4' => [
                 'code' => <<<'PHP'
                     <?php
@@ -32,15 +41,6 @@ final class ExtSimplexmlStubTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.4',
-            ],
-            'simplexml_import_dom accepts SimpleXMLElement on PHP 8.1' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $xml = simplexml_import_dom(new SimpleXMLElement('<root/>'));
-                    PHP,
-                'assertions' => ['$xml===' => 'SimpleXMLElement|null'],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
             ],
             'simplexml_import_dom accepts SimpleXMLElement on PHP 7.4' => [
                 'code' => <<<'PHP'
