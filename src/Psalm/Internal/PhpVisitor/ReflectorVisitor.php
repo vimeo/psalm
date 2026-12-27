@@ -954,7 +954,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $docblock = $comment->getText();
         $found = LegacyEmptyArrayFinder::find($docblock);
 
-        if (!$found) {
+        if ($found === []) {
             return;
         }
 

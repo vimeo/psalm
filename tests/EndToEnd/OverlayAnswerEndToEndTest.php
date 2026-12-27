@@ -33,13 +33,13 @@ final class OverlayAnswerEndToEndTest extends OverlayEndToEndTestCase
 
         $this->assertSame(2, $code);
         $this->assertSame(
-            ['protocol', 'new_issues', 'analyzed_files', 'not_checked', 'not_modelled'],
+            ['protocol', 'new_issues', 'analyzed_files', 'not_checked', 'plugins_with_unknown_reads'],
             array_keys($envelope),
         );
         $this->assertSame(0, $envelope['protocol']);
         $this->assertSame(['src/A.php', 'src/B.php'], $envelope['analyzed_files']);
         $this->assertSame(['unused_code'], $envelope['not_checked']);
-        $this->assertSame([], $envelope['not_modelled']);
+        $this->assertSame([], $envelope['plugins_with_unknown_reads']);
         $this->assertSame([['InaccessibleMethod', 'src/B.php', 'error']], self::summarize($envelope));
     }
 
