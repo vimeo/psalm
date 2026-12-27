@@ -4855,9 +4855,10 @@ final class ArgumentsAnalyzer
                 $check_null_ref,
                 $out_type_holds_value,
                 $function_param->may_keep_reference,
-                // the null goes in when only the docblock refuses it, and the function-like may write the parameter
-                // first
-                $function_param->signature_type?->isNullable() === false,
+                // a call only throws on null when the native type refuses it
+                $function_param->signature_type !== null
+                    && !$function_param->signature_type->isNullable()
+                    && !$function_param->signature_type->isMixed(),
             );
         }
 
