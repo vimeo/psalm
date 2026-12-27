@@ -2792,7 +2792,7 @@ final class ReferenceTest extends TestCase
                     }
                     $r = 5;
                     echo $b;',
-                'assertions' => ['$a===' => "'a'|5"],
+                'assertions' => ['$a===' => '5'],
             ],
             'referenceSwappedTwiceInALoopWritesToTheVariableItWasBoundTo' => [
                 'code' => '<?php
