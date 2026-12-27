@@ -294,19 +294,6 @@ echo str_replace(['<', '>', '"', "'", '`'], '', $name); // TaintedHtml: `alert(1
 echo str_replace('<script>', '', $name); // TaintedHtml
 ```
 
-What a check says of an array item holds as long as nothing that may write the item runs before it is read:
-
-```php
-<?php
-function show(): void {
-    if (preg_match('/^[0-9]+$/D', $_GET['id'])) {
-        echo $_GET['id']; // no issue
-        log_visit();
-        echo $_GET['id']; // TaintedHtml: any function can write $_GET
-    }
-}
-```
-
 A dot can make a `..` segment of a URL path (`url_path`), and so can `%` (`%2e%2e`). A pattern allowing dots still
 removes `url_path` when it allows no other characters than ASCII letters, digits, `_`, `~`, `-` and dots, and every
 match holds one of these other than a dot, outside any group: such a string is no `.` or `..` segment, nor makes one
