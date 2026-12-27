@@ -76,7 +76,6 @@ use function error_get_last;
 use function file_get_contents;
 use function file_put_contents;
 use function function_exists;
-use function get_class;
 use function getcwd;
 use function getenv;
 use function glob;
@@ -5526,8 +5525,8 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         }
 
         self::assertContains($extension, $config->getFileExtensions());
-        self::assertSame(get_class($scannerMock), $config->getFiletypeScanners()[$extension] ?? null);
-        self::assertSame(get_class($analyzerMock), $config->getFiletypeAnalyzers()[$extension] ?? null);
+        self::assertSame($scannerMock::class, $config->getFiletypeScanners()[$extension] ?? null);
+        self::assertSame($analyzerMock::class, $config->getFiletypeAnalyzers()[$extension] ?? null);
         self::assertNull($expectedExceptionCode, 'Expected exception code was not thrown');
     }
 

@@ -121,7 +121,7 @@ final class TemplateStandinTypeReplacer
     private static function countLowerBounds(TemplateResult $template_result): array
     {
         return array_map(
-            static fn(array $bounds_by_class): array => array_map('count', $bounds_by_class),
+            static fn(array $bounds_by_class): array => array_map(count(...), $bounds_by_class),
             $template_result->lower_bounds,
         );
     }
