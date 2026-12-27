@@ -399,7 +399,7 @@ final class ClassTemplateParamCollector
      *
      * @psalm-external-mutation-free
      */
-    private static function getExtendedType(
+    public static function getExtendedType(
         ClassLikeStorage $static_class_storage,
         string $defining_class,
         string $template_name,
