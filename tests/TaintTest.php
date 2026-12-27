@@ -54926,6 +54926,93 @@ final class TaintTest extends TestCase
                     echo A::getPrevious("foo");',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintMethodCallResultAfterAnAssertionOnTheCallIfTrue' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Items
+                    {
+                        /**
+                         * @return T|null
+                         * @psalm-mutation-free
+                         * @psalm-taint-specialize
+                         * @psalm-flow ($this) -> return
+                         */
+                        public function first();
+
+                        /**
+                         * @psalm-mutation-free
+                         * @psalm-assert-if-true T $this->first()
+                         */
+                        public function isNotEmpty(): bool;
+
+                        /**
+                         * @psalm-mutation-free
+                         * @psalm-assert T $this->first()
+                         */
+                        public function assertNotEmpty(): void;
+                    }
+
+                    interface Request
+                    {
+                        /**
+                         * @return Items<string>
+                         * @psalm-taint-source input
+                         */
+                        public function items(): Items;
+                    }
+
+                    function show(Request $request): void
+                    {
+                        $items = $request->items();
+                        if ($items->isNotEmpty()) {
+                            echo $items->first();
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintMethodCallResultAfterAnAssertionOnTheCall' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Items
+                    {
+                        /**
+                         * @return T|null
+                         * @psalm-mutation-free
+                         * @psalm-taint-specialize
+                         * @psalm-flow ($this) -> return
+                         */
+                        public function first();
+
+                        /**
+                         * @psalm-mutation-free
+                         * @psalm-assert-if-true T $this->first()
+                         */
+                        public function isNotEmpty(): bool;
+
+                        /**
+                         * @psalm-mutation-free
+                         * @psalm-assert T $this->first()
+                         */
+                        public function assertNotEmpty(): void;
+                    }
+
+                    interface Request
+                    {
+                        /**
+                         * @return Items<string>
+                         * @psalm-taint-source input
+                         */
+                        public function items(): Items;
+                    }
+
+                    function show(Request $request): void
+                    {
+                        $items = $request->items();
+                        $items->assertNotEmpty();
+                        echo $items->first();
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintSpecializedCallReturningWhatAnotherLeftInAKeyedStore' => [
                 'code' => '<?php
                     /** @psalm-flow ($value) -> Store::$data[$key] */
