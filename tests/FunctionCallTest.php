@@ -10375,6 +10375,47 @@ final class FunctionCallTest extends TestCase
                     function f(int $page): void { preg_replace("/a/", "b", $page); }',
                 'error_message' => 'InvalidScalarArgument',
             ],
+            'pregMatchSubjectOfAnIntIsInvalidScalarArgument' => [
+                'code' => '<?php
+                    function f(int $page): void { preg_match("/a/", $page); }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'pregMatchAllSubjectOfAnIntIsInvalidScalarArgument' => [
+                'code' => '<?php
+                    function f(int $page): void { preg_match_all("/a/", $page); }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'pregGrepPatternOfAnIntIsInvalidScalarArgument' => [
+                'code' => '<?php
+                    preg_grep(1, ["a"]);',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'exceptionMessageOfAnIntIsInvalidScalarArgument' => [
+                'code' => '<?php
+                    function f(int $page): Exception { return new Exception($page); }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'errorMessageOfAnIntIsInvalidScalarArgument' => [
+                'code' => '<?php
+                    function f(int $page): Error { return new Error($page); }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'dateDiffAbsoluteOfAnIntIsInvalidScalarArgument' => [
+                'code' => '<?php
+                    function f(DateTimeImmutable $date): DateInterval { return $date->diff($date, 1); }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'dateFormatOfAnIntIsInvalidScalarArgument' => [
+                'code' => '<?php
+                    function f(DateTimeImmutable $date): string { return $date->format(1); }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'pregMatchSubjectOfAnArrayIsInvalidArgument' => [
+                'code' => '<?php
+                    /** @param list<string> $pages */
+                    function f(array $pages): void { preg_match("/a/", $pages); }',
+                'error_message' => 'InvalidArgument',
+            ],
             'templatedDocblockParamOfANativeUnionIsInvalidScalarArgument' => [
                 'code' => '<?php
                     /**
