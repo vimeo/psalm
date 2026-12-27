@@ -17,6 +17,8 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function getcwd;
 use function sort;
+use function str_pad;
+use function strpos;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -594,6 +596,28 @@ final class IssueSuppressionTest extends TestCase
 
                     /** @psalm-suppress DeprecatedTrait */
                     use Current;
+                }',
+        ]));
+    }
+
+    public function testSuppressionsOfATraitUseStatementAndOfAClassAtTheSameOffsetOfTwoFiles(): void
+    {
+        $trait = '<?php
+            /** @deprecated */
+            trait Old {}
+
+            trait Outer {
+                /** @psalm-suppress DeprecatedTrait */
+                use Old, Missing;
+            }';
+        $suppression = '/** @psalm-suppress ';
+        $offset = (int) strpos($trait, $suppression);
+
+        $this->assertNotContains('UndefinedTrait', $this->getIssueTypes([
+            'outer.php' => $trait,
+            'somefile.php' => str_pad('<?php', $offset) . $suppression . 'UndefinedTrait */
+                final class A {
+                    use Outer;
                 }',
         ]));
     }
