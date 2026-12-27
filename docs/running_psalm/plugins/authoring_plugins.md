@@ -117,7 +117,7 @@ class SomePlugin implements \Psalm\Plugin\EventHandler\AfterStatementAnalysisInt
 - `AddCallTaintsInterface` and `RemoveCallTaintsInterface` - can be used to add or remove the taints of an argument going into a call, or of what a call returns, from the function-like called and the argument's offset and type (see [Wiring calls into the taint graph](#wiring-calls-into-the-taint-graph)).
 - `DynamicFunctionStorageProviderInterface` - can be used to override signature for one or more functions. It means you can define variadic param list. Infer return type by input args. Define function templates. Also check out `Psalm\Plugin\DynamicFunctionStorage` to find out what api it brings for you to change function's definition.
 
-Psalm asks the providers of plugins before its own (`sprintf`, `DateTime::format()`, …), in the order the plugins register them; a provider that returns `null` leaves the answer to the next one.
+The answers of plugins come before Psalm's own (`sprintf`, `DateTime::format()`, …), in the order the plugins register their providers; a provider that returns `null` leaves the answer to the next one. A return type or parameter provider for a builtin only replaces its types: Psalm still reports the issues of the call and follows its taints.
 
 Here are a couple of example plugins:
  - [StringChecker](https://github.com/vimeo/psalm/blob/master/examples/plugins/StringChecker.php) - checks class references in strings

@@ -15,6 +15,7 @@ use Psalm\Exception\CodeException;
 use Psalm\Exception\ConfigException;
 use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\FileManipulation;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -70,6 +71,7 @@ use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
 use Psalm\Type;
+use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralString;
@@ -5630,6 +5632,189 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->assertSame('non-falsy-string', $context->vars_in_scope['$date']->getId());
         $this->assertSame('DateTime', $context->vars_in_scope['$modified']->getId());
         $this->assertSame('DOMElement', $context->vars_in_scope['$element']->getId());
+    }
+
+    public function testParamsProvidersOfAPluginComeBeforePsalmsOwn(): void
+    {
+        $this->setUpProjectAnalyzerForProviders();
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+        $params = static fn(): array => [
+            new FunctionLikeParameter('first', false, Type::getString(), Type::getString(), is_optional: false),
+        ];
+        $codebase->functions->params_provider->registerClosure('array_filter', $params);
+        $codebase->methods->params_provider->registerClosure('PDOStatement', $params);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            function fetch(PDOStatement $statement): void {
+                $statement->setFetchMode(PDO::FETCH_ASSOC);
+            }
+
+            $filtered = array_filter([1], fn(int $i): bool => $i > 0);',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $messages = $this->getIssueMessages($file_path);
+        $this->assertStringContainsString('Argument 1 of PDOStatement::setFetchMode expects string', $messages);
+        $this->assertStringContainsString('Argument 1 of array_filter expects string', $messages);
+    }
+
+    public function testPsalmChecksTheBuiltinsAPluginTypes(): void
+    {
+        $this->setUpProjectAnalyzerForProviders();
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+        $codebase->functions->return_type_provider->registerClosure(
+            'sprintf',
+            static fn(): Union => Type::getLowercaseString(),
+        );
+        $codebase->functions->params_provider->registerClosure('array_filter', static fn(): array => [
+            new FunctionLikeParameter('array', false, Type::getArray(), Type::getArray(), is_optional: false),
+            new FunctionLikeParameter('callback', false, Type::getMixed()),
+            new FunctionLikeParameter('mode', false, Type::getInt(), Type::getInt()),
+        ]);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            $formatted = sprintf("%s %s", "a");
+            $filtered = array_filter([1], null, ARRAY_FILTER_USE_KEY);',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('lowercase-string', $context->vars_in_scope['$formatted']->getId());
+
+        $messages = $this->getIssueMessages($file_path);
+        $this->assertStringContainsString('Too few arguments for sprintf', $messages);
+        $this->assertStringContainsString('The 3rd argument of array_filter is not used', $messages);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerTaintedBuiltinsTypedByAPlugin(): iterable
+    {
+        yield 'strtr' => ['echo strtr((string) $_GET["x"], "a", "b");'];
+        yield 'filter_var' => ['echo filter_var((string) $_GET["x"], FILTER_DEFAULT);'];
+        yield 'array_map' => ['echo array_map(fn(int $_): string => (string) $_GET["x"], [1])[0];'];
+        yield 'Closure::fromCallable' => [
+            '/** @psalm-taint-specialize */
+            final class Page {
+                public function __construct(private string $name) {}
+                public function render(): string { return $this->name; }
+            }
+            $render = Closure::fromCallable([new Page((string) $_GET["x"]), "render"]);
+            echo $render();',
+        ];
+    }
+
+    #[DataProvider('providerTaintedBuiltinsTypedByAPlugin')]
+    public function testPsalmFollowsTheTaintsOfTheBuiltinsAPluginTypes(string $code): void
+    {
+        $this->setUpProjectAnalyzerForProviders();
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+        $provider = $codebase->functions->return_type_provider;
+        $provider->registerClosure('strtr', static fn(): Union => Type::getString());
+        $provider->registerClosure('filter_var', static fn(): Union => Type::getString());
+        $provider->registerClosure('array_map', static fn(): Union => Type::getList(Type::getString()));
+        $codebase->methods->return_type_provider->registerClosure(
+            'Closure',
+            static fn(MethodReturnTypeProviderEvent $event): ?Union
+                => $event->getMethodNameLowercase() === 'fromcallable'
+                    ? new Union([new TClosure([], Type::getString(), callable_id: 'page::render')])
+                    : null,
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile($file_path, '<?php // --taint-analysis
+            ' . $code);
+
+        $this->analyzeFile($file_path, new Context(), taint_flow_tracking: true);
+
+        $this->assertStringContainsString('Detected tainted HTML', $this->getIssueMessages($file_path));
+    }
+
+    public function testPhpStormMetaComesAfterPsalmsOwnProvidersAndPlugins(): void
+    {
+        $this->setUpProjectAnalyzerForProviders();
+
+        $this->project_analyzer->getCodebase()->functions->return_type_provider->registerClosure(
+            'makeOther',
+            static fn(): Union => Type::getLowercaseString(),
+        );
+
+        $this->addStubFile(
+            (string) getcwd() . '/src/.phpstorm.meta.php',
+            '<?php
+            namespace PHPSTORM_META {
+                override(\array_shift(0), elementType(0));
+                override(\makeValue(0), type(0));
+                override(\makeOther(0), type(0));
+            }',
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            function makeValue(int $value): mixed { return $value; }
+            function makeOther(int $value): mixed { return $value; }
+
+            /** @return list<int> */
+            function getList(): array { return []; }
+
+            $list = getList();
+            $shifted = array_shift($list);
+            $value = makeValue(5);
+            $other = makeOther(5);',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('int|null', $context->vars_in_scope['$shifted']->getId());
+        $this->assertSame('5', $context->vars_in_scope['$value']->getId());
+        $this->assertSame('lowercase-string', $context->vars_in_scope['$other']->getId());
+    }
+
+    private function setUpProjectAnalyzerForProviders(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function getIssueMessages(string $file_path): string
+    {
+        return implode("\n", array_map(
+            static fn(IssueData $issue): string => $issue->message,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
     }
 
     public function testPluginFixesTheIssueItDeclaresWhenAskedTo(): void

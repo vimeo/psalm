@@ -76,7 +76,7 @@ final class PhpStormMetaScanner
 
             $method_name = strtolower($identifier->name->name);
 
-            $codebase->methods->return_type_provider->registerClosure(
+            $codebase->methods->return_type_provider->registerMetaClosure(
                 self::getResolvedName($identifier->class),
                 static fn(MethodReturnTypeProviderEvent $event): ?Union
                     => $method_name === $event->getMethodNameLowercase()
@@ -92,7 +92,7 @@ final class PhpStormMetaScanner
                         : null,
             );
         } elseif ($identifier->name instanceof PhpParser\Node\Name\FullyQualified) {
-            $codebase->functions->return_type_provider->registerClosure(
+            $codebase->functions->return_type_provider->registerMetaClosure(
                 $identifier->name->toString(),
                 static fn(FunctionReturnTypeProviderEvent $event): ?Union
                     => self::resolveOverride(
