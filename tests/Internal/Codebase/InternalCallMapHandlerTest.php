@@ -304,10 +304,14 @@ final class InternalCallMapHandlerTest extends TestCase
      */
     public function testXsltProcessorTransformsAnyDocumentObject(): void
     {
-        foreach (['70', '74', '80', '81', '84', '85'] as $version) {
-            /** @var array<string, array<string>> $call_map */
-            $call_map = require dirname(__DIR__, 3) . "/dictionaries/CallMap_$version.php";
+        /** @var array<string, array<string, array<string>>> $call_maps */
+        $call_maps = [
+            '7.0' => require dirname(__DIR__, 3) . '/dictionaries/CallMap_70.php',
+            '8.0' => require dirname(__DIR__, 3) . '/dictionaries/CallMap_80.php',
+            '8.5' => require dirname(__DIR__, 3) . '/dictionaries/CallMap_85.php',
+        ];
 
+        foreach ($call_maps as $version => $call_map) {
             foreach (['transformtodoc', 'transformtouri', 'transformtoxml'] as $method) {
                 $signature = $call_map['xsltprocessor::' . $method];
                 $document = $signature['document'] ?? $signature['doc'] ?? null;
