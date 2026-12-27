@@ -181,7 +181,7 @@ final class UnionTypeComparator
         if (isset(self::$failed[$pair])) {
             if ($union_comparison_result) {
                 foreach (get_object_vars(self::$failed[$pair]) as $name => $value) {
-                    $union_comparison_result->$name = $value;
+                    $union_comparison_result->{$name} = $value;
                 }
             }
 
