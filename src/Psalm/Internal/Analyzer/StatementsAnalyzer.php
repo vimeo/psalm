@@ -1584,12 +1584,14 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $this->analyzeScopeThis($stmt, $context);
 
             if (isset($this->parsed_docblock->combined_tags['var'])
-                && !($stmt instanceof PhpParser\Node\Stmt\Expression
-                    && $stmt->expr instanceof PhpParser\Node\Expr\Assign)
-                && !$stmt instanceof PhpParser\Node\Stmt\Foreach_
-                && !$stmt instanceof PhpParser\Node\Stmt\Return_
                 && !$stmt instanceof PhpParser\Node\Stmt\Property
-                && !(($stmt instanceof PhpParser\Node\Stmt\Global_ || $stmt instanceof PhpParser\Node\Stmt\Static_)
+                // these statements apply the @var of their own docblock, the last one
+                && !(($stmt instanceof PhpParser\Node\Stmt\Global_
+                        || $stmt instanceof PhpParser\Node\Stmt\Static_
+                        || $stmt instanceof PhpParser\Node\Stmt\Foreach_
+                        || $stmt instanceof PhpParser\Node\Stmt\Return_
+                        || ($stmt instanceof PhpParser\Node\Stmt\Expression
+                            && $stmt->expr instanceof PhpParser\Node\Expr\Assign))
                     && $docblock === $stmt->getDocComment())
             ) {
                 $var_comments = CommentAnalyzer::getVarComments($docblock, $this, $stmt);
@@ -1599,8 +1601,25 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     $var_comments = array_slice($var_comments, -1);
                 }
 
+                // only the statement's own docblock types the variables it writes
+                $written_var_ids = [];
+
+                if ($stmt instanceof PhpParser\Node\Stmt\Foreach_) {
+                    $written_var_ids = AssignmentAnalyzer::getTargetVarIds($this, $stmt->valueVar);
+
+                    if ($stmt->keyVar) {
+                        $written_var_ids += AssignmentAnalyzer::getTargetVarIds($this, $stmt->keyVar);
+                    }
+                } elseif ($stmt instanceof PhpParser\Node\Stmt\Expression
+                    && $stmt->expr instanceof PhpParser\Node\Expr\Assign
+                ) {
+                    $written_var_ids = AssignmentAnalyzer::getTargetVarIds($this, $stmt->expr->var);
+                }
+
                 foreach ($var_comments as $var_comment) {
-                    AssignmentAnalyzer::assignTypeFromVarDocblock($this, $stmt, $var_comment, $context);
+                    if (!isset($written_var_ids[$var_comment->var_id ?? ''])) {
+                        AssignmentAnalyzer::assignTypeFromVarDocblock($this, $stmt, $var_comment, $context);
+                    }
                 }
             }
         }

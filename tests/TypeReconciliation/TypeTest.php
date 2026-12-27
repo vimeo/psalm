@@ -2224,6 +2224,68 @@ final class TypeTest extends TestCase
                     '$line===' => 'string',
                 ],
             ],
+            'multipleCommentsBeforeAssignment' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var string $line */
+                    /** other comment */
+                    $copy = $line;
+                PHP,
+                'assertions' => [
+                    '$copy===' => 'string',
+                ],
+            ],
+            'multipleCommentsBeforeForeach' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var list<string> $lines */
+                    /** other comment */
+                    foreach ($lines as $line) {
+                        echo $line;
+                    }
+                PHP,
+                'assertions' => [
+                    '$lines===' => 'list<string>',
+                ],
+            ],
+            'multipleCommentsDoNotDefineTheLoopVariable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var list<int> $list */
+                    $list = [];
+                    /** @var string $item */
+                    /** other comment */
+                    foreach ($list as $item) {}
+                    /** @psalm-suppress PossiblyUndefinedGlobalVariable */
+                    $last = $item;
+                PHP,
+                'assertions' => [
+                    '$last===' => 'int|null',
+                ],
+            ],
+            'multipleCommentsBeforeForeachWithDestructuringKey' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var 'foo' $key */
+                    /** other comment */
+                    foreach ([['foo' => 1]] as [$key => $value]) {
+                        echo $value;
+                    }
+                PHP,
+                'assertions' => [
+                    '$key===' => "'foo'",
+                ],
+            ],
+            'multipleCommentsBeforeReturn' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function line(): string {
+                        /** @var string $line */
+                        /** other comment */
+                        return $line;
+                    }
+                PHP,
+            ],
             'isArrayNarrowsArithmeticExpressionOffset' => [
                 'code' => '<?php
                     function tokenize(string $code, int $i): void {
@@ -2526,6 +2588,18 @@ final class TypeTest extends TestCase
                     }',
                 'error_message' => 'PossiblyNullReference',
                 'error_levels' => ['DeprecatedSyntax'],
+            ],
+            'multipleCommentsDoNotRetypeTheAssignedVariable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function needsInt(int $i): int { return $i; }
+
+                    $x = 'abc';
+                    /** @var int $x */
+                    /** other comment */
+                    $x = needsInt($x);
+                PHP,
+                'error_message' => 'InvalidScalarArgument',
             ],
             'nullableMethodWithIfGuard' => [
                 'code' => '<?php
