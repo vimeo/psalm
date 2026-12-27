@@ -16,7 +16,6 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
-use Psalm\DocComment;
 use Psalm\Exception\CircularReferenceException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeAnalyzer;
@@ -31,7 +30,6 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
-use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\CallableTemplates;
@@ -352,7 +350,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $this->migrateDeclaration($codebase);
 
-        self::reportDocblockIssues($this, $storage, $suppressed_issues);
+        self::reportDocblockIssues($this, $storage, $suppressed_issues, $class->getTraitUses());
 
         $parent_fq_class_name = $this->parent_fq_class_name;
 
@@ -686,6 +684,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $trait_storage,
                     new CodeLocation($this, $trait),
                     $storage->template_type_uses_count[strtolower($trait_storage->name)] ?? 0,
+                    self::getSuppressedIssuesOfTraitUse($stmt),
                 );
             }
 
@@ -2780,12 +2779,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     /**
      * Reports an alias or a precedence rule of a trait use for a method none of the traits it names has, which PHP
      * refuses
+     *
+     * @param array<array-key, string> $suppressed_issues
      */
     private function checkTraitAdaptations(
         Aliases $aliases,
         PhpParser\Node\Stmt\TraitUse $stmt,
-        ClassLikeStorage $storage,
         ?TraitAnalyzer $previous_trait_analyzer,
+        array $suppressed_issues,
     ): void {
         $codebase = $this->getCodebase();
 
@@ -2834,7 +2835,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     new CodeLocation($previous_trait_analyzer ?? $this, $adaptation->method),
                     $method_id,
                 ),
-                $storage->suppressed_issues + $this->getSuppressedIssues(),
+                $suppressed_issues,
             );
         }
     }
@@ -2855,14 +2856,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     ): void {
         $codebase = $this->getCodebase();
 
-        $this->checkTraitAdaptations($aliases, $stmt, $storage, $previous_trait_analyzer);
-
-        $docblock = $stmt->getDocComment();
-        $statement_suppressed_issues = $docblock !== null
-            ? DocblockParser::getSuppressedIssues(
-                DocComment::parsePreservingLength($docblock, true)->tags['psalm-suppress'] ?? [],
-            )
-            : [];
+        $statement_suppressed_issues = self::getSuppressedIssuesOfTraitUse($stmt);
         IssueBuffer::addUnusedDocblockSuppressions(
             $codebase,
             ($previous_trait_analyzer ?? $this)->getFilePath(),
@@ -2886,6 +2880,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $is_same_file,
             )
             : $suppressed_issues;
+
+        $this->checkTraitAdaptations($aliases, $stmt, $previous_trait_analyzer, $suppressed_issues);
 
         $previous_context_include_location = $class_context->include_location;
 
