@@ -142,6 +142,18 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private array $vars_captured_by_reference = [];
 
     /**
+     * Whether a variable is bound by reference to one that isn't known (`$a = &$$name`)
+     */
+    public bool $has_reference_to_unknown_variable = false;
+
+    /**
+     * The value variables of the `foreach` by reference analysed, bound to the last item after the loop
+     *
+     * @var array<string, true>
+     */
+    public array $foreach_references = [];
+
+    /**
      * @var array<string, int>
      */
     private array $var_branch_points = [];

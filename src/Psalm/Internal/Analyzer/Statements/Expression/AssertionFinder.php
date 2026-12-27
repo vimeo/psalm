@@ -5228,6 +5228,8 @@ final class AssertionFinder
     /**
      * Whether the value given to a string parameter may be an array, for which a builtin returns false or null before
      * PHP 8, and throws since
+     *
+     * @psalm-capabilities read-props
      */
     private static function mayBeRefusedArray(PhpParser\Node\Expr $value, StatementsAnalyzer $source): bool
     {
