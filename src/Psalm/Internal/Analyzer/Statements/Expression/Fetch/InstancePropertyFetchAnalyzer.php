@@ -423,7 +423,7 @@ final class InstancePropertyFetchAnalyzer
             $statements_analyzer->node_data->setType($stmt, $stmt_type);
         }
 
-        if ($invalid_fetch_types) {
+        if ($invalid_fetch_types !== []) {
             $lhs_type_part = $invalid_fetch_types[0];
 
             if ($has_valid_fetch_type) {
