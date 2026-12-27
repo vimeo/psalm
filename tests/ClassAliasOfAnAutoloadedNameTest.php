@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\Exception\CodeException;
 use Psalm\IssueBuffer;
 
 use function assert;
@@ -200,8 +202,7 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
      */
     public function testAClassExtendsAnAliasTheAutoloaderLoaded(): void
     {
-        $path = $this->lib_dir . DIRECTORY_SEPARATOR . 'LoadedBase.php';
-        file_put_contents($path, '<?php
+        $path = $this->loadLib('LoadedBase.php', '<?php
             namespace PsalmTestAliasLib;
             abstract class LoadedBase {
                 protected int $n;
@@ -211,8 +212,6 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
                 }
             }
             class_alias(LoadedBase::class, "PsalmTestAliasLib\OldLoadedBase");');
-        /** @psalm-suppress UnresolvableInclude */
-        require_once $path;
 
         $this->analyze('<?php
             final class Kid extends PsalmTestAliasLib\OldLoadedBase {
@@ -225,6 +224,199 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
             }');
 
         $this->assertTrue($this->project_analyzer->getCodebase()->scanner->getScannedFiles()[(string) realpath($path)]);
+    }
+
+    public function testAClassExtendsAnAliasTheAutoloaderLoadedWhereAConditionalAliasGivesTheRealNameToAMissingClass(): void
+    {
+        $this->loadLib('ReplacedBase.php', '<?php
+            namespace PsalmTestAliasLib;
+            class ReplacedBase {
+                public function hello(): string { return "hi"; }
+            }
+            class_alias(ReplacedBase::class, "PsalmTestAliasLib\OldReplacedBase");');
+
+        $this->analyze('<?php
+            if (!class_exists("PsalmTestAliasLib\Legacy\ReplacedBase")) {
+                class_alias("PsalmTestAliasLib\Legacy\ReplacedBase", "PsalmTestAliasLib\ReplacedBase");
+            }
+            final class Kid extends PsalmTestAliasLib\OldReplacedBase {}
+            echo (new Kid())->hello();');
+    }
+
+    /**
+     * The file of the child, which has the alias, is scanned before the file of the parent
+     */
+    public function testALoadedClassExtendsTheClassOfItsNameWhereAConditionalAliasGivesTheNameToAMissingClass(): void
+    {
+        $this->loadLib('ParentEvent.php', '<?php
+            namespace PsalmTestAliasLib;
+            class ParentEvent {
+                public function stop(): void {}
+            }');
+        $this->loadLib('ActorEvent.php', '<?php
+            namespace PsalmTestAliasLib;
+            if (getenv("PSALM_TEST_LEGACY")) {
+                class_alias("PsalmTestAliasLib\Legacy\ParentEvent", "PsalmTestAliasLib\ParentEvent");
+            }
+            class ActorEvent extends ParentEvent {}');
+
+        $this->analyze('<?php
+            function stop(PsalmTestAliasLib\ActorEvent $e): PsalmTestAliasLib\ParentEvent {
+                $e->stop();
+                return $e;
+            }');
+    }
+
+    public function testALoadedInterfaceExtendsTheInterfaceOfItsNameWhereAConditionalAliasGivesTheNameToAMissingOne(): void
+    {
+        $this->loadLib('ParentStoppable.php', '<?php
+            namespace PsalmTestAliasLib;
+            interface ParentStoppable {
+                public function stop(): void;
+            }');
+        $this->loadLib('ActorStoppable.php', '<?php
+            namespace PsalmTestAliasLib;
+            if (getenv("PSALM_TEST_LEGACY")) {
+                class_alias("PsalmTestAliasLib\Legacy\ParentStoppable", "PsalmTestAliasLib\ParentStoppable");
+            }
+            interface ActorStoppable extends ParentStoppable {}');
+
+        $this->analyze('<?php
+            function stop(PsalmTestAliasLib\ActorStoppable $e): PsalmTestAliasLib\ParentStoppable {
+                $e->stop();
+                return $e;
+            }');
+    }
+
+    public function testALoadedClassExtendsTheAliasOfANameDeclaredWhereItNeverRuns(): void
+    {
+        $this->loadLib('NeverDeclared.php', '<?php
+            namespace PsalmTestAliasLib;
+            class NewName {
+                public function get(): string { return "new!"; }
+            }
+            class_alias(NewName::class, OldName::class);
+            if (false) {
+                class OldName {}
+            }
+            class KidOfOldName extends OldName {}');
+
+        $this->analyze('<?php
+            function get(PsalmTestAliasLib\KidOfOldName $kid): PsalmTestAliasLib\NewName {
+                echo $kid->get();
+                return $kid;
+            }');
+    }
+
+    public function testATemplatedClassIsExtendedByTheAliasOfANameDeclaredWhereItNeverRuns(): void
+    {
+        $this->loadLib('NeverDeclaredBox.php', '<?php
+            namespace PsalmTestAliasLib;
+            /** @template T */
+            class NewBox {
+                /** @param T $value */
+                public function __construct(public $value) {}
+            }
+            class_alias(NewBox::class, OldBox::class);
+            if (false) {
+                class OldBox {}
+            }
+            /** @extends NewBox<int> */
+            class IntBox extends OldBox {}');
+
+        $this->analyze('<?php
+            function get(PsalmTestAliasLib\IntBox $box): int {
+                return $box->value;
+            }');
+    }
+
+    public function testATemplatedInterfaceIsExtendedByTheAliasOfANameDeclaredWhereItNeverRuns(): void
+    {
+        $this->loadLib('NeverDeclaredSource.php', '<?php
+            namespace PsalmTestAliasLib;
+            /** @template T */
+            interface NewSource {
+                /** @return T */
+                public function get();
+            }
+            class_alias(NewSource::class, OldSource::class);
+            if (false) {
+                interface OldSource {}
+            }
+            /** @extends NewSource<int> */
+            interface IntSource extends OldSource {}');
+
+        $this->analyze('<?php
+            function get(PsalmTestAliasLib\IntSource $source): int {
+                return $source->get();
+            }');
+    }
+
+    /**
+     * No Composer autoloader maps the class-like, and its file does not parse in the analysed PHP version
+     */
+    #[DataProvider('providerClassLikesThatDoNotParse')]
+    public function testALoadedClassLikeWhoseFileDoesNotParse(string $name, string $lib, string $code, string $error): void
+    {
+        $this->project_analyzer->setPhpVersion('7.4', 'tests');
+        $this->loadLib($name . '.php', $lib);
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage($error);
+
+        $this->analyze($code);
+    }
+
+    /**
+     * @return array<string, array{string, string, string, string}>
+     * @psalm-pure
+     */
+    public static function providerClassLikesThatDoNotParse(): array
+    {
+        $method = 'public function f(int $i): int { return match (true) { $i > 1 => 2, default => 3 }; }';
+
+        return [
+            'class' => [
+                'Php8Class',
+                '<?php namespace PsalmTestAliasLib; class Php8Class { ' . $method . ' }',
+                '<?php class Kid extends PsalmTestAliasLib\Php8Class {}',
+                'UndefinedClass',
+            ],
+            'interface' => [
+                'Php8Interface',
+                '<?php namespace PsalmTestAliasLib; interface Php8Interface { const A = 1; }
+                    function php8(int $i): int { return match (true) { $i > 1 => 2, default => 3 }; }',
+                '<?php class Kid implements PsalmTestAliasLib\Php8Interface {}',
+                'UndefinedClass',
+            ],
+            'trait' => [
+                'Php8Trait',
+                '<?php namespace PsalmTestAliasLib; trait Php8Trait { ' . $method . ' }',
+                '<?php class Kid { use PsalmTestAliasLib\Php8Trait; }',
+                'UndefinedTrait',
+            ],
+            'alias' => [
+                'Php8Aliased',
+                '<?php namespace PsalmTestAliasLib; class Php8Aliased { ' . $method . ' }
+                    class_alias(Php8Aliased::class, "PsalmTestAliasLib\OldPhp8Aliased");',
+                '<?php class Kid extends PsalmTestAliasLib\OldPhp8Aliased {}',
+                'UndefinedClass',
+            ],
+        ];
+    }
+
+    public function testALoadedClassWhoseFileParses(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->loadLib('ParsedClass.php', '<?php
+            namespace PsalmTestAliasLib;
+            class ParsedClass {
+                public function f(int $i): int { return match (true) { $i > 1 => 2, default => 3 }; }
+            }');
+
+        $this->analyze('<?php
+            final class Kid extends PsalmTestAliasLib\ParsedClass {}
+            echo (new Kid())->f(1);');
     }
 
     /**
@@ -251,6 +443,17 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
         $config = $this->project_analyzer->getConfig();
         assert($config instanceof TestConfig);
         $config->composer_files['Lib\\' . substr($file_name, 0, -4)] = $path;
+    }
+
+    /** A file of a library this process has loaded, and no Composer autoloader maps */
+    private function loadLib(string $file_name, string $contents): string
+    {
+        $path = $this->lib_dir . DIRECTORY_SEPARATOR . $file_name;
+        file_put_contents($path, $contents);
+        /** @psalm-suppress UnresolvableInclude */
+        require_once $path;
+
+        return $path;
     }
 
     private function analyze(string $code): void

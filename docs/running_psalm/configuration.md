@@ -733,7 +733,7 @@ Whether or not to report issues only for files that were passed explicitly as ar
   cacheDirectory="[string]"
 >
 ```
-The directory used to store Psalm's cache data. Psalm creates it recursively when initializing the cache. When it is inside the `<projectFiles>` or `<extraFiles>` directories, Psalm doesn't look for files in it.
+The directory used to store Psalm's cache data. Psalm creates it recursively when initializing the cache. When it is inside the `<projectFiles>` or `<extraFiles>` directories, Psalm doesn't look for files in it. See [Caching](caching.md) for what it holds and what Psalm deletes from it.
 
 Except on Windows, the PHP process Psalm restarts in keeps the compiled code of Psalm in its `opcache` subdirectory (`opcache.file_cache`), unless the cache is off (`--no-cache`, `noCache`).
 
@@ -789,7 +789,7 @@ Allows you to hard-code a serializer for Psalm to use when caching data. By defa
 ```
 Allows you to hard-code a compressor for Psalm's cache. The default is `auto`: `ext-zstd` (version 0.15.0 or later) if it's enabled, otherwise `ext-zlib` deflate if it's enabled, otherwise no compression.
 If the extension of the compressor you ask for is missing, Psalm warns and uses `auto`.
-Caches are stored per compressor, so to restore a cache built on another machine (for example on CI), set the compressor explicitly.
+Each compressor has its own cache. A cache restored on another machine is only used if the PHP extensions, the project path and [the other inputs of the cache](caching.md#what-starts-a-new-cache) are the same too.
 
 #### threads
 ```xml
@@ -851,6 +851,14 @@ assert(count($d) < 500); // $d: list<int>
 
 `array_merge()` and `array_replace()` also return a shape of up to this many keys when they add no item under a new int key,
 and so does `array_fill()` with literal arguments.
+
+`MissingPropertyType` and `--alter` suggest a shorter type for an array that holds more types than this, nested ones included:
+```php
+class A {
+    private $small = ["a" => 1, "b" => 2];  // consider array{a: int, b: int}
+    private $big = [1, 2, /* ... */ 300];   // consider list<int>
+}
+```
 
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
 
