@@ -92,7 +92,7 @@ final class SwitchAnalyzer
 
         $original_context = clone $context;
 
-        $switch_scope = new SwitchScope();
+        $switch_scope = new SwitchScope(clone $original_context);
 
         $was_caching_assertions = $statements_analyzer->node_data->cache_assertions;
 
@@ -171,6 +171,21 @@ final class SwitchAnalyzer
 
             $stmt->setAttribute('allMatched', true);
         } else {
+            foreach ($context->getItemsForgottenIn(
+                $switch_scope->entry_context,
+                $original_context->parent_remove_vars,
+            ) as $var_id) {
+                $type = $context->vars_in_scope[$var_id];
+                $context->removePossibleReference($var_id);
+
+                // addVarsAssignedByConditions() adds the type a condition assigned to the one the other exits leave
+                if (isset($switch_scope->cond_vars_in_scope[$var_id])) {
+                    $context->vars_in_scope[$var_id] = $type;
+                }
+            }
+
+            $context->removeClausesOfVarsChangedIn($switch_scope->entry_context);
+
             foreach ($unmatched_types as $var_id => $type) {
                 // where some cases go on, narrowing the variable only matters if each of them changed it, and one gave
                 // it another value: otherwise they leave it, together, what it was
