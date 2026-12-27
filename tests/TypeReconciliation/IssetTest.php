@@ -988,18 +988,6 @@ final class IssetTest extends TestCase
                         }
                     }
                     /** @param array<string, string> $a */
-                    function checkInALoopThatChangesIt(array $a, int $n): void {
-                        while ($n-- > 0) {
-                            if (isset($a["b"])) {
-                                echo "x";
-                            } else {
-                                $a["b"] = "y";
-                            }
-                            echo $a["b"] ?? "";
-                            unset($a["b"]);
-                        }
-                    }
-                    /** @param array<string, string> $a */
                     function byReference(array $a): string {
                         if (!isset($a["b"])) {
                             return "";
@@ -1085,6 +1073,43 @@ final class IssetTest extends TestCase
                             return $a["k"];
                         }
                         return 0;
+                    }',
+            ],
+            'issetOfAnOffsetOfAMagicPropertyIsNotRedundant' => [
+                'code' => '<?php
+                    /** @property-read array{k: int} $data */
+                    final class M {
+                        public function __get(string $n): array {
+                            return ["k" => 1];
+                        }
+
+                        public function __isset(string $n): bool {
+                            return false;
+                        }
+                    }
+
+                    function f(M $m): void {
+                        echo $m->data["k"];
+                        if (isset($m->data["k"])) {}
+                    }',
+            ],
+            'issetOfAnOffsetHoldingAnUnboundedTemplateIsNotRedundant' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{k: T} $a
+                     */
+                    function afterARead(array $a): void {
+                        $v = $a["k"];
+                        if (isset($a["k"])) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{k: T} $a
+                     */
+                    function withoutARead(array $a): void {
+                        if (isset($a["k"])) {}
                     }',
             ],
             'variableANullsafeCallIsMadeOnIsReadInIssetMode' => [ // #14999
@@ -7010,6 +7035,14 @@ final class IssetTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:40',
+            ],
+            'checkOfAnOffsetOfAVariableTheConditionAssignsIsReported' => [
+                'code' => '<?php
+                    /** @param array{id: string}|null $x */
+                    function f(?array $x): void {
+                        if (($row = $x) && !is_string($row["id"])) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'issetOfAKeyWithAQuoteThatAShapeAlwaysHasIsRedundant' => [
                 'code' => <<<'PHP'

@@ -140,7 +140,10 @@ final class TernaryAnalyzer
         if ($reconcilable_if_types !== []) {
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_if_types,
-                AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
+                AndAnalyzer::removeIssetOfAssignedItems(
+                    AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
+                    $assigned_in_conditional_var_ids,
+                ),
                 $if_context->vars_in_scope,
                 $if_context->references_in_scope,
                 $changed_var_ids,
