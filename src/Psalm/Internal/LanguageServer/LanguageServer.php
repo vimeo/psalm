@@ -190,13 +190,13 @@ final class LanguageServer extends Dispatcher
     private ?SharedSession $shared_session = null;
 
     public function __construct(
-        protected ProtocolReader $protocolReader,
-        protected ProtocolWriter $protocolWriter,
-        protected ProjectAnalyzer $project_analyzer,
-        protected Codebase $codebase,
+        private ProtocolReader $protocolReader,
+        private ProtocolWriter $protocolWriter,
+        private ProjectAnalyzer $project_analyzer,
+        private Codebase $codebase,
         ClientConfiguration $clientConfiguration,
         Progress $progress,
-        protected PathMapper $path_mapper,
+        private PathMapper $path_mapper,
     ) {
         parent::__construct($this, '/');
 

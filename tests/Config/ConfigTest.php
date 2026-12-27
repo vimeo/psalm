@@ -119,10 +119,10 @@ final class ConfigTest extends DeferredAnalyzerTestCase
     protected ProjectAnalyzer $project_analyzer;
 
     /** @var callable|null */
-    protected $original_error_handler = null;
+    private $original_error_handler = null;
 
     /** @var callable(Throwable):void|null */
-    protected $original_exception_handler = null;
+    private $original_exception_handler = null;
 
     #[Override]
     public static function setUpBeforeClass(): void
