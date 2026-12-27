@@ -59432,7 +59432,7 @@ return array (
   ),
   'stream_socket_pair' => 
   array (
-    0 => 'array<array-key, resource>|false',
+    0 => 'false|list{resource, resource}',
     'domain' => 'int',
     'type' => 'int',
     'protocol' => 'int',

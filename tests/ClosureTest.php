@@ -5784,6 +5784,31 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => ['MixedArgument'],
                 'php_version' => '8.1',
             ],
+            'FirstClassCallable:NamedFunction:SignatureTakingTheArgumentsOfACallback' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<string> $versions */
+                    function sortVersions(array $versions): void {
+                        usort($versions, version_compare(...));
+                        usort($versions, 'version_compare');
+                        $compare = version_compare(...);
+                        usort($versions, $compare);
+                    }
+
+                    /** @param callable(string, array<string, string>): string $replacer */
+                    function replace(callable $replacer): string {
+                        return $replacer("a", ["a" => "b"]);
+                    }
+
+                    function replaceAll(): string {
+                        $replacer = strtr(...);
+                        return replace($replacer) . replace(strtr(...)) . replace('strtr');
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'FirstClassCallable:InstanceMethod:InheritedReturnType' => [
                 'code' => '<?php
                     interface Counter {
@@ -10342,6 +10367,34 @@ final class ClosureTest extends TestCase
                         function f(): void {}
                     PHP,
                 'error_message' => 'ParseError - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:7 - Cannot create Closure as attribute argument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:NamedFunction:SignatureNotTakingTheArguments' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param callable(int): int $cb */
+                    function takeInts(callable $cb): void {}
+
+                    function f(): void {
+                        takeInts(version_compare(...));
+                    }
+                    PHP,
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:NamedFunction:SignatureNotTakingExcessArguments' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param callable(string, string, string, string): string $cb */
+                    function takes4(callable $cb): void {}
+
+                    function f(): void {
+                        takes4(strtr(...));
+                    }
+                    PHP,
+                'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
