@@ -802,7 +802,7 @@ final class InternalCallMapHandlerTest extends TestCase
             if ($normalizedEntry['byRef']) {
                 $parts = explode(' ', $normalizedKey, 2);
                 if (count($parts) === 2) {
-                    if (!($parts[0] === 'rw' || $parts[0] === 'w' || $parts[0] === 'r')) {
+                    if (!in_array($parts[0], ['rw', 'w', 'r'], true)) {
                         throw new InvalidArgumentException('Invalid refMode: '.$parts[0]);
                     }
                     $normalizedEntry['refMode'] = $parts[0];
