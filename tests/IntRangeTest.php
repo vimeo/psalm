@@ -5,11 +5,17 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Type\TypeCombiner;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralInt;
+
+use function array_map;
+use function getcwd;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -17,6 +23,29 @@ final class IntRangeTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    public function testComparisonInANegatedOrIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            function f(string $s, bool $b): void {
+                if (!(mb_strlen($s) < 0 || $b)) {}
+                if (!(mb_strlen($s) < 0 && $b)) {}
+            }');
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            [
+                'TypeDoesNotContainType: int<0, max> is never < 0',
+                'TypeDoesNotContainType: int<0, max> is never < 0',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
 
     public function testCombineIntRangeDoesntAffectOriginal(): void
     {
@@ -3138,7 +3167,34 @@ final class IntRangeTest extends TestCase
                         }
                         return 2;
                     }',
-                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:31 - int<0, max> is never < 0',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:31 - int<0, max> is never < 0',
+            ],
+            'comparisonOfAResultOfAnOperationOnADocblockRangeIsADocblockContradiction' => [
+                'code' => '<?php
+                    /** @param int<1, 10> $i */
+                    function f(int $i): void {
+                        if ($i * 2 > 50) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Docblock type int<2, 20> is never > 50',
+            ],
+            'comparisonOfACallResultWithAClassConstantThatNeverHolds' => [
+                'code' => '<?php
+                    final class K {
+                        const ZERO = 0;
+
+                        public static function f(string $s): bool {
+                            return mb_strlen($s) < self::ZERO;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36 - int<0, max> is never < 0',
+            ],
+            'comparisonOfACallResultWithAVariableThatNeverHolds' => [
+                'code' => '<?php
+                    function f(string $s): bool {
+                        $zero = 0;
+                        return mb_strlen($s) < $zero;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - int<0, max> is never < 0',
             ],
             'comparisonOfTwoExpressionsTheirRangesDecide' => [
                 'code' => '<?php
