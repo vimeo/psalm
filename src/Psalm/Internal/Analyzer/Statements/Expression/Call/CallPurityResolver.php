@@ -251,11 +251,13 @@ final class CallPurityResolver
     ): int {
         $capabilities = self::getDeclaredCapabilities($codebase, $storage, $template_result);
 
-        // without a `$this`, it may only write that of a closure, which an object it is given or a global may hold
+        // without a `$this`, it may only write that of a closure, which an object it is given or a global may hold;
+        // no parameter declares what func_get_args() gives
         if (($capabilities & Capabilities::WRITE_THIS_PROPS) !== 0
             && $capabilities !== Capabilities::ALL
             && (!$storage instanceof MethodStorage || $storage->is_static)
             && ($capabilities & Capabilities::READ_GLOBALS) === 0
+            && !$storage->variadic
             && !array_any(
                 $storage->params,
                 static fn(FunctionLikeParameter $param): bool => $param->type?->holdsNoObject() !== true,

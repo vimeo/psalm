@@ -756,6 +756,11 @@ final class CapabilitiesTest extends TestCase
                         return strtoupper($name);
                     }
 
+                    /** @psalm-external-mutation-free */
+                    function joinAll(string ...$names): string {
+                        return implode(", ", $names);
+                    }
+
                     final class Group {
                         /** @var list<string> */
                         public array $names = [];
@@ -778,6 +783,11 @@ final class CapabilitiesTest extends TestCase
                         /** @psalm-mutation-free */
                         public function shout(): string {
                             return shout($this->names[0] ?? "");
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function joinAll(): string {
+                            return joinAll(...$this->names);
                         }
 
                         /** @psalm-mutation-free */
@@ -9587,6 +9597,166 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'but function call on run requires',
+            ],
+            'functionCallingAClosureOfFuncGetArgsWritesTheThisOfTheClosure' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @param Closure[read-props|write-this-props](): void $callback */
+                        public function __construct(public readonly Closure $callback) {}
+                    }
+
+                    /** @psalm-capabilities read-props|write-this-props */
+                    function run(): void {
+                        foreach (func_get_args() as $box) {
+                            if ($box instanceof Box) {
+                                ($box->callback)();
+                            }
+                        }
+                    }
+
+                    final class A {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities read-props */
+                        public function get(): int {
+                            run(new Box(function (): void {
+                                $this->n = 1;
+                            }));
+                            return $this->n;
+                        }
+                    }',
+                'error_message' => 'The context is read-props but function call on run requires',
+                'error_levels' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'functionCallingAClosureOfFuncGetArgWritesTheThisOfTheClosure' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @param Closure[read-props|write-this-props](): void $callback */
+                        public function __construct(public readonly Closure $callback) {}
+                    }
+
+                    /** @psalm-capabilities read-props|write-this-props */
+                    function run(): void {
+                        $box = func_get_arg(0);
+                        if ($box instanceof Box) {
+                            ($box->callback)();
+                        }
+                    }
+
+                    final class A {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities read-props */
+                        public function get(): int {
+                            run(new Box(function (): void {
+                                $this->n = 1;
+                            }));
+                            return $this->n;
+                        }
+                    }',
+                'error_message' => 'The context is read-props but function call on run requires',
+                'error_levels' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'inheritedStaticMethodCallingAClosureOfFuncGetArgWritesTheThisOfTheClosure' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @param Closure[read-props|write-this-props](): void $callback */
+                        public function __construct(public readonly Closure $callback) {}
+                    }
+
+                    class Runner {
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public static function run(): void {
+                            $box = func_get_arg(0);
+                            if ($box instanceof Box) {
+                                ($box->callback)();
+                            }
+                        }
+                    }
+
+                    final class ChildRunner extends Runner {}
+
+                    final class A {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities read-props */
+                        public function get(): int {
+                            ChildRunner::run(new Box(function (): void {
+                                $this->n = 1;
+                            }));
+                            return $this->n;
+                        }
+                    }',
+                'error_message' => 'The context is read-props but method ChildRunner::run requires',
+                'error_levels' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'staticMethodOfATraitCallingAClosureOfFuncGetArgWritesTheThisOfTheClosure' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @param Closure[read-props|write-this-props](): void $callback */
+                        public function __construct(public readonly Closure $callback) {}
+                    }
+
+                    trait Runs {
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public static function run(): void {
+                            $box = func_get_arg(0);
+                            if ($box instanceof Box) {
+                                ($box->callback)();
+                            }
+                        }
+                    }
+
+                    final class Runner {
+                        use Runs;
+                    }
+
+                    final class A {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities read-props */
+                        public function get(): int {
+                            Runner::run(new Box(function (): void {
+                                $this->n = 1;
+                            }));
+                            return $this->n;
+                        }
+                    }',
+                'error_message' => 'The context is read-props but method Runner::run requires',
+                'error_levels' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'functionCallingAClosureOfAVariadicParameterWritesTheThisOfTheClosure' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @param Closure[read-props|write-this-props](): void $callback */
+                        public function __construct(public readonly Closure $callback) {}
+                    }
+
+                    /** @psalm-capabilities read-props|write-this-props */
+                    function run(Box ...$boxes): void {
+                        foreach ($boxes as $box) {
+                            ($box->callback)();
+                        }
+                    }
+
+                    final class A {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities read-props */
+                        public function get(): int {
+                            run(new Box(function (): void {
+                                $this->n = 1;
+                            }));
+                            return $this->n;
+                        }
+                    }',
+                'error_message' => 'The context is read-props but function call on run requires',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'parentCallOfAnExternalMutationFreeMethodWritesThis' => [
                 'code' => '<?php
