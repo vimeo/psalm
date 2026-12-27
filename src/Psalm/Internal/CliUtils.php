@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal;
 
+use CompileError;
 use Composer\Autoload\ClassLoader;
 use JsonException;
 use Phar;
@@ -104,6 +105,7 @@ use const PHP_VERSION_ID;
 use const STDERR;
 use const STDIN;
 use const STDOUT;
+use const TOKEN_PARSE;
 use const T_CONST;
 use const T_CURLY_OPEN;
 use const T_DOLLAR_OPEN_CURLY_BRACES;
@@ -332,8 +334,16 @@ final class CliUtils
             return [];
         }
 
+        $code = (string) file_get_contents($file);
+        try {
+            // tells the keywords from the names that are spelled like one, as in `case EndIf`
+            $all_tokens = PhpToken::tokenize($code, TOKEN_PARSE);
+        } catch (CompileError) {
+            $all_tokens = PhpToken::tokenize($code);
+        }
+
         $tokens = array_values(array_filter(
-            PhpToken::tokenize((string) file_get_contents($file)),
+            $all_tokens,
             static fn(PhpToken $token): bool => !$token->isIgnorable(),
         ));
         $token_count = count($tokens);
