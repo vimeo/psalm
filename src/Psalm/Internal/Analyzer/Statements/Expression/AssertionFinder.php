@@ -3210,6 +3210,23 @@ final class AssertionFinder
                 $if_types[$coalesced_var_name] = $function_id === 'is_null'
                     ? [[new IsNotIsset()]]
                     : $coalesced_assertions;
+
+                // negated, the assertions are an `or` the reconciler doesn't find impossible
+                if ($negate
+                    && $function_id !== 'is_null'
+                    && $first_var_type
+                    && $codebase
+                    && $assertion_type instanceof IsType
+                ) {
+                    self::processIrreconcilableTypeCheck(
+                        $first_var_type,
+                        $assertion_type,
+                        $expr,
+                        $source,
+                        $codebase,
+                        $negate,
+                    );
+                }
             } elseif ($first_arg_expr !== null
                 && ($coalesced_with_default = self::getCoalescedWithDefaultAssertions(
                     $first_arg_expr,
@@ -6366,6 +6383,25 @@ final class AssertionFinder
                 )) !== null
             ) {
                 $if_types[$coalesced_var_name] = $coalesced_assertions;
+
+                // negated, the assertions are an `or` the reconciler doesn't find impossible
+                if ($inside_negation
+                    && $codebase
+                    && $source instanceof StatementsAnalyzer
+                    && $conditional->class instanceof PhpParser\Node\Name
+                    && !in_array(strtolower($conditional->class->toString()), ['self', 'static', 'parent'], true)
+                    && $instanceof_assertions[0] instanceof IsType
+                    && ($var_type = $source->node_data->getType($conditional->expr))
+                ) {
+                    self::processIrreconcilableTypeCheck(
+                        $var_type,
+                        $instanceof_assertions[0],
+                        $conditional,
+                        $source,
+                        $codebase,
+                        $inside_negation,
+                    );
+                }
             } elseif (count($instanceof_assertions) === 1
                 && ($coalesced_with_default = self::getCoalescedWithDefaultAssertions(
                     $conditional->expr,
