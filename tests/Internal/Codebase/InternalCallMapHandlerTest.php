@@ -304,15 +304,16 @@ final class InternalCallMapHandlerTest extends TestCase
      */
     public function testXsltProcessorTransformsAnyDocumentObject(): void
     {
-        foreach (['transformToDoc', 'transformToUri', 'transformToXml'] as $method) {
-            $callables = InternalCallMapHandler::getCallablesFromCallMap('XSLTProcessor::' . $method);
+        foreach (['70', '74', '80', '81', '84', '85'] as $version) {
+            /** @var array<string, array<string>> $call_map */
+            $call_map = require dirname(__DIR__, 3) . "/dictionaries/CallMap_$version.php";
 
-            $this->assertNotNull($callables);
-            $params = $callables[0]->params;
-            $this->assertNotNull($params);
-            $this->assertArrayHasKey(0, $params);
+            foreach (['transformtodoc', 'transformtouri', 'transformtoxml'] as $method) {
+                $signature = $call_map['xsltprocessor::' . $method];
+                $document = $signature['document'] ?? $signature['doc'] ?? null;
 
-            $this->assertSame('DOMNode|Dom\Node|SimpleXMLElement', $params[0]->type?->getId(), $method);
+                $this->assertSame('DOMNode|Dom\\Node|SimpleXMLElement', $document, "$method with PHP $version");
+            }
         }
     }
 
