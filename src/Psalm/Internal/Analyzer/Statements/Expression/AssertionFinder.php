@@ -984,7 +984,7 @@ final class AssertionFinder
             : new IsIdentical($literal);
         $not_value = $value->getNegation();
 
-        if (self::isSameLiteral($default_type, $value_type)) {
+        if ($default_type->getId() === $value_type->getId()) {
             // after `$a ?? ($a = D)`, `$a` is set on both branches, and may be `D` whatever its type was
             if (FormulaGenerator::isChangedByAnyAssigned(
                 $var_id,
@@ -1026,78 +1026,6 @@ final class AssertionFinder
             || $atomic instanceof Atomic\TLiteralInt
             || $atomic instanceof Atomic\TTrue
             || $atomic instanceof Atomic\TFalse;
-    }
-
-    /**
-     * Whether two literals are the same value, as `"A"` and `A::class` are
-     *
-     * @psalm-pure
-     */
-    public static function isSameLiteral(Union $type, Union $other): bool
-    {
-        if (!$type->isSingleAtomic() || !$other->isSingleAtomic()) {
-            return false;
-        }
-
-        $atomic = $type->getSingleAtomic();
-        $other_atomic = $other->getSingleAtomic();
-
-        return $atomic instanceof Atomic\TLiteralString && $other_atomic instanceof Atomic\TLiteralString
-            ? $atomic->value === $other_atomic->value
-            : $atomic->getId() === $other_atomic->getId();
-    }
-
-    /**
-     * @psalm-capabilities read-props
-     */
-    public static function isLiteralOrConstant(PhpParser\Node\Expr $expr): bool
-    {
-        return $expr instanceof PhpParser\Node\Scalar
-            || $expr instanceof PhpParser\Node\Expr\ConstFetch
-            || ($expr instanceof PhpParser\Node\Expr\ClassConstFetch && $expr->class instanceof PhpParser\Node\Name)
-            || ($expr instanceof PhpParser\Node\Expr\UnaryMinus && $expr->expr instanceof PhpParser\Node\Scalar);
-    }
-
-    /**
-     * Whether an expression that changes nothing holds one known int, string or bool
-     *
-     * @psalm-capabilities read-props
-     */
-    public static function isLiteral(PhpParser\Node\Expr $expr, StatementsAnalyzer $source): bool
-    {
-        $type = self::isLiteralOrConstant($expr) ? $source->node_data->getType($expr) : null;
-
-        return $type !== null && self::isSingleScalarLiteral($type);
-    }
-
-    /**
-     * Whether the type of `$a` tells that it may not be set: an item missing from an `array<string, string>`, or a
-     * property of null, has the type it has when it exists
-     *
-     * @psalm-capabilities read-props
-     */
-    public static function isUnsetKnownFromType(PhpParser\Node\Expr $expr, StatementsAnalyzer $source): bool
-    {
-        if ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-            $array_type = $source->node_data->getType($expr->var);
-            $key_type = $expr->dim !== null ? $source->node_data->getType($expr->dim) : null;
-
-            return $array_type !== null
-                && $key_type !== null
-                && self::isSingleScalarLiteral($key_type)
-                && array_all(
-                    $array_type->getAtomicTypes(),
-                    static fn(Atomic $atomic): bool
-                        => $atomic instanceof TKeyedArray && $atomic->fallback_params === null,
-                )
-                && self::isUnsetKnownFromType($expr->var, $source);
-        }
-
-        return $expr instanceof PhpParser\Node\Expr\Variable
-            || $expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
-            || ($expr instanceof PhpParser\Node\Expr\PropertyFetch
-                && $expr->var instanceof PhpParser\Node\Expr\Variable
-                && $expr->var->name === 'this');
     }
 
     /**
@@ -5519,9 +5447,22 @@ final class AssertionFinder
             return $non_empty_haystack;
         }
 
-        if ($first_arg instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
-            return self::getCoalescedInArrayAssertions($first_arg, $second_arg_type, $source, $this_class_name)
-                ?: $non_empty_haystack;
+        // the labels of a group of `switch ($a ?? D)` that doesn't hold `D`, see SwitchCaseAnalyzer
+        if ($first_arg instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+            && $expr->getAttribute('switchCaseCondition')
+        ) {
+            $first_arg = $first_arg->left;
+            $var_id = ExpressionIdentifier::getExtendedVarId($first_arg, $this_class_name, $source);
+            $assertions = self::getInArrayNeedleAssertions(
+                $source->node_data->getType($first_arg),
+                $second_arg_type,
+                null,
+                $source->getCodebase(),
+            );
+
+            return $var_id !== null && $assertions !== []
+                ? [[$var_id => [[new IsEqualIsset()], $assertions]]]
+                : [];
         }
 
         $if_types = [];
@@ -5562,68 +5503,6 @@ final class AssertionFinder
         }
 
         return $if_types !== [] ? [$if_types] : $non_empty_haystack;
-    }
-
-    /**
-     * `in_array($a ?? D, [V, ...], true)` with literals, see getCoalescedLiteralComparisonAssertions()
-     *
-     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
-     */
-    private static function getCoalescedInArrayAssertions(
-        PhpParser\Node\Expr\BinaryOp\Coalesce $coalesce,
-        Union $haystack_type,
-        StatementsAnalyzer $source,
-        ?string $this_class_name,
-    ): array {
-        $var_id = ExpressionIdentifier::getExtendedVarId($coalesce->left, $this_class_name, $source);
-        $haystack = $haystack_type->isSingleAtomic() ? $haystack_type->getSingleAtomic() : null;
-
-        $default_type = $source->node_data->getType($coalesce->right);
-        $set_type = $source->node_data->getType($coalesce->left);
-
-        if ($var_id === null
-            || $default_type === null
-            || !self::isLiteral($coalesce->right, $source)
-            || !$haystack instanceof TKeyedArray
-            || $haystack->fallback_params !== null
-            || !array_all(
-                $haystack->properties,
-                static fn(Union $value): bool => !$value->possibly_undefined && self::isSingleScalarLiteral($value),
-            )
-        ) {
-            return [];
-        }
-
-        $holds_default = array_any(
-            $haystack->properties,
-            static fn(Union $value): bool => self::isSameLiteral($value, $default_type),
-        );
-
-        if ($holds_default && !self::isUnsetKnownFromType($coalesce->left, $source)) {
-            return [];
-        }
-
-        $codebase = $source->getCodebase();
-
-        // where each value of `$a` is in the array, the call only checks that `$a` is set
-        if (!$holds_default
-            && $set_type !== null
-            && !$set_type->isNull()
-            && UnionTypeComparator::isContainedBy($codebase, $set_type, $haystack->getGenericValueType(), true)
-        ) {
-            return [[$var_id => [[new IsIsset()]]]];
-        }
-
-        $assertions = self::getInArrayNeedleAssertions($set_type, $haystack_type, null, $codebase);
-
-        if ($assertions === []) {
-            return [];
-        }
-
-        return [[$var_id => $holds_default
-            ? [[new IsNotIsset(), ...$assertions]]
-            : [[new IsEqualIsset()], $assertions],
-        ]];
     }
 
     /**
