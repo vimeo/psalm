@@ -254,7 +254,7 @@ final class CallPurityResolver
         if (($capabilities & Capabilities::WRITE_THIS_PROPS) !== 0
             && $capabilities !== Capabilities::ALL
             && (!$storage instanceof MethodStorage || $storage->is_static)
-            && !self::takesCallable($storage)
+            && !self::takesCallable($codebase, $storage)
         ) {
             return $capabilities & ~Capabilities::WRITE_THIS_PROPS;
         }
@@ -265,9 +265,9 @@ final class CallPurityResolver
     /**
      * @psalm-capabilities read-props
      */
-    private static function takesCallable(FunctionLikeStorage $storage): bool
+    private static function takesCallable(Codebase $codebase, FunctionLikeStorage $storage): bool
     {
-        $visitor = new ContainsCallableVisitor();
+        $visitor = new ContainsCallableVisitor($codebase->classlikes);
 
         foreach ($storage->params as $param) {
             if ($param->type !== null && $visitor->isIn($param->type)) {
