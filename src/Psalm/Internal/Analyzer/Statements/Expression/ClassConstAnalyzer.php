@@ -341,26 +341,6 @@ final class ClassConstAnalyzer
         return $analyzed;
     }
 
-    private static function checkPhpVersionOfDynamicFetch(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\ClassConstFetch $stmt,
-    ): void {
-        if ($stmt->name instanceof PhpParser\Node\Expr
-            && StatementsProvider::getPhpVersionIdOfFile(
-                $statements_analyzer->codebase,
-                $statements_analyzer->getFilePath(),
-            ) < 8_03_00
-        ) {
-            IssueBuffer::maybeAdd(
-                new ParseError(
-                    'Dynamically fetching class constants and enums requires PHP 8.3',
-                    new CodeLocation($statements_analyzer, $stmt),
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
-    }
-
     public static function analyzeFetch(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\ClassConstFetch $stmt,
@@ -370,7 +350,17 @@ final class ClassConstAnalyzer
 
         $statements_analyzer->node_data->setType($stmt, Type::getMixed());
 
-        self::checkPhpVersionOfDynamicFetch($statements_analyzer, $stmt);
+        if ($stmt->name instanceof PhpParser\Node\Expr
+            && StatementsProvider::getPhpVersionIdOfFile($codebase, $statements_analyzer->getFilePath()) < 8_03_00
+        ) {
+            IssueBuffer::maybeAdd(
+                new ParseError(
+                    'Dynamically fetching class constants and enums requires PHP 8.3',
+                    new CodeLocation($statements_analyzer, $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
 
         $is_class_name = $stmt->name instanceof PhpParser\Node\Identifier
             && $stmt->name->toLowerString() === 'class';
@@ -506,44 +496,7 @@ final class ClassConstAnalyzer
         // ::class retrieves a class name; it is not a use of a string literal
         // instead of ::class. In particular, do not report a class-string made by Foo::class.
         if ($is_class_name) {
-            $class_string_types = [];
-
-            $has_mixed_or_object = false;
-
-            foreach ($lhs_type->getAtomicTypes() as $lhs_atomic_type) {
-                if ($lhs_atomic_type instanceof TNamedObject) {
-                    $class_string_types[] = new TClassString(
-                        $lhs_atomic_type->value,
-                        $lhs_atomic_type,
-                    );
-                } elseif ($lhs_atomic_type instanceof TTemplateParam) {
-                    // a class-string has one class
-                    if (!$lhs_atomic_type->as->isSingleAtomic()) {
-                        return true;
-                    }
-
-                    $bound = $lhs_atomic_type->as->getSingleAtomic();
-                    $bound_object = $bound instanceof TNamedObject ? $bound : null;
-
-                    $class_string_types[] = TTemplateParamClass::ofTemplateBoundedByTemplate($lhs_atomic_type)
-                        ?? new TTemplateParamClass(
-                            $lhs_atomic_type->param_name,
-                            $bound_object->value ?? 'object',
-                            $bound_object,
-                            $lhs_atomic_type->defining_class,
-                        );
-                } elseif ($lhs_atomic_type instanceof TObject
-                    || $lhs_atomic_type instanceof TMixed
-                ) {
-                    $has_mixed_or_object = true;
-                }
-            }
-
-            if ($has_mixed_or_object) {
-                $statements_analyzer->node_data->setType($stmt, new Union([new TClassString()]));
-            } elseif ($class_string_types !== []) {
-                $statements_analyzer->node_data->setType($stmt, new Union($class_string_types));
-            }
+            self::setClassNameTypeOfExpression($statements_analyzer, $stmt, $lhs_type);
 
             return true;
         }
@@ -662,6 +615,54 @@ final class ClassConstAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Gives `$object::class` the class-strings of the objects $object may be
+     */
+    private static function setClassNameTypeOfExpression(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ClassConstFetch $stmt,
+        Union $lhs_type,
+    ): void {
+        $class_string_types = [];
+
+        $has_mixed_or_object = false;
+
+        foreach ($lhs_type->getAtomicTypes() as $lhs_atomic_type) {
+            if ($lhs_atomic_type instanceof TNamedObject) {
+                $class_string_types[] = new TClassString(
+                    $lhs_atomic_type->value,
+                    $lhs_atomic_type,
+                );
+            } elseif ($lhs_atomic_type instanceof TTemplateParam) {
+                // a class-string has one class
+                if (!$lhs_atomic_type->as->isSingleAtomic()) {
+                    return;
+                }
+
+                $bound = $lhs_atomic_type->as->getSingleAtomic();
+                $bound_object = $bound instanceof TNamedObject ? $bound : null;
+
+                $class_string_types[] = TTemplateParamClass::ofTemplateBoundedByTemplate($lhs_atomic_type)
+                    ?? new TTemplateParamClass(
+                        $lhs_atomic_type->param_name,
+                        $bound_object->value ?? 'object',
+                        $bound_object,
+                        $lhs_atomic_type->defining_class,
+                    );
+            } elseif ($lhs_atomic_type instanceof TObject
+                || $lhs_atomic_type instanceof TMixed
+            ) {
+                $has_mixed_or_object = true;
+            }
+        }
+
+        if ($has_mixed_or_object) {
+            $statements_analyzer->node_data->setType($stmt, new Union([new TClassString()]));
+        } elseif ($class_string_types !== []) {
+            $statements_analyzer->node_data->setType($stmt, new Union($class_string_types));
+        }
     }
 
     /**
