@@ -84,7 +84,6 @@ use function array_unique;
 use function array_values;
 use function basename;
 use function dirname;
-use function get_class;
 use function getcwd;
 use function implode;
 use function in_array;
@@ -590,7 +589,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($hook));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($hook::class);
         $codebase->config->throw_exception = false;
         $codebase->config->respect_include_once = true;
 
@@ -872,10 +871,10 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
         $config = $codebase->config;
 
-        (new PluginRegistrationSocket($config, $codebase))->registerHooksFromClass(get_class($hook));
+        (new PluginRegistrationSocket($config, $codebase))->registerHooksFromClass($hook::class);
 
         $this->assertContains(
-            get_class($hook),
+            $hook::class,
             $this->project_analyzer->getCodebase()->config->eventDispatcher->after_codebase_populated,
         );
     }
@@ -957,7 +956,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -1054,7 +1053,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -1130,7 +1129,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -1212,7 +1211,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
         $codebase = $this->project_analyzer->getCodebase();
         $codebase->config->throw_exception = false;
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -2560,7 +2559,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -2645,7 +2644,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -2709,7 +2708,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -2812,7 +2811,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -2881,7 +2880,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -3079,7 +3078,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -3148,7 +3147,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -3529,7 +3528,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -4313,7 +4312,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $plugin::$events = [];
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -4482,7 +4481,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
-        $this->project_analyzer->getCodebase()->config->eventDispatcher->after_every_function_checks[] = get_class($plugin);
+        $this->project_analyzer->getCodebase()->config->eventDispatcher->after_every_function_checks[] = $plugin::class;
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -4585,7 +4584,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
         $codebase = $this->project_analyzer->getCodebase();
         $codebase->config->throw_exception = false;
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -4719,7 +4718,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
-        $this->project_analyzer->getCodebase()->config->eventDispatcher->registerClass(get_class($plugin));
+        $this->project_analyzer->getCodebase()->config->eventDispatcher->registerClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -4798,7 +4797,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
-        $this->project_analyzer->getCodebase()->config->eventDispatcher->after_every_function_checks[] = get_class($plugin);
+        $this->project_analyzer->getCodebase()->config->eventDispatcher->after_every_function_checks[] = $plugin::class;
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 

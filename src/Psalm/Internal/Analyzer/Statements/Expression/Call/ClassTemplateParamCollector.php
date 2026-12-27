@@ -288,9 +288,16 @@ final class ClassTemplateParamCollector
                 $own_stars[$template_name][$own_class]
                     = $projection === TypeArgumentProjection::Covariant ? $projection : true;
 
-                // what is written to a `contravariant X` argument is `X`, what is read from it is the bound
-                if ($projection === TypeArgumentProjection::Contravariant) {
-                    $own_input_bounds[$template_name][$own_class] = $lhs_type_part->type_params[$offset];
+                $input_bound = StarProjection::getInputBound(
+                    $codebase,
+                    $static_class_storage,
+                    $template_name,
+                    $projection,
+                    $lhs_type_part->type_params[$offset],
+                );
+
+                if ($input_bound !== null) {
+                    $own_input_bounds[$template_name][$own_class] = $input_bound;
                 }
             }
         }

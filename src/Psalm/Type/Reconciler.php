@@ -1715,9 +1715,7 @@ class Reconciler
                             $property_name = array_shift($key_parts);
                             $new_base_key = $base_key . '->' . $property_name;
 
-                            if (!isset($new_types[$base_key])) {
-                                $new_types[$base_key] = [[new IsEqualIsset()]];
-                            }
+                            $new_types[$base_key] ??= [[new IsEqualIsset()]];
 
                             $base_key = $new_base_key;
                         } else {
@@ -2344,9 +2342,7 @@ class Reconciler
 
                 case '\'':
                 case '"':
-                    if (!isset($parts[$parts_offset])) {
-                        $parts[$parts_offset] = '';
-                    }
+                    $parts[$parts_offset] ??= '';
                     $parts[$parts_offset] .= $char;
                     $string_char = $char;
 
@@ -2384,9 +2380,7 @@ class Reconciler
 
                     // no break
                 default:
-                    if (!isset($parts[$parts_offset])) {
-                        $parts[$parts_offset] = '';
-                    }
+                    $parts[$parts_offset] ??= '';
                     $parts[$parts_offset] .= $char;
             }
         }
