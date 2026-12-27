@@ -779,6 +779,17 @@ final class CapabilitiesTest extends TestCase
                         public function shout(): string {
                             return shout($this->names[0] ?? "");
                         }
+
+                        /** @psalm-mutation-free */
+                        public function shoutByName(): string {
+                            return call_user_func("shout", $this->names[0] ?? "");
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function shoutFromAVariable(): string {
+                            $shout = "shout";
+                            return $shout($this->names[0] ?? "");
+                        }
                     }',
             ],
             'parentCallOfATraitMethodReturnsThisInEveryClassUsingTheTrait' => [
