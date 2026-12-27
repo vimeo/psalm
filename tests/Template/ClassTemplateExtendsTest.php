@@ -5038,8 +5038,6 @@ final class ClassTemplateExtendsTest extends TestCase
                     /** @template T */
                     interface Box {}
 
-                    final class Model {}
-
                     /** @template T */
                     final class Builder {}
 
@@ -5153,6 +5151,156 @@ final class ClassTemplateExtendsTest extends TestCase
                     function f(Child $child): void {
                         $object = $child->get();
                         /** @psalm-check-type-exact $object = (A&Box<A|B>)|(B&Box<A|B>) */;
+                    }',
+            ],
+            'parentMethodOfATraitTakesTheGenericIntersectionOfTheTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /** @template T */
+                    final class Builder {}
+
+                    /** @template T of object */
+                    trait Holder {
+                        /** @return Builder<T> */
+                        final public function get(): Builder { /** @var Builder<T> */ return new Builder(); }
+
+                        /** @param Builder<T> $builder */
+                        final public function set(Builder $builder): void { echo $builder::class; }
+                    }
+
+                    /** @template U of object */
+                    abstract class Middle {
+                        /** @use Holder<U&Box<U>> */
+                        use Holder;
+                    }
+
+                    /**
+                     * @template V of object
+                     * @extends Middle<V>
+                     */
+                    final class Child extends Middle {
+                        public function call(): void {
+                            $this->set(parent::get());
+                            parent::set($this->get());
+                            static::set(parent::get());
+                            parent::set(self::get());
+                        }
+                    }',
+            ],
+            'parentMethodOfATraitTakesTheIntersectionOfTheTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /** @template T */
+                    final class Builder {}
+
+                    /** @template T of object */
+                    trait Holder {
+                        /** @return Builder<T> */
+                        final public function get(): Builder { /** @var Builder<T> */ return new Builder(); }
+
+                        /** @param Builder<T> $builder */
+                        final public function set(Builder $builder): void { echo $builder::class; }
+                    }
+
+                    /** @template U of object */
+                    abstract class Middle {
+                        /** @use Holder<U&Countable> */
+                        use Holder;
+                    }
+
+                    /**
+                     * @template V of object
+                     * @extends Middle<V>
+                     */
+                    final class Child extends Middle {
+                        public function call(): void {
+                            $this->set(parent::get());
+                            parent::set($this->get());
+                            static::set(parent::get());
+                            parent::set(self::get());
+                        }
+                    }',
+            ],
+            'parentMethodOfATraitOfATraitTakesTheGenericIntersectionOfTheTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /** @template T */
+                    final class Builder {}
+
+                    /** @template T of object */
+                    trait Holder {
+                        /** @return Builder<T> */
+                        final public function get(): Builder { /** @var Builder<T> */ return new Builder(); }
+
+                        /** @param Builder<T> $builder */
+                        final public function set(Builder $builder): void { echo $builder::class; }
+                    }
+
+                    /** @template W of object */
+                    trait Nested {
+                        /** @use Holder<W&Box<W>> */
+                        use Holder;
+                    }
+
+                    /** @template U of object */
+                    abstract class Middle {
+                        /** @use Nested<U> */
+                        use Nested;
+                    }
+
+                    /**
+                     * @template V of object
+                     * @extends Middle<V>
+                     */
+                    final class Child extends Middle {
+                        public function call(): void {
+                            $this->set(parent::get());
+                            parent::set($this->get());
+                            static::set(parent::get());
+                            parent::set(self::get());
+                        }
+                    }',
+            ],
+            'staticMethodKeepsTheGenericIntersectionOfTheTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /** @template T */
+                    final class Builder {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @return Builder<T> */
+                        final public static function get(): Builder { /** @var Builder<T> */ return new Builder(); }
+
+                        /** @param Builder<T> $builder */
+                        final public function set(Builder $builder): void { echo $builder::class; }
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Base<U&Box<U>>
+                     */
+                    abstract class Middle extends Base {}
+
+                    /**
+                     * @template V of object
+                     * @extends Middle<V>
+                     */
+                    final class Child extends Middle {
+                        public function call(): void {
+                            $this->set(static::get());
+                            $this->set(self::get());
+                            parent::set(static::get());
+                            parent::set(parent::get());
+                        }
                     }',
             ],
             'templateExtendsOnceWithSpecificStaticCall' => [
@@ -10975,8 +11123,6 @@ final class ClassTemplateExtendsTest extends TestCase
                     /** @template T */
                     interface Box {}
 
-                    final class Model {}
-
                     /** @template T */
                     final class Builder {}
 
@@ -11010,6 +11156,41 @@ final class ClassTemplateExtendsTest extends TestCase
                         }
                     }',
                 'error_message' => 'expects Builder<(V:Child as object)&Box<V:Child as object>&Countable',
+            ],
+            'parentMethodOfATraitChecksTheGenericIntersectionOfTheTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /** @template T */
+                    final class Builder {}
+
+                    /** @template T of object */
+                    trait Holder {
+                        /** @return Builder<T> */
+                        final public function get(): Builder { /** @var Builder<T> */ return new Builder(); }
+
+                        /** @param Builder<T> $builder */
+                        final public function set(Builder $builder): void { echo $builder::class; }
+                    }
+
+                    /** @template U of object */
+                    abstract class Middle {
+                        /** @use Holder<U&Box<U>> */
+                        use Holder;
+                    }
+
+                    /**
+                     * @template V of object
+                     * @extends Middle<V>
+                     */
+                    final class Child extends Middle {
+                        /** @param Builder<V> $builder */
+                        public function call(Builder $builder): void {
+                            parent::set($builder);
+                        }
+                    }',
+                'error_message' => 'expects Builder<(V:Child as object)&Box<V:Child as object>>, but parent type Builder<V:Child as object> provided',
             ],
             'untypedOverrideChecksTheClosureAgainstTheBoundMethodTemplate' => [
                 'code' => '<?php
