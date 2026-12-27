@@ -19,11 +19,15 @@ use InvalidArgumentException;
 use LogicException;
 use OutOfBoundsException;
 use PhpParser\ErrorHandler\Collecting;
+use PhpParser\Node;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\Class_;
+use PhpParser\Node\Stmt\Else_;
 use PhpParser\Node\Stmt\Enum_;
 use PhpParser\Node\Stmt\Function_;
+use PhpParser\Node\Stmt\If_;
 use PhpParser\Node\Stmt\Interface_;
+use PhpParser\Node\Stmt\Namespace_;
 use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
@@ -47,6 +51,7 @@ use Psalm\Internal\GzipSerializer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Lz4Serializer;
 use Psalm\Internal\Perf;
+use Psalm\Internal\PhpVisitor\Reflector\ExpressionResolver;
 use Psalm\Internal\PluginFileReadSet;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
@@ -3688,18 +3693,17 @@ final class Config
         // what a preloaded stub overrides is scanned first, as it is before the other stubs: the original isn't scanned
         // once the stub declared it
         $overridden = false;
-        foreach ($this->preloaded_stub_files as $file_path) {
-            foreach (self::getOverridingClassLikes($codebase, $file_path) as $fq_classlike_name) {
-                $codebase->scanner->queueClassLikeForScanning($fq_classlike_name, false, false);
-                $overridden = true;
-            }
+        $classlikes = self::getClassLikesOfStubs($codebase, $this->preloaded_stub_files);
+        foreach (self::getOverridingClassLikes($classlikes) as $fq_classlike_name) {
+            $codebase->scanner->queueClassLikeForScanning($fq_classlike_name, false, false);
+            $overridden = true;
         }
 
         if ($overridden) {
             $codebase->scanFiles(1, 'scan.stubs');
         }
 
-        self::scanParentsOfStubs($codebase, $this->preloaded_stub_files);
+        self::scanParentsOfStubs($codebase, $classlikes);
 
         $user_stub_paths = [];
         foreach ($stub_files as $file_path) {
@@ -3883,7 +3887,7 @@ final class Config
             }
         }
 
-        self::scanParentsOfStubs($codebase, $this->stub_files);
+        self::scanParentsOfStubs($codebase, self::getClassLikesOfStubs($codebase, $this->stub_files));
 
         $user_stub_paths = [];
         $this->extension_stub_paths = [];
@@ -4016,38 +4020,36 @@ final class Config
      * queues them too, but scans them last: if the file of a parent also declares a class-like of a stub, that
      * declaration would replace the one of the stub.
      *
-     * @param array<string, string> $stub_files
+     * @param list<ClassLike> $classlikes those of the stubs
      */
-    private static function scanParentsOfStubs(Codebase $codebase, array $stub_files): void
+    private static function scanParentsOfStubs(Codebase $codebase, array $classlikes): void
     {
         $declared = [];
         // each parent => whether its file is scanned deep (see ClassLikeNodeScanner)
         $parents = [];
 
-        foreach ($stub_files as $stub_file) {
-            foreach (self::getClassLikesOfStub($codebase, $stub_file) as $classlike) {
-                if ($classlike->namespacedName !== null) {
-                    $declared[$classlike->namespacedName->toLowerString()] = true;
-                }
+        foreach ($classlikes as $classlike) {
+            if ($classlike->namespacedName !== null) {
+                $declared[$classlike->namespacedName->toLowerString()] = true;
+            }
 
-                $interfaces = match (true) {
-                    $classlike instanceof Interface_ => $classlike->extends,
-                    $classlike instanceof Class_, $classlike instanceof Enum_ => $classlike->implements,
-                    default => [],
-                };
+            $interfaces = match (true) {
+                $classlike instanceof Interface_ => $classlike->extends,
+                $classlike instanceof Class_, $classlike instanceof Enum_ => $classlike->implements,
+                default => [],
+            };
 
-                foreach ($interfaces as $interface) {
-                    $parents[$interface->toString()] ??= false;
-                }
+            foreach ($interfaces as $interface) {
+                $parents[$interface->toString()] ??= false;
+            }
 
-                if ($classlike instanceof Class_ && $classlike->extends !== null) {
-                    $parents[$classlike->extends->toString()] = true;
-                }
+            if ($classlike instanceof Class_ && $classlike->extends !== null) {
+                $parents[$classlike->extends->toString()] = true;
+            }
 
-                foreach ($classlike->getTraitUses() as $trait_use) {
-                    foreach ($trait_use->traits as $trait) {
-                        $parents[$trait->toString()] = true;
-                    }
+            foreach ($classlike->getTraitUses() as $trait_use) {
+                foreach ($trait_use->traits as $trait) {
+                    $parents[$trait->toString()] = true;
                 }
             }
         }
@@ -4075,9 +4077,23 @@ final class Config
     }
 
     /**
+     * @param array<string, string> $stub_files
+     * @return list<ClassLike>
+     */
+    private static function getClassLikesOfStubs(Codebase $codebase, array $stub_files): array
+    {
+        $classlikes = [];
+        foreach ($stub_files as $stub_file) {
+            $classlikes = [...$classlikes, ...self::getClassLikesOfStub($codebase, $stub_file)];
+        }
+
+        return $classlikes;
+    }
+
+    /**
      * The class-likes a stub declares, with resolved names
      *
-     * @return array<ClassLike>
+     * @return list<ClassLike>
      */
     private static function getClassLikesOfStub(Codebase $codebase, string $file_path): array
     {
@@ -4099,18 +4115,79 @@ final class Config
         // the scan of the stub reads the statements again, without what the resolver changed
         $codebase->statements_provider->evictStatements($file_path);
 
-        return (new NodeFinder())->findInstanceOf($stmts, ClassLike::class);
+        $declared = [];
+
+        return self::findScannedClassLikes($codebase, $file_path, $stmts, $declared);
     }
 
     /**
-     * The class-likes a stub marks `@psalm-stub-override`, itself or one of its methods
+     * Leaves out the class-likes of the branches the scan skips (see ReflectorVisitor::enterBranch())
      *
+     * @param array<Node> $stmts
+     * @param array<lowercase-string, 'class'|'interface'|'enum'> $declared what the stub declares before the
+     *      statements, outside of any condition
+     * @return list<ClassLike>
+     */
+    private static function findScannedClassLikes(
+        Codebase $codebase,
+        string $file_path,
+        array $stmts,
+        array &$declared,
+        bool $in_condition = false,
+    ): array {
+        $classlikes = [];
+
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof Namespace_) {
+                $found = self::findScannedClassLikes($codebase, $file_path, $stmt->stmts, $declared);
+                $classlikes = [...$classlikes, ...$found];
+            } elseif ($stmt instanceof If_) {
+                foreach ([$stmt, ...$stmt->elseifs, ...($stmt->else ? [$stmt->else] : [])] as $branch) {
+                    $enter = $branch instanceof Else_
+                        ? true
+                        : ExpressionResolver::enterConditional($codebase, $file_path, $branch->cond, $declared);
+
+                    if ($enter !== false) {
+                        $found = self::findScannedClassLikes($codebase, $file_path, $branch->stmts, $declared, true);
+                        $classlikes = [...$classlikes, ...$found];
+                    }
+
+                    if ($enter === true) {
+                        break;
+                    }
+                }
+            } else {
+                if (!$in_condition && $stmt instanceof ClassLike && $stmt->namespacedName !== null) {
+                    $kind = match (true) {
+                        $stmt instanceof Interface_ => 'interface',
+                        $stmt instanceof Enum_ => 'enum',
+                        $stmt instanceof Class_ => 'class',
+                        default => null,
+                    };
+
+                    if ($kind !== null) {
+                        $declared[$stmt->namespacedName->toLowerString()] = $kind;
+                    }
+                }
+
+                $found = (new NodeFinder())->findInstanceOf([$stmt], ClassLike::class);
+                $classlikes = [...$classlikes, ...array_values($found)];
+            }
+        }
+
+        return $classlikes;
+    }
+
+    /**
+     * The class-likes marked `@psalm-stub-override`, themselves or one of their methods
+     *
+     * @param list<ClassLike> $classlikes those of the stubs
      * @return list<string>
      */
-    private static function getOverridingClassLikes(Codebase $codebase, string $file_path): array
+    private static function getOverridingClassLikes(array $classlikes): array
     {
-        $classlikes = [];
-        foreach (self::getClassLikesOfStub($codebase, $file_path) as $classlike) {
+        $overriding = [];
+        foreach ($classlikes as $classlike) {
             if ($classlike->namespacedName === null) {
                 continue;
             }
@@ -4122,13 +4199,13 @@ final class Config
                     // an unknown `@psalm-` tag is reported when the stub is scanned
                     && isset(DocComment::parsePreservingLength($doc_comment, true)->tags['psalm-stub-override'])
                 ) {
-                    $classlikes[] = $classlike->namespacedName->toString();
+                    $overriding[] = $classlike->namespacedName->toString();
                     break;
                 }
             }
         }
 
-        return $classlikes;
+        return $overriding;
     }
 
     /**
