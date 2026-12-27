@@ -7276,7 +7276,7 @@ return array (
         0 => 'false|string',
         'string' => 'string',
         'options=' => 'int',
-        'context=' => 'null|resource',
+        'context=' => 'resource',
       ),
       'new' => 
       array (
@@ -7293,7 +7293,7 @@ return array (
         0 => 'false|string',
         'filename' => 'string',
         'options=' => 'int',
-        'context=' => 'null|resource',
+        'context=' => 'resource',
       ),
       'new' => 
       array (
