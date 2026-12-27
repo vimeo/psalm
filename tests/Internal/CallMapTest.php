@@ -43,7 +43,7 @@ use const PHP_MINOR_VERSION;
  */
 final class CallMapTest extends TestCase
 {
-    protected const DICTIONARY_PATH = 'dictionaries';
+    private const DICTIONARY_PATH = 'dictionaries';
 
     public function testBuiltinVersionAvailability(): void
     {
