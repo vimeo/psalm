@@ -342,3 +342,72 @@ The taints a handler adds make the expression a source of its own. A complement,
 `$codebase->getOrRegisterTaint('~header')`, leaves out `pii` as in annotations: add `TaintKind::PII` to give personal
 data. A handler removing taints with such a complement (RemoveTaintsInterface, RemoveCallTaintsInterface) keeps `pii`:
 add `TaintKind::PII` to remove it.
+
+### Sources of property reads
+
+A plugin makes each instance read (`$object->name`) of a property of a class a source with
+`ClassLikeStorage::addPropertyReadTaintSource()`, called in an `AfterClassLikeVisitInterface` handler. The property can
+be declared, documented with `@property`, provided by a plugin or read through `__get()`. A read answered through a
+`@mixin` gets the taints of the class of the object, not those of the mixin. The classes extending the class or using
+the trait get the source too, unless the plugin gives them their own. The taints of the interfaces a class implements
+add to those, unless the class chain has `0` for the property or the plugin gives the class or one of its traits its
+own. `0` makes the reads no source in a class and the classes extending it, but keeps a `@psalm-taint-source` of the
+property. For the classes implementing an interface, its `0` only stops the taints of the interfaces it extends, not
+those of their parents, traits or other interfaces. A read whose name Psalm does not know (`$user->$name`) does not get
+these sources.
+
+```php
+<?php
+
+namespace Psalm\Example\Plugin;
+
+use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
+use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
+use Psalm\Type\TaintKind;
+
+final class PersonalDataPlugin implements AfterClassLikeVisitInterface
+{
+    public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
+    {
+        $storage = $event->getStorage();
+
+        if ($storage->name === 'App\User') {
+            $storage->addPropertyReadTaintSource('email', TaintKind::PII);
+        } elseif ($storage->name === 'App\Bot') {
+            $storage->addPropertyReadTaintSource('email', 0);
+            $storage->addPropertyReadTaintSource('name', 0);
+        }
+    }
+}
+```
+
+```php
+<?php // --taint-analysis
+
+namespace App;
+
+/** @property string $email */
+class User {
+    /** @psalm-taint-source input */
+    public string $name = '';
+
+    public function __get(string $name): string { return ''; }
+    public function __set(string $name, string $value): void {}
+}
+
+final class Admin extends User {}
+
+final class Bot extends User {}
+
+function show(User $user, Admin $admin, Bot $bot): void {
+    error_log($user->email);  // TaintedPii
+    error_log($admin->email); // TaintedPii
+    error_log($bot->email);   // no issue
+    $user->email = 'x';       // no issue
+    echo $bot->name;          // TaintedHtml, TaintedTextWithQuotes
+}
+
+function showProperty(User $user, string $name): void {
+    error_log((string) $user->$name); // no issue
+}
+```

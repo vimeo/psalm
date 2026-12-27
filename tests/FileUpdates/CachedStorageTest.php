@@ -18,9 +18,13 @@ use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
+use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
+use Psalm\PluginRegistrationSocket;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
+use Psalm\Type\TaintKind;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
@@ -195,6 +199,58 @@ final class CachedStorageTest extends TestCase
         self::assertTrue($base_storage->methods['foo']->overridden_somewhere);
         self::assertArrayHasKey('app\child', $base_storage->dependent_classlikes);
         self::assertNotEmpty($codebase->file_storage_provider->get($base)->required_by_file_paths);
+    }
+
+    public function testRescannedParentGivesItsChildrenItsPluginPropertyTaintSources(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $codebase->config->run_taint_analysis = true;
+        $base = (string) getcwd() . DIRECTORY_SEPARATOR . 'Base.php';
+        $child = (string) getcwd() . DIRECTORY_SEPARATOR . 'Child.php';
+
+        $handler = new class implements AfterClassLikeVisitInterface {
+            #[Override]
+            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
+            {
+                if (str_contains((string) $event->getStmt()->getDocComment()?->getText(), '@marked')) {
+                    $event->getStorage()->addPropertyReadTaintSource('email', TaintKind::PII);
+                }
+            }
+        };
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($handler::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $marked = '<?php
+            namespace App;
+            /** @marked */
+            abstract class Base {}';
+
+        $this->file_provider->registerFile($base, $marked);
+        $this->file_provider->registerFile($child, '<?php
+            namespace App;
+            final class Child extends Base {}');
+
+        $codebase->addFilesToAnalyze([$base => $base, $child => $child]);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $sources = static fn(): array => $codebase->classlike_storage_provider->get('app\child')
+            ->plugin_property_taint_sources;
+
+        self::assertSame(['email' => TaintKind::PII], $sources());
+
+        $this->file_provider->registerFile($base, '<?php
+            namespace App;
+            abstract class Base {}');
+        $codebase->reloadFiles($this->project_analyzer, [$base]);
+
+        self::assertSame([], $sources());
+
+        $this->file_provider->registerFile($base, $marked);
+        $codebase->reloadFiles($this->project_analyzer, [$base]);
+
+        self::assertSame(['email' => TaintKind::PII], $sources());
     }
 
     public function testReloadedIncluderDoesNotKeepTheOldFunctionsOfTheFileItIncludes(): void

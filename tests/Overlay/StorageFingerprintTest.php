@@ -4,12 +4,19 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Overlay;
 
+use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psalm\Internal\Overlay\CalledFunctions;
 use Psalm\Internal\Overlay\Pass;
 use Psalm\Internal\Overlay\Strategy;
+use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
+use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
+use Psalm\PluginRegistrationSocket;
 use Psalm\Tests\TestCase;
+use Psalm\Type\TaintKind;
 
+use function str_contains;
 use function str_replace;
 use function substr;
 
@@ -114,6 +121,41 @@ final class StorageFingerprintTest extends TestCase
             str_replace('public const X = 1;', 'public const X = 2;', self::ORIGINAL),
             Strategy::FRESH,
         ];
+    }
+
+    /**
+     * @param Strategy::* $strategy
+     */
+    #[TestWith(['/** @pii */ class C { /* moves what follows */ }', Strategy::BODY])]
+    #[TestWith(['/** @none */ class C {}', Strategy::DECLARATIONS])]
+    #[TestWith(['class C {}', Strategy::DECLARATIONS])]
+    public function testPluginPropertyTaintSourcesArePartOfTheClass(string $overlay, string $strategy): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $handler = new class implements AfterClassLikeVisitInterface {
+            #[Override]
+            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
+            {
+                $doc_comment = (string) $event->getStmt()->getDocComment()?->getText();
+
+                if (str_contains($doc_comment, '@none')) {
+                    $event->getStorage()->addPropertyReadTaintSource('email', 0);
+                } elseif (str_contains($doc_comment, '@pii')) {
+                    $event->getStorage()->addPropertyReadTaintSource('email', TaintKind::PII);
+                }
+            }
+        };
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($handler::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $file_path = self::$src_dir_path . 'C.php';
+        $this->addFile($file_path, '<?php /** @pii */ class C {}');
+        $codebase->scanner->addFileToDeepScan($file_path);
+        $codebase->scanFilesWithoutPopulating();
+
+        $signatures = Pass::applyOverlays($this->project_analyzer, [$file_path => '<?php ' . $overlay]);
+
+        $this->assertSame([$strategy, []], Pass::classify($signatures, []));
     }
 
     /**

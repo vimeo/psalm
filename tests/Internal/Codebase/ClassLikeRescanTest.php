@@ -4,10 +4,16 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Internal\Codebase;
 
+use Override;
 use PHPUnit\Framework\Attributes\TestWith;
+use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
+use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
+use Psalm\PluginRegistrationSocket;
 use Psalm\Tests\TestCase;
+use Psalm\Type\TaintKind;
 
 use function getcwd;
+use function str_contains;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -64,6 +70,47 @@ final class ClassLikeRescanTest extends TestCase
         $this->assertTrue(
             $this->project_analyzer->getCodebase()->classlike_storage_provider->get('base')->methods['name']
                 ->overridden_somewhere,
+        );
+    }
+
+    public function testAParentScannedAfterItsChildGivesItItsPluginPropertyTaintSources(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->run_taint_analysis = true;
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+
+        $handler = new class implements AfterClassLikeVisitInterface {
+            #[Override]
+            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
+            {
+                $doc_comment = (string) $event->getStmt()->getDocComment()?->getText();
+
+                if (str_contains($doc_comment, '@none')) {
+                    $event->getStorage()->addPropertyReadTaintSource('email', 0);
+                } elseif (str_contains($doc_comment, '@pii')) {
+                    $event->getStorage()->addPropertyReadTaintSource('email', TaintKind::PII);
+                }
+            }
+        };
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($handler::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $files = [
+            'HasEmail.php' => '<?php /** @pii */ interface HasEmail {}',
+            'Child.php' => '<?php final class Child extends Base implements HasEmail {}',
+            'Base.php' => '<?php /** @none */ class Base {}',
+        ];
+
+        // the child is populated once without its parent, then again with it
+        foreach ($files as $name => $contents) {
+            $this->file_provider->registerFile($src . $name, $contents);
+            $codebase->scanner->addFilesToShallowScan([$src . $name => $src . $name]);
+            $codebase->scanFiles();
+        }
+
+        $this->assertSame(
+            ['email' => 0],
+            $codebase->classlike_storage_provider->get('child')->plugin_property_taint_sources,
         );
     }
 

@@ -26,6 +26,7 @@ use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\Properties;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
@@ -34,6 +35,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ImpurePropertyAssignment;
 use Psalm\Issue\ImpurePropertyFetch;
 use Psalm\Issue\InaccessibleProperty;
@@ -1253,6 +1255,13 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
+        if ($stmt instanceof PropertyFetch
+            && $statements_analyzer->codebase->classlikes->has_plugin_property_taint_sources
+        ) {
+            $type = self::addPluginSources($statements_analyzer, $stmt, $context, $type);
+            $statements_analyzer->node_data->setType($stmt, $type);
+        }
+
         [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
 
         if ($added_taints === 0 && $removed_taints === 0) {
@@ -1279,6 +1288,212 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         $statements_analyzer->node_data->setType($stmt, $type->setParentNodes([$read_node->id => $read_node]));
+    }
+
+    /**
+     * Adds to what the read $stmt gives the sources plugins gave the classes of the object for the property (see
+     * ClassLikeStorage::addPropertyReadTaintSource()), whatever answers the read
+     */
+    private static function addPluginSources(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+        Context $context,
+        Union $type,
+    ): Union {
+        if ($stmt->name instanceof PhpParser\Node\Identifier) {
+            $prop_names = [$stmt->name->name];
+        } else {
+            $name_type = $statements_analyzer->node_data->getType($stmt->name);
+            $prop_names = $name_type !== null ? ExpressionIdentifier::getLiteralPropertyNames($name_type) : [];
+        }
+
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph === null || $prop_names === []) {
+            return $type;
+        }
+
+        $stmt_var_id = ExpressionIdentifier::getExtendedVarId(
+            $stmt->var,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+        $object_type = $stmt_var_id !== null && $context->hasVariable($stmt_var_id)
+            ? $context->vars_in_scope[$stmt_var_id]
+            : $statements_analyzer->node_data->getType($stmt->var);
+
+        if ($object_type === null) {
+            return $type;
+        }
+
+        $codebase = $statements_analyzer->codebase;
+        $object_type = TypeExpander::expandTemplateKeyOfAndValueOf(
+            $codebase,
+            TypeVariableResolver::resolveTopLevel($object_type, $codebase),
+        );
+
+        foreach ($object_type->getAtomicTypes() as $atomic_type) {
+            foreach (self::getObjectIntersections($atomic_type) as $members) {
+                $storages = self::getMostSpecificStorages($codebase, $members);
+
+                foreach ($prop_names as $prop_name) {
+                    // as in a class implementing the interfaces, a 0 of a class opts the interfaces out
+                    $opted_out = array_any(
+                        $storages,
+                        static fn(ClassLikeStorage $storage): bool => !$storage->is_interface
+                            && ($storage->plugin_property_taint_sources[$prop_name] ?? null) === 0,
+                    );
+
+                    foreach ($storages as $storage) {
+                        if ($opted_out && $storage->is_interface) {
+                            continue;
+                        }
+
+                        $type = self::addPluginSource(
+                            $graph,
+                            $statements_analyzer,
+                            $stmt,
+                            $context,
+                            $stmt_var_id,
+                            $type,
+                            $storage,
+                            $prop_name,
+                        );
+                    }
+                }
+            }
+        }
+
+        return $type;
+    }
+
+    /**
+     * The intersections of named objects an object of the type $atomic is one of: an object of a template type is one
+     * of its bound, with the types the template type is intersected with
+     *
+     * @return list<list<TNamedObject>>
+     */
+    private static function getObjectIntersections(Atomic $atomic): array
+    {
+        if ($atomic instanceof TTemplateParam) {
+            $intersections = [];
+
+            foreach ($atomic->as->getAtomicTypes() as $bound) {
+                $intersections = [...$intersections, ...self::getObjectIntersections($bound)];
+            }
+        } elseif ($atomic instanceof TNamedObject) {
+            $intersections = [[$atomic]];
+        } elseif ($atomic instanceof TObjectWithProperties
+            || $atomic instanceof TIterable
+            || $atomic instanceof TCallableObject
+        ) {
+            // a shape, iterable or callable object is no class itself, but may be intersected with some
+            $intersections = [[]];
+        } else {
+            return [];
+        }
+
+        foreach ($atomic->getIntersectionTypes() as $intersected) {
+            $intersected_intersections = self::getObjectIntersections($intersected);
+
+            if ($intersected_intersections === []) {
+                continue;
+            }
+
+            $combined = [];
+
+            foreach ($intersections as $members) {
+                foreach ($intersected_intersections as $intersected_members) {
+                    $combined[] = [...$members, ...$intersected_members];
+                }
+            }
+
+            $intersections = $combined;
+        }
+
+        return $intersections;
+    }
+
+    /**
+     * The classes of the members of an intersection that no other member extends or implements: those answer for the
+     * others
+     *
+     * @param list<TNamedObject> $members
+     * @return list<ClassLikeStorage>
+     * @psalm-capabilities read-props
+     */
+    private static function getMostSpecificStorages(Codebase $codebase, array $members): array
+    {
+        $storages = [];
+
+        foreach ($members as $member) {
+            $storage = $codebase->classlikes->getStorageFor($member->value);
+
+            if ($storage !== null) {
+                $storages[strtolower($storage->name)] = $storage;
+            }
+        }
+
+        $most_specific = [];
+
+        foreach ($storages as $class_name_lc => $storage) {
+            foreach ($storages as $other_storage) {
+                if (isset($other_storage->parent_classes[$class_name_lc])
+                    || isset($other_storage->class_implements[$class_name_lc])
+                    || isset($other_storage->parent_interfaces[$class_name_lc])
+                ) {
+                    continue 2;
+                }
+            }
+
+            $most_specific[] = $storage;
+        }
+
+        return $most_specific;
+    }
+
+    /**
+     * Adds to what the read $stmt gives the source plugins gave the class of the object for the property
+     */
+    private static function addPluginSource(
+        TaintFlowGraph $graph,
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+        Context $context,
+        ?string $stmt_var_id,
+        Union $type,
+        ClassLikeStorage $class_storage,
+        string $prop_name,
+    ): Union {
+        $taints = $class_storage->plugin_property_taint_sources[$prop_name] ?? 0;
+
+        if ($taints === 0) {
+            return $type;
+        }
+
+        // a declared property the read can't see is read through __get(), so its native type doesn't mask the taints
+        $through_getter = isset($class_storage->declaring_method_ids['__get'])
+            && isset($class_storage->declaring_property_ids[$prop_name])
+            && PropertyAccessAnalyzer::isInaccessibleFromOutside(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $class_storage->name . '::$' . $prop_name,
+                $class_storage->name,
+                $stmt_var_id,
+                false,
+            );
+
+        return self::addPropertySource(
+            $graph,
+            $statements_analyzer,
+            $stmt,
+            $type,
+            $class_storage,
+            $prop_name,
+            $taints,
+            !$through_getter,
+        );
     }
 
     /**
@@ -1312,12 +1527,37 @@ final class AtomicPropertyFetchAnalyzer
             $class_storage = $codebase->classlike_storage_provider->get($self);
         }
 
-        $source_taints = $class_storage->property_taint_sources[$prop_name] ?? 0;
+        return self::addPropertySource(
+            $graph,
+            $statements_analyzer,
+            $stmt,
+            $type,
+            $class_storage,
+            $prop_name,
+            $class_storage->property_taint_sources[$prop_name] ?? 0,
+        );
+    }
+
+    /**
+     * Makes the read $stmt of the property a source of $source_taints, or of those of them the native type of the
+     * property can hold if $masked
+     */
+    private static function addPropertySource(
+        TaintFlowGraph $graph,
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch|PhpParser\Node\Expr\StaticPropertyFetch $stmt,
+        Union $type,
+        ClassLikeStorage $class_storage,
+        string $prop_name,
+        int $source_taints,
+        bool $masked = true,
+    ): Union {
         if ($source_taints === 0) {
             return $type;
         }
 
-        $declaring_class = $class_storage->declaring_property_ids[$prop_name] ?? null;
+        $codebase = $statements_analyzer->codebase;
+        $declaring_class = $masked ? $class_storage->declaring_property_ids[$prop_name] ?? null : null;
         $property = $declaring_class !== null
             ? $codebase->classlikes->getStorageFor($declaring_class)->properties[$prop_name] ?? null
             : null;

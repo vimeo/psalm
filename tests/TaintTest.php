@@ -33,16 +33,24 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\AddCallTaintsInterface;
 use Psalm\Plugin\EventHandler\AddTaintsInterface;
+use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
 use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
 use Psalm\Plugin\EventHandler\BeforeExpressionAnalysisInterface;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
+use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
 use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
+use Psalm\Plugin\EventHandler\Event\PropertyExistenceProviderEvent;
+use Psalm\Plugin\EventHandler\Event\PropertyTypeProviderEvent;
+use Psalm\Plugin\EventHandler\Event\PropertyVisibilityProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Plugin\EventHandler\MethodReturnTypeProviderInterface;
+use Psalm\Plugin\EventHandler\PropertyExistenceProviderInterface;
+use Psalm\Plugin\EventHandler\PropertyTypeProviderInterface;
+use Psalm\Plugin\EventHandler\PropertyVisibilityProviderInterface;
 use Psalm\Plugin\EventHandler\RemoveCallTaintsInterface;
 use Psalm\Plugin\EventHandler\RemoveTaintsInterface;
 use Psalm\PluginRegistrationSocket;
@@ -4228,6 +4236,361 @@ final class TaintTest extends TestCase
                 'remove 24' => 1,
             ],
             $calls,
+        );
+    }
+
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testPluginPropertyTaintSourcesApplyToEveryInstanceRead(bool $track_unused_variables): void
+    {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @property-read string $email */
+            class User {
+                public string $nick = "";
+                private string $hidden = "";
+                public static string $counter = "";
+                public function __get(string $n): string { return ""; }
+                public function __set(string $n, string $v): void {}
+            }
+            class Admin extends User {}
+            class Guest extends User {}
+            final class GuestChild extends Guest {}
+            final class GuestRemarked extends Guest {}
+            final class Other { public string $email = ""; }
+            final class Native {
+                /** @psalm-taint-source input */
+                public string $body = "";
+            }
+            interface HasEmail {}
+            /** @property-read string $email */
+            final class Impl implements HasEmail { public function __get(string $n): string { return ""; } }
+            trait EmailTrait {}
+            /** @property-read string $email */
+            final class UsesTrait { use EmailTrait; public function __get(string $n): string { return ""; } }
+            trait HtmlEmailTrait {}
+            /** @property-read string $email */
+            final class TraitOverInterface implements HasEmail {
+                use HtmlEmailTrait;
+                public function __get(string $n): string { return ""; }
+            }
+            /** @property-read string $email */
+            final class OwnOverInterface implements HasEmail {
+                public function __get(string $n): string { return ""; }
+            }
+            /** @mixin User */
+            class UserResource { public function __get(string $n): mixed { return null; } }
+            /** @mixin User */
+            final class MarkedResource { public function __get(string $n): mixed { return null; } }
+            final class HiddenInt { private int $label = 1; public function __get(string $n): string { return ""; } }
+            class Profile { public string $email = ""; }
+            interface HtmlEmail {}
+            final class UserWithHtmlEmail extends User implements HtmlEmail {}
+            final class TwoInterfaces implements HasEmail, HtmlEmail {
+                public function __get(string $n): string { return ""; }
+            }
+            interface HasNumeric {}
+            final class NumericImpl implements HasNumeric { public function __get(string $n): string { return ""; } }
+            /** @template T */
+            final class Box {
+                /** @var T|null */
+                public mixed $value = null;
+                /** @param T $value */
+                public function set(mixed $value): void { $this->value = $value; }
+            }
+
+            function fresh(User $u): void { error_log("x" . $u->email); }
+            function scoped(User $u): void { $first = $u->email; error_log("x" . $u->email); }
+            function bareGet(User $u): void { error_log("x" . $u->phone); }
+            function provided(User $u): void { error_log("x" . $u->provided); }
+            function declaredPublic(User $u): void { error_log("x" . $u->nick); }
+            function declaredThroughGet(User $u): void { error_log("x" . $u->hidden); }
+            function nullsafe(?User $u): void { error_log("x" . (string) $u?->email); }
+            /**
+             * @template T of User
+             * @param T $u
+             */
+            function template(User $u): void { error_log("x" . $u->email); }
+            /** @param User&Countable $u */
+            function intersection(User $u): void { error_log("x" . $u->email); }
+            function union(User|Other $u): void { error_log("x" . $u->email); }
+            function child(Admin $a): void { error_log("x" . $a->email); }
+            function optedOut(Guest $g): void { error_log("x" . $g->email); }
+            function optedOutChild(GuestChild $g): void { error_log("x" . $g->email); }
+            function remarked(GuestRemarked $g): void { echo "x" . $g->email; }
+            function staticRead(): void { error_log("x" . User::$counter); }
+            function nativeKept(Native $n): void { echo "x" . $n->body; error_log("x" . $n->body); }
+            function viaInterface(Impl $i): void { error_log("x" . $i->email); }
+            function viaTrait(UsesTrait $t): void { error_log("x" . $t->email); }
+            function traitOverInterface(TraitOverInterface $t): void {
+                echo "x" . $t->email;
+                error_log("x" . $t->email);
+            }
+            function ownOverInterface(OwnOverInterface $o): void {
+                echo "x" . $o->email;
+                error_log("x" . $o->email);
+            }
+            function viaMixin(UserResource $r): void { error_log("x" . (string) $r->email); }
+            function markedMixinWrapper(MarkedResource $r): void { error_log("x" . (string) $r->email); }
+            /** @param User&Guest $g */
+            function mostSpecific(User $g): void { error_log("x" . $g->email); }
+            function scrubbed(User $u): void { error_log("x" . $u->email); }
+            function literalName(User $u): void { $name = "email"; error_log("x" . $u->$name); }
+            function hiddenInt(HiddenInt $h): void { echo "x" . $h->label; }
+            /**
+             * @template T of Profile
+             * @param T&HasEmail $p
+             */
+            function templateAndInterface(Profile $p): void { error_log("x" . $p->email); }
+            /**
+             * @template T of HasEmail
+             * @param Profile&T $p
+             */
+            function classAndTemplate(Profile $p): void { error_log("x" . $p->email); }
+            function parentAndInterface(UserWithHtmlEmail $u): void {
+                echo "x" . $u->email;
+                error_log("x" . $u->email);
+            }
+            function twoInterfaces(TwoInterfaces $t): void {
+                echo "x" . $t->email;
+                error_log("x" . $t->email);
+            }
+            function numericName(NumericImpl $n): void { error_log("x" . $n->{"0"}); }
+            function typeVariable(User $u): void {
+                $box = new Box();
+                $box->set($u);
+                $user = $box->value;
+                if ($user !== null) {
+                    error_log("x" . $user->email);
+                    error_log("y" . $user->email);
+                }
+            }
+            /**
+             * @template T of array<string, User>
+             * @param T $users
+             * @param value-of<T> $u
+             */
+            function valueOf(array $users, User $u): void { error_log("x" . $u->email); }
+            interface NoEmail {}
+            /** @property-read string $email */
+            class WithoutEmail implements NoEmail { public function __get(string $n): string { return ""; } }
+            final class WithEmail extends WithoutEmail implements HasEmail {}
+            function interfaceZeroThenInterface(WithEmail $w): void { error_log("x" . $w->email); }
+            /** @param Guest&HasEmail $g */
+            function optedOutIntersection(Guest $g): void { error_log("x" . $g->email); }
+            /** @param object{email: string}&HasEmail $o */
+            function shapeFirst(object $o): void { error_log("x" . $o->email); }
+            /** @param HasEmail&object{email: string} $o */
+            function shapeLast(object $o): void { error_log("x" . $o->email); }
+        ');
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $handler = new class implements
+            AfterClassLikeVisitInterface,
+            PropertyExistenceProviderInterface,
+            PropertyTypeProviderInterface,
+            PropertyVisibilityProviderInterface,
+            RemoveTaintsInterface
+        {
+            #[Override]
+            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
+            {
+                $storage = $event->getStorage();
+                $sources = match ($storage->name) {
+                    'User' => [
+                        'email' => TaintKind::PII,
+                        'phone' => TaintKind::PII,
+                        'provided' => TaintKind::PII,
+                        'nick' => TaintKind::PII,
+                        'hidden' => TaintKind::PII,
+                        'counter' => TaintKind::PII,
+                    ],
+                    'Guest', 'NoEmail' => ['email' => 0],
+                    'GuestRemarked', 'HtmlEmailTrait', 'OwnOverInterface', 'HtmlEmail' => [
+                        'email' => TaintKind::INPUT_HTML,
+                    ],
+                    'HiddenInt' => ['label' => TaintKind::INPUT_HTML],
+                    'Native' => ['body' => 0],
+                    'HasEmail', 'EmailTrait', 'MarkedResource' => ['email' => TaintKind::PII],
+                    'HasNumeric' => ['0' => TaintKind::PII],
+                    default => [],
+                };
+
+                foreach ($sources as $property_name => $taints) {
+                    $storage->addPropertyReadTaintSource((string) $property_name, $taints);
+                }
+            }
+
+            /**
+             * @psalm-pure
+             */
+            #[Override]
+            public static function getClassLikeNames(): array
+            {
+                return ['User'];
+            }
+
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function doesPropertyExist(PropertyExistenceProviderEvent $event): ?bool
+            {
+                return $event->getPropertyName() === 'provided' ? true : null;
+            }
+
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function isPropertyVisible(PropertyVisibilityProviderEvent $event): ?bool
+            {
+                return $event->getPropertyName() === 'provided' ? true : null;
+            }
+
+            #[Override]
+            public static function getPropertyType(PropertyTypeProviderEvent $event): ?Union
+            {
+                return $event->getPropertyName() === 'provided' ? Type::getString() : null;
+            }
+
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function removeTaints(AddRemoveTaintsEvent $event): int
+            {
+                return $event->getExpr() instanceof PropertyFetch
+                    && $event->getContext()->calling_function_id === 'scrubbed'
+                    ? TaintKind::PII
+                    : 0;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass($handler::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertEqualsCanonicalizing(
+            [
+                [56, 'TaintedPii'],
+                [57, 'TaintedPii'],
+                [58, 'TaintedPii'],
+                [59, 'TaintedPii'],
+                [60, 'TaintedPii'],
+                [61, 'TaintedPii'],
+                [62, 'TaintedPii'],
+                [67, 'TaintedPii'],
+                [69, 'TaintedPii'],
+                [70, 'TaintedPii'],
+                [71, 'TaintedPii'],
+                [74, 'TaintedHtml'],
+                [76, 'TaintedHtml'],
+                [76, 'TaintedTextWithQuotes'],
+                [77, 'TaintedPii'],
+                [78, 'TaintedPii'],
+                [80, 'TaintedHtml'],
+                [84, 'TaintedHtml'],
+                [88, 'TaintedPii'],
+                [92, 'TaintedPii'],
+                [93, 'TaintedHtml'],
+                [98, 'TaintedPii'],
+                [103, 'TaintedPii'],
+                [105, 'TaintedHtml'],
+                [106, 'TaintedPii'],
+                [109, 'TaintedHtml'],
+                [110, 'TaintedPii'],
+                [112, 'TaintedPii'],
+                [118, 'TaintedPii'],
+                [119, 'TaintedPii'],
+                [127, 'TaintedPii'],
+                [132, 'TaintedPii'],
+                [136, 'TaintedPii'],
+                [138, 'TaintedPii'],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
+                )),
+            ),
+        );
+
+        // the plugin's providers answer the read of User::$provided
+        self::assertSame(
+            ['TaintedPii'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->line_from === 59,
+                )),
+            ),
+        );
+    }
+
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testPluginPropertyTaintSourcesNeedNoTaintHandler(bool $track_unused_variables): void
+    {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @property-read string $email */
+            class User { public function __get(string $n): string { return ""; } }
+            class Admin extends User {}
+            class Guest extends User {}
+
+            function fresh(User $u): void { error_log("x" . $u->email); }
+            function scoped(User $u): void { $first = $u->email; error_log("x" . $u->email); }
+            function child(Admin $a): void { error_log("x" . $a->email); }
+            function optedOut(Guest $g): void { error_log("x" . $g->email); }
+            function unknownName(User $u, string $name): void { error_log("x" . (string) $u->$name); }
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $handler = new class implements AfterClassLikeVisitInterface {
+            #[Override]
+            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
+            {
+                $storage = $event->getStorage();
+                if ($storage->name === 'User') {
+                    $storage->addPropertyReadTaintSource('email', TaintKind::PII);
+                } elseif ($storage->name === 'Guest') {
+                    $storage->addPropertyReadTaintSource('email', 0);
+                }
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass($handler::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertFalse($codebase->config->eventDispatcher->plugins_change_taints);
+        self::assertEqualsCanonicalizing(
+            [[7, 'TaintedPii'], [8, 'TaintedPii'], [9, 'TaintedPii']],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
+                )),
+            ),
         );
     }
 

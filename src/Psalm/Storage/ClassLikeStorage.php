@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Storage;
 
+use InvalidArgumentException;
 use Override;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
@@ -448,6 +449,23 @@ final class ClassLikeStorage implements HasAttributesInterface
     public array $property_taint_sources = [];
 
     /**
+     * The taints plugins make a read of each property of the objects of the class itself a source of, by name (see
+     * addPropertyReadTaintSource()): PHP makes a numeric name an int key
+     *
+     * @internal
+     * @var array<array-key, int>
+     */
+    public array $declared_plugin_property_taint_sources = [];
+
+    /**
+     * $declared_plugin_property_taint_sources with those the class inherits (set by the populator)
+     *
+     * @internal
+     * @var array<array-key, int>
+     */
+    public array $plugin_property_taint_sources = [];
+
+    /**
      * @var array<string, string>
      */
     public array $declaring_property_ids = [];
@@ -680,6 +698,35 @@ final class ClassLikeStorage implements HasAttributesInterface
      */
     public function __construct(public string $name)
     {
+    }
+
+    /**
+     * Makes each instance read of the property $property_name of an object of the class (`$object->name`) a source of
+     * $taints, whether the class declares the property, documents it (`@property`), has a plugin provide it or reads it
+     * through `__get()`. A read answered through a `@mixin` gets the taints of the class of the object, not those of
+     * the mixin. Call it when the class is scanned (AfterClassLikeVisitInterface), before Psalm populates the class.
+     *
+     * The classes extending the class or using the trait get the taints too, unless they are given their own for the
+     * property. The taints of the interfaces a class implements add to those, unless the class chain has 0 for the
+     * property or the class or one of its traits is given its own. The taints of several calls for one property add
+     * up. 0 makes the reads no source in a class and the classes extending it, unless a call gives the property taints.
+     * For the classes implementing an interface, its 0 only stops the taints of the interfaces it extends, not those of
+     * their parents, traits or other interfaces. The sources the properties declare (`@psalm-taint-source`) stay as
+     * they are.
+     *
+     * @param string $property_name the name without `$`
+     * @param int $taints TaintKind constants, or taints Codebase::getOrRegisterTaint() returns
+     * @throws InvalidArgumentException if $property_name is empty or starts with `$`
+     * @psalm-external-mutation-free
+     */
+    public function addPropertyReadTaintSource(string $property_name, int $taints): void
+    {
+        if ($property_name === '' || $property_name[0] === '$') {
+            throw new InvalidArgumentException('Expecting a property name without $, got "' . $property_name . '"');
+        }
+
+        $this->declared_plugin_property_taint_sources[$property_name] =
+            ($this->declared_plugin_property_taint_sources[$property_name] ?? 0) | $taints;
     }
 
     /**
