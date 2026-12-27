@@ -635,6 +635,7 @@ final class FunctionLikeNodeScanner
                 $this->file_storage,
                 $this->aliases,
                 $param_location,
+                $property_id,
             );
 
             if ($property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE) {

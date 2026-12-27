@@ -47,7 +47,7 @@ final class ClassLoadOrderTest extends TestCase
             'main.php',
             '<?php
                 final class B {
-                    public const int C = A;
+                    public const C = A;
                 }
 
                 echo A;
