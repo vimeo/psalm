@@ -1500,15 +1500,15 @@ final class FunctionCallReturnTypeFetcher
             $specialization_location,
         );
 
-        // a builtin no stub declares has no body: its parameters are only the sinks the call map gives them
-        $builtin_params = InternalCallMapHandler::inCallMap($target_id)
-            ? InternalCallMapHandler::getCallablesFromCallMap($target_id)[0]->params ?? []
-            : [];
-
         $closure_params = [];
 
         foreach ($callable_storage->params as $i => $param) {
-            if ($param->location === null && ($builtin_params[$i]->sinks ?? 0) === 0) {
+            // a builtin no stub declares has no body: its parameters are only sinks (see InternalTaintSinkMap.php)
+            $builtin_sinks = $param->location === null
+                ? $param->sinks | InternalCallMapHandler::getParamTaintSinks($target_id, $i)
+                : 0;
+
+            if ($param->location === null && $builtin_sinks === 0) {
                 continue;
             }
 
@@ -1525,7 +1525,7 @@ final class FunctionCallReturnTypeFetcher
                 $param_node = DataFlowNode::getForAssignment(
                     'call to ' . $callable_id . '#' . ($i + 1),
                     $callable_location,
-                )->setTaints($builtin_params[$i]->sinks);
+                )->setTaints($builtin_sinks);
                 $graph->addSink($param_node);
             } else {
                 $param_node = DataFlowNode::getForMethodArgument(
