@@ -92,11 +92,22 @@ final class LibraryPhpVersionTest extends TestCase
     {
         $this->analyzeWithLibrary(
             '7.4',
-            'trait Sized {
+            '#[\Attribute]
+            final class Marker {
+                public function __construct(public object $value) {}
+            }
+
+            trait Sized {
+                public const int MAX = 3;
+
+                public int $min { get => 1; }
+
+                #[Marker(new \stdClass())]
                 public function size(string $s, \ArrayObject $o = new \ArrayObject()): int {
+                    static $empty = new \ArrayObject();
                     $length = strlen(...);
 
-                    return $length($s) + $o->count();
+                    return $length($s) + $o->count() + $empty->count() + new \ArrayObject()->count();
                 }
             }',
             'final class Collection {
