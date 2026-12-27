@@ -104,15 +104,17 @@ final class ReplacedCharacters
 
         $removed_taints = PatternCharacters::getTaintsOfTextNotIn($kept_characters . $replacements);
 
-        if (!$may_keep_parts) {
-            return $removed_taints;
+        // the simplest replacements remove `html` whatever they keep, and are taken as a check that the subject is a
+        // string
+        if (preg_match(self::KEEPS_A_SIMPLE_CLASS, $searched) === 1
+            && preg_match(self::SIMPLE_REPLACEMENT, $replacements) === 1
+        ) {
+            $removed_taints |= TaintKind::INPUT_HTML;
+
+            return $may_keep_parts ? $removed_taints & self::TAINTS_REMOVED_FROM_ANY_SUBJECT : $removed_taints;
         }
 
-        // the simplest replacements are taken as a check that the subject is a string
-        return preg_match(self::KEEPS_A_SIMPLE_CLASS, $searched) === 1
-            && preg_match(self::SIMPLE_REPLACEMENT, $replacements) === 1
-            ? $removed_taints & self::TAINTS_REMOVED_FROM_ANY_SUBJECT
-            : 0;
+        return $may_keep_parts ? 0 : $removed_taints;
     }
 
     /**
