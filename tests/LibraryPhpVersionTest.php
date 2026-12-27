@@ -88,6 +88,25 @@ final class LibraryPhpVersionTest extends TestCase
         );
     }
 
+    public function testSyntaxTheAnalysedVersionLacksIsNotReportedInATrait(): void
+    {
+        $this->analyzeWithLibrary(
+            '7.4',
+            'trait Sized {
+                public function size(string $s, \ArrayObject $o = new \ArrayObject()): int {
+                    $length = strlen(...);
+
+                    return $length($s) + $o->count();
+                }
+            }',
+            'final class Collection {
+                use \Lib\Sized;
+            }
+
+            echo (new Collection())->size("a");',
+        );
+    }
+
     public function testNameReservedInTheNewestVersion(): void
     {
         $this->analyzeWithLibrary(

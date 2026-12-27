@@ -126,6 +126,77 @@ final class TaintTest extends TestCase
         $this->assertSame([], IssueBuffer::getIssuesData());
     }
 
+    public function testUnsupportedArrayReferenceBindingDoesNotAffectUnusedVariableWithTaintAnalysis(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->getCodebase()->find_unused_variables = true;
+        $this->testConfig->setCustomErrorLevel('UnsupportedReferenceUsage', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @return "x"|"y" */
+                function key1(): string {
+                    return "x";
+                }
+
+                function f(): void {
+                    $a = ["x" => "y"];
+                    $r = &$a[key1()];
+                }',
+        );
+        $this->project_analyzer->trackTaintedInputs();
+        $this->analyzeFile('somefile.php', new Context(), false);
+
+        $issues = IssueBuffer::getIssuesData();
+        $unused_messages = [];
+        foreach ($issues as $file_issues) {
+            foreach ($file_issues as $issue) {
+                if ($issue->type === 'UnusedVariable') {
+                    $unused_messages[] = $issue->message;
+                }
+            }
+        }
+
+        $this->assertContains('$a is never referenced or the value is not used', $unused_messages);
+    }
+
+    public function testUnsupportedArrayReferenceBindingDoesNotChangeInferredPropertyTypeWithTaintAnalysis(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->testConfig->setCustomErrorLevel('UnsupportedReferenceUsage', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Bag {
+                    public $items = [];
+
+                    public function run(string $k): void {
+                        $r = &$this->items[trim($k)];
+                        $r = 1;
+                    }
+                }',
+        );
+        $this->project_analyzer->trackTaintedInputs();
+        $this->analyzeFile('somefile.php', new Context(), false);
+
+        $issues = IssueBuffer::getIssuesData();
+        $missing_property_messages = [];
+        foreach ($issues as $file_issues) {
+            foreach ($file_issues as $issue) {
+                if ($issue->type === 'MissingPropertyType') {
+                    $missing_property_messages[] = $issue->message;
+                }
+            }
+        }
+
+        $this->assertSame(
+            ['Property Bag::$items does not have a declared type - consider array'],
+            $missing_property_messages,
+        );
+    }
+
     public function testTheResultOfAValidationRemovesTheTaintsOfTheValueValidated(): void
     {
         $this->testConfig->throw_exception = false;
@@ -14444,6 +14515,42 @@ final class TaintTest extends TestCase
                     $array[$key] = (string) $_GET["value"];
                     echo (string) ($array["b"] ?? "");',
             ],
+            'taintFreeOtherKeyAfterUnsupportedReferenceBinding' => [
+                'code' => '<?php
+                    /** @return "x"|"y" */
+                    function key1(): string {
+                        return "x";
+                    }
+
+                    /** @param array<string, string> $a */
+                    function f(array $a): void {
+                        $a["x"] = (string) $_GET["x"];
+                        /** @psalm-suppress UnsupportedReferenceUsage */
+                        $r = &$a[key1()];
+                        echo strlen($r);
+                        echo $a["safe"] ?? "";
+                    }',
+            ],
+            'taintFreeOtherPropertyKeyAfterUnsupportedReferenceBinding' => [
+                'code' => '<?php
+                    /** @return "x"|"y" */
+                    function key1(): string {
+                        return "x";
+                    }
+
+                    final class Bag {
+                        /** @var array<string, string> */
+                        public array $items = [];
+
+                        public function run(): void {
+                            $this->items["x"] = (string) $_GET["x"];
+                            /** @psalm-suppress UnsupportedReferenceUsage */
+                            $r = &$this->items[key1()];
+                            echo strlen($r);
+                            echo $this->items["safe"] ?? "";
+                        }
+                    }',
+            ],
             'keyOfAnArrayGivenToAValueSink' => [
                 // Only the values of the array are a sink: its keys (the names of the templates here) aren't.
                 'code' => '<?php
@@ -17539,6 +17646,7 @@ final class TaintTest extends TestCase
 
                     $format = Formatter::format(...);
                     echo $format("safe");',
+                'php_version' => '8.1',
             ],
             'dontTaintTheOverridesOfSiblingsThroughACallOfTheParentMethod' => [
                 'code' => '<?php // --taint-analysis
@@ -17853,12 +17961,14 @@ final class TaintTest extends TestCase
                     function f(string $s): array {
                         return array_map(trim(...), explode("|", $s));
                     }',
+                'php_version' => '8.1',
             ],
             'firstClassCallableOfPregReplace' => [
                 'code' => '<?php
                     function f(array $patterns, array $replacements, array $subjects): array {
                         return array_map(preg_replace(...), $patterns, $replacements, $subjects);
                     }',
+                'php_version' => '8.1',
               ],
             'ambiguousFirstClassCallableWithoutTaintNotReported' => [
                 'code' => '<?php
@@ -17867,6 +17977,7 @@ final class TaintTest extends TestCase
 
                     $f = rand(0, 1) ? ambig_plain_a(...) : ambig_plain_b(...);
                     echo $f();',
+                'php_version' => '8.1',
             ],
             'sanitizedArrayValueNotReported' => [
                 'code' => '<?php
@@ -17977,11 +18088,13 @@ final class TaintTest extends TestCase
                     // function referenced as a first-class callable must not reach it.
                     $fn = strtolower(...);
                     echo $fn("safe");',
+                'php_version' => '8.1',
             ],
             'firstClassCallableOfMultiArgTaintPropagatingFunction' => [
                 'code' => '<?php
                     $fn = str_replace(...);
                     echo $fn("a", "b", "safe");',
+                'php_version' => '8.1',
             ],
             'taintedInputInCreatedArrayNotEchoed' => [
                 'code' => '<?php
@@ -21177,6 +21290,7 @@ final class TaintTest extends TestCase
                     }
                     wrap((string) $_GET["x"]);
                     echo run(wrap(...));',
+                'php_version' => '8.1',
             ],
             'specializedFunctionPassedAsCallableDoesNotReturnIntoSpecializedCall' => [
                 'code' => '<?php
@@ -21189,6 +21303,7 @@ final class TaintTest extends TestCase
                     }
                     run(wrap(...));
                     echo wrap("a");',
+                'php_version' => '8.1',
             ],
             'specializedCallsOfAnOverrideDoNotShareTheirByRefParams' => [
                 'code' => '<?php // --taint-analysis
@@ -21541,6 +21656,7 @@ final class TaintTest extends TestCase
                         /** @psalm-taint-sink ($mode is 0|1|2 ? null : \'html\') $content */
                         function (string $content, int $mode = 0): void {};
                     $closure($input, 2);',
+                'php_version' => '8.1',
             ],
             'lateBoundKeyedStoreKeepsTheStoresOfUnrelatedClassesApart' => [
                 'code' => '<?php
@@ -25631,6 +25747,75 @@ final class TaintTest extends TestCase
                     function f(array $a): void {
                         $i = 0;
                         $a[trim((string) $_GET["k"]) . $i++] ??= "v";
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnItemPassedToArrayPush' => [
+                'code' => '<?php
+                    /** @param array<string, list<int>> $a */
+                    function f(array $a): void {
+                        array_push($a[trim((string) $_GET["k"])], 1);
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnItemPassedByReference' => [
+                'code' => '<?php
+                    function byRef(mixed &$x): void {}
+
+                    /** @param array<string, mixed> $a */
+                    function f(array $a): void {
+                        byRef($a[trim((string) $_GET["k"])]);
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnItemBoundByReference' => [
+                'code' => '<?php
+                    /** @param array<string, list<int>> $a */
+                    function f(array $a): void {
+                        /** @psalm-suppress UnsupportedReferenceUsage */
+                        $r = &$a[trim((string) $_GET["k"])];
+                        $r[] = 1;
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfANestedItemBoundByReference' => [
+                'code' => '<?php
+                    /** @param array{group: array<string, list<int>>} $a */
+                    function f(array $a): void {
+                        /** @psalm-suppress UnsupportedReferenceUsage */
+                        $r = &$a["group"][trim((string) $_GET["k"])];
+                        $r[] = 1;
+                        echo implode(array_keys($a["group"]));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAPropertyItemBoundByReference' => [
+                'code' => '<?php
+                    final class Bag {
+                        /** @var array<string, list<int>> */
+                        public array $items = [];
+
+                        public function run(): void {
+                            /** @psalm-suppress UnsupportedReferenceUsage */
+                            $r = &$this->items[trim((string) $_GET["k"])];
+                            $r[] = 1;
+                            echo implode(array_keys($this->items));
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnItemBoundToAnUnsupportedArrayOffset' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $a */
+                    function f(array $a): void {
+                        $k = (string) $_GET["k"];
+                        $b = [];
+                        /** @psalm-suppress UnsupportedReferenceUsage */
+                        $b[trim("z")] = &$a[$k];
                         echo implode(array_keys($a));
                     }',
                 'error_message' => 'TaintedHtml',
@@ -35855,6 +36040,7 @@ final class TaintTest extends TestCase
                     $render = render(...);
                     $render((string) $_GET["x"], 3);',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'sinkOfOneOfTwoFirstClassCallablesOfTheSameType' => [
                 'code' => '<?php
@@ -35864,6 +36050,7 @@ final class TaintTest extends TestCase
                     $f = rand(0, 1) ? safe(...) : runIt(...);
                     $f((string) $_GET["a"]);',
                 'error_message' => 'TaintedShell',
+                'php_version' => '8.1',
             ],
             'conditionalSinkOfAClosure' => [
                 'code' => '<?php
@@ -39077,6 +39264,7 @@ final class TaintTest extends TestCase
                         }
                     }',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'privateCliHelperCalledFromAnEscapingArrowFunction' => [
                 'code' => '<?php
@@ -39107,6 +39295,7 @@ final class TaintTest extends TestCase
                         }
                     }',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'projectFunctionReachingAPrivateCliHelperThroughABoundClosure' => [
                 'code' => '<?php
@@ -42713,6 +42902,7 @@ final class TaintTest extends TestCase
                     $cut = substr(...);
                     redirectTo($cut($url, 20));',
                 'error_message' => 'TaintedRedirect',
+                'php_version' => '8.1',
             ],
             'taintRedirectAfterAUrlStartCutByACallableGivenToArrayMap' => [
                 'code' => '<?php // --taint-analysis
@@ -45674,6 +45864,7 @@ final class TaintTest extends TestCase
 
                     echo remember("key", compute(...));',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintYieldedByATraitGenerator' => [
                 'code' => '<?php // --taint-analysis
@@ -45965,6 +46156,7 @@ final class TaintTest extends TestCase
                     $read_value($value);
                     echo $value;',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintArrayItemPassedByRef' => [
                 'code' => '<?php // --taint-analysis
@@ -47627,18 +47819,21 @@ final class TaintTest extends TestCase
                         echo (string) $f($socket, 1024);
                     }',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintedInputFromFirstClassCallable' => [
                 'code' => '<?php
                     $f = file_get_contents(...);
                     echo $f("php://input");',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintedInputFromFirstClassCallableStreamRead' => [
                 'code' => '<?php
                     $f = fgets(...);
                     echo $f(STDIN);',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'flowFromThisToReturn' => [
                 'code' => '<?php
@@ -47713,6 +47908,7 @@ final class TaintTest extends TestCase
                     $f = getName(...);
                     echo $f();',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintedInputFromFirstClassCallableFlow' => [
                 'code' => '<?php
@@ -47724,6 +47920,7 @@ final class TaintTest extends TestCase
                     $f = some_stub(...);
                     echo $f((string) $_GET["untrusted"]);',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintedInputFromFirstClassCallableFlowUserFunction' => [
                 'code' => '<?php
@@ -47734,6 +47931,7 @@ final class TaintTest extends TestCase
                     $f = echoback(...);
                     echo $f((string) $_GET["untrusted"]);',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintRemovedByOneOfTheBranchesOfAnUndecidedEscape' => [
                 'code' => '<?php
@@ -47778,6 +47976,7 @@ final class TaintTest extends TestCase
                         echo $f((string) $_GET["a"], $raw);
                     }',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintedInputFromFirstClassCallableOfAnInheritedConditionalSource' => [
                 'code' => '<?php
@@ -47792,6 +47991,7 @@ final class TaintTest extends TestCase
                     $read = (new Request())->read(...);
                     echo $read("body");',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintedInputFromFirstClassCallableNotEscapingForItsArguments' => [
                 'code' => '<?php
@@ -47804,6 +48004,7 @@ final class TaintTest extends TestCase
                     echo $f((string) $_GET["a"]);
                     echo $f((string) $_GET["a"], false);',
                 'error_message' => 'TaintedHtml - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:21',
+                'php_version' => '8.1',
             ],
             'taintedInputFromFirstClassCallableReadingAStore' => [
                 'code' => '<?php
@@ -47811,6 +48012,7 @@ final class TaintTest extends TestCase
                     $f = apcu_fetch(...);
                     echo (string) $f("a");',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintedInputStoredInADatabaseByAFirstClassCallable' => [
                 'code' => '<?php
@@ -47827,6 +48029,7 @@ final class TaintTest extends TestCase
                         }
                     }',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintedInputToFirstClassCallableSink' => [
                 'code' => '<?php
@@ -47838,6 +48041,7 @@ final class TaintTest extends TestCase
                     $f = my_sink(...);
                     $f((string) $_GET["untrusted"]);',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintedInputFromAmbiguousFirstClassCallableSourceFirstBranch' => [
                 'code' => '<?php
@@ -47855,6 +48059,7 @@ final class TaintTest extends TestCase
                     $f = rand(0, 1) ? ambig_source(...) : ambig_plain(...);
                     echo $f();',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintedInputFromAmbiguousFirstClassCallableSourceSecondBranch' => [
                 'code' => '<?php
@@ -47872,6 +48077,7 @@ final class TaintTest extends TestCase
                     $f = rand(0, 1) ? ambig_plain(...) : ambig_source(...);
                     echo $f();',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintedInputThroughAmbiguousFirstClassCallableFlow' => [
                 'code' => '<?php
@@ -47885,6 +48091,7 @@ final class TaintTest extends TestCase
                     $f = rand(0, 1) ? ambig_flow(...) : ambig_other(...);
                     echo $f((string) $_GET["untrusted"]);',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintedInputToAmbiguousFirstClassCallableSink' => [
                 'code' => '<?php
@@ -47898,6 +48105,7 @@ final class TaintTest extends TestCase
                     $f = rand(0, 1) ? ambig_html_sink(...) : ambig_no_sink(...);
                     $f((string) $_GET["untrusted"]);',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintedInputFromMethodReturnTypeSimple' => [
                 'code' => '<?php
@@ -48654,6 +48862,43 @@ final class TaintTest extends TestCase
 
                     function show(Author $author): void {
                         echo $author->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.4',
+            ],
+            'taintSourceOnAPropertyOfAnInterfaceReadInAnAbstractClass' => [
+                'code' => '<?php
+                    interface Person {
+                        /** @psalm-taint-source html */
+                        public string $bio { get; }
+                    }
+
+                    abstract class Page implements Person {
+                        public function show(): void {
+                            echo $this->bio;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.4',
+            ],
+            'taintedInterfacePropertyWrittenThroughAnAbstractClass' => [
+                'code' => '<?php
+                    interface Person {
+                        public string $bio { get; set; }
+                    }
+
+                    abstract class Page implements Person {}
+
+                    final class Author extends Page {
+                        public string $bio = "";
+
+                        public function show(): void {
+                            echo $this->bio;
+                        }
+                    }
+
+                    function fill(Page $page): void {
+                        $page->bio = (string) $_GET["bio"];
                     }',
                 'error_message' => 'TaintedHtml',
                 'php_version' => '8.4',
@@ -53891,6 +54136,7 @@ final class TaintTest extends TestCase
                     }
                     echo run(source(...));',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintedReturnOfSpecializedCallOfFunctionAlsoPassedAsCallable' => [
                 'code' => '<?php
@@ -53904,6 +54150,7 @@ final class TaintTest extends TestCase
                     run(wrap(...));
                     echo wrap((string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintSourceInSpecializedFunctionAlsoPassedAsCallable' => [
                 'code' => '<?php
@@ -53917,6 +54164,7 @@ final class TaintTest extends TestCase
                     run(withQuery(...));
                     echo withQuery("a");',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintedArgPassedByFunctionToClosureItIsGiven' => [
                 'code' => '<?php
@@ -54171,6 +54419,7 @@ final class TaintTest extends TestCase
                     $format = rand(0, 1) ? Factory::make() : htmlspecialchars(...);
                     echo $format("a");',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintPassedToAnUnknownClosureNextToAKnownOne' => [
                 'code' => '<?php
@@ -54197,6 +54446,7 @@ final class TaintTest extends TestCase
 
                     show(fn(string $value): string => $value . (string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintPassedToTheClosureKeptUnderOneOfTheKeysCalled' => [
                 'code' => '<?php
@@ -56501,6 +56751,7 @@ final class TaintTest extends TestCase
         array $expectedIssueTypes,
         ?array $expectedSourceLines = null,
         bool $findUnusedVariables = false,
+        ?string $phpVersion = null,
     ): void {
         if (str_contains($this->getTestName(), 'SKIPPED-')) {
             $this->markTestSkipped();
@@ -56509,6 +56760,9 @@ final class TaintTest extends TestCase
         // disables issue exceptions - we need all, not just the first
         $this->testConfig->throw_exception = false;
         $this->project_analyzer->getCodebase()->find_unused_variables = $findUnusedVariables;
+        if ($phpVersion !== null) {
+            $this->project_analyzer->setPhpVersion($phpVersion, 'tests');
+        }
         $filePath = self::$src_dir_path . 'somefile.php';
         $this->addFile($filePath, $code);
         $this->project_analyzer->trackTaintedInputs();
@@ -56544,6 +56798,7 @@ final class TaintTest extends TestCase
      *     expectedIssueTypes: list<string>,
      *     expectedSourceLines?: list<int>,
      *     findUnusedVariables?: bool,
+     *     phpVersion?: string,
      * }>
      * @psalm-pure
      */
@@ -57334,6 +57589,8 @@ final class TaintTest extends TestCase
                     'TaintedTextWithQuotes{ function run(array $a): void { echo $a["k"] ?? ""; } }',
                 ],
                 'expectedSourceLines' => [9, 9, 9],
+                'findUnusedVariables' => false,
+                'phpVersion' => '8.1',
             ],
             'flowAnnotationKeepsCallsOfClosuresInTheBody' => [
                 'code' => '<?php

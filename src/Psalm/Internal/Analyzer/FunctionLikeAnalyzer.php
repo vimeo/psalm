@@ -33,6 +33,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFet
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\DestructorAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\SyntaxVersionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter;
 use Psalm\Internal\Codebase\CliOutput;
@@ -2473,6 +2474,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         Context $context,
         FunctionLikeParameter $param,
     ): void {
+        SyntaxVersionAnalyzer::analyzeInitializer(
+            $statements_analyzer,
+            [$default],
+            $statements_analyzer->getSuppressedIssues(),
+        );
+
         $capabilities = $context->capabilities;
         $track_mutations = $this->track_mutations;
 
@@ -4902,6 +4909,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && $codebase->classlike_storage_provider->get($static_class)->final;
 
             foreach ($storage->params as $param) {
+                // the next analysis of the closure, e.g. in the next pass of a loop, infers the types of the
+                // parameters in the storage again, which must not change the type given here
+                $param = clone $param;
                 $closure_params[] = $param->type
                     ? $param->setType(TypeExpander::expandUnion(
                         $codebase,
