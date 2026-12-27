@@ -2517,6 +2517,7 @@ final class AssertionFinder
      * value is known to be it, unless the comparison has a literal bool on its other side
      *
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @return self::ASSIGNMENT_TO_RIGHT|self::ASSIGNMENT_TO_LEFT|null
      * @psalm-capabilities read-props
      */
     private static function getBoolPosition(
@@ -2549,6 +2550,7 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @return self::ASSIGNMENT_TO_RIGHT|self::ASSIGNMENT_TO_LEFT|null
      * @psalm-capabilities read-props
      */
     public static function hasFalseVariable(
@@ -2560,6 +2562,7 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @return self::ASSIGNMENT_TO_RIGHT|self::ASSIGNMENT_TO_LEFT|null
      * @psalm-capabilities read-props
      */
     public static function hasTrueVariable(
@@ -2657,6 +2660,7 @@ final class AssertionFinder
      *
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
      * @param lowercase-string $function_id
+     * @return self::ASSIGNMENT_TO_RIGHT|self::ASSIGNMENT_TO_LEFT|null
      */
     private static function getPositionOfCallComparedWithName(
         PhpParser\Node\Expr\BinaryOp $conditional,
@@ -2728,6 +2732,7 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @return self::ASSIGNMENT_TO_RIGHT|self::ASSIGNMENT_TO_LEFT|null
      */
     private static function hasGetClassCheck(
         PhpParser\Node\Expr\BinaryOp $conditional,
@@ -3052,6 +3057,7 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @return self::ASSIGNMENT_TO_RIGHT|self::ASSIGNMENT_TO_LEFT|false
      * @psalm-capabilities read-props
      */
     private static function hasTypedValueComparison(

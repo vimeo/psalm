@@ -1831,6 +1831,7 @@ final class Populator
                             $extended_types[] = Methods::intersectWithMembersOf(
                                 $atomic_type,
                                 $atomic_referenced_type,
+                                $referenced_type,
                                 $extends,
                             );
                         } else {
