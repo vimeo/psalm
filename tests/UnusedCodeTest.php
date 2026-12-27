@@ -3725,6 +3725,82 @@ final class UnusedCodeTest extends TestCase
                     echo run(Greet::class), area(Square::class);',
                 'ignored_issues' => ['UnsafeInstantiation'],
             ],
+            'usedConstructorInstantiatedFromTheClassStringOfAParentWithAConstructor' => [
+                'code' => '<?php
+                    abstract class Shape {
+                        public function __construct(protected float $size) {}
+
+                        abstract public function area(): float;
+                    }
+
+                    final class Square extends Shape {
+                        public function __construct(private float $side) {
+                            parent::__construct($side);
+                        }
+
+                        public function area(): float {
+                            return $this->side ** 2 + $this->size;
+                        }
+                    }
+
+                    /** @param class-string<Shape> $shape */
+                    function area(string $shape): float {
+                        return (new $shape(2.0))->area();
+                    }
+
+                    echo area(Square::class);',
+                'ignored_issues' => ['UnsafeInstantiation'],
+            ],
+            'usedConstructorInstantiatedByNewStaticInAParentWithAConstructor' => [
+                'code' => '<?php
+                    abstract class Shape {
+                        public function __construct(protected float $size) {}
+
+                        public static function make(): static {
+                            return new static(2.0);
+                        }
+
+                        abstract public function area(): float;
+                    }
+
+                    final class Square extends Shape {
+                        public function __construct(private float $side) {
+                            parent::__construct($side);
+                        }
+
+                        public function area(): float {
+                            return $this->side ** 2 + $this->size;
+                        }
+                    }
+
+                    echo Square::make()->area();',
+                'ignored_issues' => ['UnsafeInstantiation'],
+            ],
+            'usedConstructorInstantiatedByNewStaticInAParentWithoutOne' => [
+                'code' => '<?php
+                    trait Makes {
+                        public static function make(): static {
+                            return new static();
+                        }
+                    }
+
+                    abstract class Shape {
+                        use Makes;
+
+                        abstract public function area(): float;
+                    }
+
+                    final class Square extends Shape {
+                        public function __construct(private float $side = 2.0) {}
+
+                        public function area(): float {
+                            return $this->side ** 2;
+                        }
+                    }
+
+                    echo Square::make()->area();',
+                'ignored_issues' => ['UnsafeInstantiation'],
+            ],
             'usedConstructorInstantiatedFromUnionOfClassStrings' => [
                 'code' => '<?php
                     final class A {
@@ -5237,6 +5313,59 @@ final class UnusedCodeTest extends TestCase
                     echo (new Shape())::class, run($task), area($square);',
                 'error_message' => 'Cannot find any calls to method Square::__construct',
                 'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'unusedConstructorOfAClassWhoseParentWithAConstructorIsInstantiatedByName' => [
+                'code' => '<?php
+                    class Shape {
+                        public function __construct(public float $size) {}
+
+                        public static function unit(): self {
+                            return new self(1.0);
+                        }
+                    }
+
+                    final class Square extends Shape {
+                        public function __construct(public float $side) {
+                            parent::__construct($side);
+                        }
+                    }
+
+                    function area(Square $square): float {
+                        return $square->side;
+                    }
+
+                    /** @var Square $square */
+                    $square = unserialize("");
+
+                    echo (new Shape(2.0))->size, Shape::unit()->size, area($square);',
+                'error_message' => 'Cannot find any calls to method Square::__construct',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'unusedConstructorOfAClassWhoseSiblingIsInstantiatedByNewStatic' => [
+                'code' => '<?php
+                    abstract class Shape {}
+
+                    /** @api */
+                    class Circle extends Shape {
+                        public function __construct(public float $radius) {}
+
+                        public static function make(): static {
+                            return new static(2.0);
+                        }
+                    }
+
+                    final class Square extends Shape {
+                        public function __construct(public float $side) {}
+                    }
+
+                    /** @var Square $square */
+                    $square = unserialize("");
+
+                    echo Circle::make()->radius, $square->side;',
+                'error_message' => 'Cannot find any calls to method Square::__construct',
+                'error_levels' => ['UnsafeInstantiation'],
                 'php_version' => '8.0',
             ],
             'unusedConstructorWhenOnlyThatOfASiblingIsCalled' => [
