@@ -133,7 +133,8 @@ final class Mcp
                     two fewer than those CPUs, `50%` half of them.
 
                 --use-ini-defaults
-                    Use PHP-provided ini defaults for memory and error display
+                    Use PHP-provided ini defaults for memory and error display. Without it, the PSALM_MEMORY_LIMIT
+                    environment variable sets the memory limit of each process, else there is none
 
             HELP;
 

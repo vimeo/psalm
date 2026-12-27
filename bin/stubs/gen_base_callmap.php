@@ -36,11 +36,11 @@ function typeToString($reflection_type, string $defaultType): string
     if ($reflection_type instanceof ReflectionNamedType) {
         $type = $reflection_type->getName();
     } elseif ($reflection_type instanceof ReflectionUnionType) {
-        $type = implode('|', array_map('namedTypeName', $reflection_type->getTypes()));
+        $type = implode('|', array_map(namedTypeName(...), $reflection_type->getTypes()));
     } elseif ($reflection_type instanceof ReflectionType) {
         $type = $reflection_type->__toString();
     } else {
-        throw new LogicException('Unexpected reflection class ' . get_class($reflection_type) . ' found.');
+        throw new LogicException('Unexpected reflection class ' . $reflection_type::class . ' found.');
     }
 
     // Union members already include null; mixed and null also need no nullable suffix.
