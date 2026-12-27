@@ -57,6 +57,7 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Reconciler;
 
 use function array_all;
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect;
@@ -1546,7 +1547,16 @@ final class SwitchCaseAnalyzer
         ?string $switch_var_id,
         Context $case_context,
     ): array {
-        if (self::isCoalescedWithLiteral($switch_condition)) {
+        if ($switch_condition instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
+            $labels = [...self::getOredTerms($fall_through_if->cond), ...($last_label_expr ? [$last_label_expr] : [])];
+
+            if (self::holdsDefault($statements_analyzer, $switch_condition, $labels)) {
+                // empty cases run nothing before the statements they fall into
+                return !$fall_through_if->stmts && !$fall_through_if->hasAttribute('switchFallthroughRestoreVars')
+                    ? array_slice($case_stmts, 1)
+                    : $case_stmts;
+            }
+
             $switch_var_id = self::compareCoalescedVarInFallThroughIfs(
                 $statements_analyzer,
                 $fall_through_if,
@@ -1554,11 +1564,6 @@ final class SwitchCaseAnalyzer
                 $switch_condition,
                 $case_context,
             );
-
-            // empty cases run nothing before the statements they fall into
-            if ($switch_var_id === null && !$fall_through_if->stmts) {
-                return array_slice($case_stmts, 1);
-            }
         }
 
         return $last_label_expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
@@ -1579,7 +1584,8 @@ final class SwitchCaseAnalyzer
      * In a group of cases that doesn't hold `D`, `$a ?? D` is always `$a`: the conditions of the statements the cases
      * fall through compare `$a`, as they are analysed where it is known to be set.
      *
-     * @return ?string the id of `$a`, null when nothing was changed
+     * @return ?string the id of `$a`, null when nothing was changed: comparing `$a ?? D` reports a group that `$a`
+     *                 can't match
      */
     private static function compareCoalescedVarInFallThroughIfs(
         StatementsAnalyzer $statements_analyzer,
@@ -1590,19 +1596,18 @@ final class SwitchCaseAnalyzer
     ): ?string {
         $var_id = ExpressionIdentifier::getExtendedVarId($switch_condition->left, null, $statements_analyzer);
         $var_type = $var_id !== null ? $case_context->vars_in_scope[$var_id] ?? null : null;
-        $default_id = $statements_analyzer->node_data->getType($switch_condition->right)?->getId();
 
         if ($last_label_expr === null
-            || $default_id === null
+            || !AssertionFinder::isLiteral($switch_condition->right, $statements_analyzer)
             || $var_type === null
             || $var_type->possibly_undefined
             || $var_type->isNullable()
+            || $var_type->isNever()
             || !array_all(
                 [$last_label_expr, ...self::getOredTerms($fall_through_if->cond)],
                 static fn(PhpParser\Node\Expr $term): bool
                     => $term instanceof PhpParser\Node\Expr\BinaryOp\Identical
-                        && $term->right instanceof PhpParser\Node\Scalar
-                        && $statements_analyzer->node_data->getType($term->right)?->getId() !== $default_id,
+                        && AssertionFinder::isLiteral($term->right, $statements_analyzer),
             )
         ) {
             return null;
@@ -1638,12 +1643,52 @@ final class SwitchCaseAnalyzer
     }
 
     /**
-     * @psalm-assert-if-true PhpParser\Node\Expr\BinaryOp\Coalesce $expr
-     * @psalm-capabilities read-props
+     * Whether a label compared in $terms is the default of the value
+     *
+     * @param array<PhpParser\Node\Expr> $terms
      */
-    private static function isCoalescedWithLiteral(PhpParser\Node\Expr $expr): bool
-    {
-        return $expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce && $expr->right instanceof PhpParser\Node\Scalar;
+    private static function holdsDefault(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\BinaryOp\Coalesce $value,
+        array $terms,
+    ): bool {
+        $default_type = $statements_analyzer->node_data->getType($value->right);
+
+        return $default_type !== null
+            && AssertionFinder::isLiteral($value->right, $statements_analyzer)
+            && array_any(
+                $terms,
+                static fn(PhpParser\Node\Expr $term): bool
+                    => $term instanceof PhpParser\Node\Expr\BinaryOp\Identical
+                        && ($label_type = $statements_analyzer->node_data->getType($term->right)) !== null
+                        && AssertionFinder::isSameLiteral($label_type, $default_type),
+            );
+    }
+
+    /**
+     * Whether one `in_array()` narrows `$a` as the comparisons of `$a ?? D` to each label do
+     */
+    private static function isNarrowedByInArray(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $value,
+        PhpParser\Node\Expr $case_equality_expr,
+    ): bool {
+        if (!$value instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+            || !AssertionFinder::isLiteral($value->right, $statements_analyzer)
+            || ExpressionIdentifier::getExtendedVarId($value->left, null, $statements_analyzer) === null
+        ) {
+            return false;
+        }
+
+        $terms = self::getOredTerms($case_equality_expr);
+
+        return array_all(
+            $terms,
+            static fn(PhpParser\Node\Expr $term): bool
+                => $term instanceof PhpParser\Node\Expr\BinaryOp\Identical
+                    && AssertionFinder::isLiteral($term->right, $statements_analyzer),
+        ) && (AssertionFinder::isUnsetKnownFromType($value->left, $statements_analyzer)
+            || !self::holdsDefault($statements_analyzer, $value, $terms));
     }
 
     /**
@@ -1658,7 +1703,7 @@ final class SwitchCaseAnalyzer
     ): PhpParser\Node\Expr {
         if ($switch_condition instanceof PhpParser\Node\Expr\Variable
             ? !is_string($switch_condition->name) || !isset($context->vars_in_scope['$' . $switch_condition->name])
-            : !self::isCoalescedWithLiteral($switch_condition)
+            : !self::isNarrowedByInArray($statements_analyzer, $switch_condition, $case_equality_expr)
         ) {
             return $case_equality_expr;
         }
@@ -1696,8 +1741,7 @@ final class SwitchCaseAnalyzer
         foreach (self::getOredTerms($case_equality_expr) as $term) {
             if (!$term instanceof PhpParser\Node\Expr\BinaryOp\Identical
                 || ($needle instanceof PhpParser\Node\Expr\Variable
-                    ? !$term->left instanceof PhpParser\Node\Expr\Variable || $term->left->name !== $needle->name
-                    : !$term->right instanceof PhpParser\Node\Scalar)
+                    && (!$term->left instanceof PhpParser\Node\Expr\Variable || $term->left->name !== $needle->name))
             ) {
                 return null;
             }
@@ -1834,12 +1878,7 @@ final class SwitchCaseAnalyzer
             }
 
             if (ExpressionIdentifier::getExtendedVarId($term->left, null, $statements_analyzer) !== $switch_var_id
-                || !($term->right instanceof PhpParser\Node\Scalar
-                    || $term->right instanceof PhpParser\Node\Expr\ConstFetch
-                    || ($term->right instanceof PhpParser\Node\Expr\ClassConstFetch
-                        && $term->right->class instanceof PhpParser\Node\Name)
-                    || ($term->right instanceof PhpParser\Node\Expr\UnaryMinus
-                        && $term->right->expr instanceof PhpParser\Node\Scalar))
+                || !AssertionFinder::isLiteralOrConstant($term->right)
             ) {
                 return;
             }
