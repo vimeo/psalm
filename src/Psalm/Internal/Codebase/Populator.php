@@ -27,6 +27,7 @@ use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\UndefinedTrait;
@@ -2377,12 +2378,45 @@ final class Populator
                         = $type->setProperties(['from_docblock' => false]);
                 }
 
-                if ($from_direct_parent) {
-                    if ($parent_storage->template_extended_params) {
-                        $storage->template_extended_params = array_merge(
-                            $storage->template_extended_params,
-                            $parent_storage->template_extended_params,
-                        );
+                $parent_extended_params = $parent_storage->template_extended_params ?? [];
+
+                foreach ($parent_extended_params as $t_storage_class => $type_map) {
+                    $needs_omitted_argument = false;
+                    $named_templates = [];
+
+                    foreach ($type_map as $template_name => $type) {
+                        $template_collector = new TemplateTypeCollector(with_derived: true);
+                        $template_collector->traverse($type);
+                        $named_templates[$template_name] = $template_collector->getTemplateTypes();
+
+                        foreach ($named_templates[$template_name] as $template) {
+                            if ($template->defining_class !== $parent_storage->name
+                                || !isset($parent_storage->template_defaults[$template->param_name])
+                            ) {
+                                $needs_omitted_argument = true;
+                            }
+                        }
+                    }
+
+                    // nothing is known of these templates, but the methods a class inherits name those of its parent
+                    if ($needs_omitted_argument && !$from_direct_parent) {
+                        continue;
+                    }
+
+                    foreach ($type_map as $template_name => $type) {
+                        $bound_type = $storage->template_extended_params[$t_storage_class][$template_name] ?? null;
+
+                        // what the class or another ancestor wrote wins
+                        if ($bound_type !== null && $bound_type->from_docblock) {
+                            continue;
+                        }
+
+                        $storage->template_extended_params[$t_storage_class][$template_name] = ($needs_omitted_argument
+                            ? $type
+                            : self::extendType($type, $storage, $parent_extended_params)
+                        )->setProperties([
+                            'from_docblock' => $type->from_docblock && $named_templates[$template_name] === [],
+                        ]);
                     }
                 }
             }
