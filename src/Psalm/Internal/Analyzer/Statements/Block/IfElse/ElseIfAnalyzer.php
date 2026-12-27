@@ -254,7 +254,7 @@ final class ElseIfAnalyzer
                 ),
             );
 
-            if ($newly_reconciled_var_ids) {
+            if ($newly_reconciled_var_ids !== []) {
                 IfAnalyzer::forgetWhatDependsOnReconciledVars(
                     $statements_analyzer,
                     $elseif_context,

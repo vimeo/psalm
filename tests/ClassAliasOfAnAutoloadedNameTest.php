@@ -12,7 +12,6 @@ use Psalm\Exception\CodeException;
 use Psalm\IssueBuffer;
 
 use function array_column;
-use function assert;
 use function file_put_contents;
 use function getcwd;
 use function mkdir;
@@ -490,7 +489,7 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
     public function testAClassOfAnArchive(): void
     {
         $config = $this->project_analyzer->getConfig();
-        assert($config instanceof TestConfig);
+        $this->assertInstanceOf(TestConfig::class, $config);
         $config->composer_files['Lib\Packed'] = 'phar://' . __DIR__ . '/fixtures/class_in_an_archive.tar/Packed.php';
 
         $this->analyze('<?php
@@ -531,7 +530,7 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
         file_put_contents($path, $contents);
 
         $config = $this->project_analyzer->getConfig();
-        assert($config instanceof TestConfig);
+        $this->assertInstanceOf(TestConfig::class, $config);
         $config->composer_files[$name] = $path;
 
         return $path;
@@ -544,7 +543,7 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
         file_put_contents($path, $contents);
 
         $config = $this->project_analyzer->getConfig();
-        assert($config instanceof TestConfig);
+        $this->assertInstanceOf(TestConfig::class, $config);
         $config->composer_files['Lib\\' . substr($file_name, 0, -4)] = $path;
     }
 

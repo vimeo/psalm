@@ -6528,10 +6528,11 @@ final class FunctionCallTest extends TestCase
                     '$c===' => 'class-string',
                     '$d===' => 'class-string|false',
                     '$e===' => 'Closure[pure](Countable|array<array-key, mixed>, int=):int<0, max>',
-                    '$f===' => 'Closure[time](true=):(false|float|int)',
-                    '$g===' => 'Closure[pure](string, string=):lowercase-string',
+                    '$f===' => 'Closure[time](false=):(array{0: int, 1: int}|false)',
+                    '$g===' => 'Closure[pure](string, null|string=):lowercase-string',
                 ],
                 'ignored_issues' => ['DeprecatedFunction'],
+                'php_version' => '8.1',
             ],
             'cryptIsAStringWhateverItsArguments' => [
                 'code' => '<?php
@@ -9997,6 +9998,17 @@ final class FunctionCallTest extends TestCase
                 'assertions' => ['$pipes===' => 'array<array-key, resource>'],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'streamSocketPairReturnsTwoStreams' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+                    if ($pair !== false) {
+                        fwrite($pair[0], 'a');
+                        echo fgets($pair[1]);
+                    }
+                    PHP,
+                'assertions' => ['$pair===' => 'false|list{resource, resource}'],
             ],
             'splFileObjectFscanfOnlyWritesVars' => [
                 'code' => <<<'PHP'
