@@ -1752,11 +1752,6 @@
       <code><![CDATA[$this_var_id]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Storage/UnserializeMemoryUsageSuppressionTrait.php">
-    <ImpureFunctionCall>
-      <code><![CDATA[__unserialize]]></code>
-    </ImpureFunctionCall>
-  </file>
   <file src="src/Psalm/Type.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$namespace]]></code>
