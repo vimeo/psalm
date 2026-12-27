@@ -532,7 +532,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 }
 
                 $member_stmts[] = $stmt;
-                AttributesAnalyzer::reportPlaceholders($this, $stmt->attrGroups, $suppressed_issues);
+                AttributesAnalyzer::reportArgumentErrors($this, $stmt->attrGroups, $suppressed_issues);
 
                 self::checkDeprecatedConstantNames(
                     $this,
@@ -3537,7 +3537,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $comments = $stmt->getComments();
 
-        if ($comments) {
+        if ($comments !== []) {
             $start = $comments[0]->getStartFilePos();
         }
 

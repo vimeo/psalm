@@ -87837,7 +87837,7 @@ return array (
   ),
   'stream_socket_pair' => 
   array (
-    0 => 'array<array-key, resource>|false',
+    0 => 'false|list{resource, resource}',
     -1 => 'array<array-key, mixed>|false',
     'domain' => 'int',
     'type' => 'int',

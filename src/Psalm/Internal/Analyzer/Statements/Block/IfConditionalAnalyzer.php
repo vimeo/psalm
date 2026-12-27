@@ -107,7 +107,7 @@ final class IfConditionalAnalyzer
                     ),
                 );
 
-                if ($changed_var_ids) {
+                if ($changed_var_ids !== []) {
                     $outer_context = clone $outer_context;
                     $outer_context->vars_in_scope = $vars_reconciled;
                     $outer_context->references_in_scope = $references_reconciled;

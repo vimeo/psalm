@@ -6008,6 +6008,25 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'shortTernaryToAnEmptyArrayIsNotRisky' => [
+                'code' => '<?php
+                    /** @param list<int>|null $ids */
+                    function orEmpty(?array $ids): array {
+                        return $ids ?: [];
+                    }
+
+                    /** @param array{a?: int}|false $shape */
+                    function shapeOrEmpty(array|false $shape): array {
+                        return $shape ?: [];
+                    }
+
+                    foreach (glob("*.php") ?: [] as $file) {
+                        echo $file;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nonEmptyThing' => [
                 'code' => '<?php
                     /** @param mixed $clips */
@@ -13046,6 +13065,51 @@ final class ConditionalTest extends TestCase
                         return $a === $b;
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'shortTernaryOfAStringToAnEmptyArrayIsRisky' => [
+                'code' => '<?php
+                    function f(?string $s): string|array {
+                        return $s ?: [];
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'shortTernaryToAnArrayWithItemsIsRisky' => [
+                'code' => '<?php
+                    function f(?array $a): array {
+                        return $a ?: [1];
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'shortTernaryOfNegatedArrayToAnEmptyArrayIsRisky' => [
+                'code' => '<?php
+                    function f(?array $a): array|bool {
+                        return !$a ?: [];
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'shortTernaryOfEmptyArrayToAnEmptyArrayIsRisky' => [
+                'code' => '<?php
+                    function f(?array $a): array|bool {
+                        return empty($a) ?: [];
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ternaryToAnEmptyArrayIsRisky' => [
+                'code' => '<?php
+                    function f(?array $a): array {
+                        return $a ? [1] : [];
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'possiblyEmptyLiteralStringAfterFalsyBranch' => [
                 'code' => '<?php
