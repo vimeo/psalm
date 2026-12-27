@@ -265,7 +265,7 @@ Refusing characters, or replacing them, says which ones are left. So do a few ot
 ```php
 <?php
 $name = (string) $_GET['name'];
-const TYPES = ['csv' => 'text/csv', 'pdf' => 'application/pdf'];
+final class File { public const TYPES = ['csv' => 'text/csv', 'pdf' => 'application/pdf']; }
 
 if (!preg_match('/[^a-z0-9]/', $name)) {
     echo $name; // no issue
@@ -279,12 +279,12 @@ if (preg_match('/id=(\w+)/', $name, $matches)) {
 if (in_array($name, ['asc', 'desc'])) {
     echo $name; // no issue
 }
-if (isset(TYPES[$name])) {
+if (isset(File::TYPES[$name])) {
     echo $name; // no issue
 }
 if (filter_var($name, FILTER_VALIDATE_IP)) {
     echo $name; // no issue
-    file_get_contents('http://' . $name); // TaintedSSRF
+    file_get_contents('http://' . $name); // TaintedFile, TaintedSSRF
 }
 
 unlink('/data/' . preg_replace('/[^a-z0-9]/', '', $name)); // no issue
