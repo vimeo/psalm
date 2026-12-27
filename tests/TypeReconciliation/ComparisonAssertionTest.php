@@ -1973,6 +1973,57 @@ final class ComparisonAssertionTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'negatedImpossibleTypeCheckOfANullsafePropertyIsRedundant' => [
+                'code' => '<?php
+                    final class Holder {
+                        public ?int $i = null;
+                    }
+
+                    function f(?Holder $h): int {
+                        if (!is_string($h?->i)) {
+                            return 0;
+                        }
+
+                        return 1;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30 - int|null can never contain string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedImpossibleInstanceofOfANullsafePropertyIsRedundant' => [
+                'code' => '<?php
+                    final class Unrelated {}
+                    final class Leaf {}
+
+                    final class Holder {
+                        public ?Leaf $leaf = null;
+                    }
+
+                    function g(?Holder $h): void {
+                        if (!$h?->leaf instanceof Unrelated) {
+                            echo "a";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:30 - Leaf|null can never contain Unrelated',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedImpossibleTypeCheckOfANullCoalescedPropertyIsRedundant' => [
+                'code' => '<?php
+                    final class Holder {
+                        public ?int $i = null;
+                    }
+
+                    function f(Holder $h): int {
+                        if (!is_string($h->i ?? null)) {
+                            return 0;
+                        }
+
+                        return 1;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30 - int|null can never contain string',
+                'error_levels' => [],
+            ],
             'looseComparisonOfDifferentNonNumericStringLiteralsIsNeverTrue' => [
                 'code' => '<?php
                     $first = "abc";
