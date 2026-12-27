@@ -165,11 +165,7 @@ final class BuiltinStringConversionAnalyzer
                     : SORT_STRING;
             }
 
-            if ($flags !== SORT_STRING
-                && $flags !== self::SORT_LOCALE_STRING
-                && $flags !== SORT_NATURAL
-                && $flags !== SORT_REGULAR
-            ) {
+            if (!in_array($flags, [SORT_STRING, self::SORT_LOCALE_STRING, SORT_NATURAL, SORT_REGULAR], true)) {
                 return;
             }
 
