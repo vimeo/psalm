@@ -1,5 +1,6 @@
 <?php
 
+// @psalm-package-version ^7
 // The taints guzzlehttp/guzzle 7 passes along: the URIs it sends requests to are SSRF sinks, and what the server
 // answers is input. Loaded when the analysed code uses the package, refining its classes (see
 // Config::visitStubFiles()).
