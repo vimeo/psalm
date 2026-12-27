@@ -108924,7 +108924,7 @@ return array (
   'xsltprocessor::transformtoxml' => 
   array (
     0 => 'false|string',
-    'document' => 'DOMDocument',
+    'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     -2 => 'none',
   ),
   'yac::__construct' => 
