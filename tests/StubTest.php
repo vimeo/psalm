@@ -40,6 +40,8 @@ use function explode;
 use function file_put_contents;
 use function getcwd;
 use function implode;
+use function is_dir;
+use function json_encode;
 use function mkdir;
 use function rename;
 use function reset;
@@ -5358,7 +5360,7 @@ final class StubTest extends DeferredAnalyzerTestCase
             /** @var list<string> */
             public array $loaded_hashes = [];
 
-            /** @var array<string, array<string, array{list<string>, list<lowercase-string>}>> */
+            /** @var array<string, array<string, array{0: list<string>, 1: list<lowercase-string>, 2?: string}>> */
             public array $saved = [];
 
             public function __construct()
@@ -5388,15 +5390,199 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeWithLibraryStub(dirname($stub_path, 2), $code, $parser_cache_provider);
         file_put_contents($stub_path, '<?php namespace LibraryStubCache; class Client {} function get(): void {}');
         $this->analyzeWithLibraryStub(dirname($stub_path, 2), $code, $parser_cache_provider);
+        file_put_contents(
+            $stub_path,
+            "<?php\n// @psalm-package-version ^2\nnamespace LibraryStubCache; class Client {} function get(): void {}",
+        );
+        $this->analyzeWithLibraryStub(dirname($stub_path, 2), $code, $parser_cache_provider);
 
-        $this->assertCount(2, $parser_cache_provider->loaded_hashes);
+        $this->assertCount(3, $parser_cache_provider->loaded_hashes);
         $this->assertSame(
             [
                 [$stub_path => [['LibraryStubCache\Client'], []]],
                 [$stub_path => [['LibraryStubCache\Client'], ['librarystubcache\get']]],
+                [$stub_path => [['LibraryStubCache\Client'], ['librarystubcache\get'], '^2']],
             ],
             array_values($parser_cache_provider->saved),
         );
+    }
+
+    public function testLibraryStubSkippedWhenInstalledPackageMajorVersionDiffers(): void
+    {
+        $project_dir = self::createTempComposerProject([
+            'vendor/composer/installed.json' => (string) json_encode([
+                'packages' => [
+                    [
+                        'name' => 'amphp/amp',
+                        'version' => 'v2.6.2',
+                        'version_normalized' => '2.6.2.0',
+                    ],
+                ],
+            ]),
+        ]);
+
+        $config = $this->analyzeInTempProject(
+            $project_dir,
+            '<?php
+                namespace Amp {
+                    function delay(int $ms): string
+                    {
+                        return (string) $ms;
+                    }
+                }
+                namespace App {
+                    echo strlen(\Amp\delay(5));
+                }',
+        );
+
+        $amp_stub = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR
+            . 'libraries' . DIRECTORY_SEPARATOR . 'amphp' . DIRECTORY_SEPARATOR . 'amp.phpstub';
+        $this->assertNotContains($amp_stub, $config->internal_stubs);
+    }
+
+    public function testLibraryStubLoadedWhenInstalledPackageMajorVersionMatches(): void
+    {
+        $amp_stub = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR
+            . 'libraries' . DIRECTORY_SEPARATOR . 'amphp' . DIRECTORY_SEPARATOR . 'amp.phpstub';
+
+        foreach ([
+            ['version' => 'v3.1.0', 'version_normalized' => '3.1.0.0'],
+            ['version' => '3.x-dev', 'version_normalized' => '3.9999999.9999999.9999999-dev'],
+        ] as $package_version) {
+            $project_dir = self::createTempComposerProject([
+                'vendor/composer/installed.json' => (string) json_encode([
+                    'packages' => [
+                        ['name' => 'amphp/amp'] + $package_version,
+                    ],
+                ]),
+            ]);
+
+            $config = $this->analyzeInTempProject(
+                $project_dir,
+                '<?php
+                    namespace Amp {
+                        function delay(float $timeout, bool $reference = true): void {}
+                    }',
+            );
+
+            $this->assertContains($amp_stub, $config->internal_stubs);
+        }
+    }
+
+    public function testLibraryStubSkippedFromComposerLockAndComposer1InstalledJson(): void
+    {
+        $amp_stub = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR
+            . 'libraries' . DIRECTORY_SEPARATOR . 'amphp' . DIRECTORY_SEPARATOR . 'amp.phpstub';
+        $code = '<?php
+            namespace Amp {
+                function delay(int $ms): string
+                {
+                    return (string) $ms;
+                }
+            }
+            namespace App {
+                echo strlen(\Amp\delay(5));
+            }';
+
+        // composer.lock fallback (no installed.json)
+        $lock_project_dir = self::createTempComposerProject([
+            'composer.lock' => (string) json_encode([
+                'packages' => [
+                    [
+                        'name' => 'amphp/amp',
+                        'version' => 'v2.6.2',
+                    ],
+                ],
+            ]),
+        ]);
+        $lock_config = $this->analyzeInTempProject($lock_project_dir, $code);
+        $this->assertNotContains($amp_stub, $lock_config->internal_stubs);
+
+        // Composer 1 installed.json (top-level list)
+        $c1_project_dir = self::createTempComposerProject([
+            'vendor/composer/installed.json' => (string) json_encode([
+                [
+                    'name' => 'amphp/amp',
+                    'version' => 'v2.6.2',
+                    'version_normalized' => '2.6.2.0',
+                ],
+            ]),
+        ]);
+        $c1_config = $this->analyzeInTempProject($c1_project_dir, $code);
+        $this->assertNotContains($amp_stub, $c1_config->internal_stubs);
+    }
+
+    public function testLibraryStubFailOpenWhenPackageVersionUnknown(): void
+    {
+        $amp_stub = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR
+            . 'libraries' . DIRECTORY_SEPARATOR . 'amphp' . DIRECTORY_SEPARATOR . 'amp.phpstub';
+        $code = '<?php
+            namespace Amp {
+                function delay(float $timeout, bool $reference = true): void {}
+            }';
+
+        // No installed.json or composer.lock
+        $no_composer_dir = self::createTempComposerProject([]);
+        $this->assertContains($amp_stub, $this->analyzeInTempProject($no_composer_dir, $code)->internal_stubs);
+
+        // Package absent from installed.json
+        $absent_dir = self::createTempComposerProject([
+            'vendor/composer/installed.json' => (string) json_encode([
+                'packages' => [
+                    ['name' => 'other/package', 'version' => '1.0.0'],
+                ],
+            ]),
+        ]);
+        $this->assertContains($amp_stub, $this->analyzeInTempProject($absent_dir, $code)->internal_stubs);
+
+        // Non-numeric branch version (dev-main)
+        $dev_dir = self::createTempComposerProject([
+            'vendor/composer/installed.json' => (string) json_encode([
+                'packages' => [
+                    ['name' => 'amphp/amp', 'version' => 'dev-main'],
+                ],
+            ]),
+        ]);
+        $this->assertContains($amp_stub, $this->analyzeInTempProject($dev_dir, $code)->internal_stubs);
+    }
+
+    /**
+     * @param array<string, string> $files relative path => contents
+     */
+    private static function createTempComposerProject(array $files): string
+    {
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm-stub-version-' . uniqid('', true);
+        mkdir($dir . DIRECTORY_SEPARATOR . 'src', 0777, true);
+        foreach ($files as $rel_path => $contents) {
+            $full_path = $dir . DIRECTORY_SEPARATOR . $rel_path;
+            $parent = dirname($full_path);
+            if (!is_dir($parent)) {
+                mkdir($parent, 0777, true);
+            }
+            file_put_contents($full_path, $contents);
+        }
+
+        return $dir;
+    }
+
+    private function analyzeInTempProject(string $project_dir, string $code): Config
+    {
+        $config = TestConfig::loadFromXML(
+            $project_dir,
+            '<?xml version="1.0"?>
+            <psalm errorLevel="1">
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+            </psalm>',
+        );
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig($config, '8.1');
+
+        $file_path = $project_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+
+        return $config;
     }
 
     /**

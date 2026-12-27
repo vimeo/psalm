@@ -171,6 +171,7 @@ use function strtolower;
 use function substr;
 use function substr_count;
 use function sys_get_temp_dir;
+use function trim;
 use function unlink;
 use function usleep;
 use function version_compare;
@@ -633,8 +634,9 @@ final class Config
     public ?string $library_stubs_dir = null;
 
     /**
-     * @var array<string, array<string, array{list<string>, list<lowercase-string>}>> the library stubs of each set of
-     *     stub files, by the hash of their paths and contents, with their class-likes and functions
+     * @var array<string, array<string, array{0: list<string>, 1: list<lowercase-string>, 2?: string}>> the library
+     *     stubs of each set of stub files, by the hash of their paths and contents, with their class-likes, functions
+     *     and optional package version constraint
      */
     private static array $library_stubs = [];
 
@@ -826,11 +828,15 @@ final class Config
 
     /**
      * The packages installed in the project (in its installed.json or composer.lock), by lowercase name: the
-     * packages they require and the extensions they provide or replace.
+     * packages they require, the extensions they provide or replace, and their installed version if known.
      *
-     * @var array<lowercase-string, array{require: list<lowercase-string>, extensions: array<string, true>}>
+     * @var array<lowercase-string, array{
+     *     require: list<lowercase-string>,
+     *     extensions: array<string, true>,
+     *     version: ?string,
+     * }>|null
      */
-    private array $installed_composer_packages = [];
+    private ?array $installed_composer_packages = null;
 
     /**
      * The packages of a monorepo, by the directories of their composer.json below the root of the project (see
@@ -1418,8 +1424,11 @@ final class Config
      * packages they require.
      *
      * @param array<array-key, mixed> $composer_json
-     * @param array<lowercase-string, array{require: list<lowercase-string>, extensions: array<string, true>}>
-     *     $installed_packages
+     * @param array<lowercase-string, array{
+     *     require: list<lowercase-string>,
+     *     extensions: array<string, true>,
+     *     version: ?string,
+     * }> $installed_packages
      * @return array<string, true>
      * @psalm-pure
      */
@@ -1469,10 +1478,14 @@ final class Config
 
     /**
      * The packages installed in a project, from its installed.json, or else its composer.lock, by lowercase name,
-     * and by the names of the packages they provide or replace: the packages they require and the extensions they
-     * provide or replace.
+     * and by the names of the packages they provide or replace: the packages they require, the extensions they
+     * provide or replace, and their installed version if known.
      *
-     * @return array<lowercase-string, array{require: list<lowercase-string>, extensions: array<string, true>}>
+     * @return array<lowercase-string, array{
+     *     require: list<lowercase-string>,
+     *     extensions: array<string, true>,
+     *     version: ?string,
+     * }>
      */
     private static function readComposerPackages(string $base_dir, string $vendor_dir): array
     {
@@ -1505,6 +1518,13 @@ final class Config
                     continue;
                 }
 
+                $version = null;
+                if (isset($package['version_normalized']) && is_string($package['version_normalized'])) {
+                    $version = $package['version_normalized'];
+                } elseif (isset($package['version']) && is_string($package['version'])) {
+                    $version = $package['version'];
+                }
+
                 $require = [];
                 if (isset($package['require']) && is_array($package['require'])) {
                     foreach (array_keys($package['require']) as $name) {
@@ -1520,19 +1540,26 @@ final class Config
                     }
 
                     foreach (array_keys($package[$key]) as $name) {
-                        $name = strtolower((string) $name);
-                        if (str_starts_with($name, 'ext-')) {
-                            $extensions[substr($name, 4)] = true;
+                        $lower = strtolower((string) $name);
+                        if (str_starts_with($lower, 'ext-')) {
+                            $extensions[substr($lower, 4)] = true;
                         } else {
-                            $aliases[] = $name;
+                            $aliases[$lower] = $package[$key][$name] === 'self.version' ? $version : null;
                         }
                     }
                 }
 
-                $entry = ['require' => $require, 'extensions' => $extensions];
-                $by_name[strtolower($package['name'])] = $entry;
-                foreach ($aliases as $alias) {
-                    $by_alias[$alias] ??= $entry;
+                $by_name[strtolower($package['name'])] = [
+                    'require' => $require,
+                    'extensions' => $extensions,
+                    'version' => $version,
+                ];
+                foreach ($aliases as $alias => $alias_version) {
+                    $by_alias[$alias] ??= [
+                        'require' => $require,
+                        'extensions' => $extensions,
+                        'version' => $alias_version,
+                    ];
                 }
             }
 
@@ -1540,6 +1567,21 @@ final class Config
         }
 
         return [];
+    }
+
+    /**
+     * @return array<lowercase-string, array{
+     *     require: list<lowercase-string>,
+     *     extensions: array<string, true>,
+     *     version: ?string,
+     * }>
+     */
+    private function getInstalledComposerPackages(): array
+    {
+        return $this->installed_composer_packages ??= self::readComposerPackages(
+            $this->getProjectRoot(),
+            $this->getProjectVendorDir(),
+        );
     }
 
     /**
@@ -3753,7 +3795,14 @@ final class Config
                 $codebase->statements_provider->parser_cache_provider,
             )
             : [];
-        foreach ($available_library_stubs as $library_stub => [$classlikes, $functions]) {
+        foreach ($available_library_stubs as $library_stub => $stub_info) {
+            [$classlikes, $functions] = $stub_info;
+            $version_constraint = $stub_info[2] ?? null;
+            if ($version_constraint !== null
+                && !$this->libraryStubMatchesInstalledVersion($library_stub, $version_constraint)
+            ) {
+                continue;
+            }
             if (array_any(
                 $classlikes,
                 static fn(string $classlike): bool => $codebase->classlike_storage_provider->has($classlike),
@@ -3935,10 +3984,10 @@ final class Config
     }
 
     /**
-     * The library stubs of $dir, `<vendor>/<package>.phpstub`, with the class-likes and the functions each of them
-     * declares
+     * The library stubs of $dir, `<vendor>/<package>.phpstub`, with the class-likes, the functions and the optional
+     * `@psalm-package-version` constraint each of them declares
      *
-     * @return array<string, array{list<string>, list<lowercase-string>}>
+     * @return array<string, array{0: list<string>, 1: list<lowercase-string>, 2?: string}>
      */
     private static function getLibraryStubs(string $dir, ?ParserCacheProvider $parser_cache_provider): array
     {
@@ -3996,12 +4045,48 @@ final class Config
                 }
             }
 
-            $library_stubs[$path] = [$classlikes, $functions];
+            $entry = [$classlikes, $functions];
+            if (preg_match('/^\s*\/\/\s*@psalm-package-version\s+(\S[^\r\n]*)/m', $file_contents, $match) === 1) {
+                $entry[2] = trim($match[1]);
+            }
+
+            $library_stubs[$path] = $entry;
         }
 
         $parser_cache_provider?->saveLibraryStubIndex($dir, $hash, $library_stubs);
 
         return self::$library_stubs[$hash] = $library_stubs;
+    }
+
+    /**
+     * Whether a library stub's `@psalm-package-version` constraint matches the version of `<vendor>/<package>`
+     * installed in the project; returns true when the package or its numeric version is unknown (fail-open).
+     */
+    private function libraryStubMatchesInstalledVersion(string $stub_path, string $version_constraint): bool
+    {
+        $package = strtolower(basename(dirname($stub_path)) . '/' . basename($stub_path, '.phpstub'));
+        $installed_version = $this->getInstalledComposerPackages()[$package]['version'] ?? null;
+        if ($installed_version === null) {
+            return true;
+        }
+
+        $version_parser = new VersionParser();
+        try {
+            $normalized = $version_parser->normalize($installed_version);
+        } catch (UnexpectedValueException) {
+            return true;
+        }
+
+        if (!preg_match('/^\d+\./', $normalized)) {
+            return true;
+        }
+
+        try {
+            return $version_parser->parseConstraints($version_constraint)
+                ->matches(new Constraint('==', $normalized));
+        } catch (UnexpectedValueException) {
+            return true;
+        }
     }
 
     /**
@@ -5109,7 +5194,7 @@ final class Config
         $installed_packages = self::readComposerPackages(
             $directory,
             self::getVendorDir($composer_json, $directory),
-        ) + $this->installed_composer_packages;
+        ) + $this->getInstalledComposerPackages();
 
         try {
             $lowest_php_version_id = self::getLowestPhpVersionId($composer_json);
