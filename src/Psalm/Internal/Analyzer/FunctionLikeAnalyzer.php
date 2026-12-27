@@ -1299,7 +1299,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             && !Capabilities::allowsAnyOf(
                 $storage->containing_class_capabilities
                     // they fill the properties of an object nothing else has yet
-                    | (in_array($storage->cased_name, ['__construct', '__unserialize', '__wakeup', '__clone'], true)
+                    | (in_array(
+                        strtolower((string) $storage->cased_name),
+                        ['__construct', '__unserialize', '__wakeup', '__clone'],
+                        true,
+                    )
                         ? Capabilities::WRITE_THIS_PROPS | Capabilities::WRITE_REFS
                         : Capabilities::NONE),
                 $storage->capabilities,
