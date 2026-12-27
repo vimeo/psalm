@@ -906,6 +906,22 @@ final class ValueOfTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'overrideReturnsNoValueOfATemplateTheClassBinds' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    abstract class Repo {
+                        /** @return value-of<T> */
+                        abstract public function value(): mixed;
+                    }
+
+                    /** @extends Repo<array{name: string, age: int}> */
+                    class UserRepo extends Repo {
+                        public function value(): mixed { return 1.5; }
+                    }',
+                'error_message' => "The inferred type 'float(1.5)' does not match the declared return type 'int|string' for UserRepo::value",
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'overrideReturnsNoValueOfAnEnumTheClassBinds' => [
                 'code' => '<?php
                     enum Suit: string { case Hearts = "h"; case Spades = "s"; }
@@ -923,22 +939,6 @@ final class ValueOfTemplateTest extends TestCase
                 'error_message' => 'InvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.1',
-            ],
-            'overrideReturnsNoValueOfATemplateTheClassBinds' => [
-                'code' => '<?php
-                    /** @template T of array<string, mixed> */
-                    abstract class Repo {
-                        /** @return value-of<T> */
-                        abstract public function value(): mixed;
-                    }
-
-                    /** @extends Repo<array{name: string, age: int}> */
-                    class UserRepo extends Repo {
-                        public function value(): mixed { return 1.5; }
-                    }',
-                'error_message' => "The inferred type 'float(1.5)' does not match the declared return type 'int|string' for UserRepo::value",
-                'error_levels' => [],
-                'php_version' => '8.0',
             ],
             'valueOfATemplateOfUnitEnumIsNoArrayKey' => [
                 'code' => '<?php
