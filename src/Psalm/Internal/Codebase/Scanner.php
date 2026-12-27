@@ -134,6 +134,13 @@ final class Scanner
     private array $stub_files = [];
 
     /**
+     * The files asked for so far => whether they are files of a library
+     *
+     * @var array<string, bool>
+     */
+    private array $library_files = [];
+
+    /**
      * @var array<string, string>
      */
     private array $files_to_scan = [];
@@ -314,6 +321,11 @@ final class Scanner
     public function isStubFile(string $file_path): bool
     {
         return isset($this->stub_files[strtolower($file_path)]);
+    }
+
+    public function isLibraryFile(string $file_path): bool
+    {
+        return $this->library_files[$file_path] ??= $this->config->isLibraryFile($file_path);
     }
 
     /**
