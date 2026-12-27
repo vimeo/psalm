@@ -633,6 +633,69 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 9', 'UnanalyzedCode 10'],
             ],
+            'variableBoundByReferenceWrittenByExtractAfterAStopInALoop' => [
+                '<?php
+                    function f(array $a): void {
+                        $b = &$a;
+                        for ($i = 0; $i < 3; $i++) {
+                            new Missing();
+                            extract($a);
+                        }
+                    }',
+                ['UndefinedClass 5', 'UnanalyzedCode 6'],
+            ],
+            'variableBoundByReferenceWrittenByIncludeAfterAStopInALoop' => [
+                '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, array $a): void {
+                        $b = &$a;
+                        foreach ($l as $_) {
+                            new Missing();
+                            include "a.php";
+                        }
+                    }',
+                ['UndefinedClass 6', 'UnanalyzedCode 7'],
+            ],
+            'variableBoundByReferenceWrittenByAVariableVariableAfterAStopInALoop' => [
+                '<?php
+                    function f(array $a, string $name): void {
+                        $b = &$a;
+                        while (rand(0, 1)) {
+                            new Missing();
+                            $$name = 1;
+                        }
+                    }',
+                ['UndefinedClass 5', 'UnanalyzedCode 6'],
+            ],
+            'variableBoundByReferenceInAMethodWrittenByExtractAfterAStopInALoop' => [
+                '<?php
+                    final class A {
+                        public ?int $p = null;
+                        public function f(array $a): void {
+                            $b = null;
+                            $c = &$b;
+                            for ($i = 0; $i < 3; $i++) {
+                                if ($b !== null) { echo 1; }
+                                if ($c !== null) { echo 1; }
+                                $this->p = 1;
+                                new Missing();
+                                extract($a);
+                            }
+                        }
+                    }',
+                ['UndefinedClass 11', 'UnanalyzedCode 12'],
+            ],
+            'variableBoundByReferenceWrittenByExtractAfterAStopInTheLastExpressionsOfAFor' => [
+                '<?php
+                    function f(array $a): void {
+                        $b = &$a;
+                        for ($i = 0; $i < 3; $i++, new Missing(), extract($a)) {
+                            echo $i;
+                        }
+                        echo 1;
+                    }',
+                ['UndefinedClass 4', 'UnanalyzedCode 7'],
+            ],
             'matchOnAVariableAssignedAfterAStopInALoop' => [
                 '<?php
                     /** @param list<int> $l */

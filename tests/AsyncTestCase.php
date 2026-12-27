@@ -27,6 +27,7 @@ use function define;
 use function defined;
 use function getcwd;
 use function ini_set;
+use function is_array;
 use function is_string;
 
 use const ARRAY_FILTER_USE_KEY;
@@ -160,7 +161,7 @@ abstract class AsyncTestCase extends BaseTestCase
      */
     public static function assertArrayKeysAreStrings(array $array, string $message = ''): void
     {
-        $validKeys = array_filter($array, 'is_string', ARRAY_FILTER_USE_KEY);
+        $validKeys = array_filter($array, is_string(...), ARRAY_FILTER_USE_KEY);
         self::assertTrue(count($array) === count($validKeys), $message);
     }
 
@@ -179,7 +180,7 @@ abstract class AsyncTestCase extends BaseTestCase
      */
     public static function assertArrayValuesAreArrays(array $array, string $message = ''): void
     {
-        $validValues = array_filter($array, 'is_array');
+        $validValues = array_filter($array, is_array(...));
         self::assertTrue(count($array) === count($validValues), $message);
     }
 
@@ -188,7 +189,7 @@ abstract class AsyncTestCase extends BaseTestCase
      */
     public static function assertArrayValuesAreStrings(array $array, string $message = ''): void
     {
-        $validValues = array_filter($array, 'is_string');
+        $validValues = array_filter($array, is_string(...));
         self::assertTrue(count($array) === count($validValues), $message);
     }
 

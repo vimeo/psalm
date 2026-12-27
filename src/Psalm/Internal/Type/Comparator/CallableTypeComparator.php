@@ -17,6 +17,7 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateLowerBoundInference;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
@@ -727,6 +728,7 @@ final class CallableTypeComparator
                     $callable,
                     $method_template_types,
                     $container_type_part,
+                    (string) $method_id,
                 );
             }
 
@@ -821,6 +823,7 @@ final class CallableTypeComparator
         TCallable $callable,
         array $method_template_types,
         TCallable $container_type_part,
+        string $method_id,
     ): TCallable {
         $template_result = new TemplateResult($method_template_types, []);
 
@@ -865,7 +868,12 @@ final class CallableTypeComparator
             }
         }
 
-        return self::replaceTemplates($codebase, $callable, $template_result);
+        return self::replaceTemplates(
+            $codebase,
+            $callable,
+            // a call of the method joins the lower bound of a template with what it infers
+            TemplateLowerBoundInference::preview($codebase, $template_result, $method_id, true, of_callable: true),
+        );
     }
 
     /**
