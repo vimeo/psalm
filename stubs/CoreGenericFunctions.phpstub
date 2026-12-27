@@ -1661,7 +1661,7 @@ function vprintf(string $format, array $values) {}
  *
  * @psalm-taint-specialize
  *
- * @return string|false
+ * @return non-falsy-string|false
  * @psalm-ignore-falsable-return
  *
  * @psalm-flow ($path) -> return
