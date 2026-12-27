@@ -36,8 +36,8 @@ use function str_contains;
 use function substr;
 
 /**
- * Tells whether what a check said of an item of an array (`preg_match('/^[0-9]+$/D', $_GET['a'])`) still holds where the
- * item is read. It does only if nothing that runs from the first mention of the item in the function to the read can
+ * Tells whether what a check said of an item of an array (`preg_match('/^[0-9]+$/D', $_GET['a'])`) still holds where
+ * the item is read. It does only if nothing that runs from the first mention of the item in the function to the read can
  * write it, whatever Psalm knows of it: only the nodes and the builtin functions listed here can't. In a loop the check
  * isn't in, everything in the loop runs before the read.
  *
@@ -470,8 +470,8 @@ final class HeldChecks
     }
 
     /**
-     * Whether no code runs when the value is used: that of `__toString()` does for an object, or one in an array. A node
-     * that isn't analyzed yet, further in a loop, has no type.
+     * Whether no code runs when the value is used: that of `__toString()` does for an object, or one in an array. A
+     * node that isn't analyzed yet, further in a loop, has no type.
      */
     private function isPlain(Expr $expr): bool
     {
