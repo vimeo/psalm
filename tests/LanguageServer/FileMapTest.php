@@ -81,7 +81,7 @@ final class FileMapTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
         [ $type_map ] = $codebase->analyzer->getMapsForFile('somefile.php');
 
-        $this->assertTrue(!empty($type_map));
+        $this->assertNotEmpty($type_map);
 
         $codebase->file_provider->setOpenContents('somefile.php', '');
         $codebase->reloadFiles($this->project_analyzer, ['somefile.php']);
