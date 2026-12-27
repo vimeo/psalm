@@ -23004,6 +23004,48 @@ final class TaintTest extends TestCase
                         exec($command);
                     }))->run((string) $_GET["x"]);',
             ],
+            'dontTaintWhatABuiltinCallableAConstructorKeepsIsGivenSafely' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @param Closure(string): mixed $run */
+                        public function __construct(private Closure $run) {}
+
+                        public function run(string $data): void {
+                            ($this->run)($data);
+                        }
+                    }
+
+                    (new Runner(system(...)))->run("ls");',
+                'php_version' => '8.1',
+            ],
+            'dontTaintAnEscapingBuiltinCallableAConstructorKeeps' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @param Closure(string): string $run */
+                        public function __construct(private Closure $run) {}
+
+                        public function run(string $data): string {
+                            return ($this->run)($data);
+                        }
+                    }
+
+                    echo (new Runner(htmlspecialchars(...)))->run((string) $_GET["x"]);',
+                'php_version' => '8.1',
+            ],
+            'dontTaintABuiltinCallableWithoutSinksAConstructorKeeps' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @param Closure(string): mixed $run */
+                        public function __construct(private Closure $run) {}
+
+                        public function run(string $data): void {
+                            ($this->run)($data);
+                        }
+                    }
+
+                    (new Runner(strtoupper(...)))->run((string) $_GET["x"]);',
+                'php_version' => '8.1',
+            ],
             'dontTaintAClosureKeptInAnotherProperty' => [
                 'code' => '<?php
                     final class Runner {
@@ -53768,6 +53810,114 @@ final class TaintTest extends TestCase
                     (new Runner(function (string $data): void {
                         exec($data);
                     }))->run((string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintPassedToABuiltinCallableAConstructorKeeps' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @param Closure(string): mixed $run */
+                        public function __construct(private Closure $run) {}
+
+                        public function run(string $data): void {
+                            ($this->run)($data);
+                        }
+                    }
+
+                    (new Runner(system(...)))->run((string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
+                'php_version' => '8.1',
+            ],
+            'taintPassedToABuiltinNamedByAStringAConstructorKeeps' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @param callable(string): mixed $run */
+                        public function __construct(private $run) {}
+
+                        public function run(string $data): void {
+                            ($this->run)($data);
+                        }
+                    }
+
+                    (new Runner("system"))->run((string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintPassedToAFunctionCallableAConstructorKeeps' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @param Closure(string): mixed $run */
+                        public function __construct(private Closure $run) {}
+
+                        public function run(string $data): void {
+                            ($this->run)($data);
+                        }
+                    }
+
+                    function sink(string $data): void {
+                        system($data);
+                    }
+
+                    (new Runner(sink(...)))->run((string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
+                'php_version' => '8.1',
+            ],
+            'taintPassedToAStaticMethodCallableAConstructorKeeps' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @param Closure(string): mixed $run */
+                        public function __construct(private Closure $run) {}
+
+                        public function run(string $data): void {
+                            ($this->run)($data);
+                        }
+                    }
+
+                    final class Shell {
+                        public static function exec(string $data): void {
+                            system($data);
+                        }
+                    }
+
+                    (new Runner(Shell::exec(...)))->run((string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
+                'php_version' => '8.1',
+            ],
+            'taintReturnedByAFunctionCallableAConstructorKeeps' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @param Closure(string): string $run */
+                        public function __construct(private Closure $run) {}
+
+                        public function run(string $data): string {
+                            return ($this->run)($data);
+                        }
+                    }
+
+                    function wrap(string $data): string {
+                        return $data;
+                    }
+
+                    echo (new Runner(wrap(...)))->run((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintPassedToABuiltinCallableGivenToAParameter' => [
+                'code' => '<?php
+                    function run(Closure $run, string $data): void {
+                        $run($data);
+                    }
+
+                    run(system(...), (string) $_GET["x"]);',
+                'error_message' => 'TaintedShell',
+                'php_version' => '8.1',
+            ],
+            'taintPassedToABuiltinNamedByAStringGivenToAParameter' => [
+                'code' => '<?php
+                    /** @param callable(string): mixed $run */
+                    function run(callable $run, string $data): void {
+                        $run($data);
+                    }
+
+                    run("system", (string) $_GET["x"]);',
                 'error_message' => 'TaintedShell',
             ],
             'taintPassedToAClosureKeptInAStaticProperty' => [

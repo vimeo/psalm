@@ -1500,8 +1500,15 @@ final class FunctionCallReturnTypeFetcher
             $specialization_location,
         );
 
+        // a builtin no stub declares has no body: its parameters are only the sinks the call map gives them
+        $builtin_params = InternalCallMapHandler::inCallMap($target_id)
+            ? InternalCallMapHandler::getCallablesFromCallMap($target_id)[0]->params ?? []
+            : [];
+
+        $closure_params = [];
+
         foreach ($callable_storage->params as $i => $param) {
-            if ($param->location === null) {
+            if ($param->location === null && ($builtin_params[$i]->sinks ?? 0) === 0) {
                 continue;
             }
 
@@ -1514,27 +1521,36 @@ final class FunctionCallReturnTypeFetcher
             );
             $graph->addNode($argument_node);
 
-            $param_node = DataFlowNode::getForMethodArgument(
-                $target_id,
-                $i,
-                $callable_storage,
-                $callable_specialization_location,
-            );
-            $graph->addNode($param_node);
+            if ($param->location === null) {
+                $param_node = DataFlowNode::getForAssignment(
+                    'call to ' . $callable_id . '#' . ($i + 1),
+                    $callable_location,
+                )->setTaints($builtin_params[$i]->sinks);
+                $graph->addSink($param_node);
+            } else {
+                $param_node = DataFlowNode::getForMethodArgument(
+                    $target_id,
+                    $i,
+                    $callable_storage,
+                    $callable_specialization_location,
+                );
+                $graph->addNode($param_node);
 
-            self::addParamSinks($graph, $param, $param_node);
+                self::addParamSinks($graph, $param, $param_node);
 
-            ShellCommandTaints::addArgumentSink(
-                $graph,
-                $target_id,
-                $param,
-                Type::getMixed(),
-                $param_node,
-                $callable_location,
-                false,
-            );
+                ShellCommandTaints::addArgumentSink(
+                    $graph,
+                    $target_id,
+                    $param,
+                    Type::getMixed(),
+                    $param_node,
+                    $callable_location,
+                    false,
+                );
+            }
 
             $graph->addPath($argument_node, $param_node, 'arg');
+            $closure_params[$i] = [$param_node->id, $param->name, $param->is_variadic];
 
             foreach ($argument_source_nodes as [$source_node, $path_type]) {
                 $graph->addPath(
@@ -1547,6 +1563,25 @@ final class FunctionCallReturnTypeFetcher
                     self::getTaintsRestoredByCallableFlows($cased_method_id),
                 );
             }
+        }
+
+        // a function or a method named as a callable, `system(...)` or 'system', may be kept, in a property or
+        // elsewhere, and called later without knowing which it is (see TaintFlowGraph::linkClosureCalls()): a closure
+        // created where it is passed, as a `function () {}` is where it is written (see ClosureAnalyzer)
+        if ($target !== null && $closure_params !== []) {
+            $closure_node = DataFlowNode::getForAssignment('callable ' . $callable_id, $callable_location);
+            $graph->addNode($closure_node);
+            $graph->addClosureParams($closure_node, $closure_params);
+            $graph->addPath($callable_return_node, $closure_node, 'closure', 0, TaintKind::INPUT_CALLABLE);
+
+            $passed_node = DataFlowNode::getForMethodArgument(
+                $cased_method_id,
+                $param_offset,
+                $storage,
+                $specialization_location,
+            );
+            $graph->addNode($passed_node);
+            $graph->addPath($closure_node, $passed_node, 'arg');
         }
     }
 
