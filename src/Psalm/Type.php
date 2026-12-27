@@ -67,6 +67,7 @@ use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\MutableUnion;
 use Psalm\Type\RecursiveUnion;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -785,6 +786,7 @@ abstract class Type
             return $type->setProperties([
                 'parent_nodes' => [...$type->parent_nodes, ...$failed_type->parent_nodes],
                 'possibly_undefined' => $possibly_undefined ?? $type->possibly_undefined,
+                'narrowed_taints' => $type_1->narrowed_taints & $type_2->narrowed_taints,
             ]);
         } elseif (($type_1 instanceof RecursiveUnion || $type_2 instanceof RecursiveUnion)
             && !($overwrite_empty_array && $overwrite_array_values)
@@ -864,6 +866,16 @@ abstract class Type
 
         if ($type_1->possibly_missing_offset || $type_2->possibly_missing_offset) {
             $combined_type->possibly_missing_offset = true;
+        }
+
+        // a literal can't carry any taint
+        if ($type_1->narrowed_taints !== 0 || $type_2->narrowed_taints !== 0) {
+            $combined_type->narrowed_taints = ($type_1->allSpecificLiterals() && !$type_1->isFromTypeVariable()
+                    ? TaintKind::ALL
+                    : $type_1->narrowed_taints)
+                & ($type_2->allSpecificLiterals() && !$type_2->isFromTypeVariable()
+                    ? TaintKind::ALL
+                    : $type_2->narrowed_taints);
         }
 
         if ($type_1->had_template && $type_2->had_template) {
