@@ -1815,6 +1815,40 @@ final class CallableTest extends TestCase
                         return array_map([$x, "bar"], [1]);
                     }',
             ],
+            'sessionGcCallbackTakesAnInt' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    session_set_save_handler(
+                        static fn(string $path, string $name): bool => $path !== $name,
+                        static fn(): bool => true,
+                        static fn(string $id): string => $id,
+                        static fn(string $id, string $data): bool => $id !== $data,
+                        static fn(string $id): bool => $id !== "",
+                        static fn(int $max_lifetime): int => $max_lifetime,
+                    );',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+            ],
+            'sessionReadAndUpdateTimestampCallbacksHaveTheSignatureOfTheInterface' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    session_set_save_handler(
+                        static fn(string $path, string $name): bool => $path !== $name,
+                        static fn(): bool => true,
+                        static fn(string $id): string|false => $id === "" ? false : $id,
+                        static fn(string $id, string $data): bool => $id !== $data,
+                        static fn(string $id): bool => $id !== "",
+                        static fn(): bool => true,
+                        static fn(): string => "id",
+                        static fn(string $id): bool => $id !== "",
+                        static fn(string $id, string $data): bool => $id !== $data,
+                    );',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+                'php_version' => '8.0',
+            ],
             'nonPublicCallbackOfANativeFunctionWrittenInAnotherCase' => [
                 'code' => '<?php
                     final class A {
