@@ -400,6 +400,8 @@ final class AssertionReconciler extends Reconciler
             $assertion = new IsType($assertion->string_type);
         }
 
+        $assertion = self::resolveClassAlias($statements_analyzer->codebase, $assertion);
+
         if ($existing_var_type?->from_array_key && !$existing_var_type->hasInt()) {
             return self::reconcileArrayKey(
                 $assertion,
@@ -478,6 +480,40 @@ final class AssertionReconciler extends Reconciler
             $failed_reconciliation,
             $negated,
         );
+    }
+
+    /**
+     * The assertion on the class a class_alias() names: the alias has no storage
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function resolveClassAlias(Codebase $codebase, Assertion $assertion): Assertion
+    {
+        if ($assertion instanceof IsClassEqual) {
+            return $codebase->classlikes->isClassAlias($assertion->type)
+                ? new IsClassEqual($codebase->classlikes->getUnAliasedName($assertion->type))
+                : $assertion;
+        }
+
+        $type = $assertion->getAtomicType();
+
+        if (!$type instanceof TNamedObject
+            || $assertion->isNegation()
+            || !$codebase->classlikes->isClassAlias($type->value)
+        ) {
+            return $assertion;
+        }
+
+        $type = $type->setValue($codebase->classlikes->getUnAliasedName($type->value));
+
+        return $assertion instanceof IsAClass
+            ? new IsAClass(
+                $type,
+                $assertion->allow_string,
+                $assertion->strict_subclass,
+                $assertion->allow_string_certain,
+            )
+            : $assertion->setAtomicType($type);
     }
 
     /**
