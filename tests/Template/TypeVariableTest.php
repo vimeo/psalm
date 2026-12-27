@@ -2631,6 +2631,27 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'closureThatIsNotTheCallableIsAnItemWhateverItsParameterTakes' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param (callable(array<string, mixed>): bool)|T $key */
+                        public function contains(mixed $key): bool { return $key === $this->items; }
+                    }
+
+                    /** @param Closure(array<string, int>): string $closure */
+                    function f(Closure $closure): void {
+                        $collection = new Collection([1]);
+                        $collection->contains($closure);
+                        /** @psalm-check-type-exact $collection = Collection<1|Closure(array<string, int>):string> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'closureRet' => [
                 'code' => '<?php
 
