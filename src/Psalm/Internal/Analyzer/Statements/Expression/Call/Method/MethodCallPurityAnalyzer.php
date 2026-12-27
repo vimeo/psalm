@@ -1433,7 +1433,7 @@ final class MethodCallPurityAnalyzer
             }
         }
 
-        return $kept_types ? new Union($kept_types) : $declared_type;
+        return $kept_types !== [] ? new Union($kept_types) : $declared_type;
     }
 
     /**

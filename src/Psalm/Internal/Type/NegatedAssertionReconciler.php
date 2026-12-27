@@ -1022,7 +1022,7 @@ final class NegatedAssertionReconciler extends Reconciler
         }
 
         return [
-            $remaining_as_types ? $template_param->replaceAs(new Union($remaining_as_types)) : null,
+            $remaining_as_types !== [] ? $template_param->replaceAs(new Union($remaining_as_types)) : null,
             true,
             false,
         ];

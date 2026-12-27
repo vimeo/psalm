@@ -128,7 +128,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                     }
                 }
 
-                $inner_type = $kept_value_types
+                $inner_type = $kept_value_types !== []
                     ? Type::combineUnionTypeArray($kept_value_types, $statements_source->getCodebase())
                     : Type::getNever();
             }

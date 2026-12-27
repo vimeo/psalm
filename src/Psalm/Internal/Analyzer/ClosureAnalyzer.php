@@ -474,7 +474,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         PhpParser\Node\Expr $callable,
         array $var_ids,
     ): void {
-        if (!$var_ids) {
+        if ($var_ids === []) {
             return;
         }
 
