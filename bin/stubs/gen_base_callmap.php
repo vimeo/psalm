@@ -3,7 +3,8 @@
 
 declare(strict_types=1);
 
-// This file runs in the stub image of every PHP version, from 7.0 (see gen_callmap.sh): it must keep PHP 7.0 syntax.
+// This file runs in the stub image of every PHP version, from 7.0 (see gen_callmap.sh): keep PHP 7.0 syntax, and check
+// PHP_VERSION_ID before calling newer functions.
 
 // Reject a mistagged image before it overwrites the callmap of a different PHP version.
 if (isset($argv[1]) && $argv[1] !== PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION) {
