@@ -3877,6 +3877,7 @@ final class AssertionFinder
         $operand_holds = $value !== $negated;
 
         [$base_conditional, $bool_expr] = self::getOperands($conditional, $bool_position);
+        $base_conditional = self::withoutErrorSuppress($base_conditional);
 
         $call_var_id = ExpressionIdentifier::getExtendedVarId(
             $base_conditional,
@@ -3915,6 +3916,12 @@ final class AssertionFinder
                 // `preg_match() !== false` is also true when it found no match, and `=== false` false, so only the
                 // assertions a function declares for when it doesn't return false (`strpos() !== false`) hold
                 $base_assertions = self::getNotFalseAssertions($base_conditional, $this_class_name, $source);
+            } elseif ($value
+                && $strict
+                && self::isFunctionCallToOneOf($base_conditional, $source, ['preg_match', 'strpbrk'], 2)
+            ) {
+                // they never return true: the comparison says nothing
+                $base_assertions = [];
             } elseif ($base_conditional instanceof PhpParser\Node\Expr\FuncCall
                 && !$base_conditional->isFirstClassCallable()
             ) {
@@ -5233,8 +5240,10 @@ final class AssertionFinder
      */
     private static function mayBeRefusedArray(PhpParser\Node\Expr $value, StatementsAnalyzer $source): bool
     {
+        $type = $source->node_data->getType($value);
+
         return $source->getCodebase()->analysis_php_version_id < 8_00_00
-            && ReplacedCharacters::mayBeArray($source->node_data->getType($value));
+            && ($type?->from_docblock === true || ReplacedCharacters::mayBeArray($type));
     }
 
     /**
@@ -5569,17 +5578,26 @@ final class AssertionFinder
     }
 
     /**
-     * The expression whose value `@$expr` is
+     * The expression whose value `@$expr` is, but for one that reads an item or a property: the `@` says that it may be
+     * missing, whatever its docblock says
      *
      * @psalm-capabilities read-props
      */
     private static function withoutErrorSuppress(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
     {
-        while ($expr instanceof PhpParser\Node\Expr\ErrorSuppress) {
-            $expr = $expr->expr;
+        if (!$expr instanceof PhpParser\Node\Expr\ErrorSuppress) {
+            return $expr;
         }
 
-        return $expr;
+        $may_be_missing = (new PhpParser\NodeFinder())->findFirst(
+            $expr->expr,
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\ArrayDimFetch
+                || $node instanceof PhpParser\Node\Expr\PropertyFetch
+                || $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                || $node instanceof PhpParser\Node\Expr\StaticPropertyFetch,
+        ) !== null;
+
+        return $may_be_missing ? $expr : self::withoutErrorSuppress($expr->expr);
     }
 
     /**
@@ -5812,11 +5830,11 @@ final class AssertionFinder
     {
         return $haystack instanceof PhpParser\Node\Expr\ClassConstFetch
             || $haystack instanceof PhpParser\Node\Expr\ConstFetch
-            || $haystack instanceof PhpParser\Node\Scalar
+            || $haystack instanceof PhpParser\Node\Scalar\String_
+            || $haystack instanceof PhpParser\Node\Scalar\Int_
             || ($haystack instanceof PhpParser\Node\Expr\Array_ && array_all(
                 $haystack->items,
-                static fn(?PhpParser\Node\ArrayItem $item): bool => $item !== null
-                    && self::isConstantHaystack($item->value),
+                static fn(PhpParser\Node\ArrayItem $item): bool => self::isConstantHaystack($item->value),
             ));
     }
 

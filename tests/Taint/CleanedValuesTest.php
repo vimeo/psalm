@@ -105,6 +105,20 @@ final class CleanedValuesTest extends TestCase
                 }
                 echo $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
             }
+            /** @param array{user: A, name: string} $a */
+            function ofAMissingItem(array $a): void {
+                if (!@$a["user"]) {
+                    echo $a["name"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+                if (!is_object(@$a["user"])) {
+                    echo $a["name"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+                if (!@is_object($a["user"])) {
+                    echo $a["name"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            class A {}
+            ofAMissingItem((array) $_GET["a"]);
             function ofAnotherValue(): void {
                 $a = (string) $_GET["a"];
                 if (@is_numeric(trim($a))) {
@@ -169,6 +183,7 @@ final class CleanedValuesTest extends TestCase
             function documented(string $b): void {
                 $a = (string) $_GET["a"];
                 if (in_array($a, ["a", $b])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+                if (in_array($a, ["a", "x$b"])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             }
             function writesIt(): void { $_GET["c"] = $_POST["c"]; }
             if (in_array($_GET["c"], ["asc", "desc"])) {
@@ -309,6 +324,11 @@ final class CleanedValuesTest extends TestCase
             if (preg_match("/[^a-z]/u", $a) !== 1) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             if (preg_match("/[^a-z]/u", $a) == 0) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             if (!preg_match("/^[^a-z]/", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            // neither returns true
+            if (preg_match("/[^a-z]/", $a) !== true) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (@preg_match("/[^a-z]/", $a) !== true) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (@preg_match("/[^a-z]/", $a) === false) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (true !== strpbrk($a, "<>\"\'`(=&")) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             if (!preg_match("/[^a-z]{2}/", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             if (!preg_match("/[^a-z]/A", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             if (!preg_match("/[^a-z]/", $a, $matches, 0, 3)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
@@ -411,6 +431,11 @@ final class CleanedValuesTest extends TestCase
         '];
 
         yield 'an array given to a function that refuses it, before PHP 8' => ['<?php
+            /** @param string $a */
+            function documented($a): void {
+                if (!preg_match("/[^a-z]/", $a)) { echo $a["b"]; } // TaintedHtml, TaintedTextWithQuotes
+            }
+            documented($_GET["a"]);
             $a = $_GET["a"];
             if (!preg_match("/[^a-z]/", $a)) { echo $a["b"]; } // TaintedHtml, TaintedTextWithQuotes
             if (!strpbrk($a, "<>\"\'")) { echo $a["b"]; } // TaintedHtml, TaintedTextWithQuotes
