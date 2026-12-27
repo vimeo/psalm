@@ -13084,6 +13084,24 @@ final class ConditionalTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'shortTernaryOfNegatedArrayToAnEmptyArrayIsRisky' => [
+                'code' => '<?php
+                    function f(?array $a): array|bool {
+                        return !$a ?: [];
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'shortTernaryOfEmptyArrayToAnEmptyArrayIsRisky' => [
+                'code' => '<?php
+                    function f(?array $a): array|bool {
+                        return empty($a) ?: [];
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'ternaryToAnEmptyArrayIsRisky' => [
                 'code' => '<?php
                     function f(?array $a): array {
