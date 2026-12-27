@@ -33,6 +33,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\CanonicalPaths;
+use Psalm\Internal\Codebase\HeldChecks;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\ReplacedCharacters;
 use Psalm\Internal\Codebase\StringContext;
@@ -5708,7 +5709,9 @@ final class AssertionFinder
         }
 
         $needle_type = $source->node_data->getType($first_arg);
-        $strict = $strict || self::isLooseSearchStrict($needle_type, $second_arg_type);
+        $strict = $strict
+            || (self::isLooseSearchStrict($needle_type, $second_arg_type)
+                && self::isKnownHaystack($haystack_expr, $source));
 
         $first_var_name = ExpressionIdentifier::getExtendedVarId($first_arg, $this_class_name, $source)
             ?? ($strict ? self::getStringCastNeedleVarId($expr, $source, $this_class_name) : null);
@@ -5780,6 +5783,23 @@ final class AssertionFinder
         }
 
         return $if_types !== [] ? [$if_types] : $non_empty_haystack;
+    }
+
+    /**
+     * Whether the haystack holds what its type says, whatever code Psalm doesn't follow
+     */
+    private static function isKnownHaystack(PhpParser\Node\Expr $haystack, StatementsAnalyzer $source): bool
+    {
+        if ($haystack instanceof PhpParser\Node\Expr\Array_) {
+            return true;
+        }
+
+        $haystack_id = ExpressionIdentifier::getExtendedVarId($haystack, $source->getFQCLN(), $source);
+
+        return $haystack_id !== null
+            ? HeldChecks::isKnownArray($haystack_id, $source)
+            : $haystack instanceof PhpParser\Node\Expr\ClassConstFetch
+                || $haystack instanceof PhpParser\Node\Expr\ConstFetch;
     }
 
     /**
