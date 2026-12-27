@@ -1310,7 +1310,7 @@ final class HardcodedSecretSearch
                 }
             }
 
-            foreach (WrittenCode::getReturned($around) as $returned) {
+            foreach ($this->code->getReturned($file_path, $around) as $returned) {
                 $this->read($state, new WrittenExpr($returned, $file_path, $class), $keys);
             }
 
