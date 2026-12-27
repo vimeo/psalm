@@ -2398,6 +2398,10 @@ final class AssignmentAnalyzer
         if ($lhs_var_id === null || $rhs_var_id === null) {
             NarrowedTaints::forgetAll($context);
 
+            if ($stmt->expr instanceof ArrayDimFetch) {
+                ArrayAssignmentAnalyzer::taintReferencedArrayKeys($statements_analyzer, $stmt->expr, $context);
+            }
+
             return false;
         }
 
