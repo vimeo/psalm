@@ -3843,12 +3843,22 @@ final class SwitchTypeTest extends TestCase
             ],
             'groupOfAnOffsetThatMayBeMissingHoldingItsDefault' => [
                 'code' => '<?php
-                    /** @param array<string, string> $a */
-                    function f(array $a, string $k): void {
+                    /**
+                     * @param array<string, string> $a
+                     * @param array{a?: string, b?: string} $shape
+                     */
+                    function f(array $a, array $shape, string $k): void {
                         switch ($a[$k] ?? "a") {
                             case "a":
                             case "b":
                                 $x = $a[$k] ?? null;
+                                /** @psalm-check-type-exact $x = "a"|"b"|null */
+                        }
+
+                        switch ($shape[$k] ?? "a") {
+                            case "a":
+                            case "b":
+                                $x = $shape[$k] ?? null;
                                 /** @psalm-check-type-exact $x = "a"|"b"|null */
                         }
                     }',

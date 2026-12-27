@@ -285,12 +285,34 @@ final class InArrayTest extends TestCase
                         }
                     }',
             ],
+            'strictInArrayOfACoalescedValueHoldingItsDefaultAsAClassString' => [
+                'code' => '<?php
+                    function f(?string $s): void {
+                        if (in_array($s ?? "stdClass", [stdClass::class, "other"], true)) {
+                            $isNull = $s === null;
+                            /** @psalm-check-type-exact $isNull = bool */
+                        }
+
+                        if (($s ?? "stdClass") === stdClass::class) {
+                            $isNull = $s === null;
+                            /** @psalm-check-type-exact $isNull = bool */
+                        }
+                    }',
+            ],
             'strictInArrayOfAnOffsetThatMayBeMissing' => [
                 'code' => '<?php
-                    /** @param array<string, string> $a */
-                    function f(array $a, string $k): void {
+                    /**
+                     * @param array<string, string> $a
+                     * @param array{a?: string, b?: string} $shape
+                     */
+                    function f(array $a, array $shape, string $k): void {
                         if (in_array($a[$k] ?? "a", ["a", "b"], true)) {
                             $x = $a[$k] ?? null;
+                            /** @psalm-check-type-exact $x = null|string */
+                        }
+
+                        if (in_array($shape[$k] ?? "a", ["a", "b"], true)) {
+                            $x = $shape[$k] ?? null;
                             /** @psalm-check-type-exact $x = null|string */
                         }
 
