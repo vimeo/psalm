@@ -3088,7 +3088,8 @@ final class AssignmentAnalyzer
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt);
         NarrowedTaints::forgetWrittenBy($stmt, $context, $statements_analyzer);
 
-        if ($may_keep_reference) {
+        // a method or a function of the project may keep a reference to the variable, or to an item of it
+        if ($constrain_type || $may_keep_reference) {
             NarrowedTaints::keepReferenceTo($stmt, $statements_analyzer);
         }
 
@@ -3799,8 +3800,7 @@ final class AssignmentAnalyzer
         }
 
         if ($item->byRef) {
-            // the array destructured isn't known here: it may be an item of another one
-            $statements_analyzer->has_reference_to_unknown_variable = true;
+            NarrowedTaints::keepReferenceTo($array, $statements_analyzer);
         }
 
         if ($item->byRef

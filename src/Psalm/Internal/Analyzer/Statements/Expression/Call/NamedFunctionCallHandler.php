@@ -325,6 +325,7 @@ final class NamedFunctionCallHandler
         }
 
         if ($function_id === 'assert'
+            && $first_arg !== null
             && $codebase->analysis_php_version_id < 8_00_00
             && (($assertion_type = $statements_analyzer->node_data->getType($first_arg->value)) === null
                 || $assertion_type->hasString()

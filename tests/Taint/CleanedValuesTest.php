@@ -809,8 +809,13 @@ final class CleanedValuesTest extends TestCase
                     $this->held["k"] = $_POST["b"];
                     $this->item = (string) $_POST["b"];
                 }
+                /** @param array<string, string> $a */
+                public function itemOf(array &$a): void { $this->item = &$a["k"]; }
+            }
+            interface Binder {
                 /** @param array<string, mixed> $a */
-                public static function read(array &$a): void {}
+                public function bind(array &$a): void;
+                public function fetch(): void;
             }
             /** @param array<string, mixed> $a */
             function generate(array &$a): Generator {
@@ -843,9 +848,38 @@ final class CleanedValuesTest extends TestCase
                     echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
                 }
             }
+            function generatorOfClosure(): void {
+                $a = $_GET;
+                $generate = function (array &$b): Generator {
+                    yield 1;
+                    $b["k"] = $_POST["b"];
+                    yield 2;
+                };
+                $generator = $generate($a);
+                $generator->current();
+                if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    $generator->next();
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function itemOfArray(Holder $holder): void {
+                $a = ["k" => (string) $_GET["a"]];
+                $holder->itemOf($a);
+                if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    $holder->next();
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function withoutBody(Binder $binder): void {
+                $a = $_GET;
+                $binder->bind($a);
+                if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    $binder->fetch();
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
             function notKept(): void {
                 $a = $_GET;
-                Holder::read($a);
                 sort($a);
                 if (preg_match("/^[0-9]+$/D", $a[0])) {
                     echo $a[0];
@@ -868,6 +902,22 @@ final class CleanedValuesTest extends TestCase
                 if (preg_match("/^[0-9]+$/D", $a["k"])) {
                     $b = $_POST["b"];
                     echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function nestedLists(): void {
+                $a = [[(string) $_GET["a"]]];
+                [[&$b]] = $a;
+                if (preg_match("/^[0-9]+$/D", $a[0][0])) {
+                    $b = $_POST["b"];
+                    echo $a[0][0]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function otherArray(): void {
+                $a = [(string) $_GET["a"]];
+                [&$b] = $a;
+                if (preg_match("/^[0-9]+$/D", $_GET["k"])) {
+                    $b = $_POST["b"];
+                    echo $_GET["k"];
                 }
             }
             function byForeach(): void {
@@ -908,6 +958,7 @@ final class CleanedValuesTest extends TestCase
             function code(string $code): void {
                 $a = $_GET;
                 if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    assert();
                     assert(is_string($code));
                     echo $a["k"];
                     assert($code);
