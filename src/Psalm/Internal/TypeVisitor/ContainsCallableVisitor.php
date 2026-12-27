@@ -61,8 +61,8 @@ final class ContainsCallableVisitor extends TypeFinder
         $declaring_property_ids = $this->classlikes->getStorageFor($fq_class_name)->declaring_property_ids ?? [];
 
         foreach ($declaring_property_ids as $property_name => $declaring_class) {
-            $property_type = $this->classlikes->getStorageFor($declaring_class)
-                ?->properties[$property_name]->type ?? null;
+            $property_type = $this->classlikes->getStorageFor($declaring_class)->properties[$property_name]->type
+                ?? null;
 
             if ($property_type !== null && $this->isIn($property_type)) {
                 return true;
