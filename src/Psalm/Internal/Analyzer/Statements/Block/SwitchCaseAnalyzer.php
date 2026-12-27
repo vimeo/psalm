@@ -53,6 +53,7 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Reconciler;
 
@@ -63,7 +64,6 @@ use function array_filter;
 use function array_intersect;
 use function array_intersect_key;
 use function array_key_first;
-use function array_keys;
 use function array_slice;
 use function array_values;
 use function count;
@@ -1589,24 +1589,17 @@ final class SwitchCaseAnalyzer
         $var_id = ExpressionIdentifier::getExtendedVarId($switch_condition->left, null, $statements_analyzer);
         $var_type = $var_id !== null ? $case_context->vars_in_scope[$var_id] ?? null : null;
 
-        if ($last_label_expr === null || $var_type === null || $var_type->possibly_undefined) {
-            return null;
-        }
-
-        $labels = self::getLabelsOtherThanDefault(
-            $statements_analyzer,
-            $switch_condition,
-            [$last_label_expr, ...self::getOredTerms($fall_through_if->cond)],
-        );
-
-        // comparing `$a ?? D` reports the labels that `$a` can't be
-        if ($labels === null
-            || count($labels) !== count($var_type->getAtomicTypes())
-            || !array_all(
-                $var_type->getAtomicTypes(),
-                static fn(Type\Atomic $atomic_type): bool
-                    => ($key = self::getLiteralKey($atomic_type)) !== null && isset($labels[$key]),
-            )
+        // comparing `$a ?? D` reports a group that `$a` can't match
+        if ($last_label_expr === null
+            || $var_type === null
+            || $var_type->possibly_undefined
+            || $var_type->isNullable()
+            || $var_type->isNever()
+            || self::getLabelsOtherThanDefault(
+                $statements_analyzer,
+                $switch_condition,
+                [$last_label_expr, ...self::getOredTerms($fall_through_if->cond)],
+            ) === null
         ) {
             return null;
         }
@@ -1695,8 +1688,8 @@ final class SwitchCaseAnalyzer
     }
 
     /**
-     * Whether one `in_array()` narrows `$a` as the comparisons of `$a ?? D` to each label do. Only when `$a` can be any
-     * string or int: known values can make a label impossible, or be all in the group.
+     * Whether one `in_array()` narrows `$a` as the comparisons of `$a ?? D` to each label do. When the labels are all
+     * that `$a` can be, it would only say that `$a` is set, and `case D` would be reported as already known.
      *
      * @psalm-capabilities read-props
      */
@@ -1718,14 +1711,13 @@ final class SwitchCaseAnalyzer
 
         return $var_type !== null
             && $labels !== null
-            && ($var_type->hasMixed() || array_all(
-                array_keys($labels),
-                static fn(string $label): bool => array_any(
-                    $var_type->getAtomicTypes(),
-                    static fn(Type\Atomic $atomic_type): bool
-                        => $atomic_type::class === ($label[0] === 's' ? TString::class : TInt::class),
-                ),
-            ));
+            && array_any(
+                $var_type->getAtomicTypes(),
+                static fn(Type\Atomic $atomic_type): bool => $atomic_type instanceof TMixed
+                    || $atomic_type::class === TString::class
+                    || $atomic_type::class === TInt::class
+                    || (($key = self::getLiteralKey($atomic_type)) !== null && !isset($labels[$key])),
+            );
     }
 
     /**
