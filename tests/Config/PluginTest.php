@@ -73,6 +73,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
@@ -5561,6 +5562,74 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, $context);
 
         $this->assertSame('string', $context->vars_in_scope['$value']->getId());
+    }
+
+    public function testProvidersOfAPluginComeBeforePsalmsOwn(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $plugin = new class implements MethodReturnTypeProviderInterface {
+            /**
+             * @return array<string>
+             * @psalm-pure
+             */
+            #[Override]
+            public static function getClassLikeNames(): array
+            {
+                return ['DateTime'];
+            }
+
+            /** @psalm-capabilities read-props */
+            #[Override]
+            public static function getMethodReturnType(MethodReturnTypeProviderEvent $event): ?Union
+            {
+                return $event->getMethodNameLowercase() === 'format' ? Type::getNonFalsyString() : null;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        $codebase->functions->return_type_provider->registerClosure(
+            'sprintf',
+            static fn(): Union => Type::getLowercaseString(),
+        );
+        $codebase->functions->return_type_provider->registerClosure(
+            'sprintf',
+            static fn(): Union => Type::getNonEmptyString(),
+        );
+        $codebase->properties->property_type_provider->registerClosure(
+            'DOMDocument',
+            static fn(PropertyTypeProviderEvent $event): ?Union => $event->getPropertyName() === 'documentElement'
+                ? new Union([new TNamedObject('DOMElement')])
+                : null,
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            $formatted = sprintf("%s", "A");
+            $date = (new DateTime())->format("Y");
+            $modified = (new DateTime())->modify("+1 day");
+            $element = (new DOMDocument())->documentElement;',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('lowercase-string', $context->vars_in_scope['$formatted']->getId());
+        $this->assertSame('non-falsy-string', $context->vars_in_scope['$date']->getId());
+        $this->assertSame('DateTime', $context->vars_in_scope['$modified']->getId());
+        $this->assertSame('DOMElement', $context->vars_in_scope['$element']->getId());
     }
 
     public function testPluginFixesTheIssueItDeclaresWhenAskedTo(): void

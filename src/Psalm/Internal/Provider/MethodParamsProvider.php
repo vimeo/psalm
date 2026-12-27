@@ -30,6 +30,8 @@ final class MethodParamsProvider
     {
         $this->registerClass(PdoStatementSetFetchMode::class);
         $this->registerClass(FfiPreferRefParamsProvider::class);
+
+        $this->markHandlersAsOwn();
     }
 
     /**

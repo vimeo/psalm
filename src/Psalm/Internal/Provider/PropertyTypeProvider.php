@@ -25,6 +25,8 @@ final class PropertyTypeProvider
     public function __construct()
     {
         $this->registerClass(DomDocumentPropertyTypeProvider::class);
+
+        $this->markHandlersAsOwn();
     }
 
     /**

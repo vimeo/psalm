@@ -171,6 +171,8 @@ final class FunctionReturnTypeProvider
         $this->registerClass(HashReturnTypeProvider::class);
         $this->registerClass(MbStrtolowerReturnTypeProvider::class);
         $this->registerClass(IniGetReturnTypeProvider::class);
+
+        $this->markHandlersAsOwn();
     }
 
     /**

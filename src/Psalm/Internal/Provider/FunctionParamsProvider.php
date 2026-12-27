@@ -32,6 +32,8 @@ final class FunctionParamsProvider
         $this->registerClass(ArrayMultisortParamsProvider::class);
         $this->registerClass(ArrayUArrayParamsProvider::class);
         $this->registerClass(PregReplaceCallbackParamsProvider::class);
+
+        $this->markHandlersAsOwn();
     }
 
     /**

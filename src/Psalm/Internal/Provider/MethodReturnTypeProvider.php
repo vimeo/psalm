@@ -41,6 +41,8 @@ final class MethodReturnTypeProvider
         $this->registerClass(DateTimeModifyReturnTypeProvider::class);
         $this->registerClass(ReflectionReferenceReturnTypeProvider::class);
         $this->registerClass(GeneratorGetReturnReturnTypeProvider::class);
+
+        $this->markHandlersAsOwn();
     }
 
     /**
