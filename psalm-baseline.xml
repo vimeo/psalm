@@ -1423,11 +1423,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Type/TypeParser.php">
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[array_keys($template_type_map[$class_name])[0]]]></code>
-      <code><![CDATA[array_keys($template_type_map[$fq_classlike_name])[0]]]></code>
-      <code><![CDATA[array_keys($template_type_map[$template_param_name])[0]]]></code>
-    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[strpos($parse_tree->value, '::')]]></code>
       <code><![CDATA[strpos($property_branch->value, '::')]]></code>
