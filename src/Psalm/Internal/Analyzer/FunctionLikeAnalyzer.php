@@ -48,6 +48,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Scope\PendingReturn;
 use Psalm\Internal\Type\CallableTemplates;
@@ -4871,6 +4872,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $storage,
                 $codeLocation,
                 $this->getSuppressedIssues(),
+                StatementsProvider::getPhpVersionIdOfFile($codebase, $this->getFilePath()),
             );
             MethodAnalyzer::checkDeprecatedMagicMethodSignature($storage, $codeLocation, $this->getSuppressedIssues());
             MethodAnalyzer::checkSoftDeprecatedMagicMethod(

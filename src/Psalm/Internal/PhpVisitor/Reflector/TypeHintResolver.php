@@ -14,7 +14,6 @@ use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
-use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\ParseError;
 use Psalm\Storage\ClassLikeStorage;
@@ -75,14 +74,6 @@ final class TypeHintResolver
         }
 
         return $keys;
-    }
-
-    public static function getPhpVersionIdOfHints(Codebase $codebase, string $file_path): int
-    {
-        return ($codebase->register_stub_files && $codebase->scanner->isStubFile($file_path))
-            || $codebase->scanner->isLibraryFile($file_path)
-            ? StatementsProvider::getPhpVersionIdOfStubs($codebase->analysis_php_version_id)
-            : $codebase->analysis_php_version_id;
     }
 
     /**
