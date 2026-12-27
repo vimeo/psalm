@@ -33,7 +33,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAna
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Codebase\NarrowedTaints;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
@@ -630,7 +629,6 @@ final class ForeachAnalyzer
             return;
         }
 
-        NarrowedTaints::bindToItems($value_var_id, $stmt->expr, $statements_analyzer);
         $foreach_context->references_to_external_scope[$value_var_id]
             = AssignmentAnalyzer::isItemExternal($statements_analyzer, $stmt->expr, $context)
             // an item of the local array is bound to an external reference

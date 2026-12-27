@@ -42,7 +42,6 @@ use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DynamicPropertyTaints;
-use Psalm\Internal\Codebase\NarrowedTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\TaintValidations;
@@ -916,8 +915,6 @@ final class AssignmentAnalyzer
                 $root_expr !== $assign_var,
             );
         }
-
-        NarrowedTaints::forgetWrittenBy($root_expr, $context, $statements_analyzer);
 
         if ($assign_value) {
             if ($var_id && $assign_value instanceof PhpParser\Node\Expr\Closure) {
@@ -2393,11 +2390,7 @@ final class AssignmentAnalyzer
             return true;
         }
 
-        NarrowedTaints::bindTo($stmt->expr, $statements_analyzer);
-
         if ($lhs_var_id === null || $rhs_var_id === null) {
-            NarrowedTaints::forgetAll($context);
-
             if ($stmt->expr instanceof ArrayDimFetch) {
                 ArrayAssignmentAnalyzer::taintReferencedArrayKeys($statements_analyzer, $stmt->expr, $context);
             }
@@ -3086,12 +3079,6 @@ final class AssignmentAnalyzer
         // a condition holding the call is then known to assign the argument (see FormulaGenerator::getAssignedVarIds())
         $statements_analyzer->node_data->markWrittenByReference($stmt);
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt);
-        NarrowedTaints::forgetWrittenBy($stmt, $context, $statements_analyzer);
-
-        // a method or a function of the project may keep a reference to the variable, or to an item of it
-        if ($constrain_type || $may_keep_reference) {
-            NarrowedTaints::keepReferenceTo($stmt, $statements_analyzer);
-        }
 
         $source = $statements_analyzer->getSource();
 
@@ -3797,10 +3784,6 @@ final class AssignmentAnalyzer
                 $offset_value,
                 Type::getMixed(),
             )->parent_nodes);
-        }
-
-        if ($item->byRef) {
-            NarrowedTaints::keepReferenceTo($array, $statements_analyzer);
         }
 
         if ($item->byRef

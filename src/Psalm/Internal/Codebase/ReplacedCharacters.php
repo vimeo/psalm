@@ -143,7 +143,7 @@ final class ReplacedCharacters
      *
      * @psalm-pure
      */
-    public static function mayBeArray(?Union $type): bool
+    private static function mayBeArray(?Union $type): bool
     {
         return $type === null || array_any(
             $type->getAtomicTypes(),
