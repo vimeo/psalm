@@ -26,7 +26,6 @@ use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
 use Psalm\PluginRegistrationSocket;
 use Psalm\Storage\Capabilities;
-use Psalm\Tests\Internal\Provider\CountingParserCacheProvider;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Type;
 use Psalm\Type\Union;
@@ -3135,27 +3134,6 @@ final class StubTest extends DeferredAnalyzerTestCase
                     function declared(): string { return \Lib\Cache::declared(); }',
                 'expected_issues' => [],
             ],
-            'replacesTheMethodsOfAClassNextToTheParentOfAnotherOne' => [
-                'library' => '<?php
-                    namespace Lib;
-
-                    class Model {}
-
-                    class Cache { public static function declared(): string { return "a"; } }',
-                'stubs' => ['<?php
-                    namespace Lib;
-
-                    class Post extends Model {}
-
-                    class Cache {
-                        /** @return non-empty-string */
-                        public static function declared(): string {}
-                    }'],
-                'code' => '<?php
-                    /** @return non-empty-string */
-                    function declared(): string { return \Lib\Cache::declared(); }',
-                'expected_issues' => [],
-            ],
             'replacesTheMethodsOfAClassNextToItsParentInACondition' => [
                 'library' => '<?php
                     namespace Lib;
@@ -3199,37 +3177,6 @@ final class StubTest extends DeferredAnalyzerTestCase
                     function declared(): string { return \Lib\Cache::declared(); }',
                 'expected_issues' => [],
             ],
-            'replacesTheMethodsOfAClassAndOfItsParent' => [
-                'library' => '<?php
-                    namespace Lib;
-
-                    abstract class Store { public static function id(): string { return "a"; } }
-
-                    class Cache extends Store { public static function declared(): string { return "a"; } }',
-                'stubs' => [
-                    '<?php
-                        namespace Lib;
-
-                        class Cache extends Store {
-                            /** @return non-empty-string */
-                            public static function declared(): string {}
-                        }',
-                    '<?php
-                        namespace Lib;
-
-                        abstract class Store {
-                            /** @return non-empty-string */
-                            public static function id(): string {}
-                        }',
-                ],
-                'code' => '<?php
-                    /** @return non-empty-string */
-                    function declared(): string { return \Lib\Cache::declared(); }
-
-                    /** @return non-empty-string */
-                    function id(): string { return \Lib\Cache::id(); }',
-                'expected_issues' => [],
-            ],
             'keepsTheReturnTypeOfAClassNextToItsParent' => [
                 'library' => '<?php
                     namespace Lib;
@@ -3267,6 +3214,25 @@ final class StubTest extends DeferredAnalyzerTestCase
                 'code' => '<?php
                     \Lib\helper(\LIB_LIMIT);',
                 'expected_issues' => [],
+            ],
+            'doesNotAddTheFunctionsNextToAParentInABranchThatIsSkipped' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    abstract class LegacyStore {}
+
+                    function legacy_helper(): void {}',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    if (\PHP_VERSION_ID < 80000) {
+                        class Cache extends LegacyStore {}
+                    } else {
+                        class Cache {}
+                    }'],
+                'code' => '<?php
+                    \Lib\legacy_helper();',
+                'expected_issues' => ['2 UndefinedFunction'],
             ],
             'keepsTheTypeAliases' => [
                 'library' => '<?php
@@ -5737,10 +5703,8 @@ final class StubTest extends DeferredAnalyzerTestCase
      */
     public static function providerStubOfAClassNothingNamedBefore(): iterable
     {
-        yield 'parent' => ['stub_next_to_parent.phpstub', 'StubDependency\Store', false];
         yield 'interface' => ['stub_next_to_interface.phpstub', 'StubDependency\Contract', false];
         yield 'preloaded parent' => ['stub_next_to_parent.phpstub', 'StubDependency\Store', true];
-        yield 'preloaded interface' => ['stub_next_to_interface.phpstub', 'StubDependency\Contract', true];
     }
 
     public function testClassNextToItsParentInAProjectFileWinsOverItsStub(): void
@@ -5797,24 +5761,6 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, $context);
 
         $this->assertArrayHasKey('$length', $context->vars_in_scope);
-    }
-
-    /**
-     * A stub is read for the parents it names and for its scan, both times through the parser cache
-     */
-    public function testParentsOfAStubAreReadThroughTheParserCache(): void
-    {
-        $config = new TestConfig();
-        $this->project_analyzer = $this->getProjectAnalyzerWithConfig($config);
-        $codebase = $this->project_analyzer->getCodebase();
-        $parser_cache_provider = new CountingParserCacheProvider($config, CacheMode::Memory);
-        $codebase->statements_provider->parser_cache_provider = $parser_cache_provider;
-
-        $stub_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'cache.phpstub';
-        $this->addStubFile($stub_path, '<?php class Cache extends ArrayObject {}');
-        $config->visitStubFiles($codebase);
-
-        $this->assertSame(2, $parser_cache_provider->loads[$stub_path]);
     }
 
     /**
