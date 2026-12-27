@@ -17092,6 +17092,17 @@ final class TaintTest extends TestCase
                     reset_value($value);
                     echo $value;',
             ],
+            'dontTaintTheByRefArgumentOfAMagicStaticCallWithAnotherOne' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method static void load(string $name, ?string &$value = null) */
+                    final class Magic {
+                        public static function __callStatic(string $name, array $arguments): void {}
+                    }
+
+                    $value = "a";
+                    Magic::load((string) $_GET["name"], $value);
+                    echo $value;',
+            ],
             'dontTaintByRefParamWrittenAfterItIsUnset' => [
                 'code' => '<?php // --taint-analysis
                     function read_value(string &$value): void {
@@ -26701,6 +26712,57 @@ final class TaintTest extends TestCase
 
                     Magic::run((string) $_GET["a"]);',
                 'error_message' => 'TaintedShell',
+            ],
+            'magicStaticCallKeepsTheTaintOfItsByRefArgument' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method static void load(string $name, ?string &$value = null) */
+                    final class Magic {
+                        public static function __callStatic(string $name, array $arguments): void {}
+                    }
+
+                    $value = (string) $_GET["value"];
+                    Magic::load("name", $value);
+                    echo $value;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'inheritedMagicStaticCallKeepsTheTaintOfItsByRefArgument' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method static void load(string $name, ?string &$value = null) */
+                    class Magic {
+                        public static function __callStatic(string $name, array $arguments): void {}
+                    }
+
+                    final class SubMagic extends Magic {}
+
+                    $value = (string) $_GET["value"];
+                    SubMagic::load("name", value: $value);
+                    echo $value;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicStaticCallKeepsTheTaintOfItsByRefVariadicArguments' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method static void load(string &...$values) */
+                    final class Magic {
+                        public static function __callStatic(string $name, array $arguments): void {}
+                    }
+
+                    $safe = "a";
+                    $value = (string) $_GET["value"];
+                    Magic::load($safe, $value);
+                    echo $value;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicCallKeepsTheTaintOfItsByRefArgument' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method void load(string $name, ?string &$value = null) */
+                    final class Magic {
+                        public function __call(string $name, array $arguments): void {}
+                    }
+
+                    $value = (string) $_GET["value"];
+                    (new Magic())->load("name", $value);
+                    echo $value;',
+                'error_message' => 'TaintedHtml',
             ],
             'magicStaticCallFromAnObjectRunsCall' => [
                 'code' => '<?php // --taint-analysis
