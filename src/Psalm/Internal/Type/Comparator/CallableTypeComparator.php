@@ -17,6 +17,7 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateLowerBoundInference;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
@@ -122,6 +123,28 @@ final class CallableTypeComparator
             return true;
         }
         assert($input_type_part instanceof TClosure || $input_type_part instanceof TCallable);
+
+        if ($input_type_part instanceof TClosure
+            && $input_type_part->callable_id !== null
+            && $container_type_part->params !== null
+            && !str_contains($input_type_part->callable_id, '::')
+            && !$codebase->functions->hasStubbedFunction($input_type_part->callable_id)
+            && count(InternalCallMapHandler::getCallablesFromCallMap($input_type_part->callable_id) ?? []) > 1
+        ) {
+            // A first-class callable of a builtin with several signatures fits when the signature that
+            // takes the parameters of the expected callable does, as a string callable does (#18377)
+            $matching_callable = self::getCallableFromCallMap(
+                $codebase,
+                $input_type_part->callable_id,
+                $container_type_part,
+                null,
+            );
+            // Keep the Closure so its arity and purity are still checked
+            $input_type_part = $input_type_part->replace(
+                $matching_callable->params,
+                $matching_callable->return_type,
+            );
+        }
 
         if ($input_type_part->templates !== null || $container_type_part->templates !== null) {
             return self::isGenericCallableContainedBy(
@@ -727,6 +750,7 @@ final class CallableTypeComparator
                     $callable,
                     $method_template_types,
                     $container_type_part,
+                    (string) $method_id,
                 );
             }
 
@@ -821,6 +845,7 @@ final class CallableTypeComparator
         TCallable $callable,
         array $method_template_types,
         TCallable $container_type_part,
+        string $method_id,
     ): TCallable {
         $template_result = new TemplateResult($method_template_types, []);
 
@@ -865,7 +890,12 @@ final class CallableTypeComparator
             }
         }
 
-        return self::replaceTemplates($codebase, $callable, $template_result);
+        return self::replaceTemplates(
+            $codebase,
+            $callable,
+            // a call of the method joins the lower bound of a template with what it infers
+            TemplateLowerBoundInference::preview($codebase, $template_result, $method_id, true, of_callable: true),
+        );
     }
 
     /**
@@ -1664,7 +1694,7 @@ final class CallableTypeComparator
     private static function getCallableFromCallMap(
         Codebase $codebase,
         string $function_id,
-        ?TCallable $container_type_part,
+        TCallable|TClosure|null $container_type_part,
         ?StatementsAnalyzer $statements_analyzer,
     ): TCallable {
         $args = [];
