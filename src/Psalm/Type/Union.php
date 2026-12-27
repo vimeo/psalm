@@ -214,7 +214,7 @@ class Union implements TypeNode
     public bool $possibly_missing_offset = false;
 
     /**
-     * The taints a check removed from the value of this item of an array or property, which its type doesn't tell
+     * The taints a check removed from the value of this item of an array, which its type doesn't tell
      * (`preg_match('/^[0-9]+$/D', $a['k'])`): a read of it takes them from the array again (see NarrowedTaints). A
      * type built from this one doesn't keep them: only the value that was checked can't carry them.
      *

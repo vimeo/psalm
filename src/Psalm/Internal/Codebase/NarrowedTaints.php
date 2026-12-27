@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
+use PhpParser\Node\Expr;
+use PhpParser\Node\Expr\ArrayDimFetch;
+use PhpParser\Node\Expr\Variable;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
+use function is_string;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
@@ -53,28 +57,39 @@ final class NarrowedTaints
     }
 
     /**
-     * Whether what is read at the key $key of the scope takes its nodes from the array or the property holding it at
-     * each read, unlike a variable, whose type keeps them
+     * Whether what is read at the key $key of the scope is an item of the array a variable holds, which takes its nodes
+     * from the array at each read. Any call may write a property, through another name of its object, or the session:
+     * what was checked of these isn't kept.
      *
      * @psalm-pure
      */
-    public static function isReadFromItsHolder(string $key): bool
+    public static function isItemOfVariable(string $key): bool
     {
         return str_ends_with($key, ']')
-            || (!str_ends_with($key, ')') && (str_contains($key, '->') || str_contains($key, '::$')));
+            && !str_contains($key, '->')
+            && !str_contains($key, '::')
+            && !str_starts_with($key, '$_SESSION[')
+            && !str_starts_with($key, '$GLOBALS[');
     }
 
     /**
-     * Whether an array or object holding what is read at $key is a reference, or has one: a write through the other one
-     * doesn't change the type of $key
+     * Whether an array holding what is read at $key is a reference, or has one, as a static variable has: a write
+     * through the other one doesn't change the type of $key
      *
      * @psalm-capabilities read-props
      */
-    private static function isHolderReferenced(string $key, Context $context): bool
-    {
-        foreach ([$context->references_in_scope, $context->referenced_counts] as $references) {
+    private static function isHolderReferenced(
+        string $key,
+        Context $context,
+        StatementsAnalyzer $statements_analyzer,
+    ): bool {
+        foreach ([
+            $context->references_in_scope,
+            $context->referenced_counts,
+            $statements_analyzer->byref_uses,
+        ] as $references) {
             foreach ($references as $var_id => $_) {
-                if (str_starts_with($key, $var_id . '[') || str_starts_with($key, $var_id . '->')) {
+                if (str_starts_with($key, $var_id . '[')) {
                     return true;
                 }
             }
@@ -84,8 +99,7 @@ final class NarrowedTaints
     }
 
     /**
-     * Forgets what checks said of the items and properties in scope: one of them may be written, not known which, as
-     * under an unknown name
+     * Forgets what checks said of the items in scope: one of them may be written, not known which
      *
      * @psalm-capabilities read-props|write-props
      */
@@ -95,6 +109,23 @@ final class NarrowedTaints
             if ($type->narrowed_taints !== 0) {
                 $context->vars_in_scope[$var_id] = $type->setProperties(['narrowed_taints' => 0]);
             }
+        }
+    }
+
+    /**
+     * Forgets what checks said of the items in scope if $expr is written and can be any variable, or an item of any:
+     * `$$name`, `$GLOBALS['a']`
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    public static function forgetWrittenBy(Expr $expr, Context $context): void
+    {
+        while ($expr instanceof ArrayDimFetch) {
+            $expr = $expr->var;
+        }
+
+        if ($expr instanceof Variable && (!is_string($expr->name) || $expr->name === 'GLOBALS')) {
+            self::forgetAll($context);
         }
     }
 
@@ -109,7 +140,7 @@ final class NarrowedTaints
     }
 
     /**
-     * What is read from an array or a property without the taints checks removed from it since it was written
+     * What is read from an array without the taints checks removed from it since it was written
      *
      * @param int $encoded_taints Union::$narrowed_taints of the type in scope
      */
@@ -121,7 +152,7 @@ final class NarrowedTaints
         Context $context,
     ): Union {
         if ($encoded_taints === 0
-            || self::isHolderReferenced($key, $context)
+            || self::isHolderReferenced($key, $context, $statements_analyzer)
             || !$graph = $statements_analyzer->getDataFlowGraphWithSuppressed()
         ) {
             return $read_type;

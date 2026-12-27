@@ -9,8 +9,11 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TNull;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function array_any;
@@ -19,6 +22,7 @@ use function is_string;
 use function str_replace;
 use function strlen;
 use function strpbrk;
+use function substr;
 
 /**
  * The taints preg_replace() and str_replace() remove from a string by replacing the characters they need
@@ -28,6 +32,11 @@ use function strpbrk;
  */
 final class ReplacedCharacters
 {
+    private const TAINTS_REMOVED_FROM_ANY_SUBJECT = TaintKind::INPUT_HTML
+        | TaintKind::INPUT_HAS_QUOTES
+        | TaintKind::INPUT_SQL
+        | TaintKind::INPUT_SQL_UNQUOTED;
+
     /**
      * @param array<int, Arg> $args
      * @psalm-capabilities read-props
@@ -55,16 +64,16 @@ final class ReplacedCharacters
 
         $subject_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 2, 'subject');
 
-        if ($searched === null
-            || $replacements === null
-            || $subject_arg === null
-            || self::isArrayWithUnknownKeys($statements_analyzer->node_data->getType($subject_arg->value))
-        ) {
+        if ($searched === null || $replacements === null || $subject_arg === null) {
             return 0;
         }
 
+        $may_keep_parts = self::mayKeepParts($statements_analyzer->node_data->getType($subject_arg->value));
+
         if (!$is_pattern) {
-            return PatternCharacters::getTaintsOfTextNotIn(self::replaceTexts($searched, $replacements));
+            return $may_keep_parts
+                ? 0
+                : PatternCharacters::getTaintsOfTextNotIn(self::replaceTexts($searched, $replacements));
         }
 
         // with a limit, the last characters aren't replaced
@@ -78,27 +87,51 @@ final class ReplacedCharacters
         $kept_characters = PatternCharacters::getCharactersOfTextWithout($searched);
 
         // `$0` or `\1` puts back what the pattern matches
-        return $kept_characters === null || strpbrk($replacements, '$\\') !== false
-            ? 0
-            : PatternCharacters::getTaintsOfTextNotIn($kept_characters . $replacements);
+        if ($kept_characters === null || strpbrk($replacements, '$\\') !== false) {
+            return 0;
+        }
+
+        $removed_taints = PatternCharacters::getTaintsOfTextNotIn($kept_characters . $replacements);
+
+        if (!$may_keep_parts) {
+            return $removed_taints;
+        }
+
+        // a pattern listing what it keeps is taken as a check that the subject is a string
+        return substr($searched, 1, 2) === '[^' ? $removed_taints & self::TAINTS_REMOVED_FROM_ANY_SUBJECT : 0;
     }
 
     /**
-     * Whether the subject is an array with keys Psalm doesn't know: both functions replace the characters of its items,
-     * not those of its keys
+     * Whether the subject may be an array with keys Psalm doesn't know, or with arrays in it: both functions replace
+     * the characters of its strings, not those of its keys nor of these arrays
      *
      * @psalm-pure
      */
-    private static function isArrayWithUnknownKeys(?Union $type): bool
+    private static function mayKeepParts(?Union $type): bool
     {
-        return $type !== null && $type->isArray() && array_any(
+        return $type === null || array_any(
             $type->getAtomicTypes(),
             static fn(Atomic $atomic): bool => match (true) {
-                $atomic instanceof TKeyedArray => $atomic->fallback_params !== null
-                    && !$atomic->fallback_params[0]->isInt(),
-                $atomic instanceof TArray => !$atomic->type_params[0]->isInt(),
-                default => true,
+                $atomic instanceof TKeyedArray => ($atomic->fallback_params !== null
+                        && !$atomic->fallback_params[0]->isInt())
+                    || self::mayBeArray($atomic->getGenericValueType()),
+                $atomic instanceof TArray => !$atomic->type_params[0]->isInt()
+                    || self::mayBeArray($atomic->type_params[1]),
+                default => !$atomic instanceof Scalar && !$atomic instanceof TNull,
             },
+        );
+    }
+
+    /**
+     * Whether a value of the type may be something else than a scalar or null
+     *
+     * @psalm-pure
+     */
+    public static function mayBeArray(?Union $type): bool
+    {
+        return $type === null || array_any(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => !$atomic instanceof Scalar && !$atomic instanceof TNull,
         );
     }
 
