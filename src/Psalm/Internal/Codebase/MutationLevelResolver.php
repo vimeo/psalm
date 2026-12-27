@@ -209,7 +209,7 @@ final class MutationLevelResolver
 
         $infos = $graph->getMutationInfo();
 
-        if (!$infos) {
+        if ($infos === []) {
             return;
         }
 

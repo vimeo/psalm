@@ -528,7 +528,7 @@ final class ClassConstAnalyzer
 
             if ($has_mixed_or_object) {
                 $statements_analyzer->node_data->setType($stmt, new Union([new TClassString()]));
-            } elseif ($class_string_types) {
+            } elseif ($class_string_types !== []) {
                 $statements_analyzer->node_data->setType($stmt, new Union($class_string_types));
             }
 

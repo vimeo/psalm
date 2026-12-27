@@ -181,7 +181,7 @@ final class UnionTypeComparator
         if (isset(self::$failed[$pair])) {
             if ($union_comparison_result) {
                 foreach (get_object_vars(self::$failed[$pair]) as $name => $value) {
-                    $union_comparison_result->$name = $value;
+                    $union_comparison_result->{$name} = $value;
                 }
             }
 
@@ -1104,7 +1104,7 @@ final class UnionTypeComparator
             }
         }
 
-        if (!$container_cases) {
+        if ($container_cases === []) {
             return $input_parts;
         }
 
@@ -1418,7 +1418,7 @@ final class UnionTypeComparator
             static fn(Atomic $container_part): bool => !$container_part instanceof TCallable,
         );
 
-        if (!$other_parts) {
+        if ($other_parts === []) {
             return false;
         }
 
