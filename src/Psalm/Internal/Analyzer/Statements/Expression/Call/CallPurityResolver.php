@@ -17,8 +17,8 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
-use Psalm\Internal\TypeVisitor\ContainsCallableVisitor;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
@@ -30,6 +30,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_key_last;
 use function in_array;
 
@@ -250,32 +251,20 @@ final class CallPurityResolver
     ): int {
         $capabilities = self::getDeclaredCapabilities($codebase, $storage, $template_result);
 
-        // without a `$this`, it may only write that of a closure it is given
+        // without a `$this`, it may only write that of a closure, which an object it is given or a global may hold
         if (($capabilities & Capabilities::WRITE_THIS_PROPS) !== 0
             && $capabilities !== Capabilities::ALL
             && (!$storage instanceof MethodStorage || $storage->is_static)
-            && !self::takesCallable($codebase, $storage)
+            && ($capabilities & Capabilities::READ_GLOBALS) === 0
+            && !array_any(
+                $storage->params,
+                static fn(FunctionLikeParameter $param): bool => $param->type?->holdsNoObject() !== true,
+            )
         ) {
             return $capabilities & ~Capabilities::WRITE_THIS_PROPS;
         }
 
         return $capabilities;
-    }
-
-    /**
-     * @psalm-capabilities read-props
-     */
-    private static function takesCallable(Codebase $codebase, FunctionLikeStorage $storage): bool
-    {
-        $visitor = new ContainsCallableVisitor($codebase->classlikes);
-
-        foreach ($storage->params as $param) {
-            if ($param->type !== null && $visitor->isIn($param->type)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

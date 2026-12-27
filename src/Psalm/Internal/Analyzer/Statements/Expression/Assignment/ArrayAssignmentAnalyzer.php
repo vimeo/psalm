@@ -3086,7 +3086,7 @@ final class ArrayAssignmentAnalyzer
     /**
      * The shape an array is after a write under a key whose value isn't known, or an append (no key)
      *
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-this-props
      */
     private static function writeUnknownKeyOfTheRootShape(
         Union $root_type,

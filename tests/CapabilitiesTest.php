@@ -9390,6 +9390,195 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'functionCallingAClosureOfAnInterfaceWritesTheThisOfTheClosure' => [
+                'code' => '<?php
+                    interface Provider {
+                        /**
+                         * @return Closure[read-props|write-this-props](): void
+                         * @psalm-capabilities read-props
+                         */
+                        public function get(): Closure;
+                    }
+
+                    final class Box implements Provider {
+                        /** @param Closure[read-props|write-this-props](): void $callback */
+                        public function __construct(private readonly Closure $callback) {}
+
+                        /**
+                         * @return Closure[read-props|write-this-props](): void
+                         * @psalm-capabilities read-props
+                         */
+                        public function get(): Closure {
+                            return $this->callback;
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|write-this-props */
+                    function run(Provider $box): void {
+                        ($box->get())();
+                    }
+
+                    final class A {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities read-props */
+                        public function get(): int {
+                            run(new Box(function (): void {
+                                $this->n = 1;
+                            }));
+                            return $this->n;
+                        }
+                    }',
+                'error_message' => 'The context is read-props but function call on run requires',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'functionCallingAClosureOfAParentClassWritesTheThisOfTheClosure' => [
+                'code' => '<?php
+                    class Holder {}
+
+                    final class Box extends Holder {
+                        /** @param Closure[read-props|write-this-props](): void $callback */
+                        public function __construct(public readonly Closure $callback) {}
+                    }
+
+                    /** @psalm-capabilities read-props|write-this-props */
+                    function run(Holder $box): void {
+                        if ($box instanceof Box) {
+                            ($box->callback)();
+                        }
+                    }
+
+                    final class A {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities read-props */
+                        public function get(): int {
+                            run(new Box(function (): void {
+                                $this->n = 1;
+                            }));
+                            return $this->n;
+                        }
+                    }',
+                'error_message' => 'The context is read-props but function call on run requires',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'functionCallingAClosureOfAnyObjectWritesTheThisOfTheClosure' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @param Closure[read-props|write-this-props](): void $callback */
+                        public function __construct(public readonly Closure $callback) {}
+                    }
+
+                    /** @psalm-capabilities read-props|write-this-props */
+                    function run(object $box): void {
+                        if ($box instanceof Box) {
+                            ($box->callback)();
+                        }
+                    }
+
+                    final class A {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities read-props */
+                        public function get(): int {
+                            run(new Box(function (): void {
+                                $this->n = 1;
+                            }));
+                            return $this->n;
+                        }
+                    }',
+                'error_message' => 'The context is read-props but function call on run requires',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'functionCallingAClosureOfMixedWritesTheThisOfTheClosure' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @param Closure[read-props|write-this-props](): void $callback */
+                        public function __construct(public readonly Closure $callback) {}
+                    }
+
+                    /** @psalm-capabilities read-props|write-this-props */
+                    function run(mixed $box): void {
+                        if ($box instanceof Box) {
+                            ($box->callback)();
+                        }
+                    }
+
+                    final class A {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities read-props */
+                        public function get(): int {
+                            run(new Box(function (): void {
+                                $this->n = 1;
+                            }));
+                            return $this->n;
+                        }
+                    }',
+                'error_message' => 'The context is read-props but function call on run requires',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'functionCallingAClosureOfAnUntypedParameterWritesTheThisOfTheClosure' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @param Closure[read-props|write-this-props](): void $callback */
+                        public function __construct(public readonly Closure $callback) {}
+                    }
+
+                    /** @psalm-capabilities read-props|write-this-props */
+                    function run($box): void {
+                        if ($box instanceof Box) {
+                            ($box->callback)();
+                        }
+                    }
+
+                    final class A {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities read-props */
+                        public function get(): int {
+                            run(new Box(function (): void {
+                                $this->n = 1;
+                            }));
+                            return $this->n;
+                        }
+                    }',
+                'error_message' => 'The context is read-props but function call on run requires',
+                'error_levels' => ['MissingParamType'],
+                'php_version' => '8.1',
+            ],
+            'functionCallingAClosureOfAStaticPropertyWritesTheThisOfTheClosure' => [
+                'code' => '<?php
+                    final class Callbacks {
+                        /** @var (Closure[read-props|write-this-props](): void)|null */
+                        public static ?Closure $last = null;
+                    }
+
+                    /** @psalm-capabilities read-props|read-globals|write-this-props */
+                    function run(): void {
+                        if (Callbacks::$last !== null) {
+                            (Callbacks::$last)();
+                        }
+                    }
+
+                    final class A {
+                        public int $n = 0;
+
+                        /** @psalm-capabilities read-props|read-globals|write-globals */
+                        public function get(): int {
+                            Callbacks::$last = function (): void {
+                                $this->n = 1;
+                            };
+                            run();
+                            return $this->n;
+                        }
+                    }',
+                'error_message' => 'but function call on run requires',
+            ],
             'parentCallOfAnExternalMutationFreeMethodWritesThis' => [
                 'code' => '<?php
                     class A {
