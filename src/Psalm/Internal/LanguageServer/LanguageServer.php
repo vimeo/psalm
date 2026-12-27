@@ -1146,9 +1146,9 @@ final class LanguageServer extends Dispatcher
         /** @var mixed $value */
         foreach (get_object_vars($object) as $name => $value) {
             if ($value === null) {
-                unset($object->$name);
+                unset($object->{$name});
             } elseif (is_object($value)) {
-                $object->$name = self::omitNullProperties($value);
+                $object->{$name} = self::omitNullProperties($value);
             }
         }
 

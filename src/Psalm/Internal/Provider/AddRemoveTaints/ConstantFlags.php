@@ -413,7 +413,7 @@ final readonly class ConstantFlags
 
         foreach ($node->getSubNodeNames() as $sub_node_name) {
             /** @var mixed $sub_node */
-            $sub_node = $node->$sub_node_name;
+            $sub_node = $node->{$sub_node_name};
 
             /** @var mixed $child */
             foreach (is_array($sub_node) ? $sub_node : [$sub_node] as $child) {
