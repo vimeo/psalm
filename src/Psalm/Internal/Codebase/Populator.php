@@ -27,6 +27,7 @@ use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\UndefinedTrait;
@@ -48,6 +49,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Union;
 use UnitEnum;
@@ -1777,7 +1779,7 @@ final class Populator
      * @param array<string, array<string, Union>> $parent_extended_params
      * @psalm-external-mutation-free
      */
-    private static function extendType(
+    private function extendType(
         Union $type,
         ClassLikeStorage $storage,
         array $parent_extended_params = [],
@@ -1785,7 +1787,7 @@ final class Populator
         $extended_types = [];
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateParam) {
+            if ($atomic_type instanceof TTemplateParam || $atomic_type instanceof TTemplateParamClass) {
                 $referenced_type
                     = $storage->template_extended_params[$atomic_type->defining_class][$atomic_type->param_name]
                         ?? null;
@@ -1795,14 +1797,30 @@ final class Populator
                 if ($referenced_type === null
                     && isset($parent_extended_params[$atomic_type->defining_class][$atomic_type->param_name])
                 ) {
-                    $referenced_type = self::extendType(
+                    $referenced_type = $this->extendType(
                         $parent_extended_params[$atomic_type->defining_class][$atomic_type->param_name],
                         $storage,
                         $parent_extended_params,
                     );
                 }
 
-                if ($referenced_type) {
+                if ($referenced_type === null) {
+                    $extended_types[] = $atomic_type;
+                } elseif ($atomic_type instanceof TTemplateParamClass) {
+                    if ($referenced_type->hasTypeAlias()) {
+                        $referenced_type = $this->resolveTypeAliases($referenced_type) ?? $referenced_type;
+                    }
+
+                    $types = $referenced_type->getAtomicTypes();
+                    $class_strings = TypeLocalizer::getClassStringsOf($types, $atomic_type);
+
+                    // A deferred type such as a conditional must not silently drop out of a union.
+                    if (count($class_strings) === count($types)) {
+                        $extended_types = [...$extended_types, ...$class_strings];
+                    } else {
+                        $extended_types[] = $atomic_type;
+                    }
+                } else {
                     // what the template is intersected with may name templates of another parent too
                     $extends = $atomic_type->extra_types === []
                         ? []
@@ -1819,8 +1837,6 @@ final class Populator
                             $extended_types[] = $atomic_type;
                         }
                     }
-                } else {
-                    $extended_types[] = $atomic_type;
                 }
             } else {
                 // a template of a class in between nested in a composed argument (`@extends Base<Box<TModel>>`)
@@ -2362,7 +2378,7 @@ final class Populator
                 if ($parent_storage->template_extended_params) {
                     foreach ($parent_storage->template_extended_params as $t_storage_class => $type_map) {
                         foreach ($type_map as $i => $type) {
-                            $storage->template_extended_params[$t_storage_class][$i] = self::extendType(
+                            $storage->template_extended_params[$t_storage_class][$i] = $this->extendType(
                                 $type,
                                 $storage,
                                 $parent_storage->template_extended_params,
@@ -2377,12 +2393,45 @@ final class Populator
                         = $type->setProperties(['from_docblock' => false]);
                 }
 
-                if ($from_direct_parent) {
-                    if ($parent_storage->template_extended_params) {
-                        $storage->template_extended_params = array_merge(
-                            $storage->template_extended_params,
-                            $parent_storage->template_extended_params,
-                        );
+                $parent_extended_params = $parent_storage->template_extended_params ?? [];
+
+                foreach ($parent_extended_params as $t_storage_class => $type_map) {
+                    $needs_omitted_argument = false;
+                    $named_templates = [];
+
+                    foreach ($type_map as $template_name => $type) {
+                        $template_collector = new TemplateTypeCollector(with_derived: true);
+                        $template_collector->traverse($type);
+                        $named_templates[$template_name] = $template_collector->getTemplateTypes();
+
+                        foreach ($named_templates[$template_name] as $template) {
+                            if ($template->defining_class !== $parent_storage->name
+                                || !isset($parent_storage->template_defaults[$template->param_name])
+                            ) {
+                                $needs_omitted_argument = true;
+                            }
+                        }
+                    }
+
+                    // nothing is known of these templates, but the methods a class inherits name those of its parent
+                    if ($needs_omitted_argument && !$from_direct_parent) {
+                        continue;
+                    }
+
+                    foreach ($type_map as $template_name => $type) {
+                        $bound_type = $storage->template_extended_params[$t_storage_class][$template_name] ?? null;
+
+                        // what the class or another ancestor wrote wins
+                        if ($bound_type !== null && $bound_type->from_docblock) {
+                            continue;
+                        }
+
+                        $storage->template_extended_params[$t_storage_class][$template_name] = ($needs_omitted_argument
+                            ? $type
+                            : self::extendType($type, $storage, $parent_extended_params)
+                        )->setProperties([
+                            'from_docblock' => $type->from_docblock && $named_templates[$template_name] === [],
+                        ]);
                     }
                 }
             }
