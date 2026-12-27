@@ -216,6 +216,8 @@ final class IncludeAnalyzer
                 // the code that isn't analysed may define any variable
                 $context->check_variables = false;
                 self::markScopeSeenByUnanalyzedFile($statements_analyzer, $stmt, $context);
+            } elseif ($include_file_analyzer->included_unanalyzed_file) {
+                $statements_analyzer->included_unanalyzed_file = true;
             }
 
             // the included code can't make `$this` another object: what it checks about it narrows the type

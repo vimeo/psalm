@@ -1666,6 +1666,13 @@ final class IssetTest extends TestCase
                         include $file;
 
                         return empty($flag) ? null : ($settings ?? null);
+                    }
+
+                    function arrow(string $file): mixed {
+                        /** @psalm-suppress UnresolvableInclude */
+                        include $file;
+                        $f = fn(): mixed => $config ?? null;
+                        return $f();
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedReturnTypeCoercion'],
@@ -7030,6 +7037,18 @@ final class IssetTest extends TestCase
                         echo (string) $config;
                     }',
                 'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:39 - Cannot find referenced variable $config',
+            ],
+            'readInAnArrowFunctionAfterAnUnresolvableIncludeIsReported' => [
+                'code' => '<?php
+                    function config(string $file): mixed {
+                        /** @psalm-suppress UnresolvableInclude */
+                        include $file;
+                        $f = fn(): mixed => $config;
+                        return $f();
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:45 - Cannot find referenced variable $config',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'issetInAClosureAfterAnUnresolvableIncludeIsReported' => [
                 'code' => '<?php

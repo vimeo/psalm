@@ -109,6 +109,9 @@ class FileAnalyzer extends SourceAnalyzer
 
     public bool $analysis_stopped = false;
 
+    /** Whether the top-level code of the file included a file that is not analysed, which may have defined any variable */
+    public bool $included_unanalyzed_file = false;
+
     /**
      * The variable-use graph of the code including this file, whose variables the included code reads and writes
      */
@@ -281,6 +284,10 @@ class FileAnalyzer extends SourceAnalyzer
 
         if ($statements_analyzer->analyze($stmts, $this->context, $this->global_context) === false) {
             $this->analysis_stopped = true;
+        }
+
+        if ($statements_analyzer->included_unanalyzed_file) {
+            $this->included_unanalyzed_file = true;
         }
 
         if ($this->context->has_returned) {
