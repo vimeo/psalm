@@ -4633,7 +4633,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {

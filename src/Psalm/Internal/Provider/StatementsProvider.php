@@ -688,7 +688,7 @@ final class StatementsProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearParser(): void
     {
