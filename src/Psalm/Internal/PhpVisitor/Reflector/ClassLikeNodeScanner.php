@@ -1322,7 +1322,10 @@ final class ClassLikeNodeScanner
             }
             $file_path = $this->codebase->config->getComposerFilePathForClassLike($fq_classlike_name);
 
-            if (is_string($file_path) && file_exists($file_path)) {
+            if ((is_string($file_path) && file_exists($file_path))
+                || ($this->codebase->scanner->hasClassLikeFilePath(strtolower($fq_classlike_name))
+                    && !$this->codebase->classlikes->isReplacedByAlias($fq_classlike_name))
+            ) {
                 $this->codebase->scanner->queueClassLikeForScanning($fq_classlike_name, $analyze_too);
                 $this->codebase->scanner->queueClassLikeForScanning($aliased_classlike_name, $analyze_too, false);
 
@@ -2562,7 +2565,7 @@ final class ClassLikeNodeScanner
             }
 
             foreach ($node->getSubNodeNames() as $sub_node_name) {
-                if (self::nodesUseProperty([$node->$sub_node_name], $property_name)) {
+                if (self::nodesUseProperty([$node->{$sub_node_name}], $property_name)) {
                     return true;
                 }
             }

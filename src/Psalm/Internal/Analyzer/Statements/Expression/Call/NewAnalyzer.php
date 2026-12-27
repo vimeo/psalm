@@ -250,30 +250,37 @@ final class NewAnalyzer extends CallAnalyzer
         $read_result = new TemplateResult($storage->template_types, []);
 
         foreach ($stmt->getArgs() as $argument_offset => $arg) {
-            $param = ArgumentsAnalyzer::getParamOfArg($method_storage->params, $arg, $argument_offset);
             $arg_type = $statements_analyzer->node_data->getType($arg->value);
 
-            if (!$param || !$param->type || !$arg_type || $arg->unpack) {
+            if (!$arg_type) {
                 continue;
             }
 
-            $param_type = TemplateInferredTypeReplacer::replace($param->type, $extended_result, $codebase);
+            foreach (ArgumentsAnalyzer::getTypesPassedToParams(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                $method_storage->params,
+                $argument_offset,
+                $arg_type,
+            ) as [$declared_type, $passed_type]) {
+                $param_type = TemplateInferredTypeReplacer::replace($declared_type, $extended_result, $codebase);
 
-            if ($param_type->getId() === $param->type->getId()) {
-                continue;
-            }
+                if ($param_type->getId() === $declared_type->getId()) {
+                    continue;
+                }
 
-            // a template in a param of a callable is only read without replacing it
-            foreach ([true, false] as $replace) {
-                TemplateStandinTypeReplacer::fillTemplateResult(
-                    $param_type,
-                    $read_result,
-                    $codebase,
-                    $statements_analyzer,
-                    $arg_type,
-                    $argument_offset,
-                    replace: $replace,
-                );
+                // a template in a param of a callable is only read without replacing it
+                foreach ([true, false] as $replace) {
+                    TemplateStandinTypeReplacer::fillTemplateResult(
+                        $param_type,
+                        $read_result,
+                        $codebase,
+                        $statements_analyzer,
+                        $passed_type,
+                        $argument_offset,
+                        replace: $replace,
+                    );
+                }
             }
         }
 
@@ -1646,7 +1653,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
 
             // A class string is always fully qualified, so "\Foo" and "Foo" name the same class
-            return ltrim($class_string->value, '\\');
+            return $statements_analyzer->codebase->classlikes->getUnAliasedName(ltrim($class_string->value, '\\'));
         }
 
         if ($stmt_class_type !== null && $stmt_class_type->parent_nodes !== []) {

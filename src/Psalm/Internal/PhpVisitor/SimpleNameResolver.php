@@ -49,9 +49,7 @@ final class SimpleNameResolver extends NodeVisitorAbstract
     {
         if ($offset_map) {
             foreach ($offset_map as [, , $b_s, $b_e]) {
-                if ($this->start_change === null) {
-                    $this->start_change = $b_s;
-                }
+                $this->start_change ??= $b_s;
 
                 $this->end_change = $b_e;
             }

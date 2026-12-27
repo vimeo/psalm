@@ -735,9 +735,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         ?ClassLikeNameOptions $options = null,
         bool $check_classes = true,
     ): ?bool {
-        if ($options === null) {
-            $options = new ClassLikeNameOptions();
-        }
+        $options ??= new ClassLikeNameOptions();
 
         $codebase = $statements_source->getCodebase();
         if ($fq_class_name === '') {

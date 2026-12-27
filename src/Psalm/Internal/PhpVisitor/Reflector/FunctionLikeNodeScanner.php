@@ -1296,7 +1296,7 @@ final class FunctionLikeNodeScanner
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_node a sub node, a list of them or a scalar */
-            $sub_node = $node->$name;
+            $sub_node = $node->{$name};
 
             /** @var mixed $item */
             foreach (is_array($sub_node) ? $sub_node : [$sub_node] as $item) {
@@ -1330,7 +1330,7 @@ final class FunctionLikeNodeScanner
 
             foreach ($node->getSubNodeNames() as $name) {
                 /** @var mixed $sub_node a sub node, a list of them or a scalar */
-                $sub_node = $node->$name;
+                $sub_node = $node->{$name};
                 $sub_nodes = [];
 
                 /** @var mixed $item */
