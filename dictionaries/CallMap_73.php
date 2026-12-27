@@ -114590,20 +114590,20 @@ return array (
   'xsltprocessor::transformtodoc' => 
   array (
     0 => 'DOMDocument|false',
-    'doc' => 'DOMNode',
+    'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     -2 => 'none',
   ),
   'xsltprocessor::transformtouri' => 
   array (
     0 => 'int',
-    'doc' => 'DOMDocument',
+    'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     'uri' => 'string',
     -2 => 'none',
   ),
   'xsltprocessor::transformtoxml' => 
   array (
     0 => 'false|string',
-    'doc' => 'DOMDocument',
+    'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     -2 => 'none',
   ),
   'yac::__construct' => 
