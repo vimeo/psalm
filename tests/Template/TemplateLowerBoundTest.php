@@ -2666,7 +2666,7 @@ final class TemplateLowerBoundTest extends TestCase
                      */
                     function each(callable $cb, mixed ...$rest): void { foreach ($rest as $r) { $cb($r); } }
                     each(function (int $x): void {}, 1, ...["s"]);',
-                'error_message' => 'Type \'s\'|1 should be a subtype of 1',
+                'error_message' => 'Type \'s\'|1 should be a subtype of int',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

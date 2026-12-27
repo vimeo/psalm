@@ -18,6 +18,7 @@ use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\IssueBuffer;
+use Psalm\Storage\MethodStorage;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
@@ -27,6 +28,7 @@ use SplFileInfo;
 
 use function array_column;
 use function array_keys;
+use function array_map;
 use function getcwd;
 use function is_dir;
 use function rmdir;
@@ -441,6 +443,55 @@ final class CachedStorageTest extends TestCase
         ], $headers);
     }
 
+    /**
+     * The stub's scan needs the file of the class in full, for the parent of the class: the cache holds that file
+     * without what the stub adds
+     */
+    public function testMethodRemovedFromTheStubOfAClassNextToItsParentIsGoneWithAWarmCache(): void
+    {
+        $cache_directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-stub-next-to-parent-', true);
+        $library = (string) getcwd() . DIRECTORY_SEPARATOR . 'Cache.php';
+        $stub = (string) getcwd() . DIRECTORY_SEPARATOR . 'Cache.phpstub';
+        $this->file_provider->registerFile($library, '<?php
+            namespace Lib;
+            abstract class Store {}
+            class Cache extends Store { public static function declared(): string { return "a"; } }');
+        $return_types = [];
+
+        try {
+            foreach (['public static function fromStub(): void {}', ''] as $method) {
+                $this->file_provider->registerFile($stub, '<?php
+                    namespace Lib;
+                    class Cache extends Store {
+                        /** @return non-empty-string */
+                        public static function declared(): string {}
+                        ' . $method . '
+                    }');
+                FileStorageProvider::deleteAll();
+                ClassLikeStorageProvider::deleteAll();
+
+                // the array cache would keep the storages of the first scan of the file
+                $codebase = $this->newPersistentProjectAnalyzer($cache_directory, false)->getCodebase();
+                $codebase->config->addStubFile($stub);
+                $codebase->scanner->addFileToShallowScan($library);
+                $codebase->scanFiles();
+                $codebase->config->visitStubFiles($codebase);
+
+                $return_types[] = array_map(
+                    static fn(MethodStorage $storage): ?string => $storage->return_type?->getId(),
+                    $codebase->classlike_storage_provider->get('Lib\Cache')->methods,
+                );
+            }
+        } finally {
+            self::removeDirectory($cache_directory);
+        }
+
+        self::assertSame([
+            ['declared' => 'non-empty-string', 'fromstub' => 'void'],
+            ['declared' => 'non-empty-string'],
+        ], $return_types);
+    }
+
     public function testInvalidatedClassIsReportedAfterItsInterfaceMethodIsRenamed(): void
     {
         $cache_directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-13779-', true);
@@ -471,10 +522,11 @@ final class CachedStorageTest extends TestCase
     /**
      * Storages are read back from the disk, while the ones the array cache holds are populated in place
      */
-    private function newPersistentProjectAnalyzer(string $cache_directory): ProjectAnalyzer
+    private function newPersistentProjectAnalyzer(string $cache_directory, bool $array_cache = true): ProjectAnalyzer
     {
         $config = new TestConfig();
         $config->cache_directory = $cache_directory;
+        $config->array_cache = $array_cache;
 
         $project_analyzer = new ProjectAnalyzer($config, new Providers(
             $this->file_provider,

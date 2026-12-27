@@ -1571,7 +1571,7 @@ final class ArrayFetchAnalyzer
         } else {
             $statements_analyzer->countMixed($context, false);
 
-            if ($expected_offset_types) {
+            if ($expected_offset_types !== []) {
                 $invalid_offset_type = $expected_offset_types[0];
 
                 $offset_name = self::describeOffset($statements_analyzer, $stmt);

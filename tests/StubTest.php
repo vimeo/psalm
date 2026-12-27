@@ -1152,21 +1152,18 @@ final class StubTest extends DeferredAnalyzerTestCase
                          * @return mixed
                          * 
                          * @psalm-mutation-free
-                         * @psalm-suppress InvalidReturnType
                          */
                         public function create(string $s) {}
 
                         /**
                          * @return mixed
                          * @psalm-mutation-free
-                         * @psalm-suppress InvalidReturnType
                          */
                         public function create2(string $s) {}
 
                         /**
                          * @return mixed
                          * @psalm-mutation-free
-                         * @psalm-suppress InvalidReturnType
                          */
                         public function create3(string $s) {}
 
@@ -1174,14 +1171,12 @@ final class StubTest extends DeferredAnalyzerTestCase
                          * @param mixed $s
                          * @return mixed
                          * @psalm-mutation-free
-                         * @psalm-suppress InvalidReturnType
                          */
                         public function foo($s) {}
 
                         /**
                          * @return mixed
                          * @psalm-mutation-free
-                         * @psalm-suppress InvalidReturnType
                          */
                         public function bar(array $a) {}
                     }
@@ -1190,14 +1185,12 @@ final class StubTest extends DeferredAnalyzerTestCase
                     /**
                      * @psalm-mutation-free
                      * @return mixed
-                     * @psalm-suppress InvalidReturnType
                      */
                     function create(string $s) {}
 
                     /**
                      * @psalm-mutation-free
                      * @return mixed
-                     * @psalm-suppress InvalidReturnType
                      */
                      function create2(string $s) {}
 
@@ -1205,14 +1198,12 @@ final class StubTest extends DeferredAnalyzerTestCase
                      * @psalm-mutation-free
                      * @param mixed $s
                      * @return mixed
-                     * @psalm-suppress InvalidReturnType
                      */
                     function foo($s) {}
 
                     /**
                      * @psalm-mutation-free
                      * @return mixed
-                     * @psalm-suppress InvalidReturnType
                      */
                     function bar(array $a) {}
 
@@ -3083,6 +3074,157 @@ final class StubTest extends DeferredAnalyzerTestCase
                     function toModel(\Lib\Post $post): \Lib\Model { return $post; }',
                 'expected_issues' => [],
             ],
+            'replacesTheMethodsOfAClassNextToItsParent' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    abstract class Store {}
+
+                    /** @method static string tagged() */
+                    class Cache extends Store { public static function declared(): string { return "a"; } }',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    /** @method static non-empty-string tagged() */
+                    class Cache extends Store {
+                        public static function tagged(): string {}
+
+                        /** @return non-empty-string */
+                        public static function declared(): string {}
+                    }'],
+                'code' => '<?php
+                    /** @return non-empty-string */
+                    function declared(): string { return \Lib\Cache::declared(); }
+
+                    /** @return non-empty-string */
+                    function tagged(): string { return \Lib\Cache::tagged(); }',
+                'expected_issues' => [],
+            ],
+            'replacesTheMethodsOfAClassNextToItsTrait' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    trait HasTags { public function tag(): string { return "a"; } }
+
+                    class Cache {
+                        use HasTags;
+
+                        public static function declared(): string { return "a"; }
+                    }',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    class Cache {
+                        use HasTags;
+
+                        /** @return non-empty-string */
+                        public static function declared(): string {}
+                    }'],
+                'code' => '<?php
+                    /** @return non-empty-string */
+                    function declared(): string { return \Lib\Cache::declared(); }',
+                'expected_issues' => [],
+            ],
+            'replacesTheMethodsOfAClassNextToItsParentInACondition' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    abstract class Store {}
+
+                    class Cache extends Store { public static function declared(): string { return "a"; } }',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    if (\PHP_VERSION_ID >= 80000) {
+                        class Cache extends Store {
+                            /** @return non-empty-string */
+                            public static function declared(): string {}
+                        }
+                    }'],
+                'code' => '<?php
+                    /** @return non-empty-string */
+                    function declared(): string { return \Lib\Cache::declared(); }',
+                'expected_issues' => [],
+            ],
+            'replacesTheMethodsOfAClassNextToItsParentAfterAnInvalidImport' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    abstract class Store {}
+
+                    class Cache extends Store { public static function declared(): string { return "a"; } }',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    use Countable;
+                    use Countable;
+
+                    class Cache extends Store {
+                        /** @return non-empty-string */
+                        public static function declared(): string {}
+                    }'],
+                'code' => '<?php
+                    /** @return non-empty-string */
+                    function declared(): string { return \Lib\Cache::declared(); }',
+                'expected_issues' => [],
+            ],
+            'keepsTheReturnTypeOfAClassNextToItsParent' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    abstract class Store {}
+
+                    class Cache extends Store {
+                        /** @return non-empty-string */
+                        public static function declared(): string { return "a"; }
+                    }',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    class Cache extends Store { public static function declared() {} }'],
+                'code' => '<?php
+                    /** @return non-empty-string */
+                    function declared(): string { return \Lib\Cache::declared(); }',
+                'expected_issues' => [],
+            ],
+            'keepsTheFunctionsAndConstantsNextToItsParent' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    \define("LIB_LIMIT", 1);
+
+                    abstract class Store {}
+
+                    class Cache extends Store {}
+
+                    function helper(int $limit): void {}',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    class Cache extends Store {}'],
+                'code' => '<?php
+                    \Lib\helper(\LIB_LIMIT);',
+                'expected_issues' => [],
+            ],
+            'doesNotAddTheFunctionsNextToAParentInABranchThatIsSkipped' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    abstract class LegacyStore {}
+
+                    function legacy_helper(): void {}',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    if (\PHP_VERSION_ID < 80000) {
+                        class Cache extends LegacyStore {}
+                    } else {
+                        class Cache {}
+                    }'],
+                'code' => '<?php
+                    \Lib\legacy_helper();',
+                'expected_issues' => ['2 UndefinedFunction'],
+            ],
             'keepsTheTypeAliases' => [
                 'library' => '<?php
                     namespace Lib;
@@ -3325,9 +3467,9 @@ final class StubTest extends DeferredAnalyzerTestCase
     }
 
     /**
-     * A stub that extends a class from an already scanned real file forces its rescan during stub registration.
+     * A stub that extends a class from an already scanned real file forces its rescan before the stubs are registered.
      */
-    public function testRealFileRescannedDuringStubRegistrationKeepsTheHeaderOfTheStub(): void
+    public function testRealFileRescannedForAStubKeepsTheHeaderOfTheStub(): void
     {
         $this->analyzeWithStubsOfALibrary(
             '<?php
@@ -3351,7 +3493,7 @@ final class StubTest extends DeferredAnalyzerTestCase
 
         $storage = $this->project_analyzer->getCodebase()->classlike_storage_provider->get('Lib\Money');
 
-        $this->assertSame('Lib.php', basename((string) $storage->location?->file_path));
+        $this->assertSame('stub0.phpstub', basename((string) $storage->location?->file_path));
         $this->assertSame(
             ['countable' => 'Countable', 'lib\hascurrency' => 'Lib\HasCurrency'],
             $storage->class_implements,
@@ -5466,9 +5608,9 @@ final class StubTest extends DeferredAnalyzerTestCase
     }
 
     /**
-     * A stub that extends a class from an already scanned real file forces its rescan during stub registration.
+     * A stub that extends a class from an already scanned real file forces its rescan before the stubs are registered.
      */
-    public function testRealFileRescannedDuringStubRegistrationKeepsRealClassFlags(): void
+    public function testRealFileRescannedForAStubKeepsRealClassFlags(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
             TestConfig::loadFromXML(
@@ -5503,9 +5645,9 @@ final class StubTest extends DeferredAnalyzerTestCase
     }
 
     /**
-     * A stub that extends a class from an already scanned real file forces its rescan during stub registration.
+     * A stub that extends a class from an already scanned real file forces its rescan before the stubs are registered.
      */
-    public function testRealFileRescannedDuringStubRegistrationKeepsItsTrivialConstructor(): void
+    public function testRealFileRescannedForAStubKeepsItsTrivialConstructor(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
             TestConfig::loadFromXML(
@@ -5535,6 +5677,108 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
         $this->assertFalse($constructor->stubbed);
         $this->assertSame(Capabilities::WRITE_THIS_PROPS, $constructor->capabilities);
+    }
+
+    /**
+     * Composer finds the file of the class only through what the class inherits from, which only the stub names
+     */
+    #[DataProvider('providerStubOfAClassNothingNamedBefore')]
+    public function testStubOfAClassNothingNamedBefore(string $stub, string $inherited, bool $preload_classes): void
+    {
+        $config = TestConfig::loadFromXML(
+            dirname(__DIR__),
+            '<?xml version="1.0"?>
+            <psalm errorLevel="1">
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+
+                <stubs>
+                    <file
+                        name="tests/fixtures/stubs/' . $stub . '"
+                        preloadClasses="' . ($preload_classes ? 'true' : 'false') . '"
+                    />
+                </stubs>
+            </psalm>',
+        );
+        assert($config instanceof TestConfig);
+        $config->composer_files = [$inherited => dirname(__DIR__) . '/tests/fixtures/stub_dependency/Cache.php'];
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig($config);
+        $config->visitPreloadedStubFiles($this->project_analyzer->getCodebase());
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile($file_path, '<?php $declared = \StubDependency\Cache::declared();');
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertContextVars(['$declared===' => 'non-empty-string'], $context);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, bool}>
+     * @psalm-pure
+     */
+    public static function providerStubOfAClassNothingNamedBefore(): iterable
+    {
+        yield 'interface' => ['stub_next_to_interface.phpstub', 'StubDependency\Contract', false];
+        yield 'preloaded parent' => ['stub_next_to_parent.phpstub', 'StubDependency\Store', true];
+    }
+
+    public function testClassNextToItsParentInAProjectFileWinsOverItsStub(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm errorLevel="1">
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/stub_next_to_parent.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        // a file of the project this run doesn't analyze is scanned shallowly, like a library
+        $this->addFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Cache.php',
+            '<?php
+                namespace StubDependency;
+
+                abstract class Store {}
+
+                class Cache extends Store { public static function declared(): string { return "a"; } }',
+        );
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, '<?php $declared = \StubDependency\Cache::declared();');
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertContextVars(['$declared===' => 'string'], $context);
+    }
+
+    /**
+     * The config checks the stubs it names, but not those of a plugin
+     */
+    public function testStubOfAPluginThatDoesNotExistIsSkipped(): void
+    {
+        $config = new TestConfig();
+        $config->addStubFile((string) getcwd() . DIRECTORY_SEPARATOR . 'missing.phpstub');
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig($config);
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, '<?php $length = strlen("a");');
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertArrayHasKey('$length', $context->vars_in_scope);
     }
 
     /**
@@ -5623,6 +5867,7 @@ final class StubTest extends DeferredAnalyzerTestCase
                     </stubs>
                 </psalm>',
             ),
+            '8.1',
         );
 
         $file_path = (string) getcwd() . '/src/somefile.php';
