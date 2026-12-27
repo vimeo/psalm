@@ -89,6 +89,16 @@ final class TernaryAnalyzer
                 ? clone $context
                 : null;
 
+            // `!$array` and `empty($array)` don't give the array they compare
+            if ($stmt->if === null
+                && $stmt->else instanceof PhpParser\Node\Expr\Array_
+                && $stmt->else->items === []
+                && !$stmt->cond instanceof PhpParser\Node\Expr\BooleanNot
+                && !$stmt->cond instanceof PhpParser\Node\Expr\Empty_
+            ) {
+                $stmt->cond->setAttribute(ExpressionAnalyzer::REPLACED_BY_EMPTY_ARRAY_ATTRIBUTE, true);
+            }
+
             $if_conditional_scope = IfConditionalAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt->cond,
