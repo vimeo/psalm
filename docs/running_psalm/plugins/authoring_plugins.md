@@ -119,6 +119,22 @@ class SomePlugin implements \Psalm\Plugin\EventHandler\AfterStatementAnalysisInt
 
 The answers of plugins come before Psalm's own (`sprintf`, `DateTime::format()`, …), in the order the plugins register their providers; a provider that returns `null` leaves the answer to the next one. A return type or parameter provider for a builtin only replaces its types: Psalm still reports the issues of the call and follows its taints.
 
+A return type provider may not be called: an earlier plugin may have given the type. Report issues from `AfterEveryFunctionCallAnalysisInterface` instead, which is called for every call:
+
+```php
+public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
+{
+    return Type::getNonEmptyString(); // only the type
+}
+
+public static function afterEveryFunctionCallAnalysis(AfterEveryFunctionCallAnalysisEvent $event): void
+{
+    if ($event->getFunctionId() === 'my_function') {
+        IssueBuffer::maybeAdd(/* ... */); // whoever gives the type
+    }
+}
+```
+
 Here are a couple of example plugins:
  - [StringChecker](https://github.com/vimeo/psalm/blob/master/examples/plugins/StringChecker.php) - checks class references in strings
  - [PreventFloatAssignmentChecker](https://github.com/vimeo/psalm/blob/master/examples/plugins/PreventFloatAssignmentChecker.php) - prevents assignment to floats

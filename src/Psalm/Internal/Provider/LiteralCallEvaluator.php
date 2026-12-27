@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider;
 
 use Error;
+use Override;
 use PhpParser;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
@@ -32,42 +33,45 @@ use function strlen;
  *
  * @internal
  */
-final class LiteralCallEvaluator
+final class LiteralCallEvaluator implements TypeOnlyReturnTypeProviderInterface
 {
     /**
      * Only functions whose result depends neither on the locale nor on the PHP version or platform running Psalm. Those
      * depending on the analysed version or able to return a long string are checked in isPredictable().
      *
-     * sprintf() and version_compare() have their own provider, which calls evaluate().
+     * sprintf() and version_compare() have their own provider, which calls getFunctionReturnType().
      */
     private const FUNCTIONS = [
-        'abs' => true,
-        'bin2hex' => true,
-        'ceil' => true,
-        'decbin' => true,
-        'dechex' => true,
-        'decoct' => true,
-        'floor' => true,
-        'intdiv' => true,
-        'lcfirst' => true,
-        'sqrt' => true,
-        'str_pad' => true,
-        'str_repeat' => true,
-        'strrev' => true,
-        'substr' => true,
-        'ucfirst' => true,
-        'ucwords' => true,
+        'abs',
+        'bin2hex',
+        'ceil',
+        'decbin',
+        'dechex',
+        'decoct',
+        'floor',
+        'intdiv',
+        'lcfirst',
+        'sqrt',
+        'str_pad',
+        'str_repeat',
+        'strrev',
+        'substr',
+        'ucfirst',
+        'ucwords',
     ];
 
     /**
+     * @return array<lowercase-string>
      * @psalm-pure
      */
-    public static function has(string $function_id): bool
+    #[Override]
+    public static function getFunctionIds(): array
     {
-        return isset(self::FUNCTIONS[$function_id]);
+        return self::FUNCTIONS;
     }
 
-    public static function evaluate(FunctionReturnTypeProviderEvent $event): ?Union
+    #[Override]
+    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
     {
         $node_type_provider = $event->getStatementsSource()->getNodeTypeProvider();
         $context = $event->getContext();

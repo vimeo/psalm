@@ -2,25 +2,24 @@
 
 declare(strict_types=1);
 
-namespace Psalm\Internal\Provider\ReturnTypeProvider;
+namespace Psalm\Internal\Provider\CallEffects;
 
 use Override;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Provider\FunctionCallEffectsInterface;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
-use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
-use Psalm\Type\Union;
 
 use function array_unique;
 use function count;
@@ -34,7 +33,7 @@ use const SORT_STRING;
  *
  * @internal
  */
-final class ArrayUniqueReturnTypeProvider implements FunctionReturnTypeProviderInterface
+final class ArrayUniqueCallEffects implements FunctionCallEffectsInterface
 {
     /**
      * The value of `SORT_LOCALE_STRING`, which is deprecated since PHP 8.6: reading it would emit a deprecation.
@@ -54,18 +53,18 @@ final class ArrayUniqueReturnTypeProvider implements FunctionReturnTypeProviderI
     }
 
     #[Override]
-    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
+    public static function applyCallEffects(FunctionReturnTypeProviderEvent $event): array
     {
         $statements_source = $event->getStatementsSource();
         if (!$statements_source instanceof StatementsAnalyzer) {
-            return null;
+            return [];
         }
 
         $array_arg = null;
         $flags_arg = null;
         foreach ($event->getCallArgs() as $position => $call_arg) {
             if ($call_arg->unpack) {
-                return null;
+                return [];
             }
 
             $name = $call_arg->name?->toString();
@@ -77,7 +76,7 @@ final class ArrayUniqueReturnTypeProvider implements FunctionReturnTypeProviderI
         }
 
         if ($array_arg === null) {
-            return null;
+            return [];
         }
 
         if ($flags_arg !== null) {
@@ -92,13 +91,13 @@ final class ArrayUniqueReturnTypeProvider implements FunctionReturnTypeProviderI
                 || ($flags_type->getSingleIntLiteral()->value !== SORT_STRING
                     && $flags_type->getSingleIntLiteral()->value !== self::SORT_LOCALE_STRING)
             ) {
-                return null;
+                return [];
             }
         }
 
         $array_type = $statements_source->node_data->getType($array_arg->value);
         if (!$array_type) {
-            return null;
+            return [];
         }
 
         $codebase = $statements_source->getCodebase();
@@ -131,7 +130,7 @@ final class ArrayUniqueReturnTypeProvider implements FunctionReturnTypeProviderI
         }
 
         if ($bad_values === []) {
-            return null;
+            return [];
         }
 
         $message = 'Argument 1 of array_unique has the values ' . $array_type->getId() . ', and ' . ($other_values
@@ -148,7 +147,7 @@ final class ArrayUniqueReturnTypeProvider implements FunctionReturnTypeProviderI
             $statements_source->getSuppressedIssues(),
         );
 
-        return null;
+        return [];
     }
 
     private static function isObjectWithoutToString(Codebase $codebase, Atomic $atomic): bool

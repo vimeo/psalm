@@ -33,16 +33,18 @@ final class MethodReturnTypeProvider
 
     public function __construct()
     {
-        $this->registerClass(DomNodeAppendChild::class);
-        $this->registerClass(ImagickPixelColorReturnTypeProvider::class);
-        $this->registerClass(PdoStatementReturnTypeProvider::class);
-        $this->registerClass(ClosureReturnTypeProvider::class);
-        $this->registerClass(DateTimeFormatReturnTypeProvider::class);
-        $this->registerClass(DateTimeModifyReturnTypeProvider::class);
-        $this->registerClass(ReflectionReferenceReturnTypeProvider::class);
-        $this->registerClass(GeneratorGetReturnReturnTypeProvider::class);
-
-        $this->markHandlersAsOwn();
+        foreach ([
+            DomNodeAppendChild::class,
+            ImagickPixelColorReturnTypeProvider::class,
+            PdoStatementReturnTypeProvider::class,
+            ClosureReturnTypeProvider::class,
+            DateTimeFormatReturnTypeProvider::class,
+            DateTimeModifyReturnTypeProvider::class,
+            ReflectionReferenceReturnTypeProvider::class,
+            GeneratorGetReturnReturnTypeProvider::class,
+        ] as $class) {
+            $this->registerOwnHandler($class::getClassLikeNames(), $class::getMethodReturnType(...));
+        }
     }
 
     /**

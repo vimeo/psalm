@@ -28,10 +28,12 @@ final class MethodParamsProvider
 
     public function __construct()
     {
-        $this->registerClass(PdoStatementSetFetchMode::class);
-        $this->registerClass(FfiPreferRefParamsProvider::class);
-
-        $this->markHandlersAsOwn();
+        foreach ([
+            PdoStatementSetFetchMode::class,
+            FfiPreferRefParamsProvider::class,
+        ] as $class) {
+            $this->registerOwnHandler($class::getClassLikeNames(), $class::getMethodParams(...));
+        }
     }
 
     /**

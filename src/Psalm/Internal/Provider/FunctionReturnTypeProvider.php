@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider;
 
+use Closure;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Provider\CallEffects\ArrayUniqueCallEffects;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayChangeKeyCaseReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayChunkReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayColumnReturnTypeProvider;
@@ -33,7 +36,6 @@ use Psalm\Internal\Provider\ReturnTypeProvider\ArrayReverseReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArraySliceReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArraySpliceReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArraySumReturnTypeProvider;
-use Psalm\Internal\Provider\ReturnTypeProvider\ArrayUniqueReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayUserCompareDiffReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\BasenameReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\CountReturnTypeProvider;
@@ -96,83 +98,122 @@ final class FunctionReturnTypeProvider
     /** @use HookHandlersTrait<FunctionReturnTypeProviderEvent, ?Union> */
     use HookHandlersTrait;
 
+    /** @var array<lowercase-string, list<Closure(FunctionReturnTypeProviderEvent): array<string, DataFlowNode>>> */
+    private array $call_effects = [];
+
+    /**
+     * The functions with a provider of Psalm's own that also reports issues or adds data flow: it is asked even when a
+     * plugin gives the type, until these are moved to a FunctionCallEffectsInterface
+     *
+     * @var array<lowercase-string, true>
+     */
+    private array $mixed_functions = [];
+
     public function __construct()
     {
-        $this->registerClass(ArrayChangeKeyCaseReturnTypeProvider::class);
-        $this->registerClass(ArrayChunkReturnTypeProvider::class);
-        $this->registerClass(ArrayColumnReturnTypeProvider::class);
-        $this->registerClass(ArrayCombineReturnTypeProvider::class);
-        $this->registerClass(ArrayFilterReturnTypeProvider::class);
-        $this->registerClass(ArrayFlipReturnTypeProvider::class);
-        $this->registerClass(ArrayFindReturnTypeProvider::class);
-        $this->registerClass(ArrayFirstLastReturnTypeProvider::class);
-        $this->registerClass(ArrayIntersectKeyReturnTypeProvider::class);
-        $this->registerClass(ArrayDiffKeyReturnTypeProvider::class);
-        $this->registerClass(ArrayKeyFirstLastReturnTypeProvider::class);
-        $this->registerClass(ArrayKeysValuesReturnTypeProvider::class);
-        $this->registerClass(ArrayMapReturnTypeProvider::class);
-        $this->registerClass(ArrayMergeReturnTypeProvider::class);
-        $this->registerClass(ArrayPadReturnTypeProvider::class);
-        $this->registerClass(ArrayPointerAdjustmentReturnTypeProvider::class);
-        $this->registerClass(ArrayPopReturnTypeProvider::class);
-        $this->registerClass(ArrayRandReturnTypeProvider::class);
-        $this->registerClass(ArrayReduceReturnTypeProvider::class);
-        $this->registerClass(ArrayReplaceRecursiveReturnTypeProvider::class);
-        $this->registerClass(ArraySliceReturnTypeProvider::class);
-        $this->registerClass(ArraySpliceReturnTypeProvider::class);
-        $this->registerClass(ArraySumReturnTypeProvider::class);
-        $this->registerClass(ArrayUserCompareDiffReturnTypeProvider::class);
-        $this->registerClass(ArrayReverseReturnTypeProvider::class);
-        $this->registerClass(ArrayUniqueReturnTypeProvider::class);
-        $this->registerClass(ArrayFillReturnTypeProvider::class);
-        $this->registerClass(ArrayFillKeysReturnTypeProvider::class);
-        $this->registerClass(FilterArrayReturnTypeProvider::class);
-        $this->registerClass(FilterInputReturnTypeProvider::class);
-        $this->registerClass(FilterVarReturnTypeProvider::class);
-        $this->registerClass(IteratorToArrayReturnTypeProvider::class);
-        $this->registerClass(ScalarCastFunctionReturnTypeProvider::class);
-        $this->registerClass(ParseUrlReturnTypeProvider::class);
-        $this->registerClass(PropertyExistsReturnTypeProvider::class);
-        $this->registerClass(StrReplaceReturnTypeProvider::class);
-        $this->registerClass(StrlenReturnTypeProvider::class);
-        $this->registerClass(StrtolowerReturnTypeProvider::class);
-        $this->registerClass(StrTrReturnTypeProvider::class);
-        $this->registerClass(StrvalReturnTypeProvider::class);
-        $this->registerClass(TrimReturnTypeProvider::class);
-        $this->registerClass(UnpackReturnTypeProvider::class);
-        $this->registerClass(VersionCompareReturnTypeProvider::class);
-        $this->registerClass(MktimeReturnTypeProvider::class);
-        $this->registerClass(StrtotimeReturnTypeProvider::class);
-        $this->registerClass(BasenameReturnTypeProvider::class);
-        $this->registerClass(DirnameReturnTypeProvider::class);
-        $this->registerClass(DateCreateReturnTypeProvider::class);
-        $this->registerClass(GetObjectVarsReturnTypeProvider::class);
-        $this->registerClass(GetClassMethodsReturnTypeProvider::class);
-        $this->registerClass(HexdecReturnTypeProvider::class);
-        $this->registerClass(HtmlSpecialCharsReturnTypeProvider::class);
-        $this->registerClass(ImplodeReturnTypeProvider::class);
-        $this->registerClass(MinMaxReturnTypeProvider::class);
-        $this->registerClass(TriggerErrorReturnTypeProvider::class);
-        $this->registerClass(RandReturnTypeProvider::class);
-        $this->registerClass(RangeReturnTypeProvider::class);
-        $this->registerClass(InArrayReturnTypeProvider::class);
-        $this->registerClass(RequestParseBodyReturnTypeProvider::class);
-        $this->registerClass(RoundReturnTypeProvider::class);
-        $this->registerClass(MbInternalEncodingReturnTypeProvider::class);
-        $this->registerClass(DateReturnTypeProvider::class);
-        $this->registerClass(PowReturnTypeProvider::class);
-        $this->registerClass(SprintfReturnTypeProvider::class);
-        $this->registerClass(CountReturnTypeProvider::class);
-        $this->registerClass(FgetcsvReturnTypeProvider::class);
-        $this->registerClass(GetCalledClassReturnTypeProvider::class);
-        $this->registerClass(GetParentClassReturnTypeProvider::class);
-        $this->registerClass(HrtimeReturnTypeProvider::class);
-        $this->registerClass(CurlGetinfoReturnTypeProvider::class);
-        $this->registerClass(HashReturnTypeProvider::class);
-        $this->registerClass(MbStrtolowerReturnTypeProvider::class);
-        $this->registerClass(IniGetReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayChangeKeyCaseReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayChunkReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayColumnReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayCombineReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayFilterReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayFlipReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayFindReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayFirstLastReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayIntersectKeyReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayDiffKeyReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayKeyFirstLastReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayKeysValuesReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayMapReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayMergeReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayPadReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayPointerAdjustmentReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayPopReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayRandReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayReduceReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayReplaceRecursiveReturnTypeProvider::class);
+        $this->registerOwnClass(ArraySliceReturnTypeProvider::class);
+        $this->registerOwnClass(ArraySpliceReturnTypeProvider::class);
+        $this->registerOwnClass(ArraySumReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayUserCompareDiffReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayReverseReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayFillReturnTypeProvider::class);
+        $this->registerOwnClass(ArrayFillKeysReturnTypeProvider::class);
+        $this->registerOwnClass(FilterArrayReturnTypeProvider::class);
+        $this->registerOwnClass(FilterInputReturnTypeProvider::class);
+        $this->registerOwnClass(FilterVarReturnTypeProvider::class);
+        $this->registerOwnClass(IteratorToArrayReturnTypeProvider::class);
+        $this->registerOwnClass(ScalarCastFunctionReturnTypeProvider::class);
+        $this->registerOwnClass(ParseUrlReturnTypeProvider::class);
+        $this->registerOwnClass(PropertyExistsReturnTypeProvider::class);
+        $this->registerOwnClass(StrReplaceReturnTypeProvider::class);
+        $this->registerOwnClass(StrlenReturnTypeProvider::class);
+        $this->registerOwnClass(StrtolowerReturnTypeProvider::class);
+        $this->registerOwnClass(StrTrReturnTypeProvider::class);
+        $this->registerOwnClass(StrvalReturnTypeProvider::class);
+        $this->registerOwnClass(TrimReturnTypeProvider::class);
+        $this->registerOwnClass(UnpackReturnTypeProvider::class);
+        $this->registerOwnClass(VersionCompareReturnTypeProvider::class);
+        $this->registerOwnClass(MktimeReturnTypeProvider::class);
+        $this->registerOwnClass(StrtotimeReturnTypeProvider::class);
+        $this->registerOwnClass(BasenameReturnTypeProvider::class);
+        $this->registerOwnClass(DirnameReturnTypeProvider::class);
+        $this->registerOwnClass(DateCreateReturnTypeProvider::class);
+        $this->registerOwnClass(GetObjectVarsReturnTypeProvider::class);
+        $this->registerOwnClass(GetClassMethodsReturnTypeProvider::class);
+        $this->registerOwnClass(HexdecReturnTypeProvider::class);
+        $this->registerOwnClass(HtmlSpecialCharsReturnTypeProvider::class);
+        $this->registerOwnClass(ImplodeReturnTypeProvider::class);
+        $this->registerOwnClass(MinMaxReturnTypeProvider::class);
+        $this->registerOwnClass(TriggerErrorReturnTypeProvider::class);
+        $this->registerOwnClass(RandReturnTypeProvider::class);
+        $this->registerOwnClass(RangeReturnTypeProvider::class);
+        $this->registerOwnClass(InArrayReturnTypeProvider::class);
+        $this->registerOwnClass(RequestParseBodyReturnTypeProvider::class);
+        $this->registerOwnClass(RoundReturnTypeProvider::class);
+        $this->registerOwnClass(MbInternalEncodingReturnTypeProvider::class);
+        $this->registerOwnClass(DateReturnTypeProvider::class);
+        $this->registerOwnClass(PowReturnTypeProvider::class);
+        $this->registerOwnClass(SprintfReturnTypeProvider::class);
+        $this->registerOwnClass(CountReturnTypeProvider::class);
+        $this->registerOwnClass(FgetcsvReturnTypeProvider::class);
+        $this->registerOwnClass(GetCalledClassReturnTypeProvider::class);
+        $this->registerOwnClass(GetParentClassReturnTypeProvider::class);
+        $this->registerOwnClass(HrtimeReturnTypeProvider::class);
+        $this->registerOwnClass(CurlGetinfoReturnTypeProvider::class);
+        $this->registerOwnClass(HashReturnTypeProvider::class);
+        $this->registerOwnClass(MbStrtolowerReturnTypeProvider::class);
+        $this->registerOwnClass(IniGetReturnTypeProvider::class);
+        $this->registerOwnClass(LiteralCallEvaluator::class);
 
-        $this->markHandlersAsOwn();
+        $this->registerCallEffects(ArrayUniqueCallEffects::class);
+        $this->registerCallEffects(SprintfReturnTypeProvider::class);
+        $this->registerCallEffects(StrReplaceReturnTypeProvider::class);
+        $this->registerCallEffects(StrTrReturnTypeProvider::class);
+    }
+
+    /**
+     * @param class-string<FunctionReturnTypeProviderInterface> $class
+     */
+    private function registerOwnClass(string $class): void
+    {
+        $function_ids = $class::getFunctionIds();
+        $this->registerOwnHandler($function_ids, $class::getFunctionReturnType(...));
+
+        if (!is_subclass_of($class, TypeOnlyReturnTypeProviderInterface::class, true)) {
+            foreach ($function_ids as $function_id) {
+                $this->mixed_functions[$function_id] = true;
+            }
+        }
+    }
+
+    /**
+     * @param class-string<FunctionCallEffectsInterface> $class
+     */
+    private function registerCallEffects(string $class): void
+    {
+        foreach ($class::getFunctionIds() as $function_id) {
+            $this->call_effects[$function_id][] = $class::applyCallEffects(...);
+        }
     }
 
     /**
@@ -195,7 +236,7 @@ final class FunctionReturnTypeProvider
         return isset($this->handlers[$function_id])
             || isset($this->own_handlers[$function_id])
             || isset($this->meta_handlers[$function_id])
-            || LiteralCallEvaluator::has($function_id);
+            || isset($this->call_effects[$function_id]);
     }
 
     /**
@@ -218,19 +259,24 @@ final class FunctionReturnTypeProvider
             $code_location,
         );
 
-        // Psalm's own provider also checks the call and adds its data flow, whoever gives the type
-        $own_type = $this->ask($this->own_handlers[$function_id] ?? [], $event);
-        $return_type = $this->ask($this->handlers[$function_id] ?? [], $event)
-            ?->addParentNodes($own_type->parent_nodes ?? [])
-            ?? $own_type
-            ?? $this->ask($this->meta_handlers[$function_id] ?? [], $event);
+        $return_nodes = [];
 
-        if ($return_type) {
-            return self::markProvidedType($statements_source, $stmt, $return_type);
+        foreach ($this->call_effects[$function_id] ?? [] as $apply_effects) {
+            $return_nodes += $apply_effects($event);
         }
 
-        // after the plugins, which can give these functions another return type
-        return LiteralCallEvaluator::has($function_id) ? LiteralCallEvaluator::evaluate($event) : null;
+        $return_type = $this->ask($this->handlers[$function_id] ?? [], $event);
+
+        if ($return_type === null || isset($this->mixed_functions[$function_id])) {
+            $own_type = $this->ask($this->own_handlers[$function_id] ?? [], $event);
+            $return_type = $return_type?->addParentNodes($own_type->parent_nodes ?? []) ?? $own_type;
+        }
+
+        $return_type ??= $this->ask($this->meta_handlers[$function_id] ?? [], $event);
+
+        return $return_type === null
+            ? null
+            : self::markProvidedType($statements_source, $stmt, $return_type->addParentNodes($return_nodes));
     }
 
     /**

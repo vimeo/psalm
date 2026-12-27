@@ -61,14 +61,16 @@ trait HookHandlersTrait
     }
 
     /**
-     * Called at the end of the constructor: the handlers registered so far are Psalm's own
-     *
-     * @psalm-capabilities read-props|write-this-props
+     * @param array<string> $names
+     * @param Closure(TEvent): TResult $handler
      */
-    private function markHandlersAsOwn(): void
+    private function registerOwnHandler(array $names, Closure $handler): void
     {
-        $this->own_handlers = $this->handlers;
-        $this->handlers = [];
+        $handler = self::wrapHandler($handler);
+
+        foreach ($names as $name) {
+            $this->own_handlers[strtolower($name)][] = $handler;
+        }
     }
 
     /**

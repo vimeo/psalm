@@ -28,12 +28,14 @@ final class FunctionParamsProvider
 
     public function __construct()
     {
-        $this->registerClass(ArrayFilterParamsProvider::class);
-        $this->registerClass(ArrayMultisortParamsProvider::class);
-        $this->registerClass(ArrayUArrayParamsProvider::class);
-        $this->registerClass(PregReplaceCallbackParamsProvider::class);
-
-        $this->markHandlersAsOwn();
+        foreach ([
+            ArrayFilterParamsProvider::class,
+            ArrayMultisortParamsProvider::class,
+            ArrayUArrayParamsProvider::class,
+            PregReplaceCallbackParamsProvider::class,
+        ] as $class) {
+            $this->registerOwnHandler($class::getFunctionIds(), $class::getFunctionParams(...));
+        }
     }
 
     /**

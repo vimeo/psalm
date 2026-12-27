@@ -5675,6 +5675,14 @@ final class PluginTest extends DeferredAnalyzerTestCase
             'sprintf',
             static fn(): Union => Type::getLowercaseString(),
         );
+        $codebase->functions->return_type_provider->registerClosure(
+            'str_replace',
+            static fn(): Union => Type::getLowercaseString(),
+        );
+        $codebase->functions->return_type_provider->registerClosure(
+            'array_unique',
+            static fn(): Union => Type::getList(Type::getObject()),
+        );
         $codebase->functions->params_provider->registerClosure('array_filter', static fn(): array => [
             new FunctionLikeParameter('array', false, Type::getArray(), Type::getArray(), is_optional: false),
             new FunctionLikeParameter('callback', false, Type::getMixed()),
@@ -5687,17 +5695,23 @@ final class PluginTest extends DeferredAnalyzerTestCase
             $file_path,
             '<?php
             $formatted = sprintf("%s %s", "a");
-            $filtered = array_filter([1], null, ARRAY_FILTER_USE_KEY);',
+            $filtered = array_filter([1], null, ARRAY_FILTER_USE_KEY);
+            $replaced = str_replace(["a", "b"], ["c"], "ab");
+            $unique = array_unique([new stdClass(), new stdClass()]);',
         );
 
         $context = new Context();
         $this->analyzeFile($file_path, $context);
 
         $this->assertSame('lowercase-string', $context->vars_in_scope['$formatted']->getId());
+        $this->assertSame('lowercase-string', $context->vars_in_scope['$replaced']->getId());
+        $this->assertSame('list<object>', $context->vars_in_scope['$unique']->getId());
 
         $messages = $this->getIssueMessages($file_path);
         $this->assertStringContainsString('Too few arguments for sprintf', $messages);
         $this->assertStringContainsString('The 3rd argument of array_filter is not used', $messages);
+        $this->assertStringContainsString('The replace array has fewer elements', $messages);
+        $this->assertStringContainsString('Argument 1 of array_unique has the values', $messages);
     }
 
     /**
@@ -5763,6 +5777,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             '<?php
             namespace PHPSTORM_META {
                 override(\array_shift(0), elementType(0));
+                override(\strrev(0), type(0));
                 override(\makeValue(0), type(0));
                 override(\makeOther(0), type(0));
             }',
@@ -5781,6 +5796,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
             $list = getList();
             $shifted = array_shift($list);
+            $reversed = strrev("abc");
             $value = makeValue(5);
             $other = makeOther(5);',
         );
@@ -5789,6 +5805,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, $context);
 
         $this->assertSame('int|null', $context->vars_in_scope['$shifted']->getId());
+        $this->assertSame("'cba'", $context->vars_in_scope['$reversed']->getId());
         $this->assertSame('5', $context->vars_in_scope['$value']->getId());
         $this->assertSame('lowercase-string', $context->vars_in_scope['$other']->getId());
     }
