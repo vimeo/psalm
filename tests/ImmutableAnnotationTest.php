@@ -714,7 +714,7 @@ final class ImmutableAnnotationTest extends TestCase
                         }
 
                         /** @psalm-capabilities read-props|write-this-props */
-                        public function __wakeup(): void {
+                        public function __WakeUp(): void {
                             $this->data = "woken up";
                         }
 
