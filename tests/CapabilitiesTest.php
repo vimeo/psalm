@@ -9323,6 +9323,73 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'The context is read-props but method Runner::run requires',
             ],
+            'staticMethodCallingAClosureHeldByAnObjectWritesTheThisOfTheClosure' => [
+                'code' => '<?php
+                    class Box {
+                        /** @param Closure[read-props|write-this-props](): void $callback */
+                        public function __construct(public readonly Closure $callback) {}
+                    }
+
+                    final class Runner {
+                        /** @psalm-external-mutation-free */
+                        public static function run(Box $box): void {
+                            ($box->callback)();
+                        }
+                    }
+
+                    final class A {
+                        public int $n = 0;
+
+                        /** @psalm-mutation-free */
+                        public function get(): int {
+                            Runner::run(new Box(function (): void {
+                                $this->n = 1;
+                            }));
+                            return $this->n;
+                        }
+                    }',
+                'error_message' => 'The context is read-props but method Runner::run requires',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'functionCallingAClosureHeldByAnObjectOfAnObjectWritesTheThisOfTheClosure' => [
+                'code' => '<?php
+                    class Box {
+                        /** @param Closure[read-props|write-this-props](): void $callback */
+                        public function __construct(public readonly Closure $callback) {}
+                    }
+
+                    final class ChildBox extends Box {}
+
+                    final class Parcel {
+                        public ?Parcel $next = null;
+
+                        /** @param list<ChildBox> $boxes */
+                        public function __construct(public readonly array $boxes) {}
+                    }
+
+                    /** @psalm-external-mutation-free */
+                    function run(Parcel $parcel): void {
+                        foreach ($parcel->boxes as $box) {
+                            ($box->callback)();
+                        }
+                    }
+
+                    final class A {
+                        public int $n = 0;
+
+                        /** @psalm-mutation-free */
+                        public function get(): int {
+                            run(new Parcel([new ChildBox(function (): void {
+                                $this->n = 1;
+                            })]));
+                            return $this->n;
+                        }
+                    }',
+                'error_message' => 'The context is read-props but function call on run requires',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'parentCallOfAnExternalMutationFreeMethodWritesThis' => [
                 'code' => '<?php
                     class A {
