@@ -5239,6 +5239,36 @@ final class UnusedCodeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'unusedConstructorWhenOnlyThatOfASiblingIsCalled' => [
+                'code' => '<?php
+                    interface Task {}
+
+                    final class Greet implements Task {
+                        public function __construct() {
+                            echo "hello";
+                        }
+                    }
+
+                    final class Leave implements Task {
+                        public function __construct() {
+                            echo "bye";
+                        }
+                    }
+
+                    echo (new Greet())::class, Leave::class;',
+                'error_message' => 'Cannot find any calls to method Leave::__construct',
+            ],
+            'unusedConstructorOfAChildOfAnInternalClass' => [
+                'code' => '<?php
+                    final class Leave extends stdClass {
+                        public function __construct() {
+                            echo "bye";
+                        }
+                    }
+
+                    echo Leave::class;',
+                'error_message' => 'Cannot find any calls to method Leave::__construct',
+            ],
             'unusedPrivateConstructorWithABody' => [ // #10075
                 'code' => '<?php
                     final class Events {
