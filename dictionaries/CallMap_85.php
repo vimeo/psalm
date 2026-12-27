@@ -80032,6 +80032,7 @@ return array (
   ),
   'reflectionproperty::gethooks' => 
   array (
+    0 => 'array{get?: ReflectionMethod, set?: ReflectionMethod}',
     -1 => 'array<array-key, mixed>',
   ),
   'reflectionproperty::getmangledname' => 
