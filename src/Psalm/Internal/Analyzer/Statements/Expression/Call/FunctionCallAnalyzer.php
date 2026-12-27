@@ -1780,7 +1780,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 : !$function_call_info->function_exists;
 
             if ($function_is_missing) {
-                if ($args) {
+                if ($args !== []) {
                     ArgumentsAnalyzer::analyze(
                         $statements_analyzer,
                         $args,
@@ -3449,7 +3449,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context->references_in_scope = $op_references_in_scope;
         }
 
-        if ($changed_var_ids) {
+        if ($changed_var_ids !== []) {
             $simplified_clauses = AlgebraAnalyzer::removeReconciledClauses(
                 $simplified_clauses,
                 $changed_var_ids,
