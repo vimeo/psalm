@@ -1054,7 +1054,7 @@ final class AtomicPropertyFetchAnalyzer
             $property_class_storage->template_types ?: [],
         );
 
-        if ($template_types) {
+        if ($template_types !== []) {
             // what the class passes to the declaring class (`@extends Base<list<U>>`), with the arguments of the
             // object for its own templates
             $lhs_template_types = [];
@@ -1452,9 +1452,7 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        if ($relevant_enum_case_names === null) {
-            $relevant_enum_case_names = array_keys($class_storage->enum_cases);
-        }
+        $relevant_enum_case_names ??= array_keys($class_storage->enum_cases);
 
         $statements_analyzer->node_data->setType(
             $stmt,

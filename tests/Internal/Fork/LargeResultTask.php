@@ -17,9 +17,9 @@ use function substr;
  * @internal
  * @implements Task<string, void, void>
  */
-final class LargeResultTask implements Task
+final readonly class LargeResultTask implements Task
 {
-    public function __construct(private readonly int $length)
+    public function __construct(private int $length)
     {
     }
 

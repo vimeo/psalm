@@ -253,17 +253,13 @@ final class ProjectAnalyzer
         ?Progress $progress = null,
         ?Codebase $codebase = null,
     ) {
-        if ($progress === null) {
-            $progress = new VoidProgress();
-        }
+        $progress ??= new VoidProgress();
 
-        if ($codebase === null) {
-            $codebase = new Codebase(
-                $config,
-                $providers,
-                $progress,
-            );
-        }
+        $codebase ??= new Codebase(
+            $config,
+            $providers,
+            $progress,
+        );
 
         $this->parser_cache_provider = $providers->parser_cache_provider;
         $this->project_cache_provider = $providers->project_cache_provider;
@@ -552,16 +548,25 @@ final class ProjectAnalyzer
         );
     }
 
-    public function check(string $base_dir, bool $is_diff = false): void
+    /**
+     * @param ?array<string, string> $selected_files the project files of this run if not all: the others are not
+     *                                               scanned either, unless a file of the run needs them
+     */
+    public function check(string $base_dir, bool $is_diff = false, ?array $selected_files = null): void
     {
         if (!$base_dir) {
             throw new InvalidArgumentException('Cannot work with empty base_dir');
         }
 
         // in diff mode, the files that didn't change keep their results instead of being analysed
-        $this->codebase->analyzer->analyzes_part_of_the_project = $is_diff;
+        $this->codebase->analyzer->analyzes_part_of_the_project = $is_diff || $selected_files !== null;
 
         $this->startScan();
+
+        if ($selected_files !== null) {
+            $this->project_files = $selected_files;
+            $this->project_files_initialized = true;
+        }
         $project_files = $this->initProjectFiles();
         $this->initExtraFiles();
 
@@ -609,7 +614,7 @@ final class ProjectAnalyzer
             || $deleted_files === null
             || count($diff_files) > 200
         ) {
-            $this->full_run = true;
+            $this->full_run = $selected_files === null;
 
             $this->preloadForAnalysisWorkers(count($project_files));
 
@@ -639,7 +644,7 @@ final class ProjectAnalyzer
             }
             $this->codebase->analyzer->setFilesChangedSincePreviousRun($changed_files);
 
-            if ($diff_files) {
+            if ($diff_files !== []) {
                 // read before a scan replaces them
                 $previous_classlikes = $this->file_reference_provider->getClassLikesOfFiles(
                     array_diff($diff_files, $deleted_files),
@@ -654,7 +659,7 @@ final class ProjectAnalyzer
                         $this->file_reference_provider->getClassLikesOfFiles($deleted_files),
                     );
 
-                if ($deleted_file_referencing_nodes) {
+                if ($deleted_file_referencing_nodes !== []) {
                     $this->codebase->analyzer->invalidateNodes($deleted_file_referencing_nodes);
 
                     $file_list += $this->file_reference_provider->getFilesOfNodes(
@@ -666,7 +671,7 @@ final class ProjectAnalyzer
                 // strip out deleted files
                 $file_list = array_diff($file_list, $deleted_files);
 
-                if ($file_list) {
+                if ($file_list !== []) {
                     $this->preloadForAnalysisWorkers(count($file_list));
 
                     $this->loadSetup();
@@ -677,7 +682,7 @@ final class ProjectAnalyzer
                     $redeclared_referencing_nodes = $this->file_reference_provider
                         ->getNodesReferencingRedeclaredClassLikes($this->codebase, $previous_classlikes);
 
-                    if ($redeclared_referencing_nodes) {
+                    if ($redeclared_referencing_nodes !== []) {
                         $this->codebase->analyzer->invalidateNodes($redeclared_referencing_nodes);
 
                         // the code referencing a class-like missing in the previous run is in no file that references
@@ -690,7 +695,7 @@ final class ProjectAnalyzer
                             $file_list,
                         );
 
-                        if ($more_files) {
+                        if ($more_files !== []) {
                             $this->checkDiffFilesWithConfig($this->config, $more_files);
 
                             $this->codebase->scanFiles($this->scanThreads, 'scan.project');
@@ -714,7 +719,7 @@ final class ProjectAnalyzer
             $this,
             $this->threads,
             $this->codebase->alter_code,
-            true,
+            $selected_files === null,
         );
     }
 
@@ -1965,6 +1970,14 @@ final class ProjectAnalyzer
     private int $mutation_statements_bytes = 0;
 
     /**
+     * The last file whose statements alone take more than the budget, kept in addition to $mutation_statements: the
+     * larger the file, the longer it takes to read its statements again.
+     *
+     * @var array{string, list<Stmt>}|null
+     */
+    private ?array $large_mutation_statements = null;
+
+    /**
      * Files fetched once already. A file is only retained from its second fetch,
      * so files needed once never push out the ones needed again and again.
      *
@@ -1980,6 +1993,7 @@ final class ProjectAnalyzer
     {
         $this->mutation_statements = [];
         $this->mutation_statements_bytes = 0;
+        $this->large_mutation_statements = null;
         $this->mutation_statements_seen = [];
     }
 
@@ -2001,6 +2015,10 @@ final class ProjectAnalyzer
             return $entry[0];
         }
 
+        if ($this->large_mutation_statements !== null && $this->large_mutation_statements[0] === $file_path) {
+            return $this->large_mutation_statements[1];
+        }
+
         $memory_before = memory_get_usage();
         $stmts = $this->codebase->getStatementsForFile($file_path);
 
@@ -2018,6 +2036,8 @@ final class ProjectAnalyzer
         $bytes = max(1024, memory_get_usage() - $memory_before);
 
         if ($bytes > self::MUTATION_STATEMENTS_BUDGET) {
+            $this->large_mutation_statements = [$file_path, $stmts];
+
             return $stmts;
         }
 

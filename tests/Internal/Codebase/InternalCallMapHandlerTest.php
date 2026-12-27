@@ -48,9 +48,10 @@ use function json_encode;
 use function method_exists;
 use function preg_match;
 use function print_r;
+use function str_contains;
 use function str_ends_with;
+use function str_starts_with;
 use function strcmp;
-use function strncmp;
 use function strpos;
 use function substr;
 use function version_compare;
@@ -721,7 +722,7 @@ final class InternalCallMapHandlerTest extends TestCase
     private function getReflectionFunction(string $functionName): ?ReflectionFunctionAbstract
     {
         try {
-            if (strpos($functionName, '::') !== false) {
+            if (str_contains($functionName, '::')) {
                 if (PHP_VERSION_ID < 8_03_00) {
                     return new ReflectionMethod($functionName);
                 }
@@ -761,13 +762,13 @@ final class InternalCallMapHandlerTest extends TestCase
             ];
 
             do {
-                if (strncmp($normalizedKey, '...', 3) === 0) {
+                if (str_starts_with($normalizedKey, '...')) {
                     $normalizedEntry['variadic'] = true;
                     $normalizedKey = substr($normalizedKey, 3);
                     continue;
                 }
 
-                if (strncmp($normalizedKey, '&', 1) === 0) {
+                if (str_starts_with($normalizedKey, '&')) {
                     $normalizedEntry['byRef'] = true;
                     $normalizedKey = substr($normalizedKey, 1);
                     continue;

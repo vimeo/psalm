@@ -1295,7 +1295,7 @@ final class FunctionLikeNodeScanner
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_node a sub node, a list of them or a scalar */
-            $sub_node = $node->$name;
+            $sub_node = $node->{$name};
 
             /** @var mixed $item */
             foreach (is_array($sub_node) ? $sub_node : [$sub_node] as $item) {
@@ -1329,7 +1329,7 @@ final class FunctionLikeNodeScanner
 
             foreach ($node->getSubNodeNames() as $name) {
                 /** @var mixed $sub_node a sub node, a list of them or a scalar */
-                $sub_node = $node->$name;
+                $sub_node = $node->{$name};
                 $sub_nodes = [];
 
                 /** @var mixed $item */
@@ -1393,7 +1393,7 @@ final class FunctionLikeNodeScanner
                 : $param->type;
         }
 
-        if (!$assigned_properties) {
+        if ($assigned_properties === []) {
             return;
         }
 
@@ -1602,6 +1602,8 @@ final class FunctionLikeNodeScanner
             }
 
             $storage = $this->storage = new MethodStorage();
+            $storage->stubbed = $this->codebase->register_stub_files
+                && $this->codebase->scanner->isStubFile($this->file_path);
             $storage->defining_fqcln = '';
             $storage->is_static = $stmt->isStatic();
             $storage->final = $this->classlike_storage && $this->classlike_storage->final;

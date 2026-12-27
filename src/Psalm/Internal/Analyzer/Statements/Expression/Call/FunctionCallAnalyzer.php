@@ -782,7 +782,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 }
             }
 
-            if ($closure_types) {
+            if ($closure_types !== []) {
                 $stmt_type = TypeCombiner::combine($closure_types, $codebase);
             } else {
                 $stmt_type = Type::getClosure();
@@ -2063,6 +2063,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $template_types = self::getInferableTemplateTypes($storage->template_types ?? []);
 
+        [$generic, $template_types] = CallableTemplates::eraseLowerBounded(
+            $codebase,
+            new TClosure($storage->params, $storage->return_type),
+            $template_types,
+        );
+
         if ($template_types === []) {
             return [];
         }
@@ -2091,7 +2097,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             }
         }
 
-        $generic = new TClosure($storage->params, $storage->return_type, $callable->purity);
+        $generic = new TClosure($generic->params, $generic->return_type, $callable->purity);
 
         if ($purity_bounds !== []) {
             $generic = TemplateInferredTypeReplacer::replace(
@@ -2133,6 +2139,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $method_id,
             $codebase->methods->getStorage($method_id),
             $statements_analyzer,
+        );
+        [$closure, $method_template_types] = CallableTemplates::eraseLowerBounded(
+            $codebase,
+            $closure,
+            $method_template_types,
         );
 
         $template_types = self::getInferableTemplateTypes($method_template_types);
@@ -3132,7 +3143,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 }
             }
 
-            if ($invalid_function_call_types) {
+            if ($invalid_function_call_types !== []) {
                 $var_type_part = reset($invalid_function_call_types);
 
                 if ($has_valid_function_call_type) {
@@ -3404,7 +3415,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $changed_var_ids = [];
 
-        if ($assert_type_assertions) {
+        if ($assert_type_assertions !== []) {
             // while in an and, we allow scope to boil over to support
             // statements of the form if ($x && $x->foo())
             [$op_vars_in_scope, $op_references_in_scope] = Reconciler::reconcileKeyedTypes(

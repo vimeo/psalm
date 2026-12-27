@@ -19,10 +19,12 @@ use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\Comparator\LowerBoundProof;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PurityArguments;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateLowerBoundDeclaration;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
@@ -470,6 +472,33 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Reports a class, interface or trait internal to other code that $user_name extends, implements or uses
+     *
+     * @param array<string> $suppressed_issues
+     */
+    protected static function checkInternalInheritance(
+        ClassLikeStorage $inherited_storage,
+        string $inherited_name,
+        string $user_name,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        if (NamespaceAnalyzer::isWithinAny($user_name, $inherited_storage->internal)) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new InternalClass(
+                $inherited_name . ' is internal to ' . InternalClass::listToPhrase($inherited_storage->internal)
+                    . ' but called from ' . $user_name,
+                $code_location,
+                $inherited_name,
+            ),
+            $suppressed_issues,
+        );
+    }
+
+    /**
      * Reports a static member of the trait $fq_class_name accessed on the trait, and returns whether it is one
      */
     public static function checkTraitMemberAccess(
@@ -697,9 +726,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         ?ClassLikeNameOptions $options = null,
         bool $check_classes = true,
     ): ?bool {
-        if ($options === null) {
-            $options = new ClassLikeNameOptions();
-        }
+        $options ??= new ClassLikeNameOptions();
 
         $codebase = $statements_source->getCodebase();
         if ($fq_class_name === '') {
@@ -1192,8 +1219,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Reports the docblock issues found when the class-like was scanned, and the template defaults naming undefined
-     * classes or outside their bounds, which can only be checked once the codebase is populated.
+     * Reports the docblock issues found when the class-like was scanned, and the template defaults and lower bounds
+     * naming undefined classes or outside their bounds, which can only be checked once the codebase is populated.
      *
      * @param array<string> $suppressed_issues
      */
@@ -1224,6 +1251,15 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $storage->template_types ?? [],
             $storage->template_defaults,
             $storage->template_default_locations,
+            $storage->name,
+            $storage->parent_class,
+            $storage->name,
+            $suppressed_issues,
+        );
+
+        TemplateLowerBoundDeclaration::check(
+            $source,
+            $storage,
             $storage->name,
             $storage->parent_class,
             $storage->name,
@@ -1302,7 +1338,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if (!$mixins) {
+        if ($mixins === []) {
             return;
         }
 
@@ -1597,7 +1633,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             // a parent template left to its default is checked where the default is declared: any of them
             // when no arguments are written, else a type template past the written type arguments (type
             // templates come first, so $i is its position among them)
-            if (!$template_type->isMixed()
+            if ((!$template_type->isMixed() || isset($parent_storage->type_template_lower_bounds[$template_name]))
                 && !TemplateDefaults::isLeftToBound($extended_type, $template_type)
                 && !(isset($parent_storage->template_defaults[$template_name])
                     && ($given_param_count === 0
@@ -1809,17 +1845,17 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $storage->final,
         );
 
-        $lower_bound = $parent_storage->template_lower_bounds[$template_name] ?? null;
+        $problem = self::getTemplateBoundProblem(
+            $codebase,
+            $parent_storage,
+            $template_name,
+            $parent_storage->name,
+            $storage,
+            $bound,
+            $extended_type,
+        );
 
-        if (!UnionTypeComparator::isContainedBy($codebase, $extended_type, $bound)) {
-            $problem = ' expects type ' . $bound->getId() . ', type ';
-        } elseif ($lower_bound !== null
-            && Capabilities::isPurityType($extended_type)
-            && !Capabilities::allowsAnyOf(Capabilities::fromType($extended_type), $lower_bound)
-        ) {
-            // a purity template with a lower bound: the value must require at least that
-            $problem = ' must include at least ' . Capabilities::toString($lower_bound) . ', ';
-        } else {
+        if ($problem === null) {
             return;
         }
 
@@ -1830,6 +1866,47 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             ),
             $suppressed_issues,
         );
+    }
+
+    /**
+     * What a type argument of a template lacks to be within the bounds of the template, for the message of an issue:
+     * `expects type Animal, type int`
+     *
+     * @param ClassLikeStorage $class_storage the class whose template it is
+     * @param ClassLikeStorage $seen_from the class `static` in the lower bound is
+     */
+    public static function getTemplateBoundProblem(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $template_name,
+        string $defining_class,
+        ClassLikeStorage $seen_from,
+        Union $bound,
+        Union $type_argument,
+    ): ?string {
+        if (!UnionTypeComparator::isContainedBy($codebase, $type_argument, $bound)) {
+            return ' expects type ' . $bound->getId() . ', type ';
+        }
+
+        $required_capabilities = $class_storage->template_lower_bounds[$template_name] ?? null;
+
+        // a purity template with a lower bound: the value must require at least that
+        if ($required_capabilities !== null
+            && Capabilities::isPurityType($type_argument)
+            && !Capabilities::allowsAnyOf(Capabilities::fromType($type_argument), $required_capabilities)
+        ) {
+            return ' must include at least ' . Capabilities::toString($required_capabilities) . ', ';
+        }
+
+        $lower_bound = $codebase->type_template_lower_bounds->getForClass(
+            $defining_class,
+            $template_name,
+            $seen_from,
+        );
+
+        return $lower_bound !== null && !LowerBoundProof::isContainedBy($codebase, $lower_bound, $type_argument)
+            ? ' expects a supertype of ' . $lower_bound->getId() . ', type '
+            : null;
     }
 
     /**

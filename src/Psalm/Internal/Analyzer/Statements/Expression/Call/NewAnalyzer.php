@@ -37,6 +37,7 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateLowerBoundInference;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
@@ -117,7 +118,7 @@ final class NewAnalyzer extends CallAnalyzer
      * @return non-empty-list<array{string, string}>
      * @psalm-pure
      */
-    private static function getTemplatesGivenTo(
+    public static function getTemplatesGivenTo(
         string $fq_class_name,
         string $template_name,
         ?array $template_extended_params,
@@ -1645,7 +1646,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
 
             // A class string is always fully qualified, so "\Foo" and "Foo" name the same class
-            return ltrim($class_string->value, '\\');
+            return $statements_analyzer->codebase->classlikes->getUnAliasedName(ltrim($class_string->value, '\\'));
         }
 
         if ($stmt_class_type !== null && $stmt_class_type->parent_nodes !== []) {
@@ -1952,7 +1953,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
         }
 
-        return $new_types ? Type::combineUnionTypeArray($new_types, $codebase) : null;
+        return $new_types !== [] ? Type::combineUnionTypeArray($new_types, $codebase) : null;
     }
 
     /**
@@ -2501,6 +2502,31 @@ final class NewAnalyzer extends CallAnalyzer
             );
             $generic_param_type = null;
 
+            $type_lower_bound = $codebase->type_template_lower_bounds->getForClass(
+                array_key_first($base_type),
+                $template_name,
+                $storage,
+            );
+
+            // what the object is created with, also through a parent template an inherited constructor takes
+            // (`new Holder(1)` is a `Holder<1|Cat>`)
+            if ($type_lower_bound !== null) {
+                $type = TemplateLowerBoundInference::inferTemplate(
+                    $statements_analyzer,
+                    $type_lower_bound,
+                    self::getArgumentBounds($templates, $lower_bounds, $method_storage),
+                    self::getTemplateBounds($templates, $template_result->upper_bounds),
+                    isset($storage->template_defaults[$template_name], $unconstrainable_templates[$template_name]),
+                    $template_name,
+                    new CodeLocation($statements_analyzer, $stmt),
+                    $fq_class_name . '::__construct',
+                );
+
+                if ($type !== null && !isset($storage->template_contravariants[count($generic_param_types)])) {
+                    $lower_bounds[$template_name][$fq_class_name] = [new TemplateBound($type)];
+                }
+            }
+
             if (isset($storage->template_contravariants[count($generic_param_types)])) {
                 // a contravariant template is the most general type the arguments allow: what all of them let it
                 // take, the type an invariant argument pins it to (`Box<T>`) and the parameter of each callback, or
@@ -2518,7 +2544,7 @@ final class NewAnalyzer extends CallAnalyzer
                     }
                 }
 
-                if ($equality_bounds) {
+                if ($equality_bounds !== []) {
                     $generic_param_type = TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
                         $equality_bounds,
                         $codebase,

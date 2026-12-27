@@ -36,6 +36,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\TypeVisitor\DisjointShapeCollapser;
+use Psalm\Internal\TypeVisitor\ItemNodesGatherer;
 use Psalm\Issue\ImpurePropertyAssignment;
 use Psalm\Issue\InvalidArrayAssignment;
 use Psalm\IssueBuffer;
@@ -303,7 +304,7 @@ final class ArrayAssignmentAnalyzer
 
         $key_values = self::getDimKeyValues($statements_analyzer, $current_dim);
 
-        if ($key_values) {
+        if ($key_values !== []) {
             $new_child_type = self::updateTypeWithKeyValues(
                 $codebase,
                 $root_type,
@@ -422,6 +423,26 @@ final class ArrayAssignmentAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * For the first write under a key that is not known, which adds the nodes of the value to those of the other items.
+     * The next ones under this key start from the array before it, and a write under a known key adds to no other item:
+     * going through all the items for each of them would take a time growing with the square of their number
+     */
+    private static function gatherItemNodes(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Union $array_type,
+    ): Union {
+        if ($statements_analyzer->data_flow_graph) {
+            (new ItemNodesGatherer(
+                $statements_analyzer->data_flow_graph,
+                new CodeLocation($statements_analyzer, $stmt),
+            ))->traverse($array_type);
+        }
+
+        return $array_type;
     }
 
     /**
@@ -788,6 +809,10 @@ final class ArrayAssignmentAnalyzer
         );
         $new_child_type = self::withoutDisjointShapesOfAWrite($new_child_type, $array_type, $current_type);
 
+        if ($array_before_item_writes === null) {
+            $new_child_type = self::gatherItemNodes($statements_analyzer, $child_stmts[0], $new_child_type);
+        }
+
         self::rememberArrayBeforeItemWrites(
             $context,
             $item_var_id,
@@ -938,7 +963,7 @@ final class ArrayAssignmentAnalyzer
         [$array_before_item_writes, $array_type_id] = $context->arrays_before_item_writes[$item_var_id];
 
         return $array_type_id === $array_type->getId()
-            ? $array_before_item_writes->addParentNodes($array_type->parent_nodes)
+            ? $array_before_item_writes->setParentNodes($array_type->parent_nodes)
             : null;
     }
 
@@ -1052,7 +1077,7 @@ final class ArrayAssignmentAnalyzer
 
             if (count($key_values) === 1) {
                 $array_type = self::setItemOfKey($codebase, $array_type, $key_values[0], $item_type);
-            } elseif ($key_values) {
+            } elseif ($key_values !== []) {
                 $array_type = self::updateTypeWithKeyValues($codebase, $array_type, $item_type, $key_values);
             } else {
                 // the key the item is under, as an assignment to it has it
@@ -1115,7 +1140,7 @@ final class ArrayAssignmentAnalyzer
                         $graph->addPath(
                             $item_node,
                             $array_node,
-                            $key_values
+                            $key_values !== []
                                 ? 'arrayvalue-assignment-\'' . $key_values[0]->value . '\''
                                 : 'arrayvalue-assignment',
                         );
@@ -1241,7 +1266,7 @@ final class ArrayAssignmentAnalyzer
      */
     private static function addToItem(Union $item_type, array $keys, Union $type, Codebase $codebase): ?Union
     {
-        $new_item_type = $keys
+        $new_item_type = $keys !== []
             ? self::addToItemsUnderKeys($item_type, $keys, $type, $codebase)
             : Type::combineUnionTypes($item_type, $type, $codebase);
 
@@ -2442,7 +2467,7 @@ final class ArrayAssignmentAnalyzer
                         new CodeLocation($statements_analyzer, $expr->var),
                         $removed_taints,
                     );
-                } elseif ($key_values) {
+                } elseif ($key_values !== []) {
                     $value_graph->addPath(
                         $child_parent_node,
                         $parent_node,
@@ -3429,6 +3454,7 @@ final class ArrayAssignmentAnalyzer
             $new_child_type = self::writeItemOfChild(
                 $statements_analyzer,
                 $codebase,
+                $child_stmt,
                 $child_stmt_type,
                 $current_type,
                 $current_dim,
@@ -3446,6 +3472,7 @@ final class ArrayAssignmentAnalyzer
             $write_below = static function (Union $item_type) use (
                 $statements_analyzer,
                 $codebase,
+                $child_stmt,
                 $current_type,
                 $current_dim,
                 $is_nested,
@@ -3465,6 +3492,7 @@ final class ArrayAssignmentAnalyzer
                 $written_item_type = self::writeItemOfChild(
                     $statements_analyzer,
                     $codebase,
+                    $child_stmt,
                     $item_type,
                     $current_type,
                     $current_dim,
@@ -3561,7 +3589,7 @@ final class ArrayAssignmentAnalyzer
             return Type::getNull();
         }
 
-        if (!$key_values) {
+        if ($key_values === []) {
             return $item_type;
         }
 
@@ -3599,6 +3627,7 @@ final class ArrayAssignmentAnalyzer
     private static function writeItemOfChild(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
+        PhpParser\Node\Expr\ArrayDimFetch $child_stmt,
         Union $child_stmt_type,
         Union $current_type,
         ?PhpParser\Node\Expr $current_dim,
@@ -3613,7 +3642,7 @@ final class ArrayAssignmentAnalyzer
     ): Union {
         $key_values = self::getDimKeyValues($statements_analyzer, $current_dim);
 
-        if ($key_values) {
+        if ($key_values !== []) {
             return self::updateTypeWithKeyValues(
                 $codebase,
                 $child_stmt_type,
@@ -3697,6 +3726,10 @@ final class ArrayAssignmentAnalyzer
 
         if ($item_may_be_missing || $array_type->isNullable()) {
             $new_child_type = self::withAnArrayOfTheWrittenOffsetOnly($new_child_type, $array_assignment_type);
+        }
+
+        if ($array_before_item_writes === null) {
+            $new_child_type = self::gatherItemNodes($statements_analyzer, $child_stmt, $new_child_type);
         }
 
         self::rememberArrayBeforeItemWrites($context, $item_var_id, $array_var_id, $array_type, $new_child_type);

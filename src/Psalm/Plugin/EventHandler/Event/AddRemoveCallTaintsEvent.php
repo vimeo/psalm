@@ -17,18 +17,18 @@ use Psalm\Type\Union;
  * @psalm-immutable
  * @api
  */
-final class AddRemoveCallTaintsEvent
+final readonly class AddRemoveCallTaintsEvent
 {
     /**
      * @internal
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly Codebase $codebase,
-        private readonly string $function_id,
-        private readonly ?int $argument_offset,
-        private readonly ?Union $argument_type,
-        private readonly CodeLocation $code_location,
+        private Codebase $codebase,
+        private string $function_id,
+        private ?int $argument_offset,
+        private ?Union $argument_type,
+        private CodeLocation $code_location,
     ) {
     }
 

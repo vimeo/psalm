@@ -12,6 +12,7 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Issue\DeprecatedInterface;
 use Psalm\Issue\ParseError;
 use Psalm\Issue\UndefinedInterface;
 use Psalm\IssueBuffer;
@@ -136,6 +137,27 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                     $suppressed_issues,
                 );
             }
+
+            if ($extended_interface_storage->deprecated
+                || $codebase->classlikes->isDeprecatedAlias($extended_interface_name)
+            ) {
+                IssueBuffer::maybeAdd(
+                    new DeprecatedInterface(
+                        $extended_interface_name . ' is marked deprecated',
+                        $code_location,
+                        $extended_interface_name,
+                    ),
+                    $suppressed_issues,
+                );
+            }
+
+            self::checkInternalInheritance(
+                $extended_interface_storage,
+                $extended_interface_name,
+                $fq_interface_name,
+                $code_location,
+                $suppressed_issues,
+            );
 
             if ($codebase->store_node_types && $extended_interface_name) {
                 $bounds = $parent_reference_location->getSelectionBounds();
