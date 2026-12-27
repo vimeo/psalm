@@ -5709,6 +5709,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         yield 'strtr' => ['echo strtr((string) $_GET["x"], "a", "b");'];
         yield 'filter_var' => ['echo filter_var((string) $_GET["x"], FILTER_DEFAULT);'];
         yield 'array_map' => ['echo array_map(fn(int $_): string => (string) $_GET["x"], [1])[0];'];
+        yield 'array_reduce' => ['echo array_reduce([1], fn(string $c, int $_): string => $c . (string) $_GET["x"], "");'];
         yield 'Closure::fromCallable' => [
             '/** @psalm-taint-specialize */
             final class Page {
@@ -5731,6 +5732,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $provider->registerClosure('strtr', static fn(): Union => Type::getString());
         $provider->registerClosure('filter_var', static fn(): Union => Type::getString());
         $provider->registerClosure('array_map', static fn(): Union => Type::getList(Type::getString()));
+        $provider->registerClosure('array_reduce', static fn(): Union => Type::getString());
         $codebase->methods->return_type_provider->registerClosure(
             'Closure',
             static fn(MethodReturnTypeProviderEvent $event): ?Union
