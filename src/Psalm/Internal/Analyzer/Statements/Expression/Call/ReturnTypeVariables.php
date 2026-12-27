@@ -124,8 +124,8 @@ final class ReturnTypeVariables
     }
 
     /**
-     * The class of the returned object: for `static<R>`, the class that declares the called method, whose templates the
-     * type arguments are
+     * The class of the returned object: for `static<R>`, the class the called method appears in (the one using the
+     * trait, for a method of a trait), whose templates the type arguments are
      *
      * @psalm-capabilities read-props
      */
