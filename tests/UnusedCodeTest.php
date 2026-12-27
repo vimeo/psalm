@@ -23,7 +23,7 @@ use function getcwd;
 use function ksort;
 use function preg_quote;
 use function sort;
-use function strpos;
+use function str_contains;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -44,10 +44,10 @@ final class UnusedCodeTest extends TestCase
      * @param array<string> $ignored_issues
      */
     #[DataProvider('providerValidCodeParse')]
-    public function testValidCode(string $code, array $ignored_issues = []): void
+    public function testValidCode(string $code, array $ignored_issues = [], string $php_version = '8.0'): void
     {
         $test_name = $this->getTestName();
-        if (strpos($test_name, 'SKIPPED-') !== false) {
+        if (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
@@ -58,7 +58,7 @@ final class UnusedCodeTest extends TestCase
             $code,
         );
 
-        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
 
         foreach ($ignored_issues as $error_level) {
             $this->project_analyzer->getCodebase()->config->setCustomErrorLevel($error_level, Config::REPORT_SUPPRESS);
@@ -81,7 +81,7 @@ final class UnusedCodeTest extends TestCase
         array $error_levels = [],
         ?string $php_version = null,
     ): void {
-        if (strpos($this->getTestName(), 'SKIPPED-') !== false) {
+        if (str_contains($this->getTestName(), 'SKIPPED-')) {
             $this->markTestSkipped();
         }
 
@@ -1867,7 +1867,7 @@ final class UnusedCodeTest extends TestCase
     }
 
     /**
-     * @return array<string, array{code:string, ignored_issues?: list<string>}>
+     * @return array<string, array{code:string, ignored_issues?: list<string>, php_version?: string}>
      * @psalm-pure
      */
     public static function providerValidCodeParse(): array
@@ -2120,6 +2120,7 @@ final class UnusedCodeTest extends TestCase
                         echo $callable !== null ? "set" : "unset";
                     }',
                 'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.1',
             ],
             'classExistsGuardedStaticCallUsesItsArguments' => [
                 'code' => '<?php
@@ -3005,6 +3006,47 @@ final class UnusedCodeTest extends TestCase
                     }
 
                     takesUnion([C::class, "foo"]);',
+            ],
+            'returnValueOfAMethodNamedByACallableIsUsed' => [
+                'code' => '<?php
+                    final class A {
+                        public static function toMixed(): string { return "a"; }
+                        public static function echoed(): string { return "b"; }
+                        public function onObject(): string { return "c"; }
+                        public static function asString(): string { return "d"; }
+                        public static function stored(): string { return "e"; }
+
+                        public function register(): void {
+                            route([$this, "hidden"]);
+                        }
+
+                        private function hidden(): string { return "f"; }
+                    }
+
+                    interface Worker {
+                        public function work(): string;
+                    }
+
+                    final class Job implements Worker {
+                        public function work(): string { return "g"; }
+                    }
+
+                    /** @param mixed $action */
+                    function route($action): void { echo gettype($action); }
+
+                    /** @param callable(): string $action */
+                    function run(callable $action): void { echo $action(); }
+
+                    function dispatch(Worker $worker): void { route([$worker, "work"]); }
+
+                    route([A::class, "toMixed"]);
+                    run([A::class, "echoed"]);
+                    route([new A, "onObject"]);
+                    route("A::asString");
+                    $callable = [A::class, "stored"];
+                    route($callable);
+                    (new A)->register();
+                    dispatch(new Job);',
             ],
             'plainArrayForArrayOrCallableParam' => [
                 'code' => '<?php
@@ -4603,6 +4645,8 @@ final class UnusedCodeTest extends TestCase
 
                     $make = Factory::make(...);
                     echo $make("x");',
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'callStaticReachedByPseudoStaticFirstClassCallableIsUsed' => [
                 'code' => '<?php
@@ -4618,6 +4662,8 @@ final class UnusedCodeTest extends TestCase
 
                     $make = Factory::make(...);
                     echo $make("x");',
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'callStaticReachedByLiteralNameFirstClassCallableIsUsed' => [
                 'code' => '<?php
@@ -4632,6 +4678,8 @@ final class UnusedCodeTest extends TestCase
                     $name = "make";
                     $make = Factory::$name(...);
                     $make("x");',
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'callStaticReachedByPrivateAndProtectedMethodCallsFromOutsideIsUsed' => [
                 'code' => '<?php
@@ -4738,6 +4786,8 @@ final class UnusedCodeTest extends TestCase
 
                     Factory::run();
                     (new Factory())->other();',
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'callStaticReachedFromParentInstanceMethodWherePossiblyNotInstanceIsUsed' => [
                 'code' => '<?php
@@ -5046,6 +5096,8 @@ final class UnusedCodeTest extends TestCase
 
                     $foo = new Foo(" foo ");
                     echo $foo->foo;',
+                'ignored_issues' => [],
+                'php_version' => '8.4',
             ],
             'privateMethodOnlyCalledFromPropertyHook' => [
                 'code' => '<?php
@@ -5056,6 +5108,8 @@ final class UnusedCodeTest extends TestCase
                         private function compute(): string { return "a"; }
                     }
                     echo (new Foo())->name;',
+                'ignored_issues' => [],
+                'php_version' => '8.4',
             ],
             'returnValueOfAnInheritedMethodIsUsedThroughTheChild' => [
                 'code' => '<?php
@@ -5328,6 +5382,8 @@ final class UnusedCodeTest extends TestCase
                 'code' => '<?php
                     $callable = Nope::stat(...);',
                 'error_message' => 'UndefinedClass',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'classExistsGuardedStaticCallAnalysesItsArguments' => [
                 'code' => '<?php
@@ -6329,6 +6385,38 @@ final class UnusedCodeTest extends TestCase
                     $query->active();',
                 'error_message' => 'PossiblyUnusedReturnValue',
             ],
+            'returnValueDiscardedNextToAMethodNamedByACallableIsUnused' => [
+                'code' => '<?php
+                    final class A {
+                        public function passed(): string { return "a"; }
+                        public function discarded(): string { return "b"; }
+                    }
+
+                    /** @param mixed $action */
+                    function route($action): void { echo gettype($action); }
+
+                    route([new A, "passed"]);
+                    (new A)->discarded();',
+                'error_message' => 'PossiblyUnusedReturnValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:',
+            ],
+            'returnValueOfAPrivateMethodDiscardedNextToAMethodNamedByACallableIsUnused' => [
+                'code' => '<?php
+                    final class A {
+                        public function register(): void {
+                            route([$this, "passed"]);
+                            $this->discarded();
+                        }
+
+                        private function passed(): string { return "a"; }
+                        private function discarded(): string { return "b"; }
+                    }
+
+                    /** @param mixed $action */
+                    function route($action): void { echo gettype($action); }
+
+                    (new A)->register();',
+                'error_message' => 'UnusedReturnValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:',
+            ],
             'unusedInterfaceReturnValue' => [
                 'code' => '<?php
                     interface I {
@@ -6641,6 +6729,8 @@ final class UnusedCodeTest extends TestCase
                     $make = (new Child())->run();
                     $make("x");',
                 'error_message' => 'Cannot find any calls to method Base::__callStatic',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'callStaticNotReachedByNarrowedThisInParentInstanceMethodWithCall' => [
                 'code' => '<?php
@@ -6693,6 +6783,8 @@ final class UnusedCodeTest extends TestCase
 
                     (new Factory())->run();',
                 'error_message' => 'Cannot find any calls to method Factory::__callStatic',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'suppressOnTheConstructorDoesNotCoverADeclaredProperty' => [
                 'code' => '<?php

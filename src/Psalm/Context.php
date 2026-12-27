@@ -384,7 +384,8 @@ final class Context
     public array $negated_phantom_classes = [];
 
     /**
-     * A list of functions checked with function_exists
+     * The functions, and the methods whatever their class (`::method`, `::$` when their name isn't known), checked with
+     * function_exists, method_exists and is_callable
      *
      * @var array<lowercase-string,true>
      */
@@ -404,6 +405,15 @@ final class Context
      * @var array<string,bool>
      */
     public array $negated_phantom_files = [];
+
+    /**
+     * The files the code before this point included in this scope and in the same block: the variables they set are
+     * still there, while a branch, a loop or a try may forget them
+     *
+     * @internal
+     * @var array<string, true>
+     */
+    public array $included_files = [];
 
     /**
      * A list of clauses in Conjunctive Normal Form
@@ -675,6 +685,8 @@ final class Context
     {
         Perf\Collector::work('context.clones');
 
+        $this->included_files = [];
+
         if ($this->references_in_scope) {
             $this->vars_in_scope = self::copyVarsInScope($this->vars_in_scope);
         }
@@ -708,6 +720,20 @@ final class Context
         }
 
         return $copy;
+    }
+
+    /**
+     * A copy of the variables that writes through a reference don't change: a copied array shares its PHP references
+     * with the original
+     *
+     * @internal
+     * @param array<string, Union> $vars_in_scope
+     * @return array<string, Union>
+     * @psalm-pure
+     */
+    public static function copyVarsWithoutReferences(array $vars_in_scope): array
+    {
+        return array_map(static fn(Union $type): Union => $type, $vars_in_scope);
     }
 
     /**
@@ -1273,7 +1299,7 @@ final class Context
             $keys[] = $key;
         }
 
-        if (!$keys) {
+        if ($keys === []) {
             return;
         }
 
@@ -1369,7 +1395,7 @@ final class Context
             }
 
             $rebinding = self::findReferenceRebinding(
-                array_map(static fn(string $name): mixed => $node->$name, $node->getSubNodeNames()),
+                array_map(static fn(string $name): mixed => $node->{$name}, $node->getSubNodeNames()),
                 $var_id,
             );
 
@@ -1596,6 +1622,8 @@ final class Context
      */
     public function removePossibleReference(string $remove_var_id): void
     {
+        $had_references = $this->references_in_scope !== [];
+
         $this->detachReferencesTo($remove_var_id);
         if (isset($this->references_in_scope[$remove_var_id])) {
             $this->decrementReferenceCount($remove_var_id);
@@ -1608,6 +1636,12 @@ final class Context
             $this->references_in_scope[$remove_var_id],
             $this->references_to_external_scope[$remove_var_id],
         );
+
+        // another context may hold the PHP references of the variables too, and __clone() only separates the variables
+        // of a context with references
+        if ($had_references && $this->references_in_scope === []) {
+            $this->vars_in_scope = self::copyVarsWithoutReferences($this->vars_in_scope);
+        }
     }
 
     /**
@@ -1626,7 +1660,7 @@ final class Context
         $references = array_keys($this->references_in_scope, $var_id, true);
         unset($this->referenced_counts[$var_id]);
 
-        if (!$references) {
+        if ($references === []) {
             return;
         }
 
@@ -3051,7 +3085,7 @@ final class Context
             }
         }
 
-        if (!$vars_to_remove) {
+        if ($vars_to_remove === []) {
             return;
         }
 

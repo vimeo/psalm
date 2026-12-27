@@ -7,6 +7,10 @@ namespace Psalm\Tests\FileManipulation;
 use Override;
 use Psalm\Tests\TestConfig;
 
+use function array_map;
+use function implode;
+use function range;
+
 /**
  * @psalm-immutable
  */
@@ -52,6 +56,45 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
             ],
+            'addTheTypesOfPropertiesOnTheSameLine' => [
+                'input' => '<?php
+                    class A {
+                        public $a = 1; public $b = "x";
+                    }',
+                'output' => '<?php
+                    class A {
+                        public int $a = 1; public string $b = "x";
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addTheDocblocksOfPropertiesOnTheSameLine' => [
+                'input' => '<?php
+                    class A {
+                        public $z;
+                        public $a = 1; public $b = "x";
+                    }',
+                'output' => '<?php
+                    class A {
+                        public $z;
+
+                        /**
+                         * @var int
+                         *
+                         * @psalm-var 1
+                         */
+                        public $a = 1; /**
+                         * @var string
+                         *
+                         * @psalm-var \'x\'
+                         */
+                        public $b = "x";
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
             'addMissingUnionType56' => [
                 'input' => '<?php
                     class A {
@@ -83,6 +126,86 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                         }
                     }',
                 'php_version' => '5.6',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addAnArrayOfItsValuesForABigDefault' => [
+                'input' => '<?php
+                    class A {
+                        public $tags = [' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => $i", range(0, 100))) . '];
+
+                        public function reset(): void {
+                            $this->tags = null;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /**
+                         * @var int[]|null
+                         *
+                         * @psalm-var array<string, int>|null
+                         */
+                        public ?array $tags = [' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => $i", range(0, 100))) . '];
+
+                        public function reset(): void {
+                            $this->tags = null;
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addAnArrayOfItsValuesForABigDefault56' => [
+                'input' => '<?php
+                    class A {
+                        public $tags = [' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => $i", range(0, 100))) . '];
+
+                        public function reset(): void {
+                            $this->tags = null;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /**
+                         * @var int[]|null
+                         *
+                         * @psalm-var array<string, int>|null
+                         */
+                        public $tags = [' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => $i", range(0, 100))) . '];
+
+                        public function reset(): void {
+                            $this->tags = null;
+                        }
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addOnlyADocblockForABigArrayFromADocblock' => [
+                'input' => '<?php
+                    class A {
+                        public $tags;
+
+                        /** @param array{' . implode(', ', array_map(static fn(int $i): string => "t$i: int", range(0, 100))) . '} $tags */
+                        public function __construct($tags) {
+                            $this->tags = $tags;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /**
+                         * @var int[]
+                         *
+                         * @psalm-var array<string, int>
+                         */
+                        public $tags;
+
+                        /** @param array{' . implode(', ', array_map(static fn(int $i): string => "t$i: int", range(0, 100))) . '} $tags */
+                        public function __construct($tags) {
+                            $this->tags = $tags;
+                        }
+                    }',
+                'php_version' => '7.4',
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
             ],

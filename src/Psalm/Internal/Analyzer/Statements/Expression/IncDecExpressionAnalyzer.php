@@ -125,7 +125,13 @@ final class IncDecExpressionAnalyzer
                 $context,
             );
 
-            $result_type = $return_type ?? Type::getMixed();
+            $result_type = ArithmeticOpAnalyzer::withKindFromDocblock(
+                $return_type ?? Type::getMixed(),
+                $statements_analyzer->node_data,
+                $stmt->var,
+                $fake_right_expr,
+                $stmt,
+            );
             $statements_analyzer->node_data->setType($stmt, $result_type);
 
             BinaryOpAnalyzer::addDataFlow(

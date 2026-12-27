@@ -18,6 +18,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalysisResult;
+use Psalm\Internal\Analyzer\Statements\Expression\SyntaxVersionAnalyzer;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\PartialApplicationVisitor;
@@ -85,7 +86,7 @@ final class AttributesAnalyzer
         $appearing_non_repeatable_attributes = [];
         $has_delayed_target_validation = self::hasDelayedTargetValidation($source, $attribute_groups);
 
-        self::reportPlaceholders($source, $attribute_groups, $suppressed_issues);
+        self::reportArgumentErrors($source, $attribute_groups, $suppressed_issues);
 
         foreach (self::iterateAttributeNodes($attribute_groups) as $attribute) {
             $fq_attribute_name = ClassLikeAnalyzer::getFQCLNFromNameObject($attribute->name, $source->getAliases());
@@ -168,13 +169,13 @@ final class AttributesAnalyzer
     }
 
     /**
-     * Reports the argument placeholders PHP rejects in attributes, on every target (including those with no other
-     * attribute checks)
+     * Reports the argument placeholders PHP rejects in attributes, and `new` in the versions that reject it, on every
+     * target (including those with no other attribute checks)
      *
      * @param array<array-key, AttributeGroup> $attribute_groups
      * @param array<array-key, string> $suppressed_issues
      */
-    public static function reportPlaceholders(
+    public static function reportArgumentErrors(
         SourceAnalyzer $source,
         array $attribute_groups,
         array $suppressed_issues,
@@ -188,6 +189,11 @@ final class AttributesAnalyzer
                     ),
                     $suppressed_issues,
                 );
+            }
+
+            // PHP 7 reads an attribute as a comment
+            if ($source->getCodebase()->analysis_php_version_id >= 8_00_00) {
+                SyntaxVersionAnalyzer::analyzeInitializer($source, $attribute->args, $suppressed_issues);
             }
         }
     }

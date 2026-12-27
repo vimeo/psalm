@@ -23,12 +23,12 @@ use const SIGKILL;
  * @psalm-api
  * @implements Task<string, void, void>
  */
-final class ThrowOnBoomTask implements Task
+final readonly class ThrowOnBoomTask implements Task
 {
     /**
      * @psalm-mutation-free
      */
-    public function __construct(private readonly string $input)
+    public function __construct(private string $input)
     {
     }
 
