@@ -76,7 +76,6 @@ use function error_get_last;
 use function file_get_contents;
 use function file_put_contents;
 use function function_exists;
-use function get_class;
 use function getcwd;
 use function getenv;
 use function glob;
@@ -120,10 +119,10 @@ final class ConfigTest extends DeferredAnalyzerTestCase
     protected ProjectAnalyzer $project_analyzer;
 
     /** @var callable|null */
-    protected $original_error_handler = null;
+    private $original_error_handler = null;
 
     /** @var callable(Throwable):void|null */
-    protected $original_exception_handler = null;
+    private $original_exception_handler = null;
 
     #[Override]
     public static function setUpBeforeClass(): void
@@ -1811,10 +1810,6 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $all_possible_handlers = implode(
             ' ',
             array_map(
-                /**
-                 * @param string $issue_name
-                 * @return string
-                 */
                 static fn(string $issue_name): string => '<' . $issue_name . ' errorLevel="suppress" />' . "\n",
                 IssueHandler::getAllIssueTypes(),
             ),
@@ -5526,8 +5521,8 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         }
 
         self::assertContains($extension, $config->getFileExtensions());
-        self::assertSame(get_class($scannerMock), $config->getFiletypeScanners()[$extension] ?? null);
-        self::assertSame(get_class($analyzerMock), $config->getFiletypeAnalyzers()[$extension] ?? null);
+        self::assertSame($scannerMock::class, $config->getFiletypeScanners()[$extension] ?? null);
+        self::assertSame($analyzerMock::class, $config->getFiletypeAnalyzers()[$extension] ?? null);
         self::assertNull($expectedExceptionCode, 'Expected exception code was not thrown');
     }
 

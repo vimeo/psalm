@@ -48,6 +48,8 @@ use Psalm\Plugin\EventHandler\RemoveTaintsInterface;
 use Psalm\PluginRegistrationSocket;
 use Psalm\Type;
 use Psalm\Type\TaintKind;
+use Psalm\Type\TypeNode;
+use Psalm\Type\TypeVisitor;
 use Psalm\Type\Union;
 
 use function array_any;
@@ -63,6 +65,7 @@ use function array_map;
 use function array_unique;
 use function array_values;
 use function basename;
+use function count;
 use function explode;
 use function getcwd;
 use function implode;
@@ -71,6 +74,7 @@ use function ini_get;
 use function ini_set;
 use function is_string;
 use function ksort;
+use function max;
 use function memory_get_peak_usage;
 use function memory_get_usage;
 use function memory_reset_peak_usage;
@@ -120,6 +124,77 @@ final class TaintTest extends TestCase
         $this->analyzeFile('somefile.php', new Context(), false);
 
         $this->assertSame([], IssueBuffer::getIssuesData());
+    }
+
+    public function testUnsupportedArrayReferenceBindingDoesNotAffectUnusedVariableWithTaintAnalysis(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->getCodebase()->find_unused_variables = true;
+        $this->testConfig->setCustomErrorLevel('UnsupportedReferenceUsage', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @return "x"|"y" */
+                function key1(): string {
+                    return "x";
+                }
+
+                function f(): void {
+                    $a = ["x" => "y"];
+                    $r = &$a[key1()];
+                }',
+        );
+        $this->project_analyzer->trackTaintedInputs();
+        $this->analyzeFile('somefile.php', new Context(), false);
+
+        $issues = IssueBuffer::getIssuesData();
+        $unused_messages = [];
+        foreach ($issues as $file_issues) {
+            foreach ($file_issues as $issue) {
+                if ($issue->type === 'UnusedVariable') {
+                    $unused_messages[] = $issue->message;
+                }
+            }
+        }
+
+        $this->assertContains('$a is never referenced or the value is not used', $unused_messages);
+    }
+
+    public function testUnsupportedArrayReferenceBindingDoesNotChangeInferredPropertyTypeWithTaintAnalysis(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->testConfig->setCustomErrorLevel('UnsupportedReferenceUsage', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Bag {
+                    public $items = [];
+
+                    public function run(string $k): void {
+                        $r = &$this->items[trim($k)];
+                        $r = 1;
+                    }
+                }',
+        );
+        $this->project_analyzer->trackTaintedInputs();
+        $this->analyzeFile('somefile.php', new Context(), false);
+
+        $issues = IssueBuffer::getIssuesData();
+        $missing_property_messages = [];
+        foreach ($issues as $file_issues) {
+            foreach ($file_issues as $issue) {
+                if ($issue->type === 'MissingPropertyType') {
+                    $missing_property_messages[] = $issue->message;
+                }
+            }
+        }
+
+        $this->assertSame(
+            ['Property Bag::$items does not have a declared type - consider array'],
+            $missing_property_messages,
+        );
     }
 
     public function testTheResultOfAValidationRemovesTheTaintsOfTheValueValidated(): void
@@ -399,6 +474,33 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * The array before the first write under a key is kept for the next writes under it: with the nodes of all of them,
+     * the edges of the graph grow with the square of their number.
+     */
+    public function testManyWritesUnderAComputedKeyKeepOneNodeOfTheArray(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $code = "<?php\n\$k = \$_SERVER['argc'] . 'k';\n\$a = [];\n\$a[\$k]['first'] = \$_GET['x'];\n";
+        for ($i = 0; $i < 50; $i++) {
+            $code .= "\$a[\$k]['k$i'] = __DIR__ . '/File$i.php';\n";
+        }
+        $code .= "echo \$a[\$k]['first'];\n";
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->trackTaintedInputs();
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context, false);
+
+        self::assertCount(1, $context->vars_in_scope['$a']->parent_nodes);
+        self::assertContains(
+            'TaintedHtml',
+            array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($file_path)),
+        );
+    }
+
+    /**
      * A reference assignment used as an expression must retain the taint of the returned value.
      */
     public function testReturnedReferenceAssignmentExpressionPreservesTaint(): void
@@ -464,6 +566,111 @@ final class TaintTest extends TestCase
         }
 
         $this->analyzeFile($file_path, new Context(), false);
+    }
+
+    /**
+     * @return array<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function providerManyWritesToAnArray(): array
+    {
+        $cases = [];
+        foreach ([
+            'appendedValues' => '$a[] = ',
+            'appendedShapes' => '$a[] = [\'count\' => 1, \'path\' => ',
+            'nestedAppends' => '$a[\'group\'][] = ',
+            'unknownKeys' => '$a[$_SERVER[\'argc\'] . \'k\'] = ',
+        ] as $name => $write) {
+            $cases[$name] = [$write, false];
+            $cases[$name . 'WithUnusedVariables'] = [$write, true];
+        }
+
+        return $cases;
+    }
+
+    /**
+     * Each write makes a new type of the array: when each has the nodes of all the writes before it, the memory they
+     * take grows with the square of their number.
+     */
+    #[DataProvider('providerManyWritesToAnArray')]
+    public function testManyWritesToAnArrayGatherTheirNodes(string $write, bool $track_unused_variables): void
+    {
+        $this->testConfig->throw_exception = false;
+        $end = str_contains($write, '[\'count\'') ? '];' : ';';
+        $code = "<?php\n\$a = [];\n$write\$_GET['x'] . 'first'$end\n";
+        for ($i = 0; $i < 160; $i++) {
+            $code .= "{$write}__DIR__ . '/File$i.php'$end\n";
+        }
+        $code .= "echo json_encode(\$a, JSON_UNESCAPED_SLASHES);\n";
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->trackTaintedInputs();
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context, false);
+
+        $counter = new class extends TypeVisitor {
+            public int $max = 0;
+
+            /**
+             * @psalm-capabilities read-props|write-this-props|write-refs
+             */
+            #[Override]
+            protected function enterNode(TypeNode $type): ?int
+            {
+                if ($type instanceof Union) {
+                    $this->max = max($this->max, count($type->parent_nodes));
+                }
+
+                return null;
+            }
+        };
+        $counter->traverse($context->vars_in_scope['$a']);
+
+        self::assertGreaterThan(0, $counter->max);
+        self::assertLessThan(40, $counter->max);
+        self::assertContains(
+            'TaintedHtml',
+            array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($file_path)),
+        );
+    }
+
+    /**
+     * The nodes gathered in the block of an `if` are still there after it, next to the one they flow into: with all of
+     * them gathered in each block, the edges grow with the square of the number of blocks.
+     */
+    public function testWritesInBlocksDoNotGatherTheSameNodesAgain(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $code = "<?php\n\$x = (string) getenv('X');\n\$k = \$_SERVER['argc'] . 'k';\n\$a = [\$k => \$_GET['x']];\n";
+        for ($i = 0; $i < 160; $i++) {
+            $code .= "if (\$x === 'x$i') { \$a[\$k . '$i'] = __DIR__ . '/File$i.php'; }\n";
+        }
+        $code .= "echo implode(\$a);\n";
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->trackTaintedInputs();
+        $graph = $this->project_analyzer->getCodebase()->taint_flow_graph;
+        self::assertNotNull($graph);
+        $graph->keep_edges = true;
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $edges = 0;
+        foreach ($graph->summarizeEdges() as $nodes) {
+            $edges += count($nodes) - 1;
+        }
+
+        self::assertGreaterThan(160, $edges);
+        self::assertLessThan(20_000, $edges);
+        self::assertContains(
+            'TaintedHtml',
+            array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($file_path)),
+        );
     }
 
     /**
@@ -14308,6 +14515,42 @@ final class TaintTest extends TestCase
                     $array[$key] = (string) $_GET["value"];
                     echo (string) ($array["b"] ?? "");',
             ],
+            'taintFreeOtherKeyAfterUnsupportedReferenceBinding' => [
+                'code' => '<?php
+                    /** @return "x"|"y" */
+                    function key1(): string {
+                        return "x";
+                    }
+
+                    /** @param array<string, string> $a */
+                    function f(array $a): void {
+                        $a["x"] = (string) $_GET["x"];
+                        /** @psalm-suppress UnsupportedReferenceUsage */
+                        $r = &$a[key1()];
+                        echo strlen($r);
+                        echo $a["safe"] ?? "";
+                    }',
+            ],
+            'taintFreeOtherPropertyKeyAfterUnsupportedReferenceBinding' => [
+                'code' => '<?php
+                    /** @return "x"|"y" */
+                    function key1(): string {
+                        return "x";
+                    }
+
+                    final class Bag {
+                        /** @var array<string, string> */
+                        public array $items = [];
+
+                        public function run(): void {
+                            $this->items["x"] = (string) $_GET["x"];
+                            /** @psalm-suppress UnsupportedReferenceUsage */
+                            $r = &$this->items[key1()];
+                            echo strlen($r);
+                            echo $this->items["safe"] ?? "";
+                        }
+                    }',
+            ],
             'keyOfAnArrayGivenToAValueSink' => [
                 // Only the values of the array are a sink: its keys (the names of the templates here) aren't.
                 'code' => '<?php
@@ -17090,6 +17333,17 @@ final class TaintTest extends TestCase
 
                     $value = (string) $_GET["value"];
                     reset_value($value);
+                    echo $value;',
+            ],
+            'dontTaintTheByRefArgumentOfAMagicStaticCallWithAnotherOne' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method static void load(string $name, ?string &$value = null) */
+                    final class Magic {
+                        public static function __callStatic(string $name, array $arguments): void {}
+                    }
+
+                    $value = "a";
+                    Magic::load((string) $_GET["name"], $value);
                     echo $value;',
             ],
             'dontTaintByRefParamWrittenAfterItIsUnset' => [
@@ -25488,6 +25742,75 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintTheKeyOfAnItemPassedToArrayPush' => [
+                'code' => '<?php
+                    /** @param array<string, list<int>> $a */
+                    function f(array $a): void {
+                        array_push($a[trim((string) $_GET["k"])], 1);
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnItemPassedByReference' => [
+                'code' => '<?php
+                    function byRef(mixed &$x): void {}
+
+                    /** @param array<string, mixed> $a */
+                    function f(array $a): void {
+                        byRef($a[trim((string) $_GET["k"])]);
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnItemBoundByReference' => [
+                'code' => '<?php
+                    /** @param array<string, list<int>> $a */
+                    function f(array $a): void {
+                        /** @psalm-suppress UnsupportedReferenceUsage */
+                        $r = &$a[trim((string) $_GET["k"])];
+                        $r[] = 1;
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfANestedItemBoundByReference' => [
+                'code' => '<?php
+                    /** @param array{group: array<string, list<int>>} $a */
+                    function f(array $a): void {
+                        /** @psalm-suppress UnsupportedReferenceUsage */
+                        $r = &$a["group"][trim((string) $_GET["k"])];
+                        $r[] = 1;
+                        echo implode(array_keys($a["group"]));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAPropertyItemBoundByReference' => [
+                'code' => '<?php
+                    final class Bag {
+                        /** @var array<string, list<int>> */
+                        public array $items = [];
+
+                        public function run(): void {
+                            /** @psalm-suppress UnsupportedReferenceUsage */
+                            $r = &$this->items[trim((string) $_GET["k"])];
+                            $r[] = 1;
+                            echo implode(array_keys($this->items));
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnItemBoundToAnUnsupportedArrayOffset' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $a */
+                    function f(array $a): void {
+                        $k = (string) $_GET["k"];
+                        $b = [];
+                        /** @psalm-suppress UnsupportedReferenceUsage */
+                        $b[trim("z")] = &$a[$k];
+                        echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintTheVariableOneOfTheMethodsOfCallUserFuncArrayWritesByReference' => [
                 'code' => '<?php
                     final class Ops {
@@ -26701,6 +27024,57 @@ final class TaintTest extends TestCase
 
                     Magic::run((string) $_GET["a"]);',
                 'error_message' => 'TaintedShell',
+            ],
+            'magicStaticCallKeepsTheTaintOfItsByRefArgument' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method static void load(string $name, ?string &$value = null) */
+                    final class Magic {
+                        public static function __callStatic(string $name, array $arguments): void {}
+                    }
+
+                    $value = (string) $_GET["value"];
+                    Magic::load("name", $value);
+                    echo $value;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'inheritedMagicStaticCallKeepsTheTaintOfItsByRefArgument' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method static void load(string $name, ?string &$value = null) */
+                    class Magic {
+                        public static function __callStatic(string $name, array $arguments): void {}
+                    }
+
+                    final class SubMagic extends Magic {}
+
+                    $value = (string) $_GET["value"];
+                    SubMagic::load("name", value: $value);
+                    echo $value;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicStaticCallKeepsTheTaintOfItsByRefVariadicArguments' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method static void load(string &...$values) */
+                    final class Magic {
+                        public static function __callStatic(string $name, array $arguments): void {}
+                    }
+
+                    $safe = "a";
+                    $value = (string) $_GET["value"];
+                    Magic::load($safe, $value);
+                    echo $value;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicCallKeepsTheTaintOfItsByRefArgument' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method void load(string $name, ?string &$value = null) */
+                    final class Magic {
+                        public function __call(string $name, array $arguments): void {}
+                    }
+
+                    $value = (string) $_GET["value"];
+                    (new Magic())->load("name", $value);
+                    echo $value;',
+                'error_message' => 'TaintedHtml',
             ],
             'magicStaticCallFromAnObjectRunsCall' => [
                 'code' => '<?php // --taint-analysis
@@ -48456,6 +48830,43 @@ final class TaintTest extends TestCase
 
                     function show(Author $author): void {
                         echo $author->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.4',
+            ],
+            'taintSourceOnAPropertyOfAnInterfaceReadInAnAbstractClass' => [
+                'code' => '<?php
+                    interface Person {
+                        /** @psalm-taint-source html */
+                        public string $bio { get; }
+                    }
+
+                    abstract class Page implements Person {
+                        public function show(): void {
+                            echo $this->bio;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.4',
+            ],
+            'taintedInterfacePropertyWrittenThroughAnAbstractClass' => [
+                'code' => '<?php
+                    interface Person {
+                        public string $bio { get; set; }
+                    }
+
+                    abstract class Page implements Person {}
+
+                    final class Author extends Page {
+                        public string $bio = "";
+
+                        public function show(): void {
+                            echo $this->bio;
+                        }
+                    }
+
+                    function fill(Page $page): void {
+                        $page->bio = (string) $_GET["bio"];
                     }',
                 'error_message' => 'TaintedHtml',
                 'php_version' => '8.4',
