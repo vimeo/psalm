@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -840,7 +841,7 @@ final class ArrayFunctionArgumentsAnalyzer
         $spliced_type = match (true) {
             $array_type !== null => new Union([$array_type]),
             // the array of a loop's first pass is not known yet: what it becomes is not an array of unknown items
-            $array_arg_type?->isNever() => Type::getNever(),
+            $array_arg_type?->isNever() === true => CastAnalyzer::getNeverFrom($array_arg_type),
             default => Type::getArray(),
         };
 
@@ -1180,7 +1181,7 @@ final class ArrayFunctionArgumentsAnalyzer
 
                     array_shift($array_properties);
 
-                    if (!$array_properties) {
+                    if ($array_properties === []) {
                         $array_atomic_types []= $array_atomic_type->fallback_params
                             ? Type::getListAtomic($array_atomic_type->fallback_params[1])
                             : Type::getEmptyArrayAtomic();
@@ -1197,7 +1198,7 @@ final class ArrayFunctionArgumentsAnalyzer
 
                     array_pop($array_properties);
 
-                    if (!$array_properties) {
+                    if ($array_properties === []) {
                         $array_atomic_types []= Type::getEmptyArrayAtomic()->setNextKey($array_atomic_type->next_key);
                     } else {
                         // if the popped element was optional, an earlier one may have been removed instead
@@ -1231,7 +1232,7 @@ final class ArrayFunctionArgumentsAnalyzer
             $array_atomic_types[] = $array_atomic_type;
         }
 
-        if (!$array_atomic_types) {
+        if ($array_atomic_types === []) {
             throw new AssertionError("We must have some types here!");
         }
 

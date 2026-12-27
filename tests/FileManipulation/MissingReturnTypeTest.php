@@ -61,6 +61,22 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => false,
             ],
+            'returnTypeWithInvalidReturnTypeSuppressed' => [
+                'input' => '<?php
+                    function foo() {
+                        return "hello";
+                    }',
+                'output' => '<?php
+                    function foo(): string {
+                        return "hello";
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+                'configure' => static function (TestConfig $config): void {
+                    $config->setCustomErrorLevel('InvalidReturnType', TestConfig::REPORT_SUPPRESS);
+                },
+            ],
             'returnTypeWritesInFullAClassOfTheNamespaceNamedLikeAnImport' => [
                 'input' => '<?php
                     namespace App\\Entity {

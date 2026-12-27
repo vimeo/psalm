@@ -12,12 +12,14 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallTargetsVars;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -212,7 +214,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
     ): TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject {
         $first = array_shift($rest);
 
-        return $rest ? $first->setIntersectionTypes([...$first->getIntersectionTypes(), ...$rest]) : $first;
+        return $rest !== [] ? $first->setIntersectionTypes([...$first->getIntersectionTypes(), ...$rest]) : $first;
     }
 
     /**
@@ -446,7 +448,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 static fn(Atomic $part): bool => !$part instanceof TIterable,
             );
 
-            if ($other_parts) {
+            if ($other_parts !== []) {
                 // last, so that `static` is still iterable
                 $other_parts = self::intersectMembers([
                     ...$other_parts,
@@ -1293,7 +1295,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                         );
                     }
 
-                    if ($context->check_methods) {
+                    if ($context->check_methods && !GuardedClasses::isMethodChecked($context, $stmt->name)) {
                         // `object` and an object shape are known types that have no method table; the wording is
                         // that of the whole receiver, so that all its parts give one message
                         $known_type = $lhs_type_part instanceof TObject
@@ -1346,7 +1348,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     // a method of a value that can't exist is never called (a loop's first pass narrowing null away),
                     // and one of a value a loop may not have set yet (isset() in its first pass) returns such a value
                     $result->return_type = $lhs_type_part instanceof TNever
-                        ? Type::getNever()
+                        ? CastAnalyzer::getNeverFrom($lhs_type)
                         : Type::getMixed($lhs_type_part instanceof TMixed && $lhs_type_part->from_loop_isset);
                 }
                 return;

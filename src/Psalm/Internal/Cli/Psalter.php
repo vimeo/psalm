@@ -133,7 +133,8 @@ final class Psalter
                     Use PHP-provided ini defaults for memory and error display
 
                 --memory-limit=LIMIT
-                    Use a specific memory limit. Cannot be combined with --use-ini-defaults
+                    Use a specific memory limit for each process. Cannot be combined with --use-ini-defaults.
+                    Without it, the PSALM_MEMORY_LIMIT environment variable sets the limit, else there is none
 
                 -m, --monochrome
                     Enable monochrome output.
@@ -482,7 +483,7 @@ final class Psalter
             }
         }
 
-        if (!$codeowner_files) {
+        if ($codeowner_files === []) {
             fwrite(STDERR, 'Could not find any available entries in CODEOWNERS' . PHP_EOL);
             exit(1);
         }
@@ -551,7 +552,7 @@ final class Psalter
             },
         ));
 
-        if (!$files) {
+        if ($files === []) {
             fwrite(STDERR, 'No PHP file in the given paths is owned by the requested --codeowner' . PHP_EOL);
             exit(1);
         }

@@ -115,7 +115,18 @@ final class FileStorage
 
     public bool $deep_scan = false;
 
+    /**
+     * Whether the file has statements other than functions, classes and includes, `use` and `declare` among them
+     */
     public bool $has_extra_statements = false;
+
+    /**
+     * The files it includes if it does nothing else than declaring functions and classes, null otherwise. The path is
+     * empty for an include Psalm can't resolve.
+     *
+     * @var list<string>|null
+     */
+    public ?array $only_includes = null;
 
     public bool $has_visitor_issues = false;
 
@@ -123,6 +134,15 @@ final class FileStorage
      * Whether the file declares strict_types
      */
     public bool $strict_types = false;
+
+    /**
+     * What the code outside classes gives the constructors it calls, for the names of the keyed stores of the taint
+     * analysis (see StringStartScanner)
+     *
+     * @internal
+     * @var array<string, string>
+     */
+    public array $string_starts = [];
 
     /**
      * @var list<CodeIssue>
