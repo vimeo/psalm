@@ -5003,6 +5003,128 @@ final class ClassTemplateExtendsTest extends TestCase
                         }
                     }',
             ],
+            'parentMethodAndThisMethodAgreeOnTheGenericIntersectionOfTheTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    final class Model {}
+
+                    /** @template T */
+                    final class Builder {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @var Builder<T>|null */
+                        public ?Builder $builder = null;
+
+                        /** @param Builder<T> $builder */
+                        final public function set(Builder $builder): void { echo $builder::class; }
+
+                        /** @return Builder<T> */
+                        final public function get(): Builder { /** @var Builder<T> */ return new Builder(); }
+                    }
+
+                    /**
+                     * @template U of object
+                     * @template W
+                     * @extends Base<U&Box<U>&Countable>
+                     */
+                    abstract class Middle extends Base {}
+
+                    /**
+                     * @template V of object
+                     * @extends Middle<V, int>
+                     */
+                    abstract class Child extends Middle {
+                        public function call(): void {
+                            $this->set(parent::get());
+                            parent::set($this->get());
+                            $this->builder = parent::get();
+                        }
+
+                        /** @param Builder<V&Box<V>&Countable> $builder */
+                        public function exact(Builder $builder): void {
+                            $this->set($builder);
+                            parent::set($builder);
+                        }
+                    }',
+            ],
+            'genericIntersectionOfATemplateIsKeptThroughAGenericClassInBetween' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    final class Model {}
+
+                    /** @template T */
+                    final class Builder {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @var Builder<T>|null */
+                        public ?Builder $builder = null;
+
+                        /** @param Builder<T> $builder */
+                        final public function set(Builder $builder): void { echo $builder::class; }
+
+                        /** @return Builder<T> */
+                        final public function get(): Builder { /** @var Builder<T> */ return new Builder(); }
+                    }
+
+                    /**
+                     * @template U of object
+                     * @template W
+                     * @extends Base<U&Box<U>&Countable>
+                     */
+                    abstract class Middle extends Base {}
+
+                    /**
+                     * @template V of object
+                     * @extends Middle<V, int>
+                     */
+                    abstract class Child extends Middle {
+                    }
+
+                    /** @extends Child<Model> */
+                    abstract class Leaf extends Child {}
+
+                    /** @param Child<Model> $child */
+                    function f(Child $child, Leaf $leaf): void {
+                        $fromChild = $child->get();
+                        $fromLeaf = $leaf->get();
+                        /** @psalm-check-type-exact $fromChild = Builder<Model&Box<Model>&Countable> */;
+                        /** @psalm-check-type-exact $fromLeaf = Builder<Model&Box<Model>&Countable> */;
+                    }',
+            ],
+            'genericIntersectionOfATemplateNamesEveryTypeOfAUnion' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    class A {}
+                    class B {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @return T */
+                        abstract public function get(): object;
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Base<U&Box<U>>
+                     */
+                    abstract class Middle extends Base {}
+
+                    /** @extends Middle<A|B> */
+                    abstract class Child extends Middle {}
+
+                    function f(Child $child): void {
+                        $object = $child->get();
+                        /** @psalm-check-type-exact $object = (A&Box<A|B>)|(B&Box<A|B>) */;
+                    }',
+            ],
             'templateExtendsOnceWithSpecificStaticCall' => [
                 'code' => '<?php
                     /**
@@ -10767,6 +10889,47 @@ final class ClassTemplateExtendsTest extends TestCase
                         }
                     }',
                 'error_message' => 'expects Builder<(V:Child as object)&Box<V:Child as object>>, but parent type Builder<V:Child as object> provided',
+            ],
+            'thisMethodThroughAGenericClassInBetweenChecksTheGenericIntersectionOfTheTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    final class Model {}
+
+                    /** @template T */
+                    final class Builder {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @var Builder<T>|null */
+                        public ?Builder $builder = null;
+
+                        /** @param Builder<T> $builder */
+                        final public function set(Builder $builder): void { echo $builder::class; }
+
+                        /** @return Builder<T> */
+                        final public function get(): Builder { /** @var Builder<T> */ return new Builder(); }
+                    }
+
+                    /**
+                     * @template U of object
+                     * @template W
+                     * @extends Base<U&Box<U>&Countable>
+                     */
+                    abstract class Middle extends Base {}
+
+                    /**
+                     * @template V of object
+                     * @extends Middle<V, int>
+                     */
+                    abstract class Child extends Middle {
+                        /** @param Builder<V&Box<string>&Countable> $builder */
+                        public function wrong(Builder $builder): void {
+                            $this->set($builder);
+                        }
+                    }',
+                'error_message' => 'expects Builder<(V:Child as object)&Box<V:Child as object>&Countable',
             ],
             'untypedOverrideChecksTheClosureAgainstTheBoundMethodTemplate' => [
                 'code' => '<?php
