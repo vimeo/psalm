@@ -78,9 +78,7 @@
     </PossiblyNullReference>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$config_path]]></code>
-      <code><![CDATA[!$file_path]]></code>
       <code><![CDATA[!strpos($issue_type, 'Reference')]]></code>
-      <code><![CDATA[$dir]]></code>
       <code><![CDATA[$e->function_id]]></code>
       <code><![CDATA[$igbinary_version = phpversion('igbinary')]]></code>
       <code><![CDATA[$issue_handler_children]]></code>
@@ -792,7 +790,6 @@
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$config_file]]></code>
       <code><![CDATA[!$end_psalm_open_tag]]></code>
-      <code><![CDATA[!$path_to_check]]></code>
       <code><![CDATA[$config->error_baseline]]></code>
       <code><![CDATA[$path_to_config]]></code>
       <code><![CDATA[$version = $config->getPHPVersionFromComposerJson()]]></code>
