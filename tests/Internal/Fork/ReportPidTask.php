@@ -19,13 +19,13 @@ use function getmypid;
  * @internal
  * @implements Task<WorkerResult, void, void>
  */
-final class ReportPidTask implements Task
+final readonly class ReportPidTask implements Task
 {
     /**
      * @param ?string $barrier an empty file: the first worker to run the task writes "waiting" to it, then waits until
      *                         the parent writes "release"
      */
-    public function __construct(private readonly ?string $barrier = null)
+    public function __construct(private ?string $barrier = null)
     {
     }
 

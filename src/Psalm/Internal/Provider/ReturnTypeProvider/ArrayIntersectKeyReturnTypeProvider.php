@@ -87,7 +87,7 @@ final class ArrayIntersectKeyReturnTypeProvider implements FunctionReturnTypePro
                 }
             }
 
-            if (!$kept) {
+            if ($kept === []) {
                 return null;
             }
 

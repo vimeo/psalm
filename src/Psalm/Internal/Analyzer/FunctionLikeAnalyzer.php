@@ -56,6 +56,7 @@ use Psalm\Internal\Type\IterationPurity;
 use Psalm\Internal\Type\PurityWildcardPaths;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateLowerBoundDeclaration;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
@@ -131,6 +132,7 @@ use function max;
 use function preg_match;
 use function preg_split;
 use function sort;
+use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
@@ -442,6 +444,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $storage->template_types ?? [],
             $storage->template_defaults,
             $storage->template_default_locations,
+            $context->self,
+            $context->parent,
+            ($storage instanceof MethodStorage ? $storage->defining_fqcln . '::' : '') . $storage->cased_name,
+            $this->getSuppressedIssues(),
+        );
+
+        TemplateLowerBoundDeclaration::check(
+            $this,
+            $storage,
             $context->self,
             $context->parent,
             ($storage instanceof MethodStorage ? $storage->defining_fqcln . '::' : '') . $storage->cased_name,
@@ -897,7 +908,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
             }
 
-            if ($asserted_types) {
+            if ($asserted_types !== []) {
                 /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
                 $this->checkOutputTypeTemplates(
                     (new Union($asserted_types))->setFromDocblock(),
@@ -1420,7 +1431,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $this->has_unanalyzed_code,
         );
 
-        if (!$inferred_return_types) {
+        if ($inferred_return_types === []) {
             return true;
         }
 
@@ -2909,7 +2920,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     ): FunctionLikeStorage {
         if ($storage instanceof MethodStorage
             || $context->calling_method_id === null
-            || strpos($context->calling_method_id, '::') === false
+            || !str_contains($context->calling_method_id, '::')
         ) {
             return $storage;
         }
@@ -3420,7 +3431,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                 if ($inherits_docblock_type && $signature_type) {
                     $checked_types = array_diff_key($param_type->getAtomicTypes(), $signature_type->getAtomicTypes());
-                    $checked_type = $checked_types ? new Union($checked_types) : null;
+                    $checked_type = $checked_types !== [] ? new Union($checked_types) : null;
                 }
 
                 if ($function_param->type_location && !$inherited_type) {

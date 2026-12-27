@@ -407,7 +407,7 @@ final class SwitchAnalyzer
             ...array_values(array_filter($switch_scope->switch_var_negations, $still_holds)),
         ]));
 
-        if (!$truths) {
+        if ($truths === []) {
             return [[], $clauses];
         }
 

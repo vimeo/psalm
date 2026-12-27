@@ -45,7 +45,7 @@ use function array_values;
 use function in_array;
 use function is_string;
 use function preg_match;
-use function strpos;
+use function str_contains;
 use function strtolower;
 
 use const PHP_INT_MAX;
@@ -317,7 +317,7 @@ final class TryAnalyzer
             $try_context->finally_scope?->addVarsAtExit($catch_context->vars_in_scope, $statements_analyzer->codebase);
         }
 
-        if ($continuing_catch_contexts) {
+        if ($continuing_catch_contexts !== []) {
             // after the try, the records of the body hold only merged with those of the catches that go on
             IfElseAnalyzer::mergeArraysBeforeItemWrites(
                 $context,
@@ -715,8 +715,8 @@ final class TryAnalyzer
         foreach ($catch_context->vars_in_scope as $var_id => $type) {
             if (!isset($old_context->vars_in_scope[$var_id])
                 && ($var_id[0] ?? '') !== '#'
-                && (strpos($var_id, '->') !== false || strpos($var_id, '::$') !== false)
-                && strpos($var_id, '[') === false
+                && (str_contains($var_id, '->') || str_contains($var_id, '::$'))
+                && !str_contains($var_id, '[')
             ) {
                 // a property or a memoized call is not a variable that may not be defined: what the body only
                 // fetched or checked is not known where it threw, what it assigned is
@@ -1588,8 +1588,8 @@ final class TryAnalyzer
      */
     private static function isProperty(string $var_id): bool
     {
-        return (strpos($var_id, '->') !== false || strpos($var_id, '::$') !== false)
-            && strpos($var_id, '[') === false;
+        return (str_contains($var_id, '->') || str_contains($var_id, '::$'))
+            && !str_contains($var_id, '[');
     }
 
     /**

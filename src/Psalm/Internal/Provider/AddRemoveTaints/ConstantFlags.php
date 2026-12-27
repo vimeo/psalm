@@ -82,7 +82,7 @@ use function strtolower;
  *
  * @internal
  */
-final class ConstantFlags
+final readonly class ConstantFlags
 {
     /** The bits of a value that isn't constant: it has none for sure, and may have any */
     private const UNKNOWN = [0, -1];
@@ -106,9 +106,9 @@ final class ConstantFlags
      * @psalm-mutation-free
      */
     private function __construct(
-        private readonly Codebase $codebase,
-        private readonly ?string $self,
-        private readonly ?StatementsAnalyzer $statements_analyzer = null,
+        private Codebase $codebase,
+        private ?string $self,
+        private ?StatementsAnalyzer $statements_analyzer = null,
     ) {
     }
 
@@ -413,7 +413,7 @@ final class ConstantFlags
 
         foreach ($node->getSubNodeNames() as $sub_node_name) {
             /** @var mixed $sub_node */
-            $sub_node = $node->$sub_node_name;
+            $sub_node = $node->{$sub_node_name};
 
             /** @var mixed $child */
             foreach (is_array($sub_node) ? $sub_node : [$sub_node] as $child) {

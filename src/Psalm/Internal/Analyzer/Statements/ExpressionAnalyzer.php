@@ -180,7 +180,7 @@ final class ExpressionAnalyzer
             $context->inside_isset = true;
         }
 
-        if ($suppressed_issues) {
+        if ($suppressed_issues !== []) {
             $statements_analyzer->removeSuppressedIssues($suppressed_issues);
         }
 
@@ -239,7 +239,7 @@ final class ExpressionAnalyzer
 
     /**
      * Records that the code uses the method a callable array or string names: wherever the value ends up, it may be
-     * called (see CodeUseGraph::EDGE_ESCAPE)
+     * called and its return value used (see CodeUseGraph::EDGE_ESCAPE)
      */
     private static function addCallableLiteralUse(
         StatementsAnalyzer $statements_analyzer,
@@ -295,7 +295,7 @@ final class ExpressionAnalyzer
                 $statements_analyzer,
                 $statements_analyzer->getFilePath(),
                 true,
-                false,
+                true,
             );
         } finally {
             $codebase->code_use_graph->leaveEscapingCode();

@@ -3491,6 +3491,14 @@ final class InterfaceTest extends TestCase
                     class A implements Container {}',
                 'error_message' => 'DeprecatedInterface',
             ],
+            'deprecatedInterfaceWithExtends' => [
+                'code' => '<?php
+                    /** @deprecated */
+                    interface Container {}
+
+                    interface Child extends Container {}',
+                'error_message' => 'DeprecatedInterface - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:45 - Container is marked deprecated',
+            ],
             'inheritMultipleInterfacesWithConflictingDocblocks' => [
                 'code' => '<?php
                     interface I1 {

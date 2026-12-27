@@ -13,6 +13,7 @@ use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
 
+use function str_contains;
 use function strpos;
 
 abstract class FileManipulationTestCase extends DeferredAnalyzerTestCase
@@ -36,7 +37,7 @@ abstract class FileManipulationTestCase extends DeferredAnalyzerTestCase
         ?callable $configure = null,
     ): void {
         $test_name = $this->getTestName();
-        if (strpos($test_name, 'SKIPPED-') !== false) {
+        if (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
