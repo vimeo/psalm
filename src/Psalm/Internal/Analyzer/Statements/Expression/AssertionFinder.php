@@ -1029,13 +1029,22 @@ final class AssertionFinder
     }
 
     /**
+     * Whether two literals are the same value, as `"A"` and `A::class` are
+     *
      * @psalm-pure
      */
     public static function isSameLiteral(Union $type, Union $other): bool
     {
-        return $type->isSingleAtomic()
-            && $other->isSingleAtomic()
-            && IsType::getTypeKey($type->getSingleAtomic()) === IsType::getTypeKey($other->getSingleAtomic());
+        if (!$type->isSingleAtomic() || !$other->isSingleAtomic()) {
+            return false;
+        }
+
+        $atomic = $type->getSingleAtomic();
+        $other_atomic = $other->getSingleAtomic();
+
+        return $atomic instanceof Atomic\TLiteralString && $other_atomic instanceof Atomic\TLiteralString
+            ? $atomic->value === $other_atomic->value
+            : $atomic->getId() === $other_atomic->getId();
     }
 
     /**
@@ -1051,6 +1060,8 @@ final class AssertionFinder
 
     /**
      * Whether an expression that changes nothing holds one known int, string or bool
+     *
+     * @psalm-capabilities read-props
      */
     public static function isLiteral(PhpParser\Node\Expr $expr, StatementsAnalyzer $source): bool
     {
@@ -1062,13 +1073,18 @@ final class AssertionFinder
     /**
      * Whether the type of `$a` tells that it may not be set: an item missing from an `array<string, string>`, or a
      * property of null, has the type it has when it exists
+     *
+     * @psalm-capabilities read-props
      */
     public static function isUnsetKnownFromType(PhpParser\Node\Expr $expr, StatementsAnalyzer $source): bool
     {
         if ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
             $array_type = $source->node_data->getType($expr->var);
+            $key_type = $expr->dim !== null ? $source->node_data->getType($expr->dim) : null;
 
             return $array_type !== null
+                && $key_type !== null
+                && self::isSingleScalarLiteral($key_type)
                 && array_all(
                     $array_type->getAtomicTypes(),
                     static fn(Atomic $atomic): bool

@@ -1646,6 +1646,7 @@ final class SwitchCaseAnalyzer
      * Whether a label compared in $terms is the default of the value
      *
      * @param array<PhpParser\Node\Expr> $terms
+     * @psalm-capabilities read-props
      */
     private static function holdsDefault(
         StatementsAnalyzer $statements_analyzer,
