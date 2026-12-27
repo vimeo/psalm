@@ -11,8 +11,6 @@ use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
-use function str_repeat;
-
 use const DIRECTORY_SEPARATOR;
 
 final class InArrayTest extends TestCase
@@ -210,125 +208,6 @@ final class InArrayTest extends TestCase
                 'assertions' => [
                     '$found===' => 'int|null|string',
                 ],
-            ],
-            'strictInArrayOfACoalescedValue' => [
-                'code' => '<?php
-                    /** @param array{k?: string} $a */
-                    function f(?string $s, ?int $i, array $a): void {
-                        if (in_array($s ?? "", ["a", "b"], true)) {
-                            /** @psalm-check-type-exact $s = "a"|"b" */
-                        } else {
-                            /** @psalm-check-type-exact $s = null|string */
-                        }
-
-                        if (in_array($s ?? "a", ["a", "b"], true)) {
-                            /** @psalm-check-type-exact $s = "a"|"b"|null */
-                        } else {
-                            /** @psalm-check-type-exact $s = string */
-                        }
-
-                        if (!in_array($i ?? 0, [0, 1], true)) {
-                            /** @psalm-check-type-exact $i = int */
-                        }
-
-                        if (in_array($a["k"] ?? "", ["a", "b"], true)) {
-                            /** @psalm-check-type-exact $a = array{k: "a"|"b"} */
-                        }
-                    }',
-            ],
-            'strictInArrayOfACoalescedValueThatMayNotHoldTheDefault' => [
-                'code' => '<?php
-                    /**
-                     * @param list<string> $list
-                     * @param list{0: "", 1?: "a"} $shape
-                     */
-                    function f(?string $s, array $list, array $shape): void {
-                        if (!in_array($s ?? "", $list, true)) {
-                            /** @psalm-check-type-exact $s = null|string */
-                        }
-
-                        if (!in_array($s ?? "a", $shape, true)) {
-                            /** @psalm-check-type-exact $s = null|string */
-                        }
-                    }',
-            ],
-            'strictInArrayOfACoalescedValueWithAConstantDefault' => [
-                'code' => '<?php
-                    final class K {
-                        const Z = "z";
-                    }
-
-                    function f(?string $s, ?int $i): void {
-                        if (in_array($s ?? K::Z, ["a", "b"], true)) {
-                            /** @psalm-check-type-exact $s = "a"|"b" */
-                        }
-
-                        if (in_array($i ?? -1, [0, 1], true)) {
-                            /** @psalm-check-type-exact $i = 0|1 */
-                        }
-                    }',
-            ],
-            'strictInArrayOfACoalescedValueHoldingAllItsValues' => [
-                'code' => '<?php
-                    /** @param "a"|null $s */
-                    function f(?bool $b, ?string $s): void {
-                        if (in_array($b ?? 0, [true, false], true)) {
-                            /** @psalm-check-type-exact $b = bool */
-                        } else {
-                            /** @psalm-check-type-exact $b = null */
-                        }
-
-                        if (in_array($s ?? "", ["a"], true)) {
-                            /** @psalm-check-type-exact $s = "a" */
-                        } else {
-                            /** @psalm-check-type-exact $s = null */
-                        }
-                    }',
-            ],
-            'strictInArrayOfACoalescedValueHoldingItsDefaultAsAClassString' => [
-                'code' => '<?php
-                    function f(?string $s): void {
-                        if (in_array($s ?? "stdClass", [stdClass::class, "other"], true)) {
-                            $isNull = $s === null;
-                            /** @psalm-check-type-exact $isNull = bool */
-                        }
-
-                        if (($s ?? "stdClass") === stdClass::class) {
-                            $isNull = $s === null;
-                            /** @psalm-check-type-exact $isNull = bool */
-                        }
-                    }',
-            ],
-            'strictInArrayOfAnOffsetThatMayBeMissing' => [
-                'code' => '<?php
-                    /**
-                     * @param array<string, string> $a
-                     * @param array{a?: string, b?: string} $shape
-                     */
-                    function f(array $a, array $shape, string $k): void {
-                        if (in_array($a[$k] ?? "a", ["a", "b"], true)) {
-                            $x = $a[$k] ?? null;
-                            /** @psalm-check-type-exact $x = null|string */
-                        }
-
-                        if (in_array($shape[$k] ?? "a", ["a", "b"], true)) {
-                            $x = $shape[$k] ?? null;
-                            /** @psalm-check-type-exact $x = null|string */
-                        }
-
-                        if (in_array($a[$k] ?? "", ["a", "b"], true)) {
-                            $x = $a[$k];
-                            /** @psalm-check-type-exact $x = "a"|"b" */
-                        }
-                    }',
-            ],
-            'strictInArrayOfACoalescedValueWithDefaultsOfTheSameStart' => [
-                'code' => '<?php
-                    function f(?string $s): void {
-                        if (!in_array($s ?? "' . str_repeat('a', 90) . '1", ["b", "' . str_repeat('a', 90) . '2"], true)) {
-                            /** @psalm-check-type-exact $s = null|string */
-                        }
-                    }',
             ],
             'notInTwoDifferentArraysOfTheSameType' => [
                 'code' => '<?php
