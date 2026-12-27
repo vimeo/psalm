@@ -1037,7 +1037,6 @@ function array_product(array $array) {}
  * encode quotes unless told not to, but for 515
  * @psalm-taint-escape ($filter is 513|515|522 ? 'html' : null)
  * @psalm-taint-escape ($filter is 515 ? 'has_quotes' : null)
- * @psalm-taint-escape ($filter is 515 ? 'header' : null)
  * @psalm-taint-escape ($filter is 513|522 ? ($options is 0 ? 'has_quotes' : null) : null)
  *
  * 514 is FILTER_SANITIZE_ENCODED, as rawurlencode()

@@ -64,8 +64,7 @@ final class PatternCharacters
         TaintKind::INPUT_HEADER => "\r\n",
         TaintKind::INPUT_COOKIE => ";,= \r\n",
         TaintKind::INPUT_HTML_ATTRIBUTE => " \t\n\r\x0C>",
-        // a browser reads `&colon;` in an attribute as a colon
-        TaintKind::INPUT_URL_SCHEME => ':&',
+        TaintKind::INPUT_URL_SCHEME => ':',
     ];
 
     /**
@@ -132,7 +131,7 @@ final class PatternCharacters
             $removed_taints |= TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED;
         }
 
-        if (!$trailing_newline && self::holdsOnly($chars, self::SHELL_SAFE_CHARACTERS)) {
+        if (!$trailing_newline && self::isShellArgument($chars)) {
             $removed_taints |= TaintKind::INPUT_SHELL;
         }
 
@@ -158,18 +157,36 @@ final class PatternCharacters
     }
 
     /**
-     * The same, with those of text put in a command: `sql` and `shell`. `html` is kept if the text can be code or an
-     * attribute, for which a script or a tag needs no `<` or quote: `alert(1)`, `onclick=a`, `&#40;`.
+     * Whether a string holding only $characters is no shell syntax
+     *
+     * @psalm-pure
+     */
+    public static function isShellArgument(string $characters): bool
+    {
+        return self::holdsOnly($characters, self::SHELL_SAFE_CHARACTERS);
+    }
+
+    /**
+     * The same as getTaintsNotIn() for a text nobody checked, with `sql`. It keeps:
+     * - `html` if it can be code or an attribute, for which a script or a tag needs no `<` or quote: `alert(1)`,
+     *   `onclick=a`, `&#40;`;
+     * - `url_scheme` if a browser can read other characters in it: `&colon;` in an attribute, `%28` in a
+     *   `javascript:` URL;
+     * - `header` if it can be a whole header (`Location: //evil.example`);
+     * - `shell`, as it can be the program that is run: only a number can't.
      *
      * @psalm-pure
      */
     public static function getTaintsOfTextNotIn(string $characters): int
     {
-        return (self::getTaintsNotIn($characters)
-                & (strpbrk($characters, '(=&') === false ? TaintKind::ALL : ~TaintKind::INPUT_HTML))
+        $kept_taints = (strpbrk($characters, '(=&') === false ? 0 : TaintKind::INPUT_HTML)
+            | (strpbrk($characters, '&%') === false ? 0 : TaintKind::INPUT_URL_SCHEME)
+            | (str_contains($characters, ':') ? TaintKind::INPUT_HEADER : 0);
+
+        return (self::getTaintsNotIn($characters) & ~$kept_taints)
             | (strpbrk($characters, '\'"`\\') === false ? TaintKind::INPUT_SQL : 0)
             | (self::holdsOnly($characters, self::SQL_SAFE_CHARACTERS) ? TaintKind::INPUT_SQL_UNQUOTED : 0)
-            | (self::holdsOnly($characters, self::SHELL_SAFE_CHARACTERS) ? TaintKind::INPUT_SHELL : 0);
+            | (self::holdsOnly($characters, '0123456789') ? TaintKind::INPUT_SHELL : 0);
     }
 
     /**
