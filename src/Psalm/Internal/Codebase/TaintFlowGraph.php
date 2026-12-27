@@ -2472,7 +2472,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
         /** @psalm-suppress MixedAssignment, DynamicPropertyAssignment */
         foreach ($data as $property => $value) {
-            $this->$property = $value;
+            $this->{$property} = $value;
         }
     }
 

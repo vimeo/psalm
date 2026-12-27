@@ -1384,7 +1384,7 @@ final class Context
             }
 
             $rebinding = self::findReferenceRebinding(
-                array_map(static fn(string $name): mixed => $node->$name, $node->getSubNodeNames()),
+                array_map(static fn(string $name): mixed => $node->{$name}, $node->getSubNodeNames()),
                 $var_id,
             );
 
