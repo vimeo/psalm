@@ -12488,7 +12488,7 @@ return array (
   array (
     0 => 'false|int<0, max>',
     'filename' => 'string',
-    'data' => 'array<array-key, string>|resource|string',
+    'data' => 'array<array-key, float|int|stringable-object|string>|float|int|stringable-object|resource|string',
     'flags=' => 'int',
     'context=' => 'resource',
   ),
@@ -23425,7 +23425,7 @@ return array (
   array (
     0 => 'true',
     'image' => 'GdImage',
-    'font' => 'int',
+    'font' => 'GdFont|int',
     'x' => 'int',
     'y' => 'int',
     'char' => 'string',
@@ -23435,7 +23435,7 @@ return array (
   array (
     0 => 'true',
     'image' => 'GdImage',
-    'font' => 'int',
+    'font' => 'GdFont|int',
     'x' => 'int',
     'y' => 'int',
     'char' => 'string',
@@ -23826,12 +23826,12 @@ return array (
   'imagefontheight' => 
   array (
     0 => 'int',
-    'font' => 'int',
+    'font' => 'GdFont|int',
   ),
   'imagefontwidth' => 
   array (
     0 => 'int',
-    'font' => 'int',
+    'font' => 'GdFont|int',
   ),
   'imageftbbox' => 
   array (
@@ -24079,7 +24079,7 @@ return array (
   array (
     0 => 'true',
     'image' => 'GdImage',
-    'font' => 'int',
+    'font' => 'GdFont|int',
     'x' => 'int',
     'y' => 'int',
     'string' => 'string',
@@ -24089,7 +24089,7 @@ return array (
   array (
     0 => 'true',
     'image' => 'GdImage',
-    'font' => 'int',
+    'font' => 'GdFont|int',
     'x' => 'int',
     'y' => 'int',
     'string' => 'string',
@@ -48098,6 +48098,10 @@ return array (
   array (
     0 => 'false|string',
   ),
+  'reflectionproperty::gethooks' => 
+  array (
+    0 => 'array{get?: ReflectionMethod, set?: ReflectionMethod}',
+  ),
   'reflectionproperty::getmodifiers' => 
   array (
     0 => 'int',
@@ -50463,13 +50467,13 @@ return array (
     0 => 'bool',
     'open' => 'callable[impure](string, string):bool',
     'close=' => 'callable[impure]():bool',
-    'read=' => 'callable[impure](string):string',
+    'read=' => 'callable[impure](string):(false|string)',
     'write=' => 'callable[impure](string, string):bool',
     'destroy=' => 'callable[impure](string):bool',
-    'gc=' => 'callable[impure](string):bool',
+    'gc=' => 'callable[impure](int):(bool|int)',
     'create_sid=' => 'callable[impure]():string|null',
     'validate_sid=' => 'callable[impure](string):bool|null',
-    'update_timestamp=' => 'callable[impure](string):bool|null',
+    'update_timestamp=' => 'callable[impure](string, string):bool|null',
   ),
   'session_set_save_handler\'1' => 
   array (
@@ -51743,7 +51747,7 @@ return array (
   'socket_get_status' => 
   array (
     0 => 'array<array-key, mixed>',
-    'stream' => 'Socket',
+    'stream' => 'resource',
   ),
   'socket_getopt' => 
   array (
@@ -51856,7 +51860,7 @@ return array (
   'socket_set_blocking' => 
   array (
     0 => 'bool',
-    'stream' => 'Socket',
+    'stream' => 'resource',
     'enable' => 'bool',
   ),
   'socket_set_nonblock' => 
@@ -59432,7 +59436,7 @@ return array (
   ),
   'stream_socket_pair' => 
   array (
-    0 => 'array<array-key, resource>|false',
+    0 => 'false|list{resource, resource}',
     'domain' => 'int',
     'type' => 'int',
     'protocol' => 'int',
@@ -68850,19 +68854,19 @@ return array (
   'xsltprocessor::transformtodoc' => 
   array (
     0 => 'DOMDocument|false',
-    'document' => 'DOMNode',
+    'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     'returnClass=' => 'null|string',
   ),
   'xsltprocessor::transformtouri' => 
   array (
     0 => 'int',
-    'document' => 'DOMDocument',
+    'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     'uri' => 'string',
   ),
   'xsltprocessor::transformtoxml' => 
   array (
     0 => 'false|null|string',
-    'document' => 'DOMDocument',
+    'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
   ),
   'yac::__construct' => 
   array (

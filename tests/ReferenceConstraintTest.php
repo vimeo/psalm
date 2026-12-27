@@ -2676,6 +2676,14 @@ final class ReferenceConstraintTest extends TestCase
                     }',
                 'error_message' => 'ReferenceConstraintViolation',
             ],
+            'byRefParamBoundToItselfKeepsItsConstraint' => [
+                'code' => '<?php
+                    function f(int &$x): void {
+                        $x = &$x;
+                        $x = "s";
+                    }',
+                'error_message' => 'ReferenceConstraintViolation',
+            ],
             'nullAssignedToAByRefParamWithAConditionalParamOutThatDoesNotAllowNull' => [
                 'code' => '<?php
                     /**

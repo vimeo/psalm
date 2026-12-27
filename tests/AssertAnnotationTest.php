@@ -504,6 +504,56 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'negatedEqualityAssertionOfNullOrABoolNarrowsMixed' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true !=null $value */
+                    function filled(mixed $value): bool {
+                        return $value !== null && $value !== "";
+                    }
+
+                    /** @psalm-assert !=false $value */
+                    function assertNotFalse(mixed $value): void {}
+
+                    /** @psalm-assert !=true $value */
+                    function assertNotTrue(mixed $value): void {}
+
+                    /** @param array<string, mixed> $data */
+                    function length(array $data): int {
+                        $name = $data["name"] ?? null;
+
+                        return filled($name) ? strlen($name) : 0;
+                    }
+
+                    /** @param non-empty-mixed|null $value */
+                    function isFilled(mixed $value): bool {
+                        if (filled($value)) {
+                            return true;
+                        }
+
+                        return false;
+                    }
+
+                    /** @var array<string, mixed> $data */
+                    $data = [];
+
+                    $notNull = $data["a"] ?? null;
+                    if (!filled($notNull)) {
+                        exit;
+                    }
+
+                    $notFalse = $data["b"] ?? false;
+                    assertNotFalse($notFalse);
+
+                    $notTrue = $data["c"] ?? true;
+                    assertNotTrue($notTrue);',
+                'assertions' => [
+                    '$notNull===' => 'mixed',
+                    '$notFalse===' => 'mixed',
+                    '$notTrue===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedArgument', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'assertingTheClassWithNarrowerTypeArgumentsNarrowsThemInsteadOfIntersecting' => [
                 'code' => '<?php
                     /** @template T of object */
