@@ -1858,6 +1858,10 @@ trait UnionTrait
             return false;
         }
 
+        if ($ensure_parent_node_equality && $this->narrowed_taints !== $other_type->narrowed_taints) {
+            return false;
+        }
+
         if ($ensure_parent_node_equality && $this->parent_nodes !== $other_type->parent_nodes) {
             // A value narrowed to a type that cannot carry taints only hides its parent nodes from
             // the taint graph (see Reconciler): its data flow is the same.
@@ -1902,7 +1906,8 @@ trait UnionTrait
     public function isSameAs(self $other): bool
     {
         return $this === $other
-            || ($this->getNonDefaultProperties() === $other->getNonDefaultProperties()
+            || ($this->narrowed_taints === $other->narrowed_taints
+                && $this->getNonDefaultProperties() === $other->getNonDefaultProperties()
                 && $this->hasSameTypesAs($other));
     }
 
