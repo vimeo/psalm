@@ -321,6 +321,23 @@ final class InternalCallMapHandlerTest extends TestCase
         }
     }
 
+    /**
+     * Without the extension, which has no stub, no code can name the class
+     */
+    public function testMethodsOfFinfoTakeANullContextSincePhp80(): void
+    {
+        /** @var array<string, array<string, array<string>>> $call_maps */
+        $call_maps = [
+            'resource' => require dirname(__DIR__, 3) . '/dictionaries/CallMap_74.php',
+            'null|resource' => require dirname(__DIR__, 3) . '/dictionaries/CallMap_80.php',
+        ];
+
+        foreach ($call_maps as $context => $call_map) {
+            $this->assertSame($context, $call_map['finfo::buffer']['context='] ?? null);
+            $this->assertSame($context, $call_map['finfo::file']['context='] ?? null);
+        }
+    }
+
     public function testGetCallablesFromCallmapRemovesRwPrefixFromParameterNames(): void
     {
         $entries = InternalCallMapHandler::getCallablesFromCallMap('collator_sort'); // has &rw_array parameter as second parameter
