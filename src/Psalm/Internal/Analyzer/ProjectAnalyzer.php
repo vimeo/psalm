@@ -1970,6 +1970,14 @@ final class ProjectAnalyzer
     private int $mutation_statements_bytes = 0;
 
     /**
+     * The last file whose statements alone take more than the budget, kept in addition to $mutation_statements: the
+     * larger the file, the longer it takes to read its statements again.
+     *
+     * @var array{string, list<Stmt>}|null
+     */
+    private ?array $large_mutation_statements = null;
+
+    /**
      * Files fetched once already. A file is only retained from its second fetch,
      * so files needed once never push out the ones needed again and again.
      *
@@ -1985,6 +1993,7 @@ final class ProjectAnalyzer
     {
         $this->mutation_statements = [];
         $this->mutation_statements_bytes = 0;
+        $this->large_mutation_statements = null;
         $this->mutation_statements_seen = [];
     }
 
@@ -2006,6 +2015,10 @@ final class ProjectAnalyzer
             return $entry[0];
         }
 
+        if ($this->large_mutation_statements !== null && $this->large_mutation_statements[0] === $file_path) {
+            return $this->large_mutation_statements[1];
+        }
+
         $memory_before = memory_get_usage();
         $stmts = $this->codebase->getStatementsForFile($file_path);
 
@@ -2023,6 +2036,8 @@ final class ProjectAnalyzer
         $bytes = max(1024, memory_get_usage() - $memory_before);
 
         if ($bytes > self::MUTATION_STATEMENTS_BUDGET) {
+            $this->large_mutation_statements = [$file_path, $stmts];
+
             return $stmts;
         }
 
