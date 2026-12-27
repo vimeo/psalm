@@ -521,7 +521,7 @@ final class IncludeAnalyzer
         ) {
             $args = $stmt->getArgs();
 
-            if (!$args) {
+            if ($args === []) {
                 return null;
             }
 

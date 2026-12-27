@@ -2808,6 +2808,504 @@ final class ForeachTest extends TestCase
                         /** @psalm-check-type-exact $continueTwo = list<"x"|int> */;
                     }',
             ],
+            'foreachByReferenceOverAnItemWritesIntoTheArrayHoldingIt' => [
+                'code' => '<?php
+                    /** @return array{items: list<array{price: int, total: int}>} */
+                    function addTotals(int $price): array {
+                        $order = ["items" => [["price" => $price]]];
+                        foreach ($order["items"] as &$item) {
+                            $item["total"] = $item["price"] * 2;
+                        }
+                        unset($item);
+                        return $order;
+                    }',
+            ],
+            'foreachByReferenceOverAnItemWritesIntoEveryArrayHoldingIt' => [
+                'code' => '<?php
+                    /** @param array{a: array{b: list<string>, c: string}, d: string} $rows */
+                    function threeLevels(array $rows): void {
+                        foreach ($rows["a"]["b"] as &$row) {
+                            $row = 1;
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array{a: array{b: list<1>, c: string}, d: string} */;
+                    }
+
+                    /** @param array{a: list<list<string>>} $rows */
+                    function nestedForeach(array $rows): void {
+                        foreach ($rows["a"] as &$row) {
+                            foreach ($row as &$value) {
+                                $value = 1;
+                            }
+                            unset($value);
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array{a: list<list<1>>} */;
+                    }
+
+                    /** @param list<array{items: list<string>}> $rows */
+                    function nestedForeachOverAnItem(array $rows): void {
+                        foreach ($rows as &$row) {
+                            foreach ($row["items"] as &$value) {
+                                $value = 1;
+                            }
+                            unset($value);
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = list<array{items: list<1>}> */;
+                    }',
+            ],
+            'foreachByReferenceOverAnItemKeepsTheOldTypeOfWhatItMayNotWrite' => [
+                'code' => '<?php
+                    /** @param array{a: list<string>} $rows */
+                    function leftEarly(array $rows): void {
+                        foreach ($rows["a"] as &$row) {
+                            $row = 1;
+                            break;
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array{a: list<string|1>} */;
+                    }
+
+                    /** @param array{a: list<string>} $rows */
+                    function writtenInABranch(array $rows): void {
+                        foreach ($rows["a"] as &$row) {
+                            if (rand(0, 1)) {
+                                $row = 1;
+                            }
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array{a: list<string|1>} */;
+                    }
+
+                    /** @param array{a: list<string>, b: string} $rows */
+                    function onlyRead(array $rows): void {
+                        foreach ($rows["a"] as &$row) {
+                            echo $row;
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array{a: list<string>, b: string} */;
+                    }
+
+                    function emptyItem(): void {
+                        $rows = ["a" => [], "b" => ""];
+                        foreach ($rows["a"] as &$row) {
+                            $row = 1;
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array{a: array<never, never>, b: ""} */;
+                    }
+
+                    /** @param array{a: list<string>, b: list<string>} $rows */
+                    function arrayMayBeReplaced(array $rows): void {
+                        foreach ($rows["a"] as &$row) {
+                            $row = 1;
+                            if (rand(0, 1)) {
+                                $rows = [];
+                            }
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array<never, never>|array{a: list<string|1>, b: list<string>} */;
+                    }',
+            ],
+            'foreachByReferenceOverAnItemOfAnUnknownKeyWritesIntoTheArrayHoldingIt' => [
+                'code' => '<?php
+                    /** @param array<string, list<string>> $rows */
+                    function variableKey(array $rows, string $key): void {
+                        foreach ($rows[$key] as &$row) {
+                            $row = 1;
+                        }
+                        unset($row);
+                        $item = $rows[$key];
+                        /** @psalm-check-type-exact $rows = array<string, list<string|1>> */;
+                        /** @psalm-check-type-exact $item = list<1> */;
+                    }
+
+                    /** @param array<string, list<string>> $rows */
+                    function literalKeyOfAMap(array $rows): void {
+                        foreach ($rows["a"] as &$row) {
+                            $row = 1;
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array<string, list<string|1>> */;
+                    }
+
+                    /** @param array{meta: string, ...<string, list<string>>} $rows */
+                    function literalKeyOfTheRestOfAShape(array $rows): void {
+                        foreach ($rows["a"] as &$row) {
+                            $row = 1;
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array{meta: string, ...<string, list<string|1>>} */;
+                    }
+
+                    /** @param list<list<string>> $rows */
+                    function computedKey(array $rows): void {
+                        foreach ($rows[rand(0, 5)] as &$row) {
+                            $row = 1;
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = list<list<string|1>> */;
+                    }
+
+                    /** @param array{0: list<string>, 1: list<string>, meta: string, ...<string, int>} $rows */
+                    function computedKeyOfAShape(array $rows): void {
+                        foreach ($rows[rand(0, 1)] as &$row) {
+                            $row = 1;
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array{0: list<string|1>, 1: list<string|1>, meta: string, ...<string, int>} */;
+                    }
+
+                    /** @param array{0: list<string>, meta: string, ...<int, list<string>>} $rows */
+                    function computedKeyOfTheRestOfAShape(array $rows): void {
+                        foreach ($rows[rand(0, 5)] as &$row) {
+                            $row = 1;
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array{0: list<string|1>, meta: string, ...<int, list<string|1>>} */;
+                    }
+
+                    /** @param array{5: list<string>, a: list<string>} $rows */
+                    function stringKeyOfAShape(array $rows, string $key): void {
+                        foreach ($rows[$key] as &$row) {
+                            $row = 1;
+                        }
+                        unset($row);
+                        $item = $rows["a"];
+                        $integerItem = $rows[5];
+                        /** @psalm-check-type-exact $item = list<string|1> */;
+                        /** @psalm-check-type-exact $integerItem = list<string|1> */;
+                    }
+
+                    /** @param list<list<array{items: list<string>}>> $rows */
+                    function computedKeyBetweenOthers(array $rows, int $i): void {
+                        foreach ($rows[$i][rand(0, 5)]["items"] as &$row) {
+                            $row = 1;
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = list<list<array{items: list<string|1>}>> */;
+                    }
+
+                    /**
+                     * @param array{a: list<string>, b: list<string>, c: int} $rows
+                     * @param "a"|"b" $key
+                     */
+                    function severalKeys(array $rows, string $key): void {
+                        foreach ($rows[$key] as &$row) {
+                            $row = 1;
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array{a: list<string|1>, b: list<string|1>, c: int} */;
+                    }
+
+                    /**
+                     * @param array{a: list<string>, b: list<string>} $rows
+                     * @param "a" $key
+                     */
+                    function keyChangedByTheLoop(array $rows, string $key): string {
+                        foreach ($rows[$key] as &$row) {
+                            $row = 1;
+                            $key = "b";
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array{a: list<string|1>, b: list<string>} */;
+                        return $key;
+                    }
+
+                    /** @param array<string, array<string, string>> $rows */
+                    function itemKnownUnderAnotherKey(array $rows, string $key): void {
+                        $rows["a"] = ["b" => ""];
+                        foreach ($rows[$key] as &$row) {
+                            $row = "written";
+                        }
+                        unset($row);
+                        $value = $rows["a"]["b"];
+                        /** @psalm-check-type-exact $value = ""|"written" */;
+                    }',
+            ],
+            'foreachByReferenceOverAnItemKeepsTheShapesHoldingItApart' => [
+                'code' => '<?php
+                    /**
+                     * @param array{kind: "a", value: int, items: list<string>}
+                     *     |array{kind: "b", value: string, items: list<string>} $rows
+                     */
+                    function literalKey(array $rows): int {
+                        foreach ($rows["items"] as &$item) {
+                            $item = 1;
+                        }
+                        unset($item);
+                        if ($rows["kind"] === "a") {
+                            /** @psalm-check-type-exact $rows = array{kind: "a", value: int, items: list<1>} */;
+                            return $rows["value"];
+                        }
+                        return 0;
+                    }
+
+                    /**
+                     * @param array{kind: "a", value: int, 0: list<string>, 1: list<string>}
+                     *     |array{kind: "b", value: string, 0: list<string>, 1: list<string>} $rows
+                     */
+                    function computedKey(array $rows): int {
+                        foreach ($rows[rand(0, 1)] as &$item) {
+                            $item = 1;
+                        }
+                        unset($item);
+                        return $rows["kind"] === "a" ? $rows["value"] : 0;
+                    }
+
+                    /**
+                     * @param array{
+                     *     row: array{kind: "a", value: int, items: list<string>}
+                     *         |array{kind: "b", value: string, items: list<string>},
+                     * } $rows
+                     */
+                    function heldInAnotherArray(array $rows): int {
+                        foreach ($rows["row"]["items"] as &$item) {
+                            $item = 1;
+                        }
+                        unset($item);
+                        $row = $rows["row"];
+                        return $row["kind"] === "a" ? $row["value"] : 0;
+                    }
+
+                    /** @param array{}|array{value: int, items: list<string>} $rows */
+                    function besideTheEmptyArray(array $rows): int {
+                        if (isset($rows["items"])) {
+                            foreach ($rows["items"] as &$item) {
+                                $item = 1;
+                            }
+                            unset($item);
+                        }
+                        return $rows === [] ? 0 : $rows["value"];
+                    }
+
+                    /**
+                     * @param array{kind: "a", value: int, items: list<string>}
+                     *     |array{kind: "b", value: string, items: list<string>} $rows
+                     */
+                    function possibleReference(array $rows): int {
+                        $items = ["x"];
+                        if (rand(0, 1)) {
+                            $items = &$rows["items"];
+                        }
+                        $items[] = "written";
+                        return $rows["kind"] === "a" ? $rows["value"] : 0;
+                    }',
+            ],
+            'foreachByReferenceOverAnItemThatOnlyReadsKeepsTheArraysHoldingIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array{ids: list<int>, names: list<string>} $data
+                     * @return array{ids: list<int>, names: list<string>}
+                     */
+                    function severalKeys(array $data): array {
+                        foreach (["ids", "names"] as $key) {
+                            foreach ($data[$key] as &$value) {
+                                echo $value;
+                            }
+                            unset($value);
+                        }
+                        return $data;
+                    }
+
+                    /**
+                     * @param array{kind: "a", items: list<int>}|array{kind: "b", items: list<string>} $rows
+                     * @return array{kind: "a", items: list<int>}|array{kind: "b", items: list<string>}
+                     */
+                    function disjointShapes(array $rows): array {
+                        foreach ($rows["items"] as &$item) {
+                            echo $item;
+                        }
+                        unset($item);
+                        return $rows;
+                    }
+
+                    final class A {
+                        public int $count = 0;
+                    }
+
+                    final class B {
+                        public int $count = 0;
+                    }
+
+                    /**
+                     * @param array{a: list<A>, b: list<B>} $objects
+                     * @param "a"|"b" $key
+                     * @return array{a: list<A>, b: list<B>}
+                     */
+                    function propertyOfTheItem(array $objects, string $key): array {
+                        foreach ($objects[$key] as &$object) {
+                            $object->count = 1;
+                        }
+                        unset($object);
+                        return $objects;
+                    }',
+            ],
+            'foreachByReferenceOverAnItemWrittenIndirectlyWritesIntoTheArrayHoldingIt' => [
+                'code' => '<?php
+                    /** @param array{a: list<list<string>>} $rows */
+                    function nestedForeach(array $rows): void {
+                        foreach ($rows["a"] as &$row) {
+                            foreach ($row as &$value) {
+                                $value = 1;
+                            }
+                            unset($value);
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array{a: list<list<1>>} */;
+                    }
+
+                    /** @param-out int $value */
+                    function setToAnInt(mixed &$value): void {
+                        $value = 1;
+                    }
+
+                    /** @param array{a: list<string>} $rows */
+                    function argument(array $rows): void {
+                        foreach ($rows["a"] as &$row) {
+                            setToAnInt($row);
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array{a: list<int>} */;
+                    }
+
+                    /** @param array{a: list<string>} $rows */
+                    function reference(array $rows): void {
+                        foreach ($rows["a"] as &$row) {
+                            $reference = &$row;
+                            $reference = 1;
+                            unset($reference);
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array{a: list<string|1>} */;
+                    }
+
+                    /** @param array{a: list<string>} $rows */
+                    function destructuring(array $rows): void {
+                        foreach ($rows["a"] as &$row) {
+                            [$row] = [1];
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array{a: list<1>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'foreachByReferenceOverAnItemKeepsTheListHoldingIt' => [
+                'code' => '<?php
+                    /**
+                     * @param list<list<string>> $rows
+                     * @return list<list<string>>
+                     */
+                    function trimSecond(array $rows): array {
+                        foreach ($rows[1] as &$row) {
+                            $row = trim($row);
+                        }
+                        unset($row);
+                        return $rows;
+                    }',
+            ],
+            'foreachByReferenceOverAnItemOfAPropertyWritesIntoTheProperty' => [
+                'code' => '<?php
+                    trait HasRows {
+                        /** @var array{a: list<string|int>, b: int} */
+                        private static array $traitRows = ["a" => [], "b" => 1];
+
+                        public function ofATrait(): void {
+                            self::$traitRows = ["a" => ["x"], "b" => 2];
+                            foreach (self::$traitRows["a"] as &$row) {
+                                $row = 1;
+                            }
+                            unset($row);
+                            $rows = self::$traitRows;
+                            /** @psalm-check-type-exact $rows = array{a: list{1}, b: 2} */;
+                        }
+                    }
+
+                    final class A {
+                        use HasRows;
+
+                        /** @var array{a: list<string|int>, b: int} */
+                        private array $rows = ["a" => [], "b" => 1];
+
+                        /** @var array{a: list<string|int>, b: int} */
+                        private static array $staticRows = ["a" => [], "b" => 1];
+
+                        public function ofAnInstance(): void {
+                            $this->rows = ["a" => ["x"], "b" => 2];
+                            foreach ($this->rows["a"] as &$row) {
+                                $row = 1;
+                            }
+                            unset($row);
+                            $rows = $this->rows;
+                            /** @psalm-check-type-exact $rows = array{a: list{1}, b: 2} */;
+                        }
+
+                        public function ofAClass(): void {
+                            self::$staticRows = ["a" => ["x"], "b" => 2];
+                            foreach (self::$staticRows["a"] as &$row) {
+                                $row = 1;
+                            }
+                            unset($row);
+                            $rows = self::$staticRows;
+                            /** @psalm-check-type-exact $rows = array{a: list{1}, b: 2} */;
+                        }
+                    }',
+            ],
+            'foreachByReferenceOverAReferenceToAnItemWritesIntoTheArrayHoldingIt' => [
+                'code' => '<?php
+                    /** @param array{a: array{b: list<string>}} $rows */
+                    function itemOfTheReference(array $rows): void {
+                        $reference = &$rows["a"];
+                        foreach ($reference["b"] as &$row) {
+                            $row = 1;
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array{a: array{b: list<1>}} */;
+                    }
+
+                    /** @param array{a: list<string>, b: string} $rows */
+                    function possibleReferences(array $rows): void {
+                        $toTheItem = ["x"];
+                        $toTheArray = ["a" => ["x"], "b" => ""];
+                        if (rand(0, 1)) {
+                            $toTheItem = &$rows["a"];
+                        }
+                        if (rand(0, 1)) {
+                            $toTheArray = &$rows;
+                        }
+                        foreach ($rows["a"] as &$row) {
+                            $row = 1;
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array{a: list<1>, b: string} */;
+                        /** @psalm-check-type-exact $toTheItem = list<string|1> */;
+                        /** @psalm-check-type-exact $toTheArray = array{a: list<string|1>, b: string} */;
+                    }
+
+                    /** @param array{a: array{b: list<string>}} $rows */
+                    function reference(array $rows): void {
+                        $reference = &$rows["a"]["b"];
+                        foreach ($reference as &$row) {
+                            $row = 1;
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array{a: array{b: list<1>}} */;
+                    }',
+            ],
+            'foreachByReferenceOverAnItemOfAnObjectDoesNotChangeTheArrayHoldingTheObject' => [
+                'code' => '<?php
+                    /** @param array{a: ArrayObject<string, list<string>>} $rows */
+                    function f(array $rows): void {
+                        foreach ($rows["a"]["b"] as &$row) {
+                            $row = 1;
+                        }
+                        unset($row);
+                        /** @psalm-check-type-exact $rows = array{a: ArrayObject<string, list<string>>} */;
+                    }',
+            ],
             'foreachByReferenceDoesNotWriteWhatTheValueVariableHeldBefore' => [
                 'code' => '<?php
                     /**
