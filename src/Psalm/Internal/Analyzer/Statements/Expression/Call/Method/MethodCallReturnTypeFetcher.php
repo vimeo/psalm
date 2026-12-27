@@ -1268,8 +1268,11 @@ final class MethodCallReturnTypeFetcher
                     $removed_taints,
                 );
 
-                // a stubbed method has no body to take `$this` through: the object keeps what it has
-                if ($method_storage->stubbed) {
+                // a method whose body isn't analysed, a stubbed one or one out of the project files, has no body to
+                // take `$this` through: the object keeps what it has
+                if ($method_storage->stubbed
+                    || !$statements_analyzer->codebase->config->isInProjectDirs($method_location->file_path)
+                ) {
                     $taint_flow_graph->addPath($this_in_node, $this_out_node, '$this');
                 }
             }
