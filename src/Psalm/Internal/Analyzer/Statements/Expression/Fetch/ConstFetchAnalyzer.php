@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
+use Psalm\Internal\Analyzer\Statements\Expression\SyntaxVersionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CodeUseGraph;
@@ -1241,6 +1242,12 @@ final class ConstFetchAnalyzer
                 $statements_analyzer,
                 $const->name->name,
                 new CodeLocation($statements_analyzer, $const->name),
+            );
+
+            SyntaxVersionAnalyzer::analyzeInitializer(
+                $statements_analyzer,
+                [$const->value],
+                $statements_analyzer->getSuppressedIssues(),
             );
 
             ExpressionAnalyzer::analyze($statements_analyzer, $const->value, $context);

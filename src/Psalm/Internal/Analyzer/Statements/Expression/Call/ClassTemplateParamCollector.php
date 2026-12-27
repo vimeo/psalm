@@ -27,6 +27,7 @@ use Psalm\Type\Union;
 
 use function array_keys;
 use function reset;
+use function strtolower;
 
 /**
  * @internal
@@ -202,8 +203,20 @@ final class ClassTemplateParamCollector
 
         if ($method_name !== null && ($static_class_storage->template_extended_params ?? []) !== []) {
             $non_trait_class_storage = $class_storage->is_trait ? $static_class_storage : $class_storage;
+            $ancestor_method_ids = $non_trait_class_storage->overridden_method_ids[$method_name] ?? [];
 
-            foreach ($non_trait_class_storage->overridden_method_ids[$method_name] ?? [] as $overridden_method_id) {
+            // a constructor overrides none: the one a class inherits is found where it is declared. A trait's method is
+            // the class's own, written with the templates the class gives the trait
+            $declaring_method_id = $non_trait_class_storage->declaring_method_ids[$method_name] ?? null;
+
+            if ($declaring_method_id !== null
+                && strtolower($declaring_method_id->fq_class_name) !== strtolower($non_trait_class_storage->name)
+                && !$codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)->is_trait
+            ) {
+                $ancestor_method_ids[] = $declaring_method_id;
+            }
+
+            foreach ($ancestor_method_ids as $overridden_method_id) {
                 $overridden_class_storage = $codebase->classlike_storage_provider->get(
                     $overridden_method_id->fq_class_name,
                 );
@@ -288,9 +301,16 @@ final class ClassTemplateParamCollector
                 $own_stars[$template_name][$own_class]
                     = $projection === TypeArgumentProjection::Covariant ? $projection : true;
 
-                // what is written to a `contravariant X` argument is `X`, what is read from it is the bound
-                if ($projection === TypeArgumentProjection::Contravariant) {
-                    $own_input_bounds[$template_name][$own_class] = $lhs_type_part->type_params[$offset];
+                $input_bound = StarProjection::getInputBound(
+                    $codebase,
+                    $static_class_storage,
+                    $template_name,
+                    $projection,
+                    $lhs_type_part->type_params[$offset],
+                );
+
+                if ($input_bound !== null) {
+                    $own_input_bounds[$template_name][$own_class] = $input_bound;
                 }
             }
         }

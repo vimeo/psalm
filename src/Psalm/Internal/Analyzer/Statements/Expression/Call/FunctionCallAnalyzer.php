@@ -433,6 +433,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $template_result = new TemplateResult([], []);
         }
 
+        // the bounds given by the call this one is an argument of
+        $context_lower_bounds = $template_result->lower_bounds;
+
         if (!$is_first_class_callable) {
             $template_result->template_types += $function_call_info->callable_template_types;
 
@@ -612,7 +615,20 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context,
         );
 
-        $template_result->lower_bounds = [...$template_result->lower_bounds, ...$already_inferred_lower_bounds];
+        // the arguments are matched without the bounds of the outer call, which would reject those of another type:
+        // both count here. A constraint standing for a missing bound says nothing about the template
+        foreach ($already_inferred_lower_bounds as $template_name => $bounds_by_class) {
+            foreach ($bounds_by_class as $defining_class => $bounds) {
+                $matched_bounds = array_filter(
+                    $template_result->lower_bounds[$template_name][$defining_class] ?? [],
+                    static fn(TemplateBound $bound): bool => !$bound->from_constraint_fallback,
+                );
+
+                if ($matched_bounds === [] || isset($context_lower_bounds[$template_name][$defining_class])) {
+                    $template_result->lower_bounds[$template_name][$defining_class] = [...$bounds, ...$matched_bounds];
+                }
+            }
+        }
 
         if ($function_call_info->callable_return_type !== null) {
             $statements_analyzer->node_data->setType(
@@ -766,7 +782,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 }
             }
 
-            if ($closure_types) {
+            if ($closure_types !== []) {
                 $stmt_type = TypeCombiner::combine($closure_types, $codebase);
             } else {
                 $stmt_type = Type::getClosure();
@@ -1764,7 +1780,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 : !$function_call_info->function_exists;
 
             if ($function_is_missing) {
-                if ($args) {
+                if ($args !== []) {
                     ArgumentsAnalyzer::analyze(
                         $statements_analyzer,
                         $args,
@@ -2047,6 +2063,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $template_types = self::getInferableTemplateTypes($storage->template_types ?? []);
 
+        [$generic, $template_types] = CallableTemplates::eraseLowerBounded(
+            $codebase,
+            new TClosure($storage->params, $storage->return_type),
+            $template_types,
+        );
+
         if ($template_types === []) {
             return [];
         }
@@ -2075,7 +2097,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             }
         }
 
-        $generic = new TClosure($storage->params, $storage->return_type, $callable->purity);
+        $generic = new TClosure($generic->params, $generic->return_type, $callable->purity);
 
         if ($purity_bounds !== []) {
             $generic = TemplateInferredTypeReplacer::replace(
@@ -2117,6 +2139,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $method_id,
             $codebase->methods->getStorage($method_id),
             $statements_analyzer,
+        );
+        [$closure, $method_template_types] = CallableTemplates::eraseLowerBounded(
+            $codebase,
+            $closure,
+            $method_template_types,
         );
 
         $template_types = self::getInferableTemplateTypes($method_template_types);
@@ -3116,7 +3143,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 }
             }
 
-            if ($invalid_function_call_types) {
+            if ($invalid_function_call_types !== []) {
                 $var_type_part = reset($invalid_function_call_types);
 
                 if ($has_valid_function_call_type) {
@@ -3388,7 +3415,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $changed_var_ids = [];
 
-        if ($assert_type_assertions) {
+        if ($assert_type_assertions !== []) {
             // while in an and, we allow scope to boil over to support
             // statements of the form if ($x && $x->foo())
             [$op_vars_in_scope, $op_references_in_scope] = Reconciler::reconcileKeyedTypes(
@@ -3422,7 +3449,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context->references_in_scope = $op_references_in_scope;
         }
 
-        if ($changed_var_ids) {
+        if ($changed_var_ids !== []) {
             $simplified_clauses = AlgebraAnalyzer::removeReconciledClauses(
                 $simplified_clauses,
                 $changed_var_ids,

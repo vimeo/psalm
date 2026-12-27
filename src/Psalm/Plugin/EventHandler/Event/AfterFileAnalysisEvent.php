@@ -14,7 +14,7 @@ use Psalm\Storage\FileStorage;
  * @psalm-immutable
  * @api
  */
-final class AfterFileAnalysisEvent
+final readonly class AfterFileAnalysisEvent
 {
     /**
      * @param array<Stmt> $stmts
@@ -22,11 +22,11 @@ final class AfterFileAnalysisEvent
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly StatementsSource $statements_source,
-        private readonly Context $file_context,
-        private readonly FileStorage $file_storage,
-        private readonly Codebase $codebase,
-        private readonly array $stmts,
+        private StatementsSource $statements_source,
+        private Context $file_context,
+        private FileStorage $file_storage,
+        private Codebase $codebase,
+        private array $stmts,
     ) {
     }
 

@@ -25,6 +25,9 @@ final class TTemplateParam extends Atomic
 
     /**
      * @param array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties> $extra_types
+     * @param ?Union $super the lower bound of the template (`@template T super Cat`) as the class the type is expanded
+     *     for sees it, or null where the type isn't expanded yet, or the template has none. It is no part of what the
+     *     type is, as the template has one lower bound.
      */
     public function __construct(
         public string $param_name,
@@ -32,6 +35,7 @@ final class TTemplateParam extends Atomic
         public string $defining_class,
         array $extra_types = [],
         bool $from_docblock = false,
+        public ?Union $super = null,
     ) {
         $this->extra_types = $extra_types;
         parent::__construct($from_docblock);
@@ -47,6 +51,19 @@ final class TTemplateParam extends Atomic
         }
         $cloned = clone $this;
         $cloned->as = $as;
+        return $cloned;
+    }
+
+    /**
+     * @return static
+     */
+    public function replaceSuper(?Union $super): self
+    {
+        if ($super === $this->super) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->super = $super;
         return $cloned;
     }
 
@@ -176,21 +193,6 @@ final class TTemplateParam extends Atomic
     }
 
     /**
-     * @param array<lowercase-string, string> $aliased_classes
-     * @return null
-     * @psalm-pure
-     */
-    #[Override]
-    public function toPhpString(
-        ?string $namespace,
-        array $aliased_classes,
-        ?string $this_class,
-        int $analysis_php_version_id,
-    ): ?string {
-        return null;
-    }
-
-    /**
      * @param  array<lowercase-string, string> $aliased_classes
      */
     #[Override]
@@ -226,15 +228,6 @@ final class TTemplateParam extends Atomic
     protected function getChildNodeKeys(): array
     {
         return ['as', 'extra_types'];
-    }
-
-    /**
-     * @psalm-pure
-     */
-    #[Override]
-    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
-    {
-        return false;
     }
 
     /**

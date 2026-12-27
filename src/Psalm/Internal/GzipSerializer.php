@@ -13,7 +13,7 @@ use function gzdeflate;
 use function gzinflate;
 
 /** @internal */
-final class GzipSerializer implements Serializer
+final readonly class GzipSerializer implements Serializer
 {
     /**
      * The default level 6 takes as long as serializing the data and shrinks storages and ASTs by 10% more than
@@ -24,7 +24,7 @@ final class GzipSerializer implements Serializer
     /**
      * @psalm-mutation-free
      */
-    public function __construct(private readonly Serializer $serializer)
+    public function __construct(private Serializer $serializer)
     {
     }
 

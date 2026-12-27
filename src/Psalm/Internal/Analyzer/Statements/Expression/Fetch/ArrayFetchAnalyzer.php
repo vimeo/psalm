@@ -546,7 +546,7 @@ final class ArrayFetchAnalyzer
                     || $context->inside_by_ref_offset
                     || !$stmt_var_type
                     || $stmt_var_type->hasMixed()
-                    || IssueBuffer::accepts(
+                    || IssueBuffer::acceptsOrRecords(
                         new PossiblyUndefinedArrayOffset(
                             'Possibly undefined array key '
                                 . ExpressionIdentifier::getNameForMessage($keyed_array_var_id, $stmt)
@@ -582,6 +582,7 @@ final class ArrayFetchAnalyzer
                 ? self::getKeyPrefixPathSuffix($statements_analyzer, $stmt->dim)
                 : null,
             may_fetch_character: true,
+            taint_key: false,
         );
 
         // an item of an ArrayAccess object is what the method called for it returns, not a part of the object
@@ -730,6 +731,7 @@ final class ArrayFetchAnalyzer
         ?string $key_prefix_path_suffix = null,
         ?string $foreach_marker = null,
         bool $may_fetch_character = false,
+        bool $taint_key = true,
     ): void {
         if ($statements_analyzer->data_flow_graph
             && ($stmt_var_type = $var_type ?? $statements_analyzer->node_data->getType($var))
@@ -773,7 +775,7 @@ final class ArrayFetchAnalyzer
                     ? $offset_type->getSingleIntLiteral()->value
                     : null);
 
-            if ($keyed_array_var_id === null && $dim_value === null) {
+            if ($taint_key && $keyed_array_var_id === null && $dim_value === null) {
                 $array_key_node = DataFlowNode::getForAssignment(
                     'arraykey-fetch',
                     $var_location,
@@ -898,8 +900,8 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * Gives the key of a fetch the type it was used with. A key evaluated before the fetch keeps its own: the write of
-     * `$a[f()] ??= 1` needs the data flow of `f()`, not the one of the keys `$a` had.
+     * Gives the key of a fetch the type it was used with. A key evaluated before the fetch (`??=`, `++`,
+     * by-reference writes) keeps its own type.
      */
     private static function setKeyType(
         StatementsAnalyzer $statements_analyzer,
@@ -1302,7 +1304,7 @@ final class ArrayFetchAnalyzer
                         // the write makes an array of the null, which has the keys of an array
                         $invalid_offset_types = self::getUncastableOffsetTypes($offset_type);
 
-                        if ($invalid_offset_types) {
+                        if ($invalid_offset_types !== []) {
                             $expected_offset_types[] = 'array-key';
 
                             if (count($invalid_offset_types) < count($offset_type->getAtomicTypes())) {
@@ -1322,7 +1324,11 @@ final class ArrayFetchAnalyzer
                             $statements_analyzer->getSuppressedIssues(),
                         );
 
-                        $array_access_type = new Union([new TNever]);
+                        // the array the write makes of the null doesn't have the item
+                        $array_access_type = Type::combineUnionTypes(
+                            $array_access_type,
+                            Type::getNever()->setPossiblyUndefined(true),
+                        );
                     }
                 } else {
                     if (!$context->inside_isset
@@ -1479,7 +1485,7 @@ final class ArrayFetchAnalyzer
                 'non_array' => $non_array_types,
                 'non_indexable' => $non_indexable_object_types,
             ];
-        } elseif ($non_array_types) {
+        } elseif ($non_array_types !== []) {
             if ($has_array_access) {
                 if ($in_assignment) {
                     IssueBuffer::maybeAdd(
@@ -1552,13 +1558,13 @@ final class ArrayFetchAnalyzer
         } else {
             $statements_analyzer->countMixed($context, false);
 
-            if ($expected_offset_types) {
+            if ($expected_offset_types !== []) {
                 $invalid_offset_type = $expected_offset_types[0];
 
                 $offset_name = self::describeOffset($statements_analyzer, $stmt);
                 $used_offset = 'using a ' . $offset_type->getId() . ' offset' . $offset_name;
 
-                if ($key_values) {
+                if ($key_values !== []) {
                     $used_offset = 'using offset' . ($offset_name === '' ? ' value of ' : $offset_name . ' of value ')
                         . "'" . implode('|', array_map(static fn(Atomic $atomic_type)
                             => $atomic_type->value, $key_values)) . "'";
@@ -2052,7 +2058,7 @@ final class ArrayFetchAnalyzer
             $keys[] = $key;
         }
 
-        if (!$keys) {
+        if ($keys === []) {
             return null;
         }
 
@@ -2262,7 +2268,7 @@ final class ArrayFetchAnalyzer
 
             $invalid_offset_types = self::getUncastableOffsetTypes($offset_type);
 
-            if ($invalid_offset_types) {
+            if ($invalid_offset_types !== []) {
                 $expected_offset_types[] = 'array-key';
 
                 if (count($invalid_offset_types) < count($offset_type->getAtomicTypes())) {
@@ -2858,7 +2864,7 @@ final class ArrayFetchAnalyzer
             }
         }
 
-        if ($key_values) {
+        if ($key_values !== []) {
             $properties = $type->properties;
             $is_key_missing = false;
             $distinct_keys = [];
@@ -2981,7 +2987,7 @@ final class ArrayFetchAnalyzer
 
                     $key_string = '';
 
-                    if ($object_like_keys) {
+                    if ($object_like_keys !== []) {
                         $formatted_keys = implode(
                             ', ',
                             array_map(
@@ -3197,7 +3203,7 @@ final class ArrayFetchAnalyzer
         Union $offset_type,
     ): void {
         $literal_offsets = array_keys($offset_type->getLiteralStrings());
-        if (!$literal_offsets) {
+        if ($literal_offsets === []) {
             return;
         }
 
@@ -3811,7 +3817,7 @@ final class ArrayFetchAnalyzer
                     $valid_offsets[] = new TLiteralInt($i);
                 }
 
-                if (!$valid_offsets) {
+                if ($valid_offsets === []) {
                     throw new UnexpectedValueException('This is weird');
                 }
 
