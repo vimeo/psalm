@@ -53,10 +53,12 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Reconciler;
 
 use function array_all;
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect;
@@ -144,24 +146,7 @@ final class SwitchCaseAnalyzer
             }
         }
 
-        if (count($switch_scope->negated_clauses) >= 50) {
-            Perf\Collector::cap('switch.too_many_negated_clauses');
-            $entry_negations = [];
-        } else {
-            $entry_negations = $switch_scope->negated_clauses;
-        }
-
-        // the default case reconciles all of them, which reports a default no value reaches
-        $entry_negations = [
-            ...$entry_negations,
-            ...($case->cond
-                ? self::getSwitchVarNegationsSimplifying(
-                    $switch_scope,
-                    $switch_var_id,
-                    [...$entry_context->clauses, ...$entry_negations],
-                )
-                : array_values($switch_scope->switch_var_negations)),
-        ];
+        $entry_negations = self::getEntryNegations($switch_scope, $switch_var_id, $case);
 
         $entry_formula = $entry_negations
             ? Algebra::simplifyCNF([...$entry_context->clauses, ...$entry_negations])
@@ -224,28 +209,9 @@ final class SwitchCaseAnalyzer
             );
         }
 
-        $label_key = null;
-        $repeats_fall_through_label = false;
-
-        if ($case->cond && $case_equality_expr !== $case->cond) {
-            $label_type = $statements_analyzer->node_data->getType($case->cond);
-            $label_atomic_type = $label_type && $label_type->isSingleAtomic() ? $label_type->getSingleAtomic() : null;
-            $label_key = $label_atomic_type ? self::getLiteralKey($label_atomic_type) : null;
-
-            // a label repeated among the cases falling through to this one adds nothing to their condition
-            if ($label_atomic_type && $label_key !== null && isset($switch_scope->fall_through_labels[$label_key])) {
-                $repeats_fall_through_label = true;
-
-                IssueBuffer::maybeAdd(
-                    new RedundantCondition(
-                        'Case ' . $label_atomic_type->getId() . ' repeats a case that falls through to it',
-                        new CodeLocation($statements_analyzer, $case->cond),
-                        'case ' . $label_atomic_type->getId(),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
-        }
+        [$label_key, $repeats_fall_through_label] = $case->cond && $case_equality_expr !== $case->cond
+            ? self::checkLabelIsNew($statements_analyzer, $case->cond, $switch_scope)
+            : [null, false];
 
         $fall_through_if = $switch_scope->fall_through_if;
         $case_stmts = $fall_through_if ? [$fall_through_if, ...$case->stmts] : $case->stmts;
@@ -286,31 +252,14 @@ final class SwitchCaseAnalyzer
             );
         }
 
-        if ($case_equality_expr
-            && $switch_condition instanceof PhpParser\Node\Expr\Variable
-            && is_string($switch_condition->name)
-            && isset($context->vars_in_scope['$' . $switch_condition->name])
-        ) {
-            $new_case_equality_expr = self::simplifyCaseEqualityExpression(
+        if ($case_equality_expr) {
+            $case_equality_expr = self::simplifyCaseCondition(
+                $statements_analyzer,
                 $case_equality_expr,
                 $switch_condition,
+                $context,
+                $case_context,
             );
-
-            if ($new_case_equality_expr) {
-                $was_inside_conditional = $case_context->inside_conditional;
-
-                $case_context->inside_conditional = true;
-
-                ExpressionAnalyzer::analyze(
-                    $statements_analyzer,
-                    $new_case_equality_expr->getArgs()[1]->value,
-                    $case_context,
-                );
-
-                $case_context->inside_conditional = $was_inside_conditional;
-
-                $case_equality_expr = $new_case_equality_expr;
-            }
         }
 
         $case_context->break_types[] = 'switch';
@@ -339,18 +288,15 @@ final class SwitchCaseAnalyzer
             && $switch_var_id !== null
             && ($case_context->vars_in_scope[$switch_var_id] ?? null)?->isNever() === true;
 
-        if ($fall_through_if
-            && $last_label_expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
-            && $switch_var_id !== null
-            && isset($case_context->vars_in_scope[$switch_var_id])
-        ) {
-            $case_stmts = self::simplifyFallThroughStatements(
+        if ($fall_through_if) {
+            $case_stmts = self::simplifyFallThroughIf(
                 $statements_analyzer,
                 $case_stmts,
                 $fall_through_if,
                 $last_label_expr,
+                $switch_condition,
                 $switch_var_id,
-                $case_context->vars_in_scope[$switch_var_id],
+                $case_context,
             );
         }
 
@@ -1530,9 +1476,301 @@ final class SwitchCaseAnalyzer
         return null;
     }
 
+    /**
+     * What a value reaching this case is not, as no earlier case took it
+     *
+     * @return list<Clause>
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getEntryNegations(
+        SwitchScope $switch_scope,
+        ?string $switch_var_id,
+        PhpParser\Node\Stmt\Case_ $case,
+    ): array {
+        if (count($switch_scope->negated_clauses) >= 50) {
+            Perf\Collector::cap('switch.too_many_negated_clauses');
+            $negations = [];
+        } else {
+            $negations = $switch_scope->negated_clauses;
+        }
+
+        // the default case reconciles all of them, which reports a default no value reaches
+        return [
+            ...$negations,
+            ...($case->cond
+                ? self::getSwitchVarNegationsSimplifying(
+                    $switch_scope,
+                    $switch_var_id,
+                    [...$switch_scope->entry_context->clauses, ...$negations],
+                )
+                : array_values($switch_scope->switch_var_negations)),
+        ];
+    }
+
+    /**
+     * @return array{?string, bool} the key of a literal label, and whether a case falling through to it has the same
+     */
+    private static function checkLabelIsNew(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $label,
+        SwitchScope $switch_scope,
+    ): array {
+        $label_type = $statements_analyzer->node_data->getType($label);
+        $label_atomic_type = $label_type && $label_type->isSingleAtomic() ? $label_type->getSingleAtomic() : null;
+        $label_key = $label_atomic_type ? self::getLiteralKey($label_atomic_type) : null;
+
+        // a label repeated among the cases falling through to this one adds nothing to their condition
+        if (!$label_atomic_type || $label_key === null || !isset($switch_scope->fall_through_labels[$label_key])) {
+            return [$label_key, false];
+        }
+
+        IssueBuffer::maybeAdd(
+            new RedundantCondition(
+                'Case ' . $label_atomic_type->getId() . ' repeats a case that falls through to it',
+                new CodeLocation($statements_analyzer, $label),
+                'case ' . $label_atomic_type->getId(),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+
+        return [$label_key, true];
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $case_stmts starting with the statements the earlier cases fall through
+     * @return array<PhpParser\Node\Stmt>
+     */
+    private static function simplifyFallThroughIf(
+        StatementsAnalyzer $statements_analyzer,
+        array $case_stmts,
+        VirtualIf $fall_through_if,
+        ?PhpParser\Node\Expr $last_label_expr,
+        PhpParser\Node\Expr $switch_condition,
+        ?string $switch_var_id,
+        Context $case_context,
+    ): array {
+        if ($switch_condition instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
+            $switch_var_id = self::compareCoalescedVarInFallThroughIfs(
+                $statements_analyzer,
+                $fall_through_if,
+                $last_label_expr,
+                $switch_condition,
+                $case_context,
+            );
+        }
+
+        return $last_label_expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            && $switch_var_id !== null
+            && isset($case_context->vars_in_scope[$switch_var_id])
+            ? self::simplifyFallThroughStatements(
+                $statements_analyzer,
+                $case_stmts,
+                $fall_through_if,
+                $last_label_expr,
+                $switch_var_id,
+                $case_context->vars_in_scope[$switch_var_id],
+            )
+            : $case_stmts;
+    }
+
+    /**
+     * In a group of cases that doesn't hold `D`, `$a ?? D` is always `$a`: the conditions of the statements the cases
+     * fall through compare `$a`, as they are analysed where it is known to be set.
+     *
+     * @return ?string the id of `$a`, null when nothing was changed
+     */
+    private static function compareCoalescedVarInFallThroughIfs(
+        StatementsAnalyzer $statements_analyzer,
+        VirtualIf $fall_through_if,
+        ?PhpParser\Node\Expr &$last_label_expr,
+        PhpParser\Node\Expr\BinaryOp\Coalesce $switch_condition,
+        Context $case_context,
+    ): ?string {
+        $var_id = ExpressionIdentifier::getExtendedVarId($switch_condition->left, null, $statements_analyzer);
+        $var_type = $var_id !== null ? $case_context->vars_in_scope[$var_id] ?? null : null;
+
+        // comparing `$a ?? D` reports a group that `$a` can't match
+        if ($last_label_expr === null
+            || $var_type === null
+            || $var_type->possibly_undefined
+            || $var_type->isNullable()
+            || $var_type->isNever()
+            || self::getLabelsOtherThanDefault(
+                $statements_analyzer,
+                $switch_condition,
+                [$last_label_expr, ...self::getOredTerms($fall_through_if->cond)],
+            ) === null
+        ) {
+            return null;
+        }
+
+        $last_label_expr = self::compareCoalescedVar($last_label_expr);
+        $if = $fall_through_if;
+
+        do {
+            $if->cond = self::compareCoalescedVar($if->cond);
+        } while ($if = self::getInnerFallThroughIf($if->stmts));
+
+        return $var_id;
+    }
+
+    /**
+     * Turns the `($a ?? D) === V || ...` condition of a group of cases into `$a === V || ...`
+     */
+    private static function compareCoalescedVar(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
+    {
+        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr) {
+            return new VirtualBooleanOr(
+                self::compareCoalescedVar($expr->left),
+                self::compareCoalescedVar($expr->right),
+                $expr->getAttributes(),
+            );
+        }
+
+        return $expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            && $expr->left instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+            ? new VirtualIdentical($expr->left->left, $expr->right, $expr->getAttributes())
+            : $expr;
+    }
+
+    /**
+     * The labels of a group of cases of `$a ?? D`, when `D` and all of them are literals and none is `D`: such a group
+     * is only entered with `$a` set
+     *
+     * @param array<PhpParser\Node\Expr> $terms
+     * @return ?array<string, true>
+     * @psalm-capabilities read-props
+     */
+    private static function getLabelsOtherThanDefault(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\BinaryOp\Coalesce $value,
+        array $terms,
+    ): ?array {
+        $default = self::getLiteralLabelKey($statements_analyzer, $value->right);
+
+        if ($default === null
+            || !$value->left instanceof PhpParser\Node\Expr\Variable
+            || !is_string($value->left->name)
+        ) {
+            return null;
+        }
+
+        $labels = [];
+
+        foreach ($terms as $term) {
+            $label = $term instanceof PhpParser\Node\Expr\BinaryOp\Identical
+                ? self::getLiteralLabelKey($statements_analyzer, $term->right)
+                : null;
+
+            if ($label === null || $label === $default) {
+                return null;
+            }
+
+            $labels[$label] = true;
+        }
+
+        return $labels;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function getLiteralLabelKey(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+    ): ?string {
+        $type = self::isLiteralOrConstant($expr) ? $statements_analyzer->node_data->getType($expr) : null;
+        $atomic_type = $type && $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
+
+        return $atomic_type instanceof TLiteralString || $atomic_type instanceof TLiteralInt
+            ? self::getLiteralKey($atomic_type)
+            : null;
+    }
+
+    /**
+     * Whether one `in_array()` narrows `$a` as the comparisons of `$a ?? D` to each label do. When the labels are all
+     * that `$a` can be, it would only say that `$a` is set, and `case D` would be reported as already known.
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isNarrowedByInArray(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $value,
+        PhpParser\Node\Expr $case_equality_expr,
+    ): bool {
+        if (!$value instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
+            return false;
+        }
+
+        $var_type = $statements_analyzer->node_data->getType($value->left);
+        $labels = self::getLabelsOtherThanDefault(
+            $statements_analyzer,
+            $value,
+            self::getOredTerms($case_equality_expr),
+        );
+
+        return $var_type !== null
+            && $labels !== null
+            && array_any(
+                $var_type->getAtomicTypes(),
+                static fn(Type\Atomic $atomic_type): bool => $atomic_type instanceof TMixed
+                    || $atomic_type::class === TString::class
+                    || $atomic_type::class === TInt::class
+                    || (($key = self::getLiteralKey($atomic_type)) !== null && !isset($labels[$key])),
+            );
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isLiteralOrConstant(PhpParser\Node\Expr $expr): bool
+    {
+        return $expr instanceof PhpParser\Node\Scalar
+            || $expr instanceof PhpParser\Node\Expr\ConstFetch
+            || ($expr instanceof PhpParser\Node\Expr\ClassConstFetch && $expr->class instanceof PhpParser\Node\Name)
+            || ($expr instanceof PhpParser\Node\Expr\UnaryMinus && $expr->expr instanceof PhpParser\Node\Scalar);
+    }
+
+    /**
+     * Compares a value to a group of labels in one `in_array()`
+     */
+    private static function simplifyCaseCondition(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $case_equality_expr,
+        PhpParser\Node\Expr $switch_condition,
+        Context $context,
+        Context $case_context,
+    ): PhpParser\Node\Expr {
+        if ($switch_condition instanceof PhpParser\Node\Expr\Variable
+            ? !is_string($switch_condition->name) || !isset($context->vars_in_scope['$' . $switch_condition->name])
+            : !self::isNarrowedByInArray($statements_analyzer, $switch_condition, $case_equality_expr)
+        ) {
+            return $case_equality_expr;
+        }
+
+        $new_case_equality_expr = self::simplifyCaseEqualityExpression($case_equality_expr, $switch_condition);
+
+        if (!$new_case_equality_expr) {
+            return $case_equality_expr;
+        }
+
+        $was_inside_conditional = $case_context->inside_conditional;
+        $case_context->inside_conditional = true;
+
+        ExpressionAnalyzer::analyze(
+            $statements_analyzer,
+            $new_case_equality_expr->getArgs()[1]->value,
+            $case_context,
+        );
+
+        $case_context->inside_conditional = $was_inside_conditional;
+
+        return $new_case_equality_expr;
+    }
+
     private static function simplifyCaseEqualityExpression(
         PhpParser\Node\Expr $case_equality_expr,
-        PhpParser\Node\Expr\Variable $var,
+        PhpParser\Node\Expr $needle,
     ): ?PhpParser\Node\Expr\FuncCall {
         if (!$case_equality_expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr) {
             return null;
@@ -1542,8 +1780,8 @@ final class SwitchCaseAnalyzer
 
         foreach (self::getOredTerms($case_equality_expr) as $term) {
             if (!$term instanceof PhpParser\Node\Expr\BinaryOp\Identical
-                || !$term->left instanceof PhpParser\Node\Expr\Variable
-                || $term->left->name !== $var->name
+                || ($needle instanceof PhpParser\Node\Expr\Variable
+                    && (!$term->left instanceof PhpParser\Node\Expr\Variable || $term->left->name !== $needle->name))
             ) {
                 return null;
             }
@@ -1552,7 +1790,7 @@ final class SwitchCaseAnalyzer
         }
 
         return self::getInArrayCall(
-            $var,
+            $needle,
             $options,
             $case_equality_expr->getAttributes(),
             ['switchCaseCondition' => true],
@@ -1680,12 +1918,7 @@ final class SwitchCaseAnalyzer
             }
 
             if (ExpressionIdentifier::getExtendedVarId($term->left, null, $statements_analyzer) !== $switch_var_id
-                || !($term->right instanceof PhpParser\Node\Scalar
-                    || $term->right instanceof PhpParser\Node\Expr\ConstFetch
-                    || ($term->right instanceof PhpParser\Node\Expr\ClassConstFetch
-                        && $term->right->class instanceof PhpParser\Node\Name)
-                    || ($term->right instanceof PhpParser\Node\Expr\UnaryMinus
-                        && $term->right->expr instanceof PhpParser\Node\Scalar))
+                || !self::isLiteralOrConstant($term->right)
             ) {
                 return;
             }
