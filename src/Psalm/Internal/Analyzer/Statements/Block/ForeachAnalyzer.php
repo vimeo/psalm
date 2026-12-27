@@ -629,6 +629,7 @@ final class ForeachAnalyzer
             return;
         }
 
+        $statements_analyzer->foreach_references[$value_var_id] = true;
         $foreach_context->references_to_external_scope[$value_var_id]
             = AssignmentAnalyzer::isItemExternal($statements_analyzer, $stmt->expr, $context)
             // an item of the local array is bound to an external reference

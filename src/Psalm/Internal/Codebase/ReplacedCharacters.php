@@ -12,17 +12,19 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function array_any;
 use function count_chars;
 use function is_string;
+use function preg_match;
 use function str_replace;
 use function strlen;
 use function strpbrk;
-use function substr;
 
 /**
  * The taints preg_replace() and str_replace() remove from a string by replacing the characters they need
@@ -32,6 +34,10 @@ use function substr;
  */
 final class ReplacedCharacters
 {
+    /** `/[^a-z]/` */
+    private const KEEPS_A_SIMPLE_CLASS =
+        '~\A([^\w\s\\\\])\[\^(?:\\\\(?:[.()[\]sw]|\1)|[_|:#. -](?!-)|a-[zZ]|A-Z|0-9)*+\]\1\z~';
+
     private const TAINTS_REMOVED_FROM_ANY_SUBJECT = TaintKind::INPUT_HTML
         | TaintKind::INPUT_HAS_QUOTES
         | TaintKind::INPUT_SQL
@@ -97,8 +103,10 @@ final class ReplacedCharacters
             return $removed_taints;
         }
 
-        // a pattern listing what it keeps is taken as a check that the subject is a string
-        return substr($searched, 1, 2) === '[^' ? $removed_taints & self::TAINTS_REMOVED_FROM_ANY_SUBJECT : 0;
+        // the simplest patterns are taken as a check that the subject is a string
+        return preg_match(self::KEEPS_A_SIMPLE_CLASS, $searched) === 1
+            ? $removed_taints & self::TAINTS_REMOVED_FROM_ANY_SUBJECT
+            : 0;
     }
 
     /**
@@ -117,13 +125,13 @@ final class ReplacedCharacters
                     || self::mayBeArray($atomic->getGenericValueType()),
                 $atomic instanceof TArray => !$atomic->type_params[0]->isInt()
                     || self::mayBeArray($atomic->type_params[1]),
-                default => !$atomic instanceof Scalar && !$atomic instanceof TNull,
+                default => self::mayBeArray(new Union([$atomic])),
             },
         );
     }
 
     /**
-     * Whether a value of the type may be something else than a scalar or null
+     * Whether a value of the type may be an array
      *
      * @psalm-pure
      */
@@ -131,7 +139,9 @@ final class ReplacedCharacters
     {
         return $type === null || array_any(
             $type->getAtomicTypes(),
-            static fn(Atomic $atomic): bool => !$atomic instanceof Scalar && !$atomic instanceof TNull,
+            static fn(Atomic $atomic): bool => $atomic instanceof TTemplateParam
+                ? self::mayBeArray($atomic->as)
+                : !$atomic instanceof Scalar && !$atomic instanceof TNull && !$atomic instanceof TNamedObject,
         );
     }
 
