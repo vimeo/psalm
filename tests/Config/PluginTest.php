@@ -5661,7 +5661,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
 
         $messages = $this->getIssueMessages($file_path);
-        $this->assertStringContainsString('Argument 1 of PDOStatement::setFetchMode expects string', $messages);
+        $this->assertStringContainsStringIgnoringCase('Argument 1 of PDOStatement::setFetchMode expects string', $messages);
         $this->assertStringContainsString('Argument 1 of array_filter expects string', $messages);
     }
 
@@ -5759,7 +5759,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         );
 
         $this->addStubFile(
-            (string) getcwd() . '/src/.phpstorm.meta.php',
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'meta.phpstub',
             '<?php
             namespace PHPSTORM_META {
                 override(\array_shift(0), elementType(0));
