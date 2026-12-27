@@ -1205,6 +1205,11 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         // a property redeclared by a subclass or its trait is the one of the class that had it first, from a trait or
         // not
         foreach ($codebase->classlike_storage_provider->get($appearing_class)->parent_classes as $parent_class) {
+            // a parent that does not exist is reported where the class extends it
+            if (!$codebase->classlike_storage_provider->has($parent_class)) {
+                continue;
+            }
+
             $parent_property = $codebase->properties->findStorage($parent_class . '::$' . $property_name);
 
             if ($parent_property !== null

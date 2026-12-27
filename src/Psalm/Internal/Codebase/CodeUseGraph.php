@@ -367,8 +367,8 @@ final class CodeUseGraph
     }
 
     /**
-     * The constructors `new $class()` may run with the name of a class-like that has none: those of its children. Not
-     * the constructor of the class-like, which a call of the constructor of a child refers to.
+     * The constructors `new $class()` or `new static()` may run for the children of a class-like. Not the constructor
+     * of the class-like, which `new Foo()` and a call of the constructor of a child refer to.
      *
      * @param lowercase-string $fq_class_name_lc
      * @psalm-pure

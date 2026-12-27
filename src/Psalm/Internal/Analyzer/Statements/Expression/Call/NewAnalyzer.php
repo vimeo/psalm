@@ -251,30 +251,37 @@ final class NewAnalyzer extends CallAnalyzer
         $read_result = new TemplateResult($storage->template_types, []);
 
         foreach ($stmt->getArgs() as $argument_offset => $arg) {
-            $param = ArgumentsAnalyzer::getParamOfArg($method_storage->params, $arg, $argument_offset);
             $arg_type = $statements_analyzer->node_data->getType($arg->value);
 
-            if (!$param || !$param->type || !$arg_type || $arg->unpack) {
+            if (!$arg_type) {
                 continue;
             }
 
-            $param_type = TemplateInferredTypeReplacer::replace($param->type, $extended_result, $codebase);
+            foreach (ArgumentsAnalyzer::getTypesPassedToParams(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                $method_storage->params,
+                $argument_offset,
+                $arg_type,
+            ) as [$declared_type, $passed_type]) {
+                $param_type = TemplateInferredTypeReplacer::replace($declared_type, $extended_result, $codebase);
 
-            if ($param_type->getId() === $param->type->getId()) {
-                continue;
-            }
+                if ($param_type->getId() === $declared_type->getId()) {
+                    continue;
+                }
 
-            // a template in a param of a callable is only read without replacing it
-            foreach ([true, false] as $replace) {
-                TemplateStandinTypeReplacer::fillTemplateResult(
-                    $param_type,
-                    $read_result,
-                    $codebase,
-                    $statements_analyzer,
-                    $arg_type,
-                    $argument_offset,
-                    replace: $replace,
-                );
+                // a template in a param of a callable is only read without replacing it
+                foreach ([true, false] as $replace) {
+                    TemplateStandinTypeReplacer::fillTemplateResult(
+                        $param_type,
+                        $read_result,
+                        $codebase,
+                        $statements_analyzer,
+                        $passed_type,
+                        $argument_offset,
+                        replace: $replace,
+                    );
+                }
             }
         }
 
@@ -828,6 +835,27 @@ final class NewAnalyzer extends CallAnalyzer
         );
     }
 
+    /**
+     * Marks as used the constructors that `new static()` or `new $class()` may run for the children of the class,
+     * see ClassLikes::rebuildStructuralEdges()
+     */
+    private static function addReferenceToChildConstructors(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\New_ $stmt,
+        string $fq_class_name,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+
+        $codebase->code_use_graph->addReference(
+            CodeUseGraph::childConstructorNode($codebase->classlikes->getUnAliasedNameLc($fq_class_name)),
+            $context,
+            $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null,
+            CodeUseGraph::EDGE_USE,
+            $statements_analyzer->getFilePath(),
+        );
+    }
+
     private static function analyzeNamedConstructor(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -842,6 +870,7 @@ final class NewAnalyzer extends CallAnalyzer
 
         if ($from_static) {
             self::checkNewStatic($statements_analyzer, $codebase, $stmt, $storage, $fq_class_name, false);
+            self::addReferenceToChildConstructors($statements_analyzer, $context, $stmt, $fq_class_name);
         }
 
         // if we're not calling this constructor via new static()
@@ -1891,29 +1920,17 @@ final class NewAnalyzer extends CallAnalyzer
 
             if ($fq_class_names !== []) {
                 foreach ($fq_class_names as $fq_class_name) {
-                    $location = $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null;
-
                     // marks the constructor as used
-                    if (!$codebase->methodExists(
+                    $codebase->methodExists(
                         new MethodIdentifier($fq_class_name, '__construct'),
                         $context->calling_method_id,
-                        $location,
+                        $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null,
                         $statements_analyzer,
                         $statements_analyzer->getFilePath(),
-                    ) && $can_extend) {
-                        // and so may be those only its children have, see ClassLikes::rebuildStructuralEdges()
-                        $codebase->code_use_graph->addReference(
-                            CodeUseGraph::childConstructorNode(
-                                $codebase->classlikes->getUnAliasedNameLc($fq_class_name),
-                            ),
-                            $context,
-                            $location,
-                            CodeUseGraph::EDGE_USE,
-                            $statements_analyzer->getFilePath(),
-                        );
-                    }
+                    );
 
                     if ($can_extend) {
+                        self::addReferenceToChildConstructors($statements_analyzer, $context, $stmt, $fq_class_name);
                         self::checkDynamicInstantiationIsSafe(
                             $statements_analyzer,
                             $context,
