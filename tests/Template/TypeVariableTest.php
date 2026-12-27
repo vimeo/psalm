@@ -5595,6 +5595,33 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callResultOfATraitMethodReturningStaticIsWidenedToTheDeclaredType' => [
+                'code' => '<?php
+                    trait Mapping {
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return static<R>
+                         */
+                        abstract public function with(mixed $value): static;
+                    }
+
+                    /** @template T */
+                    abstract class Items {
+                        use Mapping;
+                    }
+
+                    /**
+                     * @param Items<int> $numbers
+                     * @return Items<int|string>
+                     */
+                    function withName(Items $numbers, string $name): Items {
+                        return $numbers->with($name);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callResultTakesTheTypeOfPropertiesAndParameters' => [
                 'code' => '<?php
                     /** @template T */
