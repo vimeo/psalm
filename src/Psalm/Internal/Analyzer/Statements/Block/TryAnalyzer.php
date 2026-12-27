@@ -56,6 +56,14 @@ use const PHP_INT_MAX;
  */
 final class TryAnalyzer
 {
+    /**
+     * Native classes added after some of their subclasses: on an older PHP, a catch of one takes nothing
+     */
+    private const NATIVE_PARENTS_NEWER_THAN_SUBCLASSES = [
+        'throwable' => 7_00_00,
+        'compileerror' => 7_03_00,
+    ];
+
     private const ISSUES_SUPPRESSED_IN_CATCHES = [
         'RedundantCondition',
         'RedundantConditionGivenDocblockType',
@@ -958,6 +966,8 @@ final class TryAnalyzer
                 );
 
                 if ($codebase->classOrInterfaceExists($earlier_catch_class, null, $context)
+                    && $codebase->analysis_php_version_id
+                        >= (self::NATIVE_PARENTS_NEWER_THAN_SUBCLASSES[strtolower($earlier_catch_class)] ?? 0)
                     && TypeExpander::isOrExtends($codebase, $fq_catch_class, $earlier_catch_class)
                 ) {
                     IssueBuffer::maybeAdd(
