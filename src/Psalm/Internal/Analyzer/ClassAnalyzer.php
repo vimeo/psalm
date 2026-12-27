@@ -350,7 +350,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $this->migrateDeclaration($codebase);
 
-        self::reportDocblockIssues($this, $storage, $suppressed_issues);
+        self::reportDocblockIssues($this, $storage, $suppressed_issues, $class->getTraitUses());
 
         $parent_fq_class_name = $this->parent_fq_class_name;
 
@@ -684,6 +684,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $trait_storage,
                     new CodeLocation($this, $trait),
                     $storage->template_type_uses_count[strtolower($trait_storage->name)] ?? 0,
+                    self::getSuppressedIssuesOfTraitUse($stmt),
                 );
             }
 
@@ -1126,10 +1127,26 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ClassLikeStorage $storage,
         StatementsSource $statements_source,
     ): array {
-        $suppressed_issues = $member_storage->suppressed_issues + $declaring_storage->suppressed_issues;
-        $class_suppressed_issues = $storage->suppressed_issues + $statements_source->getSuppressedIssues();
+        return self::addSuppressedIssuesOfClass(
+            $member_storage->suppressed_issues + $declaring_storage->suppressed_issues,
+            $storage->suppressed_issues + $statements_source->getSuppressedIssues(),
+            $declaring_storage->location?->file_path === $storage->location?->file_path,
+        );
+    }
 
-        if ($declaring_storage->location?->file_path === $storage->location?->file_path) {
+    /**
+     * @param array<array-key, string> $suppressed_issues
+     * @param array<array-key, string> $class_suppressed_issues
+     * @param bool $is_same_file whether the class is in the file of the other suppressions
+     * @return array<array-key, string>
+     * @psalm-pure
+     */
+    private static function addSuppressedIssuesOfClass(
+        array $suppressed_issues,
+        array $class_suppressed_issues,
+        bool $is_same_file,
+    ): array {
+        if ($is_same_file) {
             return $suppressed_issues + $class_suppressed_issues;
         }
 
@@ -2762,12 +2779,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     /**
      * Reports an alias or a precedence rule of a trait use for a method none of the traits it names has, which PHP
      * refuses
+     *
+     * @param array<array-key, string> $suppressed_issues
      */
     private function checkTraitAdaptations(
         Aliases $aliases,
         PhpParser\Node\Stmt\TraitUse $stmt,
-        ClassLikeStorage $storage,
         ?TraitAnalyzer $previous_trait_analyzer,
+        array $suppressed_issues,
     ): void {
         $codebase = $this->getCodebase();
 
@@ -2816,7 +2835,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     new CodeLocation($previous_trait_analyzer ?? $this, $adaptation->method),
                     $method_id,
                 ),
-                $storage->suppressed_issues + $this->getSuppressedIssues(),
+                $suppressed_issues,
             );
         }
     }
@@ -2837,13 +2856,32 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     ): void {
         $codebase = $this->getCodebase();
 
-        $this->checkTraitAdaptations($aliases, $stmt, $storage, $previous_trait_analyzer);
+        $statement_suppressed_issues = self::getSuppressedIssuesOfTraitUse($stmt);
+        IssueBuffer::addUnusedDocblockSuppressions(
+            $codebase,
+            ($previous_trait_analyzer ?? $this)->getFilePath(),
+            $statement_suppressed_issues,
+        );
+
+        $class_suppressed_issues = $storage->suppressed_issues + $this->getSuppressedIssues();
+        $is_same_file = $previous_trait_analyzer === null
+            || $previous_trait_analyzer->getFilePath() === $this->getFilePath();
+        $suppressed_issues = self::addSuppressedIssuesOfClass(
+            $statement_suppressed_issues,
+            $class_suppressed_issues,
+            $is_same_file,
+        );
 
         // a trait used by a trait is reported in that trait, so its suppressions apply too
-        $use_suppressed_issues = $storage->suppressed_issues + $this->getSuppressedIssues();
-        if ($previous_trait_analyzer !== null) {
-            $use_suppressed_issues = $previous_trait_analyzer->storage->suppressed_issues + $use_suppressed_issues;
-        }
+        $use_suppressed_issues = $previous_trait_analyzer !== null
+            ? self::addSuppressedIssuesOfClass(
+                $statement_suppressed_issues + $previous_trait_analyzer->storage->suppressed_issues,
+                $class_suppressed_issues,
+                $is_same_file,
+            )
+            : $suppressed_issues;
+
+        $this->checkTraitAdaptations($aliases, $stmt, $previous_trait_analyzer, $suppressed_issues);
 
         $previous_context_include_location = $class_context->include_location;
 
@@ -2866,7 +2904,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         'Trait ' . $fq_trait_name . ' does not exist',
                         new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
                     ),
-                    $storage->suppressed_issues + $this->getSuppressedIssues(),
+                    $suppressed_issues,
                 );
 
                 $this->uses_missing_trait = true;
@@ -2880,7 +2918,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         'Trait ' . $fq_trait_name . ' has wrong casing',
                         new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
                     ),
-                    $storage->suppressed_issues + $this->getSuppressedIssues(),
+                    $suppressed_issues,
                 );
             }
 
@@ -2938,7 +2976,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                 . ', but ' . $storage->name . ' does not',
                             new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
                         ),
-                        $storage->suppressed_issues + $this->getSuppressedIssues(),
+                        $suppressed_issues,
                     );
                 }
             }
@@ -2961,7 +2999,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                 . $implementation_requirement . ', but ' . $storage->name . ' does not',
                             new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
                         ),
-                        $storage->suppressed_issues + $this->getSuppressedIssues(),
+                        $suppressed_issues,
                     );
                 }
             }
@@ -2974,7 +3012,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
                         $fq_trait_name,
                     ),
-                    $storage->suppressed_issues + $this->getSuppressedIssues(),
+                    $suppressed_issues,
                 );
             }
             $codebase->analyzer->addMutableClass($storage->name, $trait_storage->capabilities);
