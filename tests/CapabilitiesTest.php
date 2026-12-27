@@ -2747,7 +2747,7 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'globalStateMayBeReadAndFreshObjectsMutated' => [
                 'code' => '<?php
@@ -3146,6 +3146,9 @@ final class CapabilitiesTest extends TestCase
                         $f = strlen(...);
                         return $f($s);
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'dynamicNewOfPureConstructor' => [
                 'code' => '<?php
@@ -3825,6 +3828,9 @@ final class CapabilitiesTest extends TestCase
                     function make(Box $b = new Box()): Box {
                         return $b;
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'paramDefaultsOfUnannotatedFunctionsAreFree' => [
                 'code' => '<?php
@@ -3835,6 +3841,9 @@ final class CapabilitiesTest extends TestCase
                     function make(Box $b = new Box()): Box {
                         return $b;
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'objectsWithADestructorThatLeaveTheFunctionAreNotDestroyedThere' => [
                 'code' => '<?php
@@ -11474,6 +11483,8 @@ final class CapabilitiesTest extends TestCase
                         return 1;
                     }',
                 'error_message' => 'ImpureMethodCall',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'readGlobalsCannotMutateGlobalObject' => [
                 'code' => '<?php
@@ -11662,6 +11673,8 @@ final class CapabilitiesTest extends TestCase
                         return $r();
                     }',
                 'error_message' => 'ImpureFunctionCall',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'dynamicNewChecksConstructor' => [
                 'code' => '<?php
@@ -12307,6 +12320,8 @@ final class CapabilitiesTest extends TestCase
                         return $b;
                     }',
                 'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:44 - Parameter default values are pure but constructor Box::__construct requires io',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'anObjectDroppedWhenTheFunctionEndsRunsItsDestructor' => [
                 'code' => '<?php

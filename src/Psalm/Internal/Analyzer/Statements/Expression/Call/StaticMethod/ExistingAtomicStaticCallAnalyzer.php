@@ -303,6 +303,17 @@ final class ExistingAtomicStaticCallAnalyzer
             );
         }
 
+        // `$object::cases()`
+        if ($return_type_candidate
+            && $stmt->class instanceof PhpParser\Node\Expr
+            && ($lhs_type_part instanceof TNamedObject || $lhs_type_part instanceof TTemplateParam)
+        ) {
+            $return_type_candidate = MethodCallReturnTypeFetcher::getCasesOfAnInstance(
+                $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id,
+                $return_type_candidate,
+            );
+        }
+
         if ($method_storage) {
             self::checkAbstractCall($statements_analyzer, $stmt, $method_id, $code_location);
             self::checkStaticInstantiation(

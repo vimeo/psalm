@@ -2890,7 +2890,7 @@ final class StarProjectionTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'starProjectionOfAStaticCallThroughTheInstanceKeepsTheStar' => [
                 'code' => '<?php
@@ -2926,7 +2926,7 @@ final class StarProjectionTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'starProjectionOfABoundNamingItsOwnClassIsExpandedOnce' => [
                 'code' => '<?php
@@ -3229,7 +3229,7 @@ final class StarProjectionTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'starProjectionClosurePropertyIsWrittenAsTheBound' => [
                 'code' => '<?php
@@ -3796,6 +3796,8 @@ final class StarProjectionTest extends TestCase
                         $merge($date);
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:32 - Argument 1 expects never, but Box<DateTime> provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'starProjectionClosureParamExpectsNever' => [
                 'code' => '<?php
@@ -3853,6 +3855,8 @@ final class StarProjectionTest extends TestCase
                         takesBoxOfObject($same());
                     }',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:42 - Argument 1 of takesBoxOfObject expects Box<object>, but parent type Box<*> provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'starProjectionReadThroughTwoLevelsOfInheritanceIsStillAStar' => [
                 'code' => '<?php
@@ -4177,7 +4181,7 @@ final class StarProjectionTest extends TestCase
                     }',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:38 - Argument 1 of takesFactory expects callable[impure]():Box<object>, but parent type callable[impure]():Box<*> provided',
                 'error_levels' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'starProjectionOffsetSetOfAWrappedArgumentExpectsNever' => [
                 'code' => '<?php
@@ -4226,7 +4230,7 @@ final class StarProjectionTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:40 - Argument 1 expects never, but Box<DateTime> provided',
                 'error_levels' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'starProjectionCallableParameterOfAWrappedArgumentExpectsNever' => [
                 'code' => '<?php
@@ -4393,7 +4397,7 @@ final class StarProjectionTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:30 - Argument 1 expects never, but stdClass provided',
                 'error_levels' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'starProjectionCallableOfASetterIsNotACallableOfAKnownType' => [
                 'code' => '<?php
@@ -5124,7 +5128,7 @@ final class StarProjectionTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:45 - Argument 1 expects never, but array<never, never> provided',
                 'error_levels' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'starProjectionCallableOfAShapeParamExpectsNever' => [
                 'code' => '<?php
