@@ -224,7 +224,7 @@ final class Functions
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     * @psalm-capabilities read-globals|write-globals
      */
     public function addGlobalFunction(string $function_id, FunctionStorage $storage): void
     {
@@ -292,7 +292,7 @@ final class Functions
      * a polyfill of a native function does. The native storage (a stub or the runtime's reflection)
      * usually takes precedence over such a declaration, so the scanned files are asked directly.
      *
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function isDeclaredInCode(string $function_id, Scanner $scanner): bool
     {
@@ -346,7 +346,7 @@ final class Functions
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals
+     * @psalm-capabilities read-globals
      */
     public function hasStubbedFunction(string $function_id): bool
     {

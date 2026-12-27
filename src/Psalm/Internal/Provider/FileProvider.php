@@ -221,7 +221,7 @@ class FileProvider
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals
+     * @psalm-capabilities read-props|read-globals
      */
     public function isOpen(string $file_path): bool
     {
@@ -229,7 +229,7 @@ class FileProvider
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     public function closeFile(string $file_path): void
     {

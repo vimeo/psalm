@@ -369,7 +369,7 @@ final class FileReferenceProvider
      *
      * @param array<lowercase-string, true> $changed_classlikes
      * @return array<string, true> node ids of the code use graph
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private function getNodesReferencingMembersWithClassLikeTypes(
         Codebase $codebase,
@@ -407,7 +407,7 @@ final class FileReferenceProvider
      *     mixed,
      *     void
      * > the nodes of the code use graph a use of the member references => the declarations of the member
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private function getMembers(Codebase $codebase): Generator
     {
@@ -578,7 +578,7 @@ final class FileReferenceProvider
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     * @psalm-capabilities read-globals|write-globals
      */
     public function addFileInheritanceToClass(string $source_file, string $fq_class_name_lc): void
     {
@@ -586,7 +586,7 @@ final class FileReferenceProvider
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     * @psalm-capabilities read-globals|write-globals
      */
     public function addMethodParamUse(
         string $method_id,
@@ -748,7 +748,7 @@ final class FileReferenceProvider
 
     /**
      * @return array<int, string>
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals
+     * @psalm-capabilities read-globals
      */
     public function getFilesReferencingFile(string $file): array
     {
@@ -757,7 +757,7 @@ final class FileReferenceProvider
 
     /**
      * @return array<int, string>
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals
+     * @psalm-capabilities read-globals
      */
     public function getFilesInheritingFromFile(string $file): array
     {
@@ -766,7 +766,7 @@ final class FileReferenceProvider
 
     /**
      * @return array<string, array<string, bool>>
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals
+     * @psalm-capabilities read-globals
      */
     public function getAllMethodDependencies(): array
     {
@@ -775,7 +775,7 @@ final class FileReferenceProvider
 
     /**
      * @return array<string, array<int, array<string, string>>>
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals
+     * @psalm-capabilities read-globals
      */
     public function getAllMethodParamUses(): array
     {
@@ -911,7 +911,7 @@ final class FileReferenceProvider
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     * @psalm-capabilities read-globals|write-globals
      */
     public function addMethodDependencyToClassMember(
         string $calling_function_id,
@@ -925,7 +925,7 @@ final class FileReferenceProvider
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals
+     * @psalm-capabilities read-globals
      */
     public function isMethodParamUsed(string $method_id, int $offset): bool
     {
@@ -934,7 +934,7 @@ final class FileReferenceProvider
 
     /**
      * @param array<string, array<string,bool>> $references
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     * @psalm-capabilities read-globals|write-globals
      */
     public function addMethodDependencies(array $references): void
     {
@@ -952,7 +952,7 @@ final class FileReferenceProvider
 
     /**
      * @param array<string, array<int, array<string, string>>> $references
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     * @psalm-capabilities read-globals|write-globals
      */
     public function addMethodParamUses(array $references): void
     {
@@ -976,7 +976,7 @@ final class FileReferenceProvider
 
     /**
      * @param array<string, array<string,bool>> $references
-     * @psalm-capabilities read-props|write-this-props|write-refs|write-globals
+     * @psalm-capabilities write-globals
      */
     public function setMethodDependencies(array $references): void
     {
@@ -985,7 +985,7 @@ final class FileReferenceProvider
 
     /**
      * @param array<string, array<int, array<string, string>>> $references
-     * @psalm-capabilities read-props|write-this-props|write-refs|write-globals
+     * @psalm-capabilities write-globals
      */
     public function setMethodParamUses(array $references): void
     {
@@ -994,7 +994,7 @@ final class FileReferenceProvider
 
     /**
      * @return array<string, array<int, IssueData>>
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals
+     * @psalm-capabilities read-globals
      */
     public function getExistingIssues(): array
     {
@@ -1037,7 +1037,7 @@ final class FileReferenceProvider
 
     /**
      * @param array<string, array<string, int>> $analyzed_methods
-     * @psalm-capabilities read-props|write-this-props|write-refs|write-globals
+     * @psalm-capabilities write-globals
      */
     public function setAnalyzedMethods(array $analyzed_methods): void
     {
@@ -1046,7 +1046,7 @@ final class FileReferenceProvider
 
     /**
      * @param array<string, FileMapType> $file_maps
-     * @psalm-capabilities read-props|write-this-props|write-refs|write-globals
+     * @psalm-capabilities write-globals
      */
     public function setFileMaps(array $file_maps): void
     {
@@ -1055,7 +1055,7 @@ final class FileReferenceProvider
 
     /**
      * @return array<string, array{int, int}>
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals
+     * @psalm-capabilities read-globals
      */
     public function getTypeCoverage(): array
     {
@@ -1064,7 +1064,7 @@ final class FileReferenceProvider
 
     /**
      * @param array<string, array{int, int}> $mixed_counts
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     * @psalm-capabilities read-globals|write-globals
      */
     public function setTypeCoverage(array $mixed_counts): void
     {
@@ -1081,7 +1081,7 @@ final class FileReferenceProvider
 
     /**
      * @return array<string, array<string, int>>
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals
+     * @psalm-capabilities read-globals
      */
     public function getAnalyzedMethods(): array
     {
@@ -1090,7 +1090,7 @@ final class FileReferenceProvider
 
     /**
      * @return array<string, FileMapType>
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals
+     * @psalm-capabilities read-globals
      */
     public function getFileMaps(): array
     {

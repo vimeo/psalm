@@ -66,7 +66,7 @@ final class ParsedDocblock
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals
+     * @psalm-capabilities read-props|read-globals
      */
     public function render(string $left_padding): string
     {
