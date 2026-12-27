@@ -26,6 +26,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
@@ -1901,11 +1902,13 @@ final class NewAnalyzer extends CallAnalyzer
                         $statements_analyzer->getFilePath(),
                     ) && $can_extend) {
                         // and so may be those only its children have, see ClassLikes::rebuildStructuralEdges()
-                        $codebase->addReferenceToFunctionLike(
-                            strtolower($codebase->classlikes->getUnAliasedName($fq_class_name)) . '::__construct',
-                            $location,
+                        $codebase->code_use_graph->addReference(
+                            CodeUseGraph::childConstructorNode(
+                                $codebase->classlikes->getUnAliasedNameLc($fq_class_name),
+                            ),
                             $context,
-                            false,
+                            $location,
+                            CodeUseGraph::EDGE_USE,
                             $statements_analyzer->getFilePath(),
                         );
                     }

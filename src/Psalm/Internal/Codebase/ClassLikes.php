@@ -1332,7 +1332,7 @@ final class ClassLikes
             foreach ($classlike_storage->class_implements + $classlike_storage->parent_classes as $ancestor_lc => $_) {
                 if (!isset($this->getStorageFor($ancestor_lc)->declaring_method_ids['__construct'])) {
                     $code_use_graph->addEdge(
-                        CodeUseGraph::functionLikeNode($ancestor_lc . '::__construct'),
+                        CodeUseGraph::childConstructorNode($ancestor_lc),
                         CodeUseGraph::functionLikeNode(strtolower((string) $constructor_id)),
                         CodeUseGraph::EDGE_OVERRIDE,
                     );

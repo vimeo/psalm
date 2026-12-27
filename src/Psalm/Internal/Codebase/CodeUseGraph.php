@@ -113,6 +113,7 @@ final class CodeUseGraph
     private const KIND_MISSING_PROPERTY = 'missing-property';
     private const KIND_MISSING_CONSTANT = 'missing-constant';
     private const KIND_MISSING_CLASS = 'missing-class';
+    private const KIND_CHILD_CONSTRUCTOR = 'child-constructor';
     private const KIND_USE_ALIAS = 'use-alias';
     private const KIND_FILE = 'file';
 
@@ -363,6 +364,18 @@ final class CodeUseGraph
     public static function missingClassNode(string $fq_class_name_lc): string
     {
         return self::KIND_MISSING_CLASS . ' ' . $fq_class_name_lc;
+    }
+
+    /**
+     * The constructors `new $class()` may run with the name of a class-like that has none: those of its children. Not
+     * the constructor of the class-like, which a call of the constructor of a child refers to.
+     *
+     * @param lowercase-string $fq_class_name_lc
+     * @psalm-pure
+     */
+    public static function childConstructorNode(string $fq_class_name_lc): string
+    {
+        return self::KIND_CHILD_CONSTRUCTOR . ' ' . $fq_class_name_lc;
     }
 
     /**
