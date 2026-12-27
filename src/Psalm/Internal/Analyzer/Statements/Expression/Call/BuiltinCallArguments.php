@@ -391,7 +391,7 @@ final class BuiltinCallArguments
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed */
-            $sub_nodes = $node->$name;
+            $sub_nodes = $node->{$name};
 
             /** @var mixed $sub_node */
             foreach (is_array($sub_nodes) ? $sub_nodes : [$sub_nodes] as $sub_node) {
