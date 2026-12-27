@@ -2312,11 +2312,11 @@ final class Populator
             $storage->declaring_yield_fqcn = $parent_storage->declaring_yield_fqcn ?? $parent_storage->name;
         }
         if ($parent_storage->template_types) {
-            $storage->template_extended_params[$parent_storage->name] = [];
-
             $parent_name_lc = strtolower($parent_storage->name);
 
             if (isset($storage->template_extended_offsets[$parent_name_lc])) {
+                $storage->template_extended_params[$parent_storage->name] = [];
+
                 // the generic types written in the arguments get the defaults they leave out, as in any other use
                 $written_params = [];
 
@@ -2371,10 +2371,16 @@ final class Populator
                     }
                 }
             } else {
+                if (!isset($storage->template_extended_params[$parent_storage->name])) {
+                    $storage->template_extended_params[$parent_storage->name] = [];
+                }
+
                 // templates with a default are bound to it, others to their bound
                 foreach (TemplateDefaults::bindOmitted($parent_storage, [], true) as $template_name => $type) {
-                    $storage->template_extended_params[$parent_storage->name][$template_name]
-                        = $type->setProperties(['from_docblock' => false]);
+                    if (!isset($storage->template_extended_params[$parent_storage->name][$template_name])) {
+                        $storage->template_extended_params[$parent_storage->name][$template_name]
+                            = $type->setProperties(['from_docblock' => false]);
+                    }
                 }
 
                 if ($from_direct_parent) {
