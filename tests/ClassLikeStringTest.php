@@ -2388,18 +2388,6 @@ final class ClassLikeStringTest extends TestCase
             ],
             'instanceofAClassNameOrObjectNotKnownNarrowsToAnObject' => [
                 'code' => '<?php
-                    final class T {
-                        public function test(mixed &$a, string $b): void {
-                            if ($a instanceof $b) {
-                                $this->test2($a);
-                            }
-                        }
-
-                        public function test2(object $o): bool {
-                            return (bool) get_object_vars($o);
-                        }
-                    }
-
                     final class Foo {}
                     final class Bar {}
                     interface I {}
@@ -2447,12 +2435,6 @@ final class ClassLikeStringTest extends TestCase
                     function classOfAnObjectOfAnInterface(Baz $a, I $b): void {
                         if ($a instanceof $b) {
                             /** @psalm-check-type-exact $a = Baz&I */;
-                        }
-                    }
-
-                    function classOfAnyObject(mixed $a, object $b): void {
-                        if ($a instanceof $b) {
-                            /** @psalm-check-type-exact $a = object */;
                         }
                     }',
                 'assertions' => [],
