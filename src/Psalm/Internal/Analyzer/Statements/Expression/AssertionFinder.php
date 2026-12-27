@@ -531,7 +531,7 @@ final class AssertionFinder
                     : [];
             }
 
-            return self::getOrderAssertions($conditional, $source, $this_class_name, $inside_negation);
+            return self::getOrderAssertions($conditional, $source, $this_class_name);
         }
 
         if ($conditional instanceof PhpParser\Node\Expr\FuncCall && !$conditional->isFirstClassCallable()) {
@@ -5938,7 +5938,6 @@ final class AssertionFinder
         PhpParser\Node\Expr\BinaryOp $conditional,
         FileSource $source,
         ?string $this_class_name,
-        bool $inside_negation,
     ): array {
         $order_assertions = [
             ...self::getOrderComparisonAssertions($conditional, $source, $this_class_name),
@@ -5946,7 +5945,7 @@ final class AssertionFinder
         ];
 
         if ($order_assertions === [] && $source instanceof StatementsAnalyzer) {
-            self::processIrreconcilableOrderComparison($conditional, $source, $this_class_name, $inside_negation);
+            self::processIrreconcilableOrderComparison($conditional, $source, $this_class_name);
         }
 
         return $order_assertions;
@@ -6004,7 +6003,8 @@ final class AssertionFinder
 
     /**
      * Reports a comparison that the int types of its operands decide, where it says nothing of a variable for the
-     * reconciler to report, as for `strlen($s) < 0`
+     * reconciler to report, as for `strlen($s) < 0`. Like an identity check, it is judged without the negations
+     * around it, which may analyse the condition once each way.
      *
      * @param Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
      */
@@ -6012,17 +6012,13 @@ final class AssertionFinder
         PhpParser\Node\Expr\BinaryOp $conditional,
         StatementsAnalyzer $source,
         ?string $this_class_name,
-        bool $negate,
     ): void {
         $left_type = $source->node_data->getType($conditional->left);
         $right_type = $source->node_data->getType($conditional->right);
 
-        // the reconciler reports a comparison of a variable, and an operand that writes a variable may change what the
-        // other one is
+        // an operand that writes a variable may change what the other one is
         if ($left_type === null
             || $right_type === null
-            || ExpressionIdentifier::getExtendedVarId($conditional->left, $this_class_name, $source) !== null
-            || ExpressionIdentifier::getExtendedVarId($conditional->right, $this_class_name, $source) !== null
             || FormulaGenerator::getAssignedVarIds($conditional, $this_class_name, $source->node_data) !== []
         ) {
             return;
@@ -6071,14 +6067,14 @@ final class AssertionFinder
             $operator = ['>' => '<', '>=' => '<=', '<' => '>', '<=' => '>='][$operator];
         }
 
-        $redundant = $always_holds !== $negate;
         $message = $left_type->getId() . ($always_holds ? ' is always ' : ' is never ') . $operator . ' '
             . $right_type->getId();
-        $from_docblock = $left_type->from_docblock || $right_type->from_docblock;
+        $from_docblock = self::isComparisonGivenByDocblock($left_type, $right_type)
+            || self::isComparisonGivenByDocblock($right_type, $left_type);
 
         IssueBuffer::maybeAdd(
             ConditionIssueFactory::create(
-                $redundant,
+                $always_holds,
                 $from_docblock,
                 ($from_docblock ? 'Docblock type ' : '') . $message,
                 new CodeLocation($source, $conditional),
