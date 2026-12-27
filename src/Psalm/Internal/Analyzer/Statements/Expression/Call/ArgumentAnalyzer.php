@@ -2427,6 +2427,7 @@ final class ArgumentAnalyzer
     /**
      * Whether the name given as the handler of an XML parser is that of a method of the class of the code, which
      * `xml_set_object($parser, $this)` makes the parser call. The method is then used.
+     * The object may be given to the parser in another method, so that call isn't looked for.
      */
     private static function isXmlHandlerMethod(
         StatementsAnalyzer $statements_analyzer,
@@ -2438,6 +2439,7 @@ final class ArgumentAnalyzer
         return $cased_method_id !== null
             && $context->self !== null
             && str_starts_with(strtolower($cased_method_id), 'xml_set_')
+            && InternalCallMapHandler::inCallMap($cased_method_id)
             && $statements_analyzer->codebase->methodExists(
                 new MethodIdentifier($context->self, strtolower($name)),
                 $context->calling_method_id,
