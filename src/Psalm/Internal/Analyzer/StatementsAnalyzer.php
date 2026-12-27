@@ -1314,7 +1314,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     ): void {
         foreach ($checked_types as [$check_type_line, $is_exact]) {
             [$checked_var, $check_type_string] = array_map(
-                'trim',
+                trim(...),
                 explode('=', self::joinDocblockLines($check_type_line), 2),
             ) + ['', ''];
 

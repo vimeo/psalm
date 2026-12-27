@@ -46,6 +46,7 @@ use function sort;
 use function str_contains;
 use function str_replace;
 use function str_starts_with;
+use function strcasecmp;
 use function strlen;
 use function strpos;
 use function substr;
@@ -616,7 +617,7 @@ final class DocumentationTest extends TestCase
         $this->assertEmpty($missing_documentation, "issues.md has link to non-existent documentation for: " . implode(", ", $missing_documentation));
 
         $sorted = $issues_index_list;
-        usort($sorted, "strcasecmp");
+        usort($sorted, strcasecmp(...));
         for ($i = 0; $i < count($sorted); ++$i) {
             $this->assertSame($sorted[$i], $issues_index_list[$i], "issues.md out of order, expected {$sorted[$i]} before {$issues_index_list[$i]}");
         }
