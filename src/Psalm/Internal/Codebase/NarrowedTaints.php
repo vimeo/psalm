@@ -138,13 +138,13 @@ final class NarrowedTaints
             return;
         }
 
-        if (self::isUnknownVariable($root)) {
+        $var_id = self::getKnownVarId($root);
+
+        if ($var_id === null) {
             self::forgetAll($context);
 
             return;
         }
-
-        $var_id = '$' . (string) $root->name;
 
         foreach ($statements_analyzer->foreach_references[$var_id] ?? [] as $array_id => $_) {
             // the array may be an item itself
@@ -172,7 +172,7 @@ final class NarrowedTaints
     public static function bindToItems(string $value_var_id, Expr $array, StatementsAnalyzer $statements_analyzer): void
     {
         $root = self::getRootVariable($array);
-        $array_id = $root !== null && is_string($root->name) && $root->name !== 'GLOBALS' ? '$' . $root->name : '';
+        $array_id = $root !== null ? self::getKnownVarId($root) ?? '' : '';
         $statements_analyzer->foreach_references[$value_var_id][$array_id] = true;
     }
 
@@ -185,7 +185,7 @@ final class NarrowedTaints
     {
         $root = self::getRootVariable($expr);
 
-        if ($root !== null && self::isUnknownVariable($root)) {
+        if ($root !== null && self::getKnownVarId($root) === null) {
             $statements_analyzer->has_reference_to_unknown_variable = true;
         }
     }
@@ -203,13 +203,13 @@ final class NarrowedTaints
     }
 
     /**
-     * Whether it is `$$name` or an item of `$GLOBALS`
+     * The id of the variable, null if it can be any one: `$$name`, an item of `$GLOBALS`
      *
      * @psalm-mutation-free
      */
-    private static function isUnknownVariable(Variable $root): bool
+    private static function getKnownVarId(Variable $root): ?string
     {
-        return !is_string($root->name) || $root->name === 'GLOBALS';
+        return is_string($root->name) && $root->name !== 'GLOBALS' ? '$' . $root->name : null;
     }
 
     /**
