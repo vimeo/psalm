@@ -3350,6 +3350,74 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * A specialized call of a method whose body isn't analysed, declared out of the project files, leaves the object
+     * what it had: nothing comes out of the body to replace it.
+     */
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testASpecializedCallOfAMethodOutOfTheProjectKeepsTheTaintsOfTheObject(
+        bool $track_unused_variables,
+    ): void {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $vendor_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'Bag.php';
+        $this->addFile($vendor_path, '<?php
+            namespace Vendor;
+
+            class Bag
+            {
+                private array $items = [];
+
+                /**
+                 * @psalm-taint-specialize
+                 * @psalm-flow ($this) -> return
+                 */
+                public function first(): string { return (string) reset($this->items); }
+
+                /**
+                 * @psalm-taint-specialize
+                 * @psalm-flow ($this) -> return
+                 */
+                public function filter(): self { return $this; }
+            }');
+        $this->project_analyzer->getCodebase()->scanner->addFilesToShallowScan([$vendor_path => $vendor_path]);
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            use Vendor\Bag;
+
+            /** @psalm-taint-source input */
+            function source(): Bag { exit; }
+
+            function firstOnly(): void {
+                $bag = source();
+                echo $bag->first();
+            }
+
+            function afterFilter(): void {
+                $bag = source();
+                $bag->filter();
+                echo $bag->first();
+            }');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [[9, 'TaintedHtml'], [15, 'TaintedHtml']],
+            array_values(array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+                array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->type === 'TaintedHtml',
+                ),
+            )),
+        );
+    }
+
+    /**
      * The calls of a function that isn't specialized share its nodes: what a plugin adds to or removes from the result
      * of one of them, or a condition on its arguments removes, is only that call's.
      */
