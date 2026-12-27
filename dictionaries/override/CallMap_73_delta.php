@@ -348,6 +348,25 @@ return array (
         'case_insensitive=' => 'false',
       ),
     ),
+    'fopen' => 
+    array (
+      'old' => 
+      array (
+        0 => 'false|resource',
+        'filename' => 'string',
+        'mode' => 'string',
+        'use_include_path=' => 'bool',
+        'context=' => 'resource',
+      ),
+      'new' => 
+      array (
+        0 => 'false|resource',
+        'filename' => 'string',
+        'mode' => 'string',
+        'use_include_path=' => 'bool',
+        'context=' => 'null|resource',
+      ),
+    ),
     'ftp_append' => 
     array (
       'old' => 
