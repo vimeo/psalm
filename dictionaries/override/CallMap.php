@@ -23425,7 +23425,7 @@ return array (
   array (
     0 => 'true',
     'image' => 'GdImage',
-    'font' => 'int',
+    'font' => 'GdFont|int',
     'x' => 'int',
     'y' => 'int',
     'char' => 'string',
@@ -23435,7 +23435,7 @@ return array (
   array (
     0 => 'true',
     'image' => 'GdImage',
-    'font' => 'int',
+    'font' => 'GdFont|int',
     'x' => 'int',
     'y' => 'int',
     'char' => 'string',
@@ -23826,12 +23826,12 @@ return array (
   'imagefontheight' => 
   array (
     0 => 'int',
-    'font' => 'int',
+    'font' => 'GdFont|int',
   ),
   'imagefontwidth' => 
   array (
     0 => 'int',
-    'font' => 'int',
+    'font' => 'GdFont|int',
   ),
   'imageftbbox' => 
   array (
@@ -24079,7 +24079,7 @@ return array (
   array (
     0 => 'true',
     'image' => 'GdImage',
-    'font' => 'int',
+    'font' => 'GdFont|int',
     'x' => 'int',
     'y' => 'int',
     'string' => 'string',
@@ -24089,7 +24089,7 @@ return array (
   array (
     0 => 'true',
     'image' => 'GdImage',
-    'font' => 'int',
+    'font' => 'GdFont|int',
     'x' => 'int',
     'y' => 'int',
     'string' => 'string',
