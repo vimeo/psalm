@@ -9,9 +9,6 @@ use Psalm\Tests\TestConfig;
 
 use function str_replace;
 
-/**
- * @psalm-immutable
- */
 final class ReturnTypeManipulationTest extends FileManipulationTestCase
 {
     /**

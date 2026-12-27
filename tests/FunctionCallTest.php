@@ -4013,6 +4013,22 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'gdFunctionsAcceptALoadedFont' => [
+                'code' => '<?php
+                    $image = imagecreate(10, 10);
+                    $font = imageloadfont("a");
+                    if ($image && $font) {
+                        imagechar($image, $font, 0, 0, "a", 0);
+                        imagecharup($image, $font, 0, 0, "a", 0);
+                        imagestring($image, $font, 0, 0, "a", 0);
+                        imagestringup($image, $font, 0, 0, "a", 0);
+                        imagestring($image, 5, 0, 0, "a", 0);
+                        echo imagefontwidth($font) + imagefontheight($font) + imagefontwidth(5);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'enchantBrokerFreeDictTakesDictionary' => [
                 'code' => '<?php
                     function f(EnchantDictionary $dictionary): void {
@@ -8207,6 +8223,38 @@ final class FunctionCallTest extends TestCase
                     '$existing===' => 'array<array-key, mixed>',
                 ],
             ],
+            'execReplacesWhatIsNoArray' => [
+                'code' => '<?php
+                    $string = "";
+                    exec("ls", $string);
+                    $false = false;
+                    exec("ls", $false);
+                    $empty = [];
+                    exec("ls", $empty);
+                    exec("ls", $undefined);
+                    $filled = ["a" => 1];
+                    exec("ls", $filled);
+                    /** @var array<string> */
+                    $maybe_empty = $_GET["lines"];
+                    exec("ls", $maybe_empty);
+
+                    $code = "";
+                    exec("ls", $lines, $code);
+                    $other_code = false;
+                    exec("ls", $lines, $other_code);
+
+                    echo $string[0] ?? "";',
+                'assertions' => [
+                    '$string' => 'list<string>',
+                    '$false' => 'list<string>',
+                    '$empty' => 'list<string>',
+                    '$undefined' => 'list<string>',
+                    '$filled' => 'array<array-key, mixed>',
+                    '$code' => 'int',
+                    '$other_code' => 'int',
+                    '$maybe_empty' => 'array<array-key, mixed>',
+                ],
+            ],
             'array_is_list' => [
                 'code' => '<?php
                     function getArray() : array {
@@ -9024,6 +9072,44 @@ final class FunctionCallTest extends TestCase
 
                     acceptsStringableObject(new C);
                 ',
+            ],
+            'filePutContentsCastsItsDataUnderStrictTypes' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    final class Page {
+                        public function __toString(): string {
+                            return "page";
+                        }
+                    }
+
+                    /** @param list<string|int|float|Page> $lines */
+                    function f(Page $page, Stringable $stringable, array $lines): void {
+                        file_put_contents("a.txt", $page);
+                        file_put_contents("a.txt", $stringable);
+                        file_put_contents("a.txt", 5);
+                        file_put_contents("a.txt", 1.5);
+                        file_put_contents("a.txt", $lines);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'filePutContentsCastsAnObjectWithToStringBeforePhp80' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    final class Page {
+                        public function __toString(): string {
+                            return "page";
+                        }
+                    }
+
+                    file_put_contents("a.txt", new Page);
+                    file_put_contents("a.txt", [new Page, 1]);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
             ],
             'passingExplicitStringableObjectToStringableObjectParam' => [
                 'code' => '<?php
@@ -10374,6 +10460,47 @@ final class FunctionCallTest extends TestCase
                 'code' => '<?php
                     function f(int $page): void { preg_replace("/a/", "b", $page); }',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'pregMatchSubjectOfAnIntIsInvalidScalarArgument' => [
+                'code' => '<?php
+                    function f(int $page): void { preg_match("/a/", $page); }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'pregMatchAllSubjectOfAnIntIsInvalidScalarArgument' => [
+                'code' => '<?php
+                    function f(int $page): void { preg_match_all("/a/", $page); }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'pregGrepPatternOfAnIntIsInvalidScalarArgument' => [
+                'code' => '<?php
+                    preg_grep(1, ["a"]);',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'exceptionMessageOfAnIntIsInvalidScalarArgument' => [
+                'code' => '<?php
+                    function f(int $page): Exception { return new Exception($page); }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'errorMessageOfAnIntIsInvalidScalarArgument' => [
+                'code' => '<?php
+                    function f(int $page): Error { return new Error($page); }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'dateDiffAbsoluteOfAnIntIsInvalidScalarArgument' => [
+                'code' => '<?php
+                    function f(DateTimeImmutable $date): DateInterval { return $date->diff($date, 1); }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'dateFormatOfAnIntIsInvalidScalarArgument' => [
+                'code' => '<?php
+                    function f(DateTimeImmutable $date): string { return $date->format(1); }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'pregMatchSubjectOfAnArrayIsInvalidArgument' => [
+                'code' => '<?php
+                    /** @param list<string> $pages */
+                    function f(array $pages): void { preg_match("/a/", $pages); }',
+                'error_message' => 'InvalidArgument',
             ],
             'templatedDocblockParamOfANativeUnionIsInvalidScalarArgument' => [
                 'code' => '<?php
@@ -12467,6 +12594,16 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'filePutContentsOfFalse' => [
+                'code' => '<?php
+                    file_put_contents("a.txt", false);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'filePutContentsOfAnObjectWithoutToString' => [
+                'code' => '<?php
+                    file_put_contents("a.txt", new ArrayObject([]));',
+                'error_message' => 'InvalidArgument',
             ],
             'untypedObjectToStringReturnCoercesToLowercaseStringParameter' => [
                 'code' => '<?php
