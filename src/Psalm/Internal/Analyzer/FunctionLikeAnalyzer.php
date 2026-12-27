@@ -1281,6 +1281,19 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Whether PHP calls the method on an object nothing else has yet
+     *
+     * @psalm-mutation-free
+     */
+    private static function fillsNewObject(Codebase $codebase, string $method_name_lc, ?string $class_name): bool
+    {
+        return in_array($method_name_lc, ['__construct', '__unserialize', '__wakeup', '__clone'], true)
+            || ($method_name_lc === 'unserialize'
+                && $class_name !== null
+                && isset($codebase->classlikes->getStorageFor($class_name)?->class_implements['serializable']));
+    }
+
+    /**
      * Records what the body does to the state around it, to resolve the purity of the function-like after the analysis
      *
      * @param array<PhpParser\Node\Stmt> $function_stmts
@@ -1298,12 +1311,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             && $storage->has_mutations_annotation
             && !Capabilities::allowsAnyOf(
                 $storage->containing_class_capabilities
-                    // they fill the properties of an object nothing else has yet
-                    | (in_array(
-                        strtolower((string) $storage->cased_name),
-                        ['__construct', '__unserialize', '__wakeup', '__clone'],
-                        true,
-                    )
+                    | (self::fillsNewObject($codebase, strtolower((string) $storage->cased_name), $context->self)
                         ? Capabilities::WRITE_THIS_PROPS | Capabilities::WRITE_REFS
                         : Capabilities::NONE),
                 $storage->capabilities,
