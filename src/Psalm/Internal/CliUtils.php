@@ -107,11 +107,21 @@ use const STDOUT;
 use const T_CONST;
 use const T_CURLY_OPEN;
 use const T_DOLLAR_OPEN_CURLY_BRACES;
+use const T_ENDFOR;
+use const T_ENDFOREACH;
+use const T_ENDIF;
+use const T_ENDSWITCH;
+use const T_ENDWHILE;
+use const T_FOR;
+use const T_FOREACH;
 use const T_FUNCTION;
+use const T_IF;
 use const T_INLINE_HTML;
 use const T_NAMESPACE;
 use const T_NAME_QUALIFIED;
 use const T_STRING;
+use const T_SWITCH;
+use const T_WHILE;
 
 /**
  * @internal
@@ -336,9 +346,11 @@ final class CliUtils
         $namespace_depth = 0;
         for ($i = 0; $i < $token_count; ++$i) {
             $token = $tokens[$i];
-            if ($token->is(['{', T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES])) {
+            if ($token->is(['{', T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES])
+                || self::opensAlternativeSyntax($tokens, $i)
+            ) {
                 ++$depth;
-            } elseif ($token->is('}')) {
+            } elseif ($token->is(['}', T_ENDIF, T_ENDWHILE, T_ENDFOR, T_ENDFOREACH, T_ENDSWITCH])) {
                 --$depth;
                 $namespace_depth = min($namespace_depth, $depth);
             } elseif ($token->is(T_NAMESPACE)) {
@@ -359,6 +371,30 @@ final class CliUtils
         }
 
         return $declarations;
+    }
+
+    /**
+     * Whether the token starts a block closed by a keyword instead of a brace, like `if (...): ... endif;`. An
+     * `elseif` or `else` stays in the block of its `if`.
+     *
+     * @param list<PhpToken> $tokens
+     */
+    private static function opensAlternativeSyntax(array $tokens, int $offset): bool
+    {
+        if (!$tokens[$offset]->is([T_IF, T_WHILE, T_FOR, T_FOREACH, T_SWITCH])) {
+            return false;
+        }
+
+        $open_parentheses = 0;
+        for ($i = $offset + 1; isset($tokens[$i]); ++$i) {
+            if ($tokens[$i]->is('(')) {
+                ++$open_parentheses;
+            } elseif ($tokens[$i]->is(')') && --$open_parentheses === 0) {
+                return isset($tokens[$i + 1]) && $tokens[$i + 1]->is(':');
+            }
+        }
+
+        return false;
     }
 
     /**
