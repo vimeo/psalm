@@ -6,6 +6,8 @@ namespace Psalm\Internal\Codebase;
 
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ArrayDimFetch;
+use PhpParser\Node\Expr\Array_;
+use PhpParser\Node\Expr\List_;
 use PhpParser\Node\Expr\Variable;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -195,7 +197,8 @@ final class NarrowedTaints
 
     /**
      * No check of an item of the array holding $expr is kept once something else can write it: a variable of a
-     * destructuring by reference, or an object or a generator a call gives a reference to
+     * destructuring by reference, or an object or a generator a call gives a reference to. The array destructured by a
+     * foreach or in another destructuring isn't known: it is an item of any other one.
      *
      * @psalm-capabilities read-props|write-props
      */
@@ -206,7 +209,7 @@ final class NarrowedTaints
 
         if ($root_id !== null) {
             $statements_analyzer->kept_references[$root_id] = true;
-        } elseif ($root !== null) {
+        } elseif ($root !== null || $expr instanceof List_ || $expr instanceof Array_) {
             $statements_analyzer->has_reference_to_unknown_variable = true;
         }
     }
