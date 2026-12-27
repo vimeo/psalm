@@ -44,6 +44,7 @@ use function end;
 use function explode;
 use function in_array;
 use function is_string;
+use function preg_match;
 use function reset;
 use function spl_object_id;
 use function strpos;
@@ -92,6 +93,16 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
      */
     private readonly SplObjectStorage $closure_statements;
 
+    /**
+     * A tag Psalm reads at the start of a line of a comment that starts with /* and not /**, which PHP doesn't give
+     * as a docblock. Tags of other tools (such as @noinspection and @phpstan-ignore-next-line) and of licence
+     * headers (such as @author and @link) belong in plain comments, and so does a docblock commented out
+     */
+    private const TAG_OF_A_COMMENT_MEANT_AS_A_DOCBLOCK = '~^/\*(?!\*)(?![\s\S]*/\*\*)(?:.*\n)*?[ \t]*\*?[ \t]*'
+        . '(@(?:var|param|return|throws|method|property(?:-read|-write)?|mixin|extends|implements|use'
+        . '|template(?:-covariant|-contravariant|-extends|-implements|-use)?|psalm-[\w-]+'
+        . '|phpstan-(?!ignore)[\w-]+))(?![\w-])~';
+
     public function __construct(
         private readonly Codebase $codebase,
         private readonly FileScanner $file_scanner,
@@ -129,6 +140,14 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                         new CodeLocation($this->file_scanner, $node, null, true),
                     );
                 }
+            } elseif (!$comment instanceof PhpParser\Comment\Doc
+                && preg_match(self::TAG_OF_A_COMMENT_MEANT_AS_A_DOCBLOCK, $comment->getText(), $matches) === 1
+                && isset($matches[1])
+            ) {
+                $this->file_storage->docblock_issues[] = new InvalidDocblock(
+                    'A comment starting with /* is no docblock, so its tag ' . $matches[1] . ' is ignored',
+                    new CodeLocation($this->file_scanner, $node, null, true),
+                );
             }
         }
 

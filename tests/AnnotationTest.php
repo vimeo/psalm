@@ -336,6 +336,32 @@ final class AnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['EmptyArrayAccess', 'MixedMethodCall'],
             ],
+            'plainCommentsWithTagsOfOtherToolsAreNotDocblocks' => [
+                'code' => '<?php
+                    /*
+                     * This file is part of a project.
+                     *
+                     * @author Someone <someone@example.com>
+                     * @license MIT
+                     * @link https://example.com
+                     */
+
+                    /* @noinspection PhpUnused */
+                    function f(): void {
+                        /* @phpstan-ignore-next-line */
+                        echo "a";
+                        /* a plain comment, about @var in a sentence */
+                        echo "b";
+                        /**/
+                        echo "c";
+                    }
+
+                    /*
+                    /**
+                     * @return int
+                     */
+                    function g(): void {}',
+            ],
             'mixedDocblockParamTypeDefinedInParent' => [
                 'code' => '<?php
                     class A {
@@ -1697,6 +1723,30 @@ final class AnnotationTest extends TestCase
                         $myVar->otherMethod();
                     }',
                 'error_message' => 'MissingDocblockType',
+            ],
+            'accidentallyNotADocblock' => [
+                'code' => '<?php
+                    /*
+                     * @return numeric-string
+                     */
+                    function myValue(): string {
+                        return "15";
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:21 - A comment starting with /* is no docblock, so its tag @return is ignored',
+            ],
+            'accidentallyNotADocblockSingleLine' => [
+                'code' => '<?php
+                    /* @var non-falsy-string $x */
+                    $x = "";',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - A comment starting with /* is no docblock, so its tag @var is ignored',
+            ],
+            'accidentallyNotADocblockWithAPsalmTag' => [
+                'code' => '<?php
+                    function f(): void {
+                        /* @psalm-suppress UndefinedVariable */
+                        echo $x;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - A comment starting with /* is no docblock, so its tag @psalm-suppress is ignored',
             ],
             'dontOverrideSameType' => [
                 'code' => '<?php
