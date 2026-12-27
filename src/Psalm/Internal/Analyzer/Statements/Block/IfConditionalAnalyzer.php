@@ -14,6 +14,7 @@ use Psalm\Exception\ScopeAnalysisException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
+use Psalm\Internal\Analyzer\ConditionIssueFactory;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
@@ -26,10 +27,6 @@ use Psalm\Internal\Scope\IfConditionalScope;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
-use Psalm\Issue\DocblockTypeContradiction;
-use Psalm\Issue\RedundantCondition;
-use Psalm\Issue\RedundantConditionGivenDocblockType;
-use Psalm\Issue\TypeDoesNotContainType;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Falsy;
@@ -616,7 +613,7 @@ final class IfConditionalAnalyzer
 
         // this will see whether any of the clauses in set A conflict with the clauses in set B
         AlgebraAnalyzer::checkForParadox(
-            $already_reconciled_clauses
+            $already_reconciled_clauses !== []
                 ? array_values(array_filter(
                     $entry_clauses,
                     static fn(Clause $c): bool => !in_array($c->hash, $already_reconciled_clauses, true),
@@ -659,13 +656,13 @@ final class IfConditionalAnalyzer
      */
     public static function setBodyClauses(Context $body_context, array $entry_clauses, array $cond_clauses): void
     {
-        $clauses = $entry_clauses
+        $clauses = $entry_clauses !== []
             ? Algebra::simplifyCNF([...$entry_clauses, ...$cond_clauses])
             : $cond_clauses;
 
         $reconciled_expression_clauses = $body_context->reconciled_expression_clauses;
 
-        if ($reconciled_expression_clauses) {
+        if ($reconciled_expression_clauses !== []) {
             $clauses = array_values(array_filter(
                 $clauses,
                 static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
@@ -1086,17 +1083,10 @@ final class IfConditionalAnalyzer
 
         $location = new CodeLocation($statements_analyzer, $reported_stmt);
 
-        if ($is_always_falsy) {
-            $issue = $type->from_docblock
-                ? new DocblockTypeContradiction($message, $location, $dupe_key)
-                : new TypeDoesNotContainType($message, $location, $dupe_key);
-        } else {
-            $issue = $type->from_docblock
-                ? new RedundantConditionGivenDocblockType($message, $location, $dupe_key)
-                : new RedundantCondition($message, $location, $dupe_key);
-        }
-
-        IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
+        IssueBuffer::maybeAdd(
+            ConditionIssueFactory::create(!$is_always_falsy, $type->from_docblock, $message, $location, $dupe_key),
+            $statements_analyzer->getSuppressedIssues(),
+        );
     }
 
     /**
@@ -1424,7 +1414,7 @@ final class IfConditionalAnalyzer
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_node */
-            $sub_node = $node->$name;
+            $sub_node = $node->{$name};
 
             if ($sub_node instanceof PhpParser\Node) {
                 self::addAssignmentsInCondition($sub_node, $only_unconditional, $assignments);

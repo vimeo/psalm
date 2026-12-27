@@ -2480,7 +2480,7 @@ final class ArgumentAnalyzer
                                     $new_type_params[$i] = $param_atomic_type->type_params[$i];
                                 }
                             }
-                            if ($new_type_params) {
+                            if ($new_type_params !== []) {
                                 $input_atomic_type = (new TGenericObject(
                                     $input_atomic_type->value,
                                     [...$input_atomic_type->type_params, ...$new_type_params],

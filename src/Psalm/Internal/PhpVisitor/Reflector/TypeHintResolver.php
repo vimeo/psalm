@@ -200,7 +200,7 @@ final class TypeHintResolver
                 }
             }
 
-            if ($extra_types) {
+            if ($extra_types !== []) {
                 $first_type = $first_type->setIntersectionTypes([...$first_type->extra_types, ...$extra_types]);
             }
 

@@ -3908,6 +3908,33 @@ final class MagicMethodAnnotationTest extends TestCase
                         return $i->foo();
                     }',
             ],
+            'methodOfAnInterfaceWinsOverTheMethodTagAParentInterfaceHasForItsOwnMethod' => [
+                'code' => '<?php
+                    /**
+                     * @method non-empty-string foo()
+                     * @method non-empty-string bar()
+                     */
+                    interface ParentInterface {
+                        public function foo(): string;
+                        public function bar(): string;
+                    }
+
+                    interface ChildInterface extends ParentInterface {
+                        /** @return numeric-string */
+                        public function foo(): string;
+                    }
+
+                    interface GrandChildInterface extends ChildInterface {}
+
+                    function f(ChildInterface $child, GrandChildInterface $grand_child): void {
+                        $foo = $child->foo();
+                        $bar = $child->bar();
+                        $grand_child_foo = $grand_child->foo();
+                        /** @psalm-check-type-exact $foo = numeric-string */;
+                        /** @psalm-check-type-exact $bar = non-empty-string */;
+                        /** @psalm-check-type-exact $grand_child_foo = numeric-string */;
+                    }',
+            ],
             'staticPseudoMethodOfAParentOrInterfaceYieldsToMethodOfTheClass' => [
                 'code' => '<?php
                     /** @method static string foo() */

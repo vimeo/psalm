@@ -5916,6 +5916,20 @@ final class ReturnTypeTest extends TestCase
                 'error_message' => 'MixedReturnTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33',
                 'error_levels' => ['InvalidReturnType'],
             ],
+            'mixedReturnTypeCoercionOfAnItemBeforeTheLastOne' => [
+                'code' => '<?php
+                    /** @template TKey of array-key */
+                    class Collection {}
+
+                    /**
+                     * @param Collection<array-key> $ids
+                     * @return list{Collection<int>, int}
+                     */
+                    function withCount(Collection $ids): array {
+                        return [$ids, 1];
+                    }',
+                'error_message' => 'MixedReturnTypeCoercion',
+            ],
             'detectMagicMethodBadReturnType' => [
                 'code' => '<?php
                     class C {
@@ -6910,6 +6924,22 @@ final class ReturnTypeTest extends TestCase
                 'error_message' => 'InvalidFalsableReturnType',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'boolReturnedForTrue' => [
+                'code' => '<?php
+                    /** @return true */
+                    function f(bool $b): bool {
+                        return $b;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'boolReturnedForStringOrFalse' => [
+                'code' => '<?php
+                    /** @return string|false */
+                    function f(bool $b) {
+                        return $b;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
             ],
             'invalidFalsableReturnTypeWithInvalidReturnTypeSuppressed' => [
                 'code' => '<?php

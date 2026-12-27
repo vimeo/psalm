@@ -73,6 +73,7 @@ use function in_array;
 use function max;
 use function reset;
 use function spl_object_id;
+use function str_contains;
 use function str_starts_with;
 use function strcspn;
 use function strpos;
@@ -120,7 +121,7 @@ final class TemplateStandinTypeReplacer
     private static function countLowerBounds(TemplateResult $template_result): array
     {
         return array_map(
-            static fn(array $bounds_by_class): array => array_map('count', $bounds_by_class),
+            static fn(array $bounds_by_class): array => array_map(count(...), $bounds_by_class),
             $template_result->lower_bounds,
         );
     }
@@ -927,7 +928,7 @@ final class TemplateStandinTypeReplacer
             }
         }
 
-        if (!$class_strings) {
+        if ($class_strings === []) {
             return null;
         }
 
@@ -1006,7 +1007,7 @@ final class TemplateStandinTypeReplacer
                 : $union_atomic_type->setTypeParams(array_map($take_bounds, $union_atomic_type->type_params));
         }
 
-        if (!$generic_atomic_types) {
+        if ($generic_atomic_types === []) {
             return $input_type;
         }
 
@@ -1465,7 +1466,7 @@ final class TemplateStandinTypeReplacer
             );
         }
 
-        if (!$matching_atomic_types) {
+        if ($matching_atomic_types === []) {
             $replaced_atomic_type = $atomic_type->replaceTemplateTypesWithStandins(
                 $template_result,
                 $codebase,
@@ -1884,7 +1885,7 @@ final class TemplateStandinTypeReplacer
                         || !self::namesRigidTemplate($bound->type, $rigid_names),
                 ));
 
-                if ($kept) {
+                if ($kept !== []) {
                     $template_result->lower_bounds[$template_name][$defining_class] = $kept;
                 } else {
                     unset($template_result->lower_bounds[$template_name][$defining_class]);
@@ -2115,7 +2116,7 @@ final class TemplateStandinTypeReplacer
                 $non_string_types[] = $bound_type;
             }
         }
-        $non_string_bound = $non_string_types ? new Union($non_string_types) : null;
+        $non_string_bound = $non_string_types !== [] ? new Union($non_string_types) : null;
 
         // A nested cast does not convert the argument itself. Check conversion to
         // string directly, and keep inputs accepted by a non-string alternative.
@@ -2351,7 +2352,7 @@ final class TemplateStandinTypeReplacer
             }
         }
 
-        return $types ? [new Union($types), $own_bounds ?? $own_bound] : [$input_type, $own_bound];
+        return $types !== [] ? [new Union($types), $own_bounds ?? $own_bound] : [$input_type, $own_bound];
     }
 
     /**
@@ -2719,7 +2720,7 @@ final class TemplateStandinTypeReplacer
                 // read back by the template name, and also under `T&Foo`, where the upper bound is compared
                 $lower_bound_keys = [$atomic_type->param_name];
 
-                if (strpos($key, '&') !== false) {
+                if (str_contains($key, '&')) {
                     $lower_bound_keys[] = $key;
                 }
 
@@ -2764,7 +2765,7 @@ final class TemplateStandinTypeReplacer
                     || $t instanceof TIterable
                     || $t instanceof TObjectWithProperties
                 ) {
-                    if ($extra_types) {
+                    if ($extra_types !== []) {
                         $t = $t->setIntersectionTypes([...$t->getIntersectionTypes(), ...$extra_types]);
                     }
                 } elseif ($extra_types
@@ -3206,7 +3207,7 @@ final class TemplateStandinTypeReplacer
                 ?? ClassLikeStringComparator::expandUnionBound($atomic_type);
         }
 
-        if (!$atomic_types) {
+        if ($atomic_types === []) {
             $atomic_types[] = new TClassString(
                 $atomic_type->as,
                 $as_type,
@@ -3268,7 +3269,7 @@ final class TemplateStandinTypeReplacer
 
         $generic_param = null;
 
-        if ($valid_input_atomic_types) {
+        if ($valid_input_atomic_types !== []) {
             $generic_param = new Union($valid_input_atomic_types);
         } elseif ($was_single) {
             $generic_param = Type::getMixed();
@@ -4231,7 +4232,7 @@ final class TemplateStandinTypeReplacer
                         $new_input_param = Type::combineUnionTypes(
                             $new_input_param,
                             // a type argument may name the template it is given for (`Node<Node<T>>`)
-                            $candidate_param_types
+                            $candidate_param_types !== []
                                 ? Type::combineUnionTypeArray($candidate_param_types, $codebase)
                                 : TemplateInferredTypeReplacer::replace(
                                     new Union([$extended_template], ['from_template_default' => true]),

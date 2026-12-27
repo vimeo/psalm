@@ -996,6 +996,59 @@ final class ForeachTest extends TestCase
                         }
                     }',
             ],
+            'foreachReturnReadsWhatThePreviousIterationLeft' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function r(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): ?string {
+                        $x = null;
+                        $z = null;
+                        foreach ([1, 2, 3] as $_) {
+                            if (r()) {
+                                /** @psalm-check-type-exact $z = 'a'|null */;
+                                return $z;
+                            }
+                            if (r()) {
+                                $x = 'a';
+                                continue;
+                            }
+                            $z = $x;
+                        }
+                        return null;
+                    }
+                    PHP,
+            ],
+            'nestedForeachReturnReadsWhatThePreviousIterationLeft' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function r(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    /** @param list<list<int>> $lists */
+                    function f(array $lists): ?string {
+                        foreach ($lists as $list) {
+                            $x = null;
+                            $z = null;
+                            foreach ($list as $_) {
+                                if (r()) {
+                                    /** @psalm-check-type-exact $z = 'a'|null */;
+                                    return $z;
+                                }
+                                if (r()) {
+                                    $x = 'a';
+                                    continue;
+                                }
+                                $z = $x;
+                            }
+                        }
+                        return null;
+                    }
+                    PHP,
+            ],
             'foreachOverAnIteratorAggregateGivenByACoalesceAssignment' => [
                 'code' => '<?php
                     /** @implements IteratorAggregate<int, string> */
@@ -7476,7 +7529,7 @@ final class ForeachTest extends TestCase
                             takesOne($i);
                         }
                     }',
-                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:38',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:38 - Argument 1 of takesOne expects 1, but parent type int<1, max> provided',
             ],
             'arithmeticInAnInnerLoopOnAVariableAssignedInTheOuterPassIsARange' => [
                 'code' => '<?php
@@ -7496,7 +7549,7 @@ final class ForeachTest extends TestCase
                             }
                         }
                     }',
-                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:42',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:42 - Argument 1 of takesOne expects 1, but parent type int<1, max> provided',
             ],
         ];
     }
