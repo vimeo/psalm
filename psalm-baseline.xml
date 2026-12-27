@@ -1731,11 +1731,6 @@
       <code><![CDATA[#[Override]]]></code>
     </ImmutableDependency>
   </file>
-  <file src="src/Psalm/Storage/ClassConstantStorage.php">
-    <MutableDependency>
-      <code><![CDATA[CustomMetadataTrait]]></code>
-    </MutableDependency>
-  </file>
   <file src="src/Psalm/Storage/EnumCaseStorage.php">
     <ImpureMethodCall>
       <code><![CDATA[ConstantTypeResolver::resolveUnion($classlikes, $this->value)]]></code>
