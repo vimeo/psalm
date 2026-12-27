@@ -681,7 +681,7 @@ final class ArgumentAnalyzer
      *
      * @param array<int, FunctionLikeParameter> $function_params
      */
-    private static function getUnpackedTemplateArgType(
+    public static function getUnpackedTemplateArgType(
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeParameter $function_param,
         Union $arg_value_type,

@@ -868,6 +868,7 @@ final class Config
         "imagick" => null,
         "intl" => null,
         "ldap" => null,
+        "lz4" => null,
         "memcached" => null,
         "mongodb" => null,
         "mysqli" => null,
