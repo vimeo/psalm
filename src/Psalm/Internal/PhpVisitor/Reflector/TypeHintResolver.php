@@ -79,7 +79,8 @@ final class TypeHintResolver
 
     public static function getPhpVersionIdOfHints(Codebase $codebase, string $file_path): int
     {
-        return $codebase->register_stub_files && $codebase->scanner->isStubFile($file_path)
+        return ($codebase->register_stub_files && $codebase->scanner->isStubFile($file_path))
+            || $codebase->scanner->isLibraryFile($file_path)
             ? StatementsProvider::getPhpVersionIdOfStubs($codebase->analysis_php_version_id)
             : $codebase->analysis_php_version_id;
     }
