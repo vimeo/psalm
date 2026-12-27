@@ -6344,7 +6344,7 @@ final class ClosureTest extends TestCase
                     takesIntToHolder(C::create(...));',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'FirstClassCallable:WithArrayMap' => [
                 'code' => '<?php
@@ -7023,6 +7023,9 @@ final class ClosureTest extends TestCase
                 'code' => '<?php
                     /** @psalm-suppress UndefinedFunction */
                     unknown(...);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'reconcileClosure' => [
                 'code' => '<?php
