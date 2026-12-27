@@ -3633,8 +3633,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         string $original_fq_classlike_name,
         ?string $method_name,
     ): Union {
-        // the replacer below leaves the branches of a conditional type, and types computed from a template such as
-        // `value-of<T>`, as they are
+        // the replacer below leaves the branches of a conditional type, and `value-of<T>` with T bound to an enum,
+        // as they are
         $return_type = Methods::localizeType(
             $codebase,
             $return_type,
