@@ -28,6 +28,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\Codebase\HeldChecks;
 use Psalm\Internal\Codebase\NarrowedTaints;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
@@ -1480,6 +1481,7 @@ class Reconciler
 
             if ($array_type === null
                 || $array_type->isFromTypeVariable()
+                || !HeldChecks::isKnownArray($array_key, $statements_analyzer)
                 || !array_all(
                     $array_type->getAtomicTypes(),
                     static fn(Atomic $atomic): bool => $atomic instanceof TNull

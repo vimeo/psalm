@@ -152,6 +152,220 @@ final class CleanedValuesTest extends TestCase
             }
         '];
 
+        yield 'what runs between a check of an item and a read of it' => ['<?php
+            final class A {
+                public ?A $a = null;
+                public function show(string $s): void { echo strlen($s); }
+                public function __toString(): string { set(); return ""; }
+            }
+            final class Magic {
+                public function __get(string $name): A { set(); return new A(); }
+            }
+            function set(): void { $_GET["a"] = $_POST["b"]; }
+
+            function leaves(): void {
+                if (!preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                    set();
+                    throw new Exception();
+                }
+                echo $_GET["a"];
+            }
+            function assigns(): void {
+                if (preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                    $a = $_GET["a"];
+                    $i = 1;
+                    $i++;
+                    echo trim($_GET["a"]), $i;
+                }
+            }
+            function callsBeforeTheCheck(): void {
+                if (!isset($_GET["a"])) {
+                    set();
+                }
+                if (preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                    echo $_GET["a"];
+                }
+            }
+            function checksAgainInALoop(): void {
+                foreach ($_POST as $_) {
+                    if (!preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                        continue;
+                    }
+                    echo $_GET["a"];
+                    set();
+                }
+            }
+            function givesItToACall(A $object): void {
+                if (preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                    $object->a?->show(print $_GET["a"]);
+                }
+            }
+            function calls(): void {
+                if (preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                    set();
+                    echo $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function callsInTheCondition(): void {
+                if (preg_match("/^[0-9]+$/D", $_GET["a"]) && !set()) {
+                    echo $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function callsBeforeTheResultIsTested(): void {
+                $ok = preg_match("/^[0-9]+$/D", $_GET["a"]);
+                set();
+                if ($ok) {
+                    echo $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function callsInTheSameStatement(): void {
+                if (preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                    echo set() . $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function callsThroughAString(A $object): void {
+                if (preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                    echo $object;
+                    echo $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function callsThroughAProperty(Magic $object): void {
+                if (preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                    $object->a->show(print $_GET["a"]); // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function callsLaterInTheLoop(): void {
+                if (preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                    foreach ($_POST as $_) {
+                        echo $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
+                        set();
+                    }
+                }
+            }
+            function callsInTheStepOfALoop(): void {
+                for ($i = preg_match("/^[0-9]+$/D", $_GET["a"]); $i; set()) {
+                    echo $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function callsBeforeACatch(): void {
+                if (!preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                    return;
+                }
+                try {
+                    if (rand(0, 1)) {
+                        set();
+                        throw new Exception();
+                    }
+                } catch (Exception) {
+                }
+                echo $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
+            }
+            function callsBeforeAReadInTheCatch(): void {
+                try {
+                    if (!preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                        return;
+                    }
+                    if (rand(0, 1)) {
+                        set();
+                        throw new Exception();
+                    }
+                } catch (Exception) {
+                    echo $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function callsBeforeTheEndOfALoop(): void {
+                foreach ($_POST as $b) {
+                    if (!preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                        return;
+                    }
+                    if ($b) {
+                        set();
+                        if (count($_POST) > 1) {
+                            break;
+                        }
+                        return;
+                    }
+                }
+                echo $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
+            }
+            function callsInACaseAfterDefault(): void {
+                if (!preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                    return;
+                }
+                switch (1) {
+                    default:
+                        echo $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
+                        break;
+                    case set():
+                }
+                echo match (1) { // TaintedHtml, TaintedTextWithQuotes
+                    default => $_GET["a"],
+                    set() => 1,
+                };
+            }
+            function callsBeforeAppending(): void {
+                if (preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                    echo $_GET["a"] .= set(); // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            /** @param list<A> $objects */
+            function callsThroughAnArray(array $objects): void {
+                if (preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                    echo implode($objects);
+                    echo $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            /** @param array<string, A> $objects */
+            function callsThroughAnItemLaterInTheLoop(array $objects): void {
+                if (preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                    while (count($_POST) > 1) {
+                        echo $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
+                        echo $objects["b"];
+                    }
+                }
+            }
+            function writesAnotherItem(): void {
+                $b = ["k" => $_GET["a"]];
+                if (preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                    $b["c"] = 1;
+                    echo $_GET["a"];
+                    $_GET["c"] = $_POST["b"];
+                    echo $_GET["a"], count($b); // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function yields(): Generator {
+                if (preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                    yield 1;
+                    echo $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function givesItToAClosure(): void {
+                if (preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                    $f = function (): void {
+                        echo $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
+                        echo $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
+                    };
+                    $_GET["a"] = $_POST["b"];
+                    $f();
+                }
+            }
+            function givesItToAnUnknownFunction(callable $f): void {
+                $a = $_GET;
+                if (preg_match("/^[0-9]+$/D", $a["k"])) {
+                    $f($a);
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+
+            if (preg_match("/^[0-9]+$/D", $_GET["a"])) {
+                echo $_GET["a"];
+                $b = $_GET["a"];
+                // it may be a reference made in another file
+                $b = $_POST["b"];
+                echo $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
+            }
+        '];
+
         yield 'an array item written after preg_match()' => ['<?php
             function assign(): void {
                 if (preg_match("/^[0-9]+$/D", $_GET["a"])) {
@@ -437,16 +651,52 @@ final class CleanedValuesTest extends TestCase
                 /** @var array<string, int> */
                 public array $items = [];
             }
+            function local(): void {
+                $a = (string) $_GET["a"];
+                $map = ["a" => 1, "b" => ["c" => 1]];
+                if (isset($map[$a])) { echo $a; }
+                if (!empty($map[$a])) { echo $a; }
+                if (isset($map["b"][$a])) { echo $a; }
+                if (isset($map[$_GET["c"]])) { echo $_GET["c"]; }
+                echo count($map);
+            }
+            function written(string $name): void {
+                $a = (string) $_GET["a"];
+                $map = ["a" => 1];
+                $$name = $_POST;
+                if (isset($map[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+                if (in_array($a, $map)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            }
+            /** @param array<string, mixed> $a */
+            function fill(array &$a): void { $a[(string) $_POST["b"]] = 1; }
+            function given(): void {
+                $a = (string) $_GET["a"];
+                $map = ["a" => 1];
+                fill($map);
+                if (isset($map[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            }
+            /** @param array{a: int} $map */
+            function documented(array $map): void {
+                $a = (string) $_GET["a"];
+                if (isset($map[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            }
+            final class B {
+                /** @var array{a: int} */
+                private array $map = ["a" => 1];
+                public function property(string $a): void {
+                    if (isset($this->map[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            (new B())->property((string) $_GET["a"]);
+
             $a = (string) $_GET["a"];
             $b = (string) $_GET["b"];
+            // any function may write a global variable
             $map = ["a" => 1, "b" => ["c" => 1]];
             $text = "abc";
             $object = new A();
             if (isset(A::MAP[$a])) { echo $a; }
-            if (isset($map[$a])) { echo $a; }
-            if (!empty($map[$a])) { echo $a; }
-            if (isset($map["b"][$a])) { echo $a; }
-            if (isset($map[$_GET["c"]])) { echo $_GET["c"]; }
+            if (isset($map[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             if (!isset(A::MAP[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             if (empty($map[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             if (isset($map[$a]) || $b) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
@@ -724,9 +974,9 @@ final class CleanedValuesTest extends TestCase
                 if (preg_match("/^[0-9]+$/D", $_GET["k"])) {
                     foreach ($rows as &$row) {
                         $row["id"] = 1;
-                        echo $_GET["k"];
+                        echo $_GET["k"]; // TaintedHtml, TaintedTextWithQuotes
                     }
-                    echo $_GET["k"];
+                    echo $_GET["k"]; // TaintedHtml, TaintedTextWithQuotes
                 }
             }
             function nested(): void {
@@ -917,7 +1167,7 @@ final class CleanedValuesTest extends TestCase
                 [&$b] = $a;
                 if (preg_match("/^[0-9]+$/D", $_GET["k"])) {
                     $b = $_POST["b"];
-                    echo $_GET["k"];
+                    echo $_GET["k"]; // TaintedHtml, TaintedTextWithQuotes
                 }
             }
             function &query(): array {
@@ -953,7 +1203,7 @@ final class CleanedValuesTest extends TestCase
                 if (!preg_match("/^[0-9]+$/D", $a["k"])) {
                     return;
                 }
-                echo $a["k"];
+                echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
                 read:
                 echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
                 $a["k"] = $_POST["b"];
@@ -977,7 +1227,7 @@ final class CleanedValuesTest extends TestCase
                 if (preg_match("/^[0-9]+$/D", $a["k"])) {
                     assert();
                     assert(is_string($code));
-                    echo $a["k"];
+                    echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
                     assert($code);
                     echo $a["k"]; // TaintedHtml, TaintedTextWithQuotes
                 }
