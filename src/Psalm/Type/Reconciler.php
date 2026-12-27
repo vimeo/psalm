@@ -1461,8 +1461,8 @@ class Reconciler
     }
 
     /**
-     * Where `isset(A::MAP[$k])` holds, `$k` is one of the keys of the constant: the code wrote them, no taint is left in
-     * it
+     * Where `isset(A::MAP[$k])` holds, `$k` is one of the keys of the constant: the code wrote them, no taint is
+     * left in it
      *
      * @param non-empty-list<string> $key_parts
      * @param array<string, Union> $existing_types
