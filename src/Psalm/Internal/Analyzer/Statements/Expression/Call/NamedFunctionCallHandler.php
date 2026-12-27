@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\TimingComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CodeUseGraph;
+use Psalm\Internal\Codebase\NarrowedTaints;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -320,6 +321,18 @@ final class NamedFunctionCallHandler
 
         if (($function_id === 'parse_str' || $function_id === 'mb_parse_str') && count($stmt->getArgs()) < 2) {
             AssignmentAnalyzer::markAllCapturedByRefWritten($statements_analyzer, $context);
+            NarrowedTaints::forgetAll($context);
+        }
+
+        if ($function_id === 'assert'
+            && $first_arg !== null
+            && $codebase->analysis_php_version_id < 8_00_00
+            && (($assertion_type = $statements_analyzer->node_data->getType($first_arg->value)) === null
+                || $assertion_type->hasString()
+                || $assertion_type->hasMixed())
+        ) {
+            // it evaluates a string as code
+            NarrowedTaints::forgetAll($context);
         }
 
         if ($function_id === 'compact') {

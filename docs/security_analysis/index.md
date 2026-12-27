@@ -260,14 +260,31 @@ if (ctype_print($page)) {
 }
 ```
 
-Replacing characters says which ones are left, and so does what a pattern matches:
+Refusing characters, or replacing them, says which ones are left. So do a few other checks:
 
 ```php
 <?php
 $name = (string) $_GET['name'];
+$types = ['csv' => 'text/csv', 'pdf' => 'application/pdf'];
 
+if (!preg_match('/[^a-z0-9]/', $name)) {
+    echo $name; // no issue
+}
+if (!preg_match('/[^a-z0-9]/u', $name)) {
+    echo $name; // TaintedHtml: preg_match() returns false for invalid UTF-8, compare it to 0
+}
 if (preg_match('/id=(\w+)/', $name, $matches)) {
     echo $matches[1]; // no issue
+}
+if (in_array($name, ['asc', 'desc'])) {
+    echo $name; // no issue
+}
+if (isset($types[$name])) {
+    echo $name; // no issue
+}
+if (filter_var($name, FILTER_VALIDATE_IP)) {
+    echo $name; // no issue
+    file_get_contents('http://' . $name); // TaintedSSRF
 }
 
 unlink('/data/' . preg_replace('/[^a-z0-9]/', '', $name)); // no issue
