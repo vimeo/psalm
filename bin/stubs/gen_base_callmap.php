@@ -3,6 +3,9 @@
 
 declare(strict_types=1);
 
+// This file runs in the stub image of every PHP version, from 7.0 (see gen_callmap.sh): keep PHP 7.0 syntax, and check
+// PHP_VERSION_ID before calling newer functions.
+
 // Reject a mistagged image before it overwrites the callmap of a different PHP version.
 if (isset($argv[1]) && $argv[1] !== PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION) {
     throw new RuntimeException('Expected PHP ' . $argv[1] . ', running ' . PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION);
@@ -36,11 +39,13 @@ function typeToString($reflection_type, string $defaultType): string
     if ($reflection_type instanceof ReflectionNamedType) {
         $type = $reflection_type->getName();
     } elseif ($reflection_type instanceof ReflectionUnionType) {
-        $type = implode('|', array_map(namedTypeName(...), $reflection_type->getTypes()));
+        // namedTypeName(...) is a parse error before PHP 8.1
+        $type = implode('|', array_map('namedTypeName', $reflection_type->getTypes()));
     } elseif ($reflection_type instanceof ReflectionType) {
         $type = $reflection_type->__toString();
     } else {
-        throw new LogicException('Unexpected reflection class ' . $reflection_type::class . ' found.');
+        // $reflection_type::class is a compile error before PHP 8.0
+        throw new LogicException('Unexpected reflection class ' . get_class($reflection_type) . ' found.');
     }
 
     // Union members already include null; mixed and null also need no nullable suffix.
