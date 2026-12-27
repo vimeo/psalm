@@ -2083,6 +2083,546 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyOfAVariableReassignedInACaseConditionIsForgotten' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    function f(Foo $x): void {
+                        $x->name = null;
+                        switch (true) {
+                            case ($x = foo()) && random_int(0, 1):
+                                return;
+                        }
+                        if ($x->name !== null) {
+                            echo strlen($x->name);
+                        }
+                    }',
+            ],
+            'propertyOfAVariableReassignedInACaseConditionIsForgottenInTheDefault' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    function f(Foo $x): void {
+                        $x->name = null;
+                        switch (true) {
+                            case ($x = foo()) && random_int(0, 1):
+                                return;
+                            default:
+                                if ($x->name === null) {
+                                    return;
+                                }
+                                echo strlen($x->name);
+                        }
+                    }',
+            ],
+            'propertyOfAVariableReassignedInACaseConditionIsForgottenAfterADefault' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    function f(Foo $x): void {
+                        $x->name = "a";
+                        switch (true) {
+                            case ($x = foo()) && random_int(0, 1):
+                                return;
+                            default:
+                                echo 1;
+                        }
+                        if ($x->name === null) {
+                            echo 2;
+                        }
+                    }',
+            ],
+            'propertyOfAVariableReassignedInACaseConditionIsForgottenInALaterCase' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    function f(Foo $x): void {
+                        $x->name = "a";
+                        switch (true) {
+                            case ($x = foo()) && random_int(0, 1):
+                                return;
+                            case $x->name === "b":
+                                echo $x->name;
+                        }
+                    }',
+            ],
+            'propertyOfAVariableReassignedInACaseConditionOfASwitchOnAValueIsForgotten' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                        public int $n = 0;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    function f(Foo $x, int $i): void {
+                        $x->name = null;
+                        switch ($i) {
+                            case 1:
+                                return;
+                            case ($x = foo())->n:
+                                return;
+                            case 3:
+                                if ($x->name !== null) {
+                                    echo strlen($x->name);
+                                }
+                        }
+                    }',
+            ],
+            'propertyOfAVariableReassignedInACaseConditionThatReadsItIsForgotten' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                        public int $n = 0;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    /** @psalm-pure */
+                    function matches(int $n, ?string $name): bool {
+                        return $name !== null && strlen($name) > $n;
+                    }
+
+                    function f(Foo $x): void {
+                        $x->name = null;
+                        switch (true) {
+                            case matches(($x = foo())->n, $x->name):
+                                return;
+                        }
+                        if ($x->name !== null) {
+                            echo strlen($x->name);
+                        }
+                    }',
+            ],
+            'propertyAssignedInACaseConditionIsForgottenWhereALaterOneReassignsItsVariable' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    function f(Foo $x): void {
+                        switch (true) {
+                            case ($x->name = "a") && random_int(0, 1):
+                                return;
+                            case ($x = foo()) && random_int(0, 1):
+                                return;
+                        }
+                        if ($x->name === null) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'propertyAssignedInACaseConditionIsForgottenWhereALaterOneReassignsItsVariableAndReadsIt' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                        public int $n = 0;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    /** @psalm-pure */
+                    function matches(int $n, ?string $name): bool {
+                        return $name !== null && strlen($name) > $n;
+                    }
+
+                    function f(Foo $x): void {
+                        switch (true) {
+                            case ($x->name = "a") && random_int(0, 1):
+                                return;
+                            case matches(($x = foo())->n, $x->name):
+                                return;
+                        }
+                        if ($x->name === null) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'propertyOfAVariableReassignedInANestedSwitchIsForgottenAfterTheIfAroundIt' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    function f(Foo $x): void {
+                        $x->name = null;
+                        if (random_int(0, 1)) {
+                            switch (true) {
+                                case ($x = foo()) && random_int(0, 1):
+                                    return;
+                            }
+                        }
+                        if ($x->name !== null) {
+                            echo strlen($x->name);
+                        }
+                    }',
+            ],
+            'offsetOfAnArrayReassignedInACaseConditionIsForgotten' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, ?string> $a
+                     * @param array<string, ?string> $b
+                     */
+                    function f(array $a, array $b): void {
+                        if ($a["k"] !== "a") {
+                            return;
+                        }
+                        switch (true) {
+                            case ($a = $b) !== [] && random_int(0, 1):
+                                return;
+                        }
+                        if (isset($a["k"]) && $a["k"] === "b") {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'offsetNamedByAVariableReassignedInACaseConditionIsForgotten' => [
+                'code' => '<?php
+                    /** @param array<int, string> $a */
+                    function f(array $a, int $k): void {
+                        if (!isset($a[$k]) || $a[$k] !== "a") {
+                            return;
+                        }
+                        switch (true) {
+                            case ($k = random_int(0, 5)) > 2:
+                                return;
+                        }
+                        if (isset($a[$k]) && $a[$k] === "b") {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'clauseAboutAVariableReassignedInACaseConditionIsForgotten' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                        public int $n = 0;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    function f(?Foo $x, bool $b): void {
+                        if ($b || $x === null) {
+                            switch (true) {
+                                case ($x = random_int(0, 1) ? foo() : null) && random_int(0, 1):
+                                    return;
+                            }
+                            if (!$b && $x !== null) {
+                                echo $x->n;
+                            }
+                        }
+                    }',
+            ],
+            'clauseAboutAPropertyOfAVariableReassignedInACaseConditionIsForgottenInALaterCase' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    function f(Foo $x, bool $b): void {
+                        if ($b || $x->name === null) {
+                            switch (true) {
+                                case ($x = foo()) && random_int(0, 1):
+                                    return;
+                                case !$b:
+                                    if ($x->name !== null) {
+                                        echo strlen($x->name);
+                                    }
+                            }
+                        }
+                    }',
+            ],
+            'variableReassignedInACaseConditionStaysNarrowedByTheLaterOnes' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                        public int $n = 0;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    function f(?Foo $x): void {
+                        switch (true) {
+                            case ($x = random_int(0, 1) ? foo() : null) && random_int(0, 1):
+                                return;
+                            case $x === null:
+                                return;
+                            case random_int(0, 1) === 1:
+                                return;
+                        }
+                        echo $x->n;
+                    }',
+            ],
+            'propertyAssignedInACaseConditionAfterItsVariableKeepsItsNewType' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                        public int $n = 0;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    /** @psalm-pure */
+                    function matches(int $n, ?string $name): bool {
+                        return $name !== null && strlen($name) > $n;
+                    }
+
+                    function f(Foo $x): void {
+                        $x->name = "a";
+                        switch (true) {
+                            case matches(($x = foo())->n, $x->name = "b"):
+                                return;
+                        }
+                        $name = $x->name;
+                        /** @psalm-check-type-exact $name = "b" */;
+                    }',
+            ],
+            'propertyAssignedInACaseConditionAfterItsVariableKeepsItsTypesAfterABreak' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                        public int $n = 0;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    /** @psalm-pure */
+                    function matches(int $n, ?string $name): bool {
+                        return $name !== null && strlen($name) > $n;
+                    }
+
+                    function f(Foo $x): void {
+                        $x->name = "a";
+                        switch (true) {
+                            case random_int(0, 1) === 1:
+                                break;
+                            case matches(($x = foo())->n, $x->name = "b"):
+                                return;
+                        }
+                        $name = $x->name;
+                        /** @psalm-check-type-exact $name = "a"|"b" */;
+                    }',
+            ],
+            'referenceToAPropertyAssignedInACaseConditionAfterItsVariableKeepsItsTypeAfterABreak' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                        public int $n = 0;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    /** @psalm-pure */
+                    function matches(int $n, ?string $name): bool {
+                        return $name !== null && strlen($name) > $n;
+                    }
+
+                    function f(Foo $x): void {
+                        $x->name = "a";
+                        $old = &$x->name;
+                        switch (true) {
+                            case random_int(0, 1) === 1:
+                                break;
+                            case matches(($x = foo())->n, $x->name = "b"):
+                                return;
+                        }
+                        $name = $x->name;
+                        /** @psalm-check-type-exact $name = "a"|"b" */;
+                        /** @psalm-check-type-exact $old = "a" */;
+                    }',
+            ],
+            'propertyAssignedInALaterCaseConditionThanItsVariableKeepsItsNewType' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    function f(Foo $x): void {
+                        $x->name = "a";
+                        switch (true) {
+                            case ($x = foo()) && random_int(0, 1):
+                                return;
+                            case ($x->name = "b") && random_int(0, 1):
+                                return;
+                        }
+                        $name = $x->name;
+                        /** @psalm-check-type-exact $name = "b" */;
+                    }',
+            ],
+            'propertyAssignedInALaterCaseConditionThanItsVariableKeepsItsTypesAfterABreak' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    function f(Foo $x): void {
+                        $x->name = "a";
+                        switch (true) {
+                            case random_int(0, 1) === 1:
+                                break;
+                            case ($x = foo()) && random_int(0, 1):
+                                return;
+                            case ($x->name = "b") && random_int(0, 1):
+                                return;
+                        }
+                        $name = $x->name;
+                        /** @psalm-check-type-exact $name = "a"|"b" */;
+                    }',
+            ],
+            'propertyIsForgottenWhereACaseBreaksBetweenTheConditionsReassigningItsVariableAndIt' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    function f(Foo $x): void {
+                        $x->name = "a";
+                        switch (true) {
+                            case ($x = foo()) && random_int(0, 1):
+                                return;
+                            case random_int(0, 1) === 1:
+                                break;
+                            case ($x->name = "b") && random_int(0, 1):
+                                return;
+                        }
+                        if ($x->name === null) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'propertyOfAnotherVariableThanTheOneACaseConditionReassignsIsKept' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                        public int $n = 0;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    function f(Foo $x, Foo $y): void {
+                        $x->name = "a";
+                        switch (true) {
+                            case ($y = foo()) && random_int(0, 1):
+                                return;
+                        }
+                        $name = $x->name;
+                        /** @psalm-check-type-exact $name = "a" */;
+                        echo $y->n;
+                    }',
+            ],
+            'propertyIsKeptWhereTheSwitchIsLeftBeforeTheConditionReassigningItsVariable' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    function f(Foo $x): void {
+                        $x->name = "a";
+                        switch (true) {
+                            case random_int(0, 1) === 1:
+                                break;
+                            case ($x = foo()) && random_int(0, 1):
+                                return;
+                            default:
+                                return;
+                        }
+                        $name = $x->name;
+                        /** @psalm-check-type-exact $name = "a" */;
+                    }',
+            ],
+            'referenceToAPropertyOfAVariableReassignedInACaseConditionKeepsItsType' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?string $name = null;
+                    }
+
+                    function foo(): Foo {
+                        return new Foo;
+                    }
+
+                    function f(Foo $x): void {
+                        $x->name = "a";
+                        $name = &$x->name;
+                        switch (true) {
+                            case ($x = foo()) && random_int(0, 1):
+                                return;
+                        }
+                        /** @psalm-check-type-exact $name = "a" */;
+                        if ($x->name === null) {
+                            echo 1;
+                        }
+                    }',
+            ],
             'groupedCasesThatContinueOrBreakALoop' => [
                 'code' => '<?php
                     /** @param list<string> $l */

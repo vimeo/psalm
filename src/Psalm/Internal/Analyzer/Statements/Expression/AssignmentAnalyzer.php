@@ -2391,14 +2391,16 @@ final class AssignmentAnalyzer
         }
 
         if ($lhs_var_id === null || $rhs_var_id === null) {
+            if ($stmt->expr instanceof ArrayDimFetch) {
+                ArrayAssignmentAnalyzer::taintReferencedArrayKeys($statements_analyzer, $stmt->expr, $context);
+            }
+
             return false;
         }
 
-        if (!isset($context->vars_in_scope[$rhs_var_id])) {
-            // Sometimes the $rhs_var_id isn't set in $vars_in_scope, for example if it's an unknown array offset.
-            $context->vars_in_scope[$rhs_var_id] = $statements_analyzer->node_data->getType($stmt->expr)
-                ?? Type::getMixed();
-        }
+        // Sometimes the $rhs_var_id isn't set in $vars_in_scope, for example if it's an unknown array offset.
+        $context->vars_in_scope[$rhs_var_id] ??= $statements_analyzer->node_data->getType($stmt->expr)
+            ?? Type::getMixed();
 
         $rhs_offset_is_set = $stmt->expr instanceof ArrayDimFetch
             ? self::getOffsetSetState($statements_analyzer, $stmt->expr)
@@ -2433,6 +2435,32 @@ final class AssignmentAnalyzer
 
         if ($stmt->expr instanceof ArrayDimFetch && $rhs_offset_is_set === false) {
             self::createBoundOffsetInShape($statements_analyzer, $stmt->expr, $context, $rhs_var_id);
+        }
+
+        // the binding may have created it: what was known of it not being set holds no more
+        if ($rhs_possibly_undefined
+            || ($stmt->expr instanceof ArrayDimFetch && !$rhs_was_set && $rhs_offset_is_set !== true)
+        ) {
+            $context->removeVarFromConflictingClauses($rhs_var_id);
+        }
+
+        // bound to itself, it stays bound to what it was: the binding only creates it when it is not set
+        if ($lhs_var_id === $rhs_var_id) {
+            self::constrainReferenceToProperty(
+                $statements_analyzer,
+                $stmt,
+                $lhs_var_id,
+                $rhs_var_id,
+                $rhs_was_set,
+                $rhs_possibly_undefined,
+                $context,
+            );
+
+            if ($from_stmt === null) {
+                $statements_analyzer->node_data->setType($stmt, $context->vars_in_scope[$rhs_var_id]->setByRef(false));
+            }
+
+            return true;
         }
 
         FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->codebase, $context, $lhs_var_id);

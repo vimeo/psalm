@@ -6198,7 +6198,7 @@ final class MethodCallTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'staticWithTypeArgumentsOfAParentIsKeptOnASubclassWithABoundedTemplate' => [
                 'code' => '<?php
@@ -7833,6 +7833,7 @@ final class MethodCallTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['UndefinedClass'],
+                'php_version' => '8.1',
             ],
             'staticCallOnGetClassOfAMissingClassOrAKnownClassString' => [
                 'code' => '<?php
@@ -8508,6 +8509,16 @@ final class MethodCallTest extends TestCase
                 'code' => '<?php
                     $pdo = new PDO("test");
                     $pdo->query("SELECT * FROM projects", PDO::FETCH_NAMED);',
+            ],
+            'pdoQueryFetchModeArgs' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    function f(PDO $pdo): void {
+                        $pdo->query("a", PDO::FETCH_CLASS, Foo::class);
+                        $pdo->query("a", PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE, Foo::class, [1]);
+                        $pdo->query("a", PDO::FETCH_COLUMN, 1);
+                    }',
             ],
             'unchainedInferredMutationFreeMethodCallMemoize' => [
                 'code' => '<?php
@@ -13937,6 +13948,8 @@ final class MethodCallTest extends TestCase
                     $_a = A::foo(...);
                 PHP,
                 'error_message' => 'UndefinedMethod',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'firstClassCallableWithUnknownInstanceMethod' => [
                 'code' => <<<'PHP'
@@ -13945,6 +13958,8 @@ final class MethodCallTest extends TestCase
                     $_a = (new A)->foo(...);
                 PHP,
                 'error_message' => 'UndefinedMethod',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'firstClassCallableOfAPrivateStaticMethodOutsideTheClass' => [
                 'code' => <<<'PHP'
