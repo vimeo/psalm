@@ -5098,14 +5098,18 @@ final class ArgumentsAnalyzer
         ?MethodIdentifier $method_id,
         FunctionLikeStorage $storage,
     ): bool {
-        if ($method_id !== null) {
-            $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
+        $declaring_method_id = $method_id !== null ? $codebase->methods->getDeclaringMethodId($method_id) : null;
+
+        if ($declaring_method_id !== null) {
             $storage = $codebase->methods->getStorage($declaring_method_id);
 
             // the arguments of a call through an alias of a trait method don't flow into its body
-            if ($storage->abstract || strtolower((string) $storage->cased_name) !== $method_id->method_name) {
+            if ($storage->abstract || strtolower((string) $storage->cased_name) !== $method_id?->method_name) {
                 return false;
             }
+        } elseif ($storage instanceof MethodStorage) {
+            // a magic method has no body: `__call()` and `__callStatic()` take its arguments by value
+            return false;
         }
 
         return $storage->location !== null
@@ -5241,11 +5245,11 @@ final class ArgumentsAnalyzer
         ?CodeLocation $specialization_location,
     ): array {
         $codebase = $statements_analyzer->codebase;
-        $declaring_method_id = null;
+        $declaring_method_id = $method_id !== null ? $codebase->methods->getDeclaringMethodId($method_id) : null;
         $is_final = false;
 
-        if ($method_id !== null) {
-            $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
+        // a magic method has none
+        if ($method_id !== null && $declaring_method_id !== null) {
             $cased_function_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $method_id);
             $storage = $codebase->methods->getStorage($declaring_method_id);
             $is_final = $storage->final;
