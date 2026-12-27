@@ -572,7 +572,7 @@ final class InternalCallMapHandlerTest extends TestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals
      */
     private function isIgnored(string $functionName): bool
     {
@@ -590,7 +590,7 @@ final class InternalCallMapHandlerTest extends TestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals
      */
     private function isReturnTypeOnlyIgnored(string $functionName): bool
     {
@@ -608,7 +608,7 @@ final class InternalCallMapHandlerTest extends TestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals
      */
     private function isUnreflectableIgnored(string $functionName): bool
     {
