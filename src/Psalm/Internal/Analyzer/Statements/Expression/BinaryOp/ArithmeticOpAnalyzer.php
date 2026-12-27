@@ -1736,7 +1736,7 @@ final class ArithmeticOpAnalyzer
                 }
 
                 /** @var mixed $sub_nodes */
-                $sub_nodes = $expr->$sub_node_name;
+                $sub_nodes = $expr->{$sub_node_name};
 
                 /** @var mixed $sub_node */
                 foreach (is_array($sub_nodes) ? $sub_nodes : [$sub_nodes] as $sub_node) {

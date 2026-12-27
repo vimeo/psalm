@@ -799,10 +799,14 @@ final class GenericTypeComparator
      * Whether the input fits an invariant param by its literals, which stand for their type: `Box<'a'|int>` is a
      * `Box<string|int>`, and `Box<Suit::Hearts>` a `Box<Suit>`, but not a `Box<Suit::Hearts|Suit::Spades>`. The parts
      * without a literal have to match: `Box<Dog|false>` is no `Box<Animal|false>`. A part holding one deeper
-     * (`array{a: 1, b: Dog}`) counts as a literal
+     * (`array{a: 1, b: Dog}`) counts as a literal. A literal within the lower bound of a template is not the template
      */
     private static function isKnownByLiterals(Codebase $codebase, Union $input_param, Union $container_param): bool
     {
+        if ($container_param->isSingleAtomic() && $container_param->getSingleAtomic() instanceof TTemplateParam) {
+            return false;
+        }
+
         $enum_names = [];
         foreach ($container_param->getAtomicTypes() as $container_atomic) {
             if ($container_atomic::class === TNamedObject::class && !$container_atomic->extra_types) {

@@ -23,7 +23,7 @@ use function count;
 
 final class FileMapTest extends TestCase
 {
-    protected Codebase $codebase;
+    private Codebase $codebase;
 
     #[Override]
     public function setUp(): void

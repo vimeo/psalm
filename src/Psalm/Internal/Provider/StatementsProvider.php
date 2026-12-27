@@ -182,17 +182,7 @@ final class StatementsProvider
 
             $parse_errors = [];
 
-            $stmts = self::parseStatements($file_contents, $analysis_php_version_id, $parse_errors);
-
-            if ($is_stub_file) {
-                $stmts = self::parseStubInAnalysedVersion(
-                    $file_contents,
-                    $analysed_php_version_id,
-                    $analysis_php_version_id,
-                    $stmts,
-                    $parse_errors,
-                );
-            }
+            $stmts = self::parseFile($file_contents, $analysed_php_version_id, $is_stub_file, $parse_errors);
 
             if (Perf\Collector::$enabled) {
                 Perf\Collector::parsed();
@@ -734,6 +724,34 @@ final class StatementsProvider
         $parse_errors = [];
 
         return $analysed_stmts;
+    }
+
+    /**
+     * The statements of a file in the PHP version getStatementsForFile() reads it in, which reports the errors too
+     *
+     * @param list<PhpParser\Error> $parse_errors
+     * @param-out list<PhpParser\Error> $parse_errors
+     * @return list<Stmt>
+     */
+    public static function parseFile(
+        string $file_contents,
+        int $analysis_php_version_id,
+        bool $is_stub_file,
+        array &$parse_errors,
+    ): array {
+        if (!$is_stub_file) {
+            return self::parseStatements($file_contents, $analysis_php_version_id, $parse_errors);
+        }
+
+        $stub_php_version_id = self::getPhpVersionIdOfStubs($analysis_php_version_id);
+
+        return self::parseStubInAnalysedVersion(
+            $file_contents,
+            $analysis_php_version_id,
+            $stub_php_version_id,
+            self::parseStatements($file_contents, $stub_php_version_id, $parse_errors),
+            $parse_errors,
+        );
     }
 
     /**

@@ -31,7 +31,7 @@ use function ksort;
 use function preg_match;
 use function str_contains;
 use function str_ends_with;
-use function strncmp;
+use function str_starts_with;
 use function strpos;
 use function strtolower;
 use function substr;
@@ -124,13 +124,13 @@ function normalizeParameters(string $func, array $parameters): array
         $byRef = false;
 
         do {
-            if (strncmp($normalizedKey, '...', 3) === 0) {
+            if (str_starts_with($normalizedKey, '...')) {
                 $variadic = true;
                 $normalizedKey = substr($normalizedKey, 3);
                 continue;
             }
 
-            if (strncmp($normalizedKey, '&', 1) === 0) {
+            if (str_starts_with($normalizedKey, '&')) {
                 $byRef = true;
                 $normalizedKey = substr($normalizedKey, 1);
                 continue;
