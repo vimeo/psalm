@@ -186,8 +186,6 @@ final class DynamicPropertyTaints
             return;
         }
 
-        NarrowedTaints::forgetAll($context);
-
         $codebase = $statements_analyzer->codebase;
 
         // a list, a loop, an element or a reference sets a value that no expression gives as it is. A `@var` may change

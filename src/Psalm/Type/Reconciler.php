@@ -905,10 +905,10 @@ class Reconciler
                     $parent_nodes = $statements_analyzer->getParentNodesForPossiblyUndefinedVariable($key);
                 }
 
-                $is_read_from_its_holder = NarrowedTaints::isReadFromItsHolder($key);
+                $is_item_of_variable = NarrowedTaints::isItemOfVariable($key);
 
                 if ($statements_analyzer->taint_flow_graph
-                    && (($parent_nodes !== null && $parent_nodes !== []) || $is_read_from_its_holder)
+                    && (($parent_nodes !== null && $parent_nodes !== []) || $is_item_of_variable)
                 ) {
                     $taints_to_remove = $result_type->getTaintsToRemove($input_taints) | $taints_removed_by_checks;
                     $input_taints_to_remove = $taints_to_remove & $input_taints;
@@ -931,7 +931,7 @@ class Reconciler
                         : 0;
 
                     if ($narrowed_taints !== 0 || $whole_narrowed_taints !== 0) {
-                        if ($is_read_from_its_holder) {
+                        if ($is_item_of_variable) {
                             $narrowed_item_taints |= NarrowedTaints::encode($narrowed_taints, $whole_narrowed_taints);
                         }
 
@@ -1027,7 +1027,7 @@ class Reconciler
                     && str_ends_with($key, ']')
                     && (!$did_type_exist || self::isOffsetOfGenericArray($key, $existing_types)));
 
-            // the array or the object takes the type of the value, not what was checked of it
+            // the array takes the type of the value, not what was checked of it
             $result_type = $result_type->setProperties(['narrowed_taints' => 0]);
 
             $key_parts = self::breakUpPathIntoParts($key);
@@ -1497,7 +1497,7 @@ class Reconciler
                     0,
                 ))
                 ->setProperties([
-                    'narrowed_taints' => NarrowedTaints::isReadFromItsHolder($index) ? TaintKind::ALL : 0,
+                    'narrowed_taints' => NarrowedTaints::isItemOfVariable($index) ? TaintKind::ALL : 0,
                 ]);
         }
 

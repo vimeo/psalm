@@ -34,6 +34,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\ReplacedCharacters;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Codebase\UrlHosts;
@@ -5146,7 +5147,8 @@ final class AssertionFinder
      * that need one
      *
      * @param bool $negated whether the assertion is of a match, which says nothing
-     * @param bool $is_zero whether preg_match() is known not to return false, as it does for invalid UTF-8
+     * @param bool $is_zero whether preg_match() is known not to return false, as it does for invalid UTF-8, and for an
+     *                      array before PHP 8
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
      */
     private static function getNoMatchAssertions(
@@ -5172,7 +5174,9 @@ final class AssertionFinder
         $pattern = $pattern_type->getSingleStringLiteral()->value;
 
         return self::getAssertionsOfHeldCharacters(
-            $is_zero || preg_match('/u[a-zA-Z]*$/D', $pattern) !== 1
+            $is_zero
+                || (preg_match('/u[a-zA-Z]*$/D', $pattern) !== 1
+                    && !self::mayBeRefusedArray($subject_arg->value, $source))
                 ? PatternCharacters::getCharactersOfTextWithout($pattern)
                 : null,
             $subject_arg->value,
@@ -5210,12 +5214,25 @@ final class AssertionFinder
 
         return self::getAssertionsOfHeldCharacters(
             // what is found can be the falsy '0'
-            $not_false || !str_contains($characters, '0') ? count_chars($characters, 4) : null,
+            $not_false
+                || (!str_contains($characters, '0') && !self::mayBeRefusedArray($string_arg->value, $source))
+                ? count_chars($characters, 4)
+                : null,
             $string_arg->value,
             $source,
             $this_class_name,
             true,
         );
+    }
+
+    /**
+     * Whether the value given to a string parameter may be an array, for which a builtin returns false or null before
+     * PHP 8, and throws since
+     */
+    private static function mayBeRefusedArray(PhpParser\Node\Expr $value, StatementsAnalyzer $source): bool
+    {
+        return $source->getCodebase()->analysis_php_version_id < 8_00_00
+            && ReplacedCharacters::mayBeArray($source->node_data->getType($value));
     }
 
     /**
