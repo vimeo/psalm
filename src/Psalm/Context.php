@@ -2300,6 +2300,31 @@ final class Context
     }
 
     /**
+     * The count of a list (see CountReturnTypeProvider) is the count only until an item is added to the list: the
+     * types of the variables bound to the count of $list_var_id, or of an item of it, are free of that binding once a
+     * write may add one. Its keys stay its keys. $parent_remove_vars tells the scopes around this one with the stamp
+     * of `#counts <list id>`.
+     */
+    public function releaseCountsOfList(string $list_var_id): void
+    {
+        foreach ($this->list_key_bound_lists as $bound_list_var_id => $_) {
+            if ($bound_list_var_id !== $list_var_id
+                && !ExpressionIdentifier::dependsOnVar($bound_list_var_id, $list_var_id)
+            ) {
+                continue;
+            }
+
+            foreach ($this->vars_in_scope as $var_id => $type) {
+                if (self::hasKeyOfList($type, $bound_list_var_id, true)) {
+                    $this->vars_in_scope[$var_id] = self::withoutKeyOfList($type, $bound_list_var_id, true);
+                }
+            }
+
+            $this->parent_remove_vars['#counts ' . $bound_list_var_id] = ++self::$clause_removal_count;
+        }
+    }
+
+    /**
      * Releases the keys a scope analysed in a clone of this context released (see releaseKeysBoundToList())
      *
      * @internal
@@ -2338,7 +2363,9 @@ final class Context
             $released_ids = [];
 
             foreach ($path_remove_vars as $id => $stamp) {
-                if ($stamp > ($parent_remove_vars[$id] ?? 0) && str_starts_with($id, '#key')) {
+                if ($stamp > ($parent_remove_vars[$id] ?? 0)
+                    && (str_starts_with($id, '#key') || str_starts_with($id, '#counts '))
+                ) {
                     $released_ids[$id] = true;
                     $this->parent_remove_vars[$id] = max($stamp, $this->parent_remove_vars[$id] ?? 0);
                 }
@@ -2363,6 +2390,16 @@ final class Context
                             || !self::hasKeyOfList($path_vars_in_scope[$var_id], $list_var_id))
                     ) {
                         $type = self::withoutKeyOfList($type, $list_var_id);
+                        $this->vars_in_scope[$var_id] = $type;
+                        $has_released = true;
+                    }
+
+                    if (isset($released_ids['#counts ' . $list_var_id])
+                        && self::hasKeyOfList($type, $list_var_id, true)
+                        && (!isset($path_vars_in_scope[$var_id])
+                            || !self::hasKeyOfList($path_vars_in_scope[$var_id], $list_var_id, true))
+                    ) {
+                        $type = self::withoutKeyOfList($type, $list_var_id, true);
                         $this->vars_in_scope[$var_id] = $type;
                         $has_released = true;
                     }
@@ -2408,9 +2445,9 @@ final class Context
     /**
      * @psalm-pure
      */
-    private static function hasKeyOfList(TypeNode $type, string $list_var_id): bool
+    private static function hasKeyOfList(TypeNode $type, string $list_var_id, bool $count_only = false): bool
     {
-        return (new KeyOfListFinder($list_var_id))->isIn($type);
+        return (new KeyOfListFinder($list_var_id, $count_only))->isIn($type);
     }
 
     /**
@@ -2420,9 +2457,9 @@ final class Context
      * @psalm-pure
      * @psalm-suppress ImpureMethodCall KeyOfListReleaser clones what it changes
      */
-    private static function withoutKeyOfList(TypeNode $type, string $list_var_id): TypeNode
+    private static function withoutKeyOfList(TypeNode $type, string $list_var_id, bool $count_only = false): TypeNode
     {
-        (new KeyOfListReleaser($list_var_id))->traverse($type);
+        (new KeyOfListReleaser($list_var_id, $count_only))->traverse($type);
 
         return $type;
     }

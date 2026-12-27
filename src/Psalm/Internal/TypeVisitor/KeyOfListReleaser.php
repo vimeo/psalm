@@ -22,6 +22,8 @@ final class KeyOfListReleaser extends MutableTypeVisitor
      */
     public function __construct(
         private readonly string $list_var_id,
+        // only the count, a key of the list stays one when the list grows
+        private readonly bool $count_only = false,
     ) {
     }
 
@@ -32,13 +34,16 @@ final class KeyOfListReleaser extends MutableTypeVisitor
     protected function enterNode(TypeNode &$type): ?int
     {
         if ($type instanceof TIntRange
-            && ($type->dependent_list_key === $this->list_var_id || $type->dependent_list_count === $this->list_var_id)
+            && (($type->dependent_list_key === $this->list_var_id && !$this->count_only)
+                || $type->dependent_list_count === $this->list_var_id)
         ) {
             $type = new TIntRange(
                 $type->min_bound,
                 $type->max_bound,
                 $type->from_docblock,
-                $type->dependent_list_key === $this->list_var_id ? null : $type->dependent_list_key,
+                $type->dependent_list_key === $this->list_var_id && !$this->count_only
+                    ? null
+                    : $type->dependent_list_key,
                 $type->dependent_list_count === $this->list_var_id ? null : $type->dependent_list_count,
             );
         }

@@ -20,6 +20,7 @@ final class KeyOfListFinder extends TypeFinder
      */
     public function __construct(
         private readonly string $list_var_id,
+        private readonly bool $count_only = false,
     ) {
     }
 
@@ -30,7 +31,8 @@ final class KeyOfListFinder extends TypeFinder
     protected function enterNode(TypeNode $type): ?int
     {
         return $type instanceof TIntRange
-            && ($type->dependent_list_key === $this->list_var_id || $type->dependent_list_count === $this->list_var_id)
+            && (($type->dependent_list_key === $this->list_var_id && !$this->count_only)
+                || $type->dependent_list_count === $this->list_var_id)
             ? self::STOP_TRAVERSAL
             : null;
     }

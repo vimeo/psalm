@@ -12,7 +12,6 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
@@ -226,20 +225,9 @@ final class ArrayAssignmentAnalyzer
             ? null
             : self::getAppendUnderAnotherKey($statements_analyzer, $root_type, $child_stmts);
 
-        // a write at count($list) is an append
-        $count_dim = $append === null
-            ? self::getCountOfTheList($statements_analyzer, $context, $root_array_expr, $root_type, $child_stmts)
-            : null;
-
-        if ($count_dim !== null) {
-            self::analyzeDim($statements_analyzer, $count_dim, $context);
-        }
-
-        if ($append !== null || $count_dim !== null) {
-            $rewritten_stmt = $append[0] ?? $stmt;
-            $rewritten_stmt->dim = $append !== null
-                ? new VirtualInt($append[1], $rewritten_stmt->getAttributes())
-                : null;
+        if ($append !== null) {
+            [$append_stmt, $next_key] = $append;
+            $append_stmt->dim = new VirtualInt($next_key, $append_stmt->getAttributes());
 
             try {
                 return self::updateArrayType(
@@ -253,7 +241,7 @@ final class ArrayAssignmentAnalyzer
                     true,
                 );
             } finally {
-                $rewritten_stmt->dim = $count_dim;
+                $append_stmt->dim = null;
             }
         }
 
@@ -415,6 +403,18 @@ final class ArrayAssignmentAnalyzer
         // the clauses of an item that is assigned are dropped by AssignmentAnalyzer
         if ($by_reference) {
             self::forgetClausesOfWrittenLocation($statements_analyzer, $stmt, $context);
+        }
+
+        // the count of the list is no longer its count once an item may have been added to it
+        if ($root_var_id !== null
+            && ($stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch
+                || (!$offset_already_existed
+                    && !self::isKeyOfList(
+                        $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null,
+                        $root_var_id,
+                    )))
+        ) {
+            $context->releaseCountsOfList($root_var_id);
         }
 
         if ($root_array_expr instanceof PhpParser\Node\Expr\MethodCall
@@ -589,62 +589,6 @@ final class ArrayAssignmentAnalyzer
         }
 
         return null;
-    }
-
-    /**
-     * The key count($list) of a write to the list $list, also when the count was taken into a variable before
-     *
-     * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
-     */
-    private static function getCountOfTheList(
-        StatementsAnalyzer $statements_analyzer,
-        Context $context,
-        PhpParser\Node\Expr $root_array_expr,
-        Union $root_type,
-        array $child_stmts,
-    ): ?PhpParser\Node\Expr {
-        $dim = $child_stmts[0]->dim;
-
-        if (count($child_stmts) !== 1 || $dim === null) {
-            return null;
-        }
-
-        foreach ($root_type->getAtomicTypes() as $atomic) {
-            if (!$atomic instanceof TKeyedArray || !$atomic->is_list) {
-                return null;
-            }
-        }
-
-        $root_var_id = ExpressionIdentifier::getExtendedVarId(
-            $root_array_expr,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
-
-        if ($root_var_id === null) {
-            return null;
-        }
-
-        $dim_var_id = ExpressionIdentifier::getExtendedVarId(
-            $dim,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
-        $dim_type = $dim_var_id !== null ? $context->vars_in_scope[$dim_var_id] ?? null : null;
-
-        if ($dim_type !== null) {
-            $count = $dim_type->isSingleAtomic() ? $dim_type->getSingleAtomic() : null;
-
-            return $count instanceof TIntRange && $count->dependent_list_count === $root_var_id ? $dim : null;
-        }
-
-        $counted = AssertionFinder::getCountedArray($dim, $statements_analyzer);
-
-        return $counted !== null && $root_var_id === ExpressionIdentifier::getExtendedVarId(
-            $counted,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        ) ? $dim : null;
     }
 
     /**
@@ -839,17 +783,19 @@ final class ArrayAssignmentAnalyzer
         // an append writes to an item of its own
         $fills_items = $array_before_item_writes === null && $is_nested_write && $current_dim !== null;
 
+        $key_type = $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null;
+
+        // the item written at count($list) is the one an append adds
+        $writes_at_count = !$is_nested_write && self::isCountOfList($key_type, $parent_var_id, $array_type);
+
         $new_child_type = self::updateArrayAssignmentChildType(
             $statements_analyzer,
             $codebase,
-            $current_dim,
+            $writes_at_count ? null : $current_dim,
             $context,
             $fills_items ? self::keepItemsPossiblyEmpty($array_type, $current_type, $codebase) : $current_type,
             $array_type,
-            $offset_already_existed || self::isKeyOfList(
-                $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null,
-                $parent_var_id,
-            ),
+            $offset_already_existed || self::isKeyOfList($key_type, $parent_var_id),
             $parent_var_id,
             $fills_items,
             $is_nested_write && $current_dim !== null && !$is_string_offset_write,
@@ -3882,6 +3828,33 @@ final class ArrayAssignmentAnalyzer
         return $key_atomic_type instanceof TIntRange
             && $key_atomic_type->dependent_list_key === $list_var_id
             && $key_atomic_type->isPositiveOrZero();
+    }
+
+    /**
+     * Whether the key is the count of the list (see CountReturnTypeProvider), which has not changed since. The count
+     * of a list with a known number of items is a literal one, and a list without more items (`list{0: int, 1?: int}`)
+     * is left to the write under a key whose value isn't known.
+     *
+     * @psalm-pure
+     */
+    private static function isCountOfList(?Union $key_type, ?string $list_var_id, Union $array_type): bool
+    {
+        if ($key_type === null || $list_var_id === null || !$key_type->isSingleAtomic()) {
+            return false;
+        }
+
+        foreach ($array_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TKeyedArray
+                || !$atomic_type->is_list
+                || $atomic_type->fallback_params === null
+            ) {
+                return false;
+            }
+        }
+
+        $key_atomic_type = $key_type->getSingleAtomic();
+
+        return $key_atomic_type instanceof TIntRange && $key_atomic_type->dependent_list_count === $list_var_id;
     }
 
     /**

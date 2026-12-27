@@ -1857,6 +1857,15 @@ final class ArrayAssignmentTest extends TestCase
                     '$sunday===' => "'sunday'",
                 ],
             ],
+            'writeAtTheCountOfAListAfterUnsetOfItsLastItemTakesTheUnsetKey' => [
+                'code' => '<?php
+                    $days = ["friday", "saturday", "monday"];
+                    unset($days[2]);
+                    $days[count($days)] = "sunday";',
+                'assertions' => [
+                    '$days===' => "list{'friday', 'saturday', 'sunday'}",
+                ],
+            ],
             'unsetOfTheLastItemOfAListKeepsTheList' => [
                 'code' => '<?php
                     $days = ["friday", "saturday", "monday"];
@@ -8343,6 +8352,47 @@ final class ArrayAssignmentTest extends TestCase
                         return $rows;
                     }',
             ],
+            'writeUnderTheCountOfAListMinusOneAfterACheckOfTheCountKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return list<int>
+                     */
+                    function greaterThanZero(array $rows): array {
+                        $n = count($rows);
+                        if ($n > 0) {
+                            $rows[$n - 1] = 1;
+                        }
+
+                        return $rows;
+                    }
+
+                    /**
+                     * @param list<int> $rows
+                     * @return list<int>
+                     */
+                    function notZero(array $rows): array {
+                        $n = count($rows);
+                        if ($n !== 0) {
+                            $rows[$n - 1] = 1;
+                        }
+
+                        return $rows;
+                    }
+
+                    /**
+                     * @param list<int> $rows
+                     * @return list<int>
+                     */
+                    function truthy(array $rows): array {
+                        $n = count($rows);
+                        if ($n) {
+                            $rows[$n - 1] = 1;
+                        }
+
+                        return $rows;
+                    }',
+            ],
             'writeAtTheCountOfAListTakenIntoAVariableAppendsToIt' => [
                 'code' => '<?php
                     /** @return list<int> */
@@ -8352,9 +8402,11 @@ final class ArrayAssignmentTest extends TestCase
 
                     $a = getList();
                     $n = count($a);
-                    $a[$n] = 1;',
+                    $a[$n] = 1;
+                    $item = $a[$n];',
                 'assertions' => [
                     '$a===' => 'non-empty-list<int>',
+                    '$item===' => '1',
                 ],
             ],
             'writeAtTheCountOfAListPropertyTakenIntoAVariableKeepsItAList' => [
@@ -11350,6 +11402,36 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
             ],
+            'writeAtTheCountOfEitherOfTwoListsTakenIntoAVariable' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @param list<int> $other
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows, array $other, bool $c): array {
+                        $n = $c ? count($rows) : count($other);
+                        $rows[$n] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
+            ],
+            'writeAtTheCountOfAListTakenBeforeAnAppend' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $n = count($rows);
+                        $rows[] = 1;
+                        $rows[$n] = 2;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
+            ],
             'writeAtTheRecursiveCountOfAListTakenIntoAVariable' => [
                 'code' => '<?php
                     /**
@@ -11378,6 +11460,37 @@ final class ArrayAssignmentTest extends TestCase
                         return $rows;
                     }',
                 'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
+            ],
+            'writeAtTheCountOfAListTakenBeforeAnAppendInABranch' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows, bool $c): array {
+                        $n = count($rows);
+                        if ($c) {
+                            $rows[] = 1;
+                        }
+                        $rows[$n] = 2;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:32',
+            ],
+            'writeAtTheCountOfAListIncrementedInTheKey' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $n = count($rows);
+                        $rows[++$n] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
             ],
             'writeUnderAVariableHoldingTheCountMinusOneOfAListThatMayBeEmpty' => [
                 'code' => '<?php
