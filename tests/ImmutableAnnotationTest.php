@@ -699,6 +699,60 @@ final class ImmutableAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'annotatedMethodsFillingANewObjectOfAnImmutableClass' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Foo implements Serializable {
+                        private string $data;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __construct(string $data) {
+                            $this->data = $data;
+                        }
+
+                        public function serialize(): string {
+                            return $this->data;
+                        }
+
+                        /**
+                         * @param string $data
+                         * @psalm-capabilities read-props|write-this-props
+                         */
+                        public function unserialize($data): void {
+                            $this->data = $data;
+                        }
+
+                        /** @return array{data: string} */
+                        public function __serialize(): array {
+                            return ["data" => $this->data];
+                        }
+
+                        /**
+                         * @param array{data: string} $data
+                         * @psalm-capabilities read-props|write-this-props
+                         */
+                        public function __unserialize(array $data): void {
+                            $this->data = $data["data"];
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __WakeUp(): void {
+                            $this->data = "woken up";
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __clone(): void {
+                            $this->data = "cloned";
+                        }
+
+                        public function getData(): string {
+                            return $this->data;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedInterface', 'MissingPureAnnotation'],
+                'php_version' => '8.0',
+            ],
             'allowMethodOverriding' => [
                 'code' => '<?php
                     class A {
@@ -1337,6 +1391,45 @@ final class ImmutableAnnotationTest extends TestCase
                      */
                     final class NotReallyImmutableClass extends MutableParent {}',
                 'error_message' => 'MutableDependency',
+            ],
+            'annotatedMethodWritingItsObjectInAnImmutableClass' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Foo {
+                        private int $count = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(array $data): void {
+                            $this->count = count($data);
+                        }
+                    }',
+                'error_message' => 'set is marked @psalm-capabilities read-props|write-this-props but its containing class',
+                'error_levels' => ['InaccessibleProperty'],
+            ],
+            'annotatedUnserializeOfAnImmutableClassThatIsNotSerializable' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Foo {
+                        private int $count = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function unserialize(array $data): void {
+                            $this->count = count($data);
+                        }
+                    }',
+                'error_message' => 'unserialize is marked @psalm-capabilities read-props|write-this-props but its containing class',
+                'error_levels' => ['InaccessibleProperty'],
+            ],
+            'annotatedUnserializeDoingIoInAnImmutableClass' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Foo {
+                        /** @psalm-capabilities read-props|write-this-props|io */
+                        public function __unserialize(array $data): void {
+                            echo count($data);
+                        }
+                    }',
+                'error_message' => '__unserialize is marked @psalm-capabilities read-props|write-this-props|io but its containing class',
             ],
             'mutationInPropertyAssignment' => [
                 'code' => '<?php
