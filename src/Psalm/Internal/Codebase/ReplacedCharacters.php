@@ -118,8 +118,8 @@ final class ReplacedCharacters
     }
 
     /**
-     * Whether the subject may be an array with keys Psalm doesn't know, or with arrays in it: both functions replace
-     * the characters of its strings, not those of its keys nor of these arrays
+     * Whether the subject may be an array with keys Psalm doesn't know, or with arrays or objects in it: both functions
+     * replace the characters of its strings, not those of its keys nor of these arrays, nor of the objects before PHP 8
      *
      * @psalm-pure
      */
@@ -133,13 +133,13 @@ final class ReplacedCharacters
                     || self::mayBeArray($atomic->getGenericValueType()),
                 $atomic instanceof TArray => !$atomic->type_params[0]->isInt()
                     || self::mayBeArray($atomic->type_params[1]),
-                default => self::mayBeArray(new Union([$atomic])),
+                default => !$atomic instanceof TNamedObject && self::mayBeArray(new Union([$atomic])),
             },
         );
     }
 
     /**
-     * Whether a value of the type may be an array
+     * Whether a value of the type may be an array or an object
      *
      * @psalm-pure
      */
@@ -149,7 +149,7 @@ final class ReplacedCharacters
             $type->getAtomicTypes(),
             static fn(Atomic $atomic): bool => $atomic instanceof TTemplateParam
                 ? self::mayBeArray($atomic->as)
-                : !$atomic instanceof Scalar && !$atomic instanceof TNull && !$atomic instanceof TNamedObject,
+                : !$atomic instanceof Scalar && !$atomic instanceof TNull,
         );
     }
 
