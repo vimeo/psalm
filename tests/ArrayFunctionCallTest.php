@@ -7807,6 +7807,24 @@ final class ArrayFunctionCallTest extends TestCase
                     '$i===' => 'array<\'a\'|\'b\', 1|2>',
                 ],
             ],
+            'arraySpliceReturnRenumbersIntKeysNextToStringKeys' => [
+                'code' => '<?php
+                    /** @var array{5: int, name: int} $shape */
+                    $shape = [5 => 1, "name" => 2];
+                    /** @var non-empty-array<int|string, int> $nonEmpty */
+                    $nonEmpty = [1];
+                    /** @var array{0: int, name: int} $onlyZero */
+                    $onlyZero = [1, "name" => 2];
+
+                    $a = array_splice($shape, 0, 1);
+                    $b = array_splice($nonEmpty, 5);
+                    $c = array_splice($onlyZero, 0, 1);',
+                'assertions' => [
+                    '$a===' => 'array<\'name\'|int<0, max>, int>',
+                    '$b===' => 'array<int<0, max>|string, int>',
+                    '$c===' => 'array<\'name\'|0, int>',
+                ],
+            ],
             'arraySpliceReturnKeepsTemplateKeys' => [
                 'code' => '<?php
                     /**
