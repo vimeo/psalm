@@ -17,6 +17,10 @@ function foo($arg) {
     if (!$arg) {
         // this is risky, bc the empty array and null case are handled together  
     }
+
+    foreach ($arg ?: [] as $item) {
+        // no issue: null and the empty array both give an empty array
+    }
 }
 ```
 
