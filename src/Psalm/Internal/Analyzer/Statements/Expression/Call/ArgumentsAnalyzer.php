@@ -5152,7 +5152,7 @@ final class ArgumentsAnalyzer
         array $args,
         array $function_params,
     ): ?Union {
-        if (($function_id !== 'array_walk' && $function_id !== 'array_walk_recursive' && $function_id !== 'settype')
+        if (!in_array($function_id, ['array_walk', 'array_walk_recursive', 'settype'], true)
             || !isset($function_params[1])
             || !($second_arg = self::getArgForParam($args, $function_params, $function_params[1]->name))
             || !($second_type = $statements_analyzer->node_data->getType($second_arg->value))
