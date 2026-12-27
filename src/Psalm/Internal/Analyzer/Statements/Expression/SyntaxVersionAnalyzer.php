@@ -12,7 +12,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\SourceAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\PhpVisitor\PartialApplicationVisitor;
-use Psalm\Internal\PhpVisitor\Reflector\TypeHintResolver;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Issue\ParseError;
 use Psalm\IssueBuffer;
 
@@ -130,7 +130,7 @@ final class SyntaxVersionAnalyzer
     ): void {
         $message = self::getMessage(
             $syntax,
-            TypeHintResolver::getPhpVersionIdOfHints($source->getCodebase(), $source->getFilePath()),
+            StatementsProvider::getPhpVersionIdOfFile($source->getCodebase(), $source->getFilePath()),
         );
 
         if ($message !== null) {

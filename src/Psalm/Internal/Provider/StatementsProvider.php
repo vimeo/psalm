@@ -88,6 +88,11 @@ final class StatementsProvider
      */
     private const MAX_KEPT_NESTING = 128;
 
+    /**
+     * May be ahead of the newest version php-parser supports: Psalm reads some of the newer syntax itself
+     */
+    private const NEWEST_PHP_VERSION_ID = 8_06_00;
+
     /** @var array<int, Parser> */
     private static array $parsers = [];
 
@@ -764,6 +769,17 @@ final class StatementsProvider
      */
     public static function getPhpVersionIdOfStubs(int $analysis_php_version_id): int
     {
-        return max($analysis_php_version_id, PhpVersion::getNewestSupported()->id);
+        return max($analysis_php_version_id, self::NEWEST_PHP_VERSION_ID);
+    }
+
+    /**
+     * The PHP version the file is read in, which has the syntax the file may use
+     */
+    public static function getPhpVersionIdOfFile(Codebase $codebase, string $file_path): int
+    {
+        return ($codebase->register_stub_files && $codebase->scanner->isStubFile($file_path))
+            || $codebase->scanner->isLibraryFile($file_path)
+            ? self::getPhpVersionIdOfStubs($codebase->analysis_php_version_id)
+            : $codebase->analysis_php_version_id;
     }
 }

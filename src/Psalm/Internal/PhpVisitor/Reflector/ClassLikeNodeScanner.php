@@ -1808,7 +1808,7 @@ final class ClassLikeNodeScanner
         string $fq_classlike_name,
     ): void {
         if ($storage->is_trait
-            && TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path) < 8_02_00
+            && StatementsProvider::getPhpVersionIdOfFile($this->codebase, $this->file_path) < 8_02_00
         ) {
             $this->file_storage->scan_issues[] = new ConstantDeclarationInTrait(
                 'Traits cannot declare constants until PHP 8.2.0',
@@ -1868,7 +1868,7 @@ final class ClassLikeNodeScanner
             && $this->codebase->register_stub_files
             && $this->codebase->scanner->isStubFile($this->file_path);
 
-        $hints_php_version_id = TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path);
+        $hints_php_version_id = StatementsProvider::getPhpVersionIdOfFile($this->codebase, $this->file_path);
         $typed_constant_message = $stmt->type === null ? null : SyntaxVersionAnalyzer::getMessage(
             SyntaxVersionAnalyzer::TYPED_CLASS_CONSTANT,
             $hints_php_version_id,
@@ -2306,7 +2306,7 @@ final class ClassLikeNodeScanner
             }
         }
 
-        $hints_php_version_id = TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path);
+        $hints_php_version_id = StatementsProvider::getPhpVersionIdOfFile($this->codebase, $this->file_path);
         $signature_type = null;
         $signature_type_location = null;
 
