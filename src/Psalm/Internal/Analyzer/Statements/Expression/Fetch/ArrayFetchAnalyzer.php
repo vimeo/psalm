@@ -1182,10 +1182,14 @@ final class ArrayFetchAnalyzer
                 ? self::hasOffsetTypeThatIsNotAKey($offset_type, $codebase)
                 : self::hasScalarOffsetType($offset_type)
             ) {
-                // an assignment gives the array the keys it is written with, so only an offset
-                // that can't be a key at all is wrong; a scalar may be a float or a bool
                 $expected_offset_types[] = 'array-key';
-                $has_valid_expected_offset = true;
+
+                // an assignment gives the array the keys it is written with, so only an offset that can't be a key
+                // at all is wrong; a read is valid where the keys of the array take the offset, which the receiver
+                // checks
+                if ($in_assignment) {
+                    $has_valid_expected_offset = true;
+                }
             }
         } else {
             //on not-arrays, the type is considered valid
@@ -3880,7 +3884,7 @@ final class ArrayFetchAnalyzer
                 continue;
             }
 
-            if ($atomic_offset_type instanceof TScalar
+            if (self::isScalarOffsetType($atomic_offset_type)
                 || !self::canBeAnArrayKey([$atomic_offset_type], $codebase)
             ) {
                 return true;
@@ -3891,19 +3895,25 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * Whether the offset may be a scalar, a key or a value that is not one
+     * Whether some part of the offset is a scalar, which may be a key, a float or a bool
      *
      * @psalm-pure
      */
     private static function hasScalarOffsetType(Union $offset_type): bool
     {
-        foreach ($offset_type->getAtomicTypes() as $atomic_offset_type) {
-            if ($atomic_offset_type instanceof TScalar) {
-                return true;
-            }
-        }
+        return array_any($offset_type->getAtomicTypes(), self::isScalarOffsetType(...));
+    }
 
-        return false;
+    /**
+     * Whether the offset is a scalar, or a template that may be one
+     *
+     * @psalm-pure
+     */
+    public static function isScalarOffsetType(Atomic $offset_type): bool
+    {
+        return $offset_type instanceof TScalar
+            || ($offset_type instanceof TTemplateParam
+                && array_any($offset_type->as->getAtomicTypes(), self::isScalarOffsetType(...)));
     }
 
     /**
@@ -3980,9 +3990,11 @@ final class ArrayFetchAnalyzer
         $uncastable = [];
 
         foreach (self::splitInvalidOffsetTypes($offset_type)[0] as $atomic_type) {
+            // a scalar is a key or one of these
             if (!$atomic_type instanceof TNull
                 && !$atomic_type instanceof TBool
                 && !$atomic_type instanceof TFloat
+                && !$atomic_type instanceof TScalar
             ) {
                 $uncastable[] = $atomic_type;
             }

@@ -333,7 +333,7 @@ final class ArrayAnalyzer
     private static function isArrayKey(Atomic $atomic_key_type, Codebase $codebase): bool
     {
         return !$atomic_key_type instanceof TNumeric
-            && !$atomic_key_type instanceof TScalar
+            && !ArrayFetchAnalyzer::isScalarOffsetType($atomic_key_type)
             && ArrayFetchAnalyzer::canBeAnArrayKey([$atomic_key_type], $codebase);
     }
 

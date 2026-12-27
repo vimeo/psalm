@@ -1659,6 +1659,66 @@ final class ArrayAccessTest extends TestCase
         );
     }
 
+    public function testAScalarOffsetOfATemplateOrOnANullableArray(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @template K of scalar
+                 * @param array<int, string> $items
+                 * @param K $key
+                 * @return array<array-key, mixed>
+                 */
+                function ofATemplate(array $items, $key): array {
+                    echo $items[$key];
+                    $items[$key] = "x";
+                    return [$key => 1];
+                }
+
+                /**
+                 * @param ?array<int, string> $items
+                 * @param scalar $key
+                 */
+                function onANullableArray(?array $items, $key): array {
+                    $items[$key] = "x";
+                    return $items;
+                }
+
+                /**
+                 * @param array<"name", int> $a
+                 * @param empty-scalar $key
+                 */
+                function emptyScalarForATruthyKey(array $a, $key): int {
+                    return $a[$key];
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $messages = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $messages[] = $issue->line_from . ' ' . $issue->type . ': ' . $issue->message;
+        }
+
+        self::assertSame(
+            [
+                '9 PossiblyInvalidArrayOffset: Cannot access value on variable $items using a K:fn-ofatemplate as '
+                    . 'scalar offset $key, expecting array-key',
+                '10 PossiblyInvalidArrayOffset: Cannot access value on variable $items using a K:fn-ofatemplate as '
+                    . 'scalar offset $key, expecting array-key',
+                '11 PossiblyInvalidArrayOffset: Cannot create offset of type K:fn-ofatemplate as scalar, expecting '
+                    . 'array-key',
+                '28 InvalidArrayOffset: Cannot access value on variable $a using a empty-scalar offset $key, '
+                    . 'expecting array-key',
+            ],
+            $messages,
+        );
+    }
+
     public function testAnOffsetReadAndWrittenIsReportedOnce(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
