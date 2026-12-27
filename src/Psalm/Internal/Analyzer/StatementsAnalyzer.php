@@ -936,7 +936,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && self::contains($node->expr, $stopping_expr) ? -1 : $position;
 
             /** @var mixed $sub_nodes */
-            $sub_nodes = $node->$name;
+            $sub_nodes = $node->{$name};
 
             foreach (is_array($sub_nodes) ? $sub_nodes : [$sub_nodes] as $sub_node) {
                 if (!$sub_node instanceof PhpParser\Node

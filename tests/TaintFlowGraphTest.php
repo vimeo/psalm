@@ -962,7 +962,7 @@ final class TaintFlowGraphTest extends TestCase
         $unserialized = unserialize($serialized);
         $this->assertEquals($graph, $unserialized);
 
-        $read = fn(string $property): array => (array) (fn(): mixed => $this->$property)->call($unserialized);
+        $read = fn(string $property): array => (array) (fn(): mixed => $this->{$property})->call($unserialized);
         $nodes = $read('nodes');
 
         $this->assertSame($nodes[$source->id], $read('sources')[$source->id]);

@@ -2552,7 +2552,7 @@ final class ClassLikeNodeScanner
             }
 
             foreach ($node->getSubNodeNames() as $sub_node_name) {
-                if (self::nodesUseProperty([$node->$sub_node_name], $property_name)) {
+                if (self::nodesUseProperty([$node->{$sub_node_name}], $property_name)) {
                     return true;
                 }
             }
