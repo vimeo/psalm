@@ -582,7 +582,7 @@ final class SwitchAnalyzer
 
         $cond_vars_in_scope = $switch_scope->cond_vars_in_scope;
 
-        if (!$cond_vars_in_scope) {
+        if ($cond_vars_in_scope === []) {
             return [];
         }
 
@@ -591,7 +591,7 @@ final class SwitchAnalyzer
             ...array_values($switch_scope->switch_var_negations),
         ]));
 
-        if (!$truths) {
+        if ($truths === []) {
             return $cond_vars_in_scope;
         }
 
