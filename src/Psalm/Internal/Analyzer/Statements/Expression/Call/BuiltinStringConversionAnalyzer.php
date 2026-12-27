@@ -14,6 +14,7 @@ use Psalm\Type\Union;
 use function array_column;
 use function array_slice;
 use function count;
+use function in_array;
 use function is_int;
 
 use const SORT_ASC;
@@ -334,7 +335,7 @@ final class BuiltinStringConversionAnalyzer
             foreach ($possible_flags as $flags) {
                 if ($flags === SORT_REGULAR
                     ? CastAnalyzer::mayBeString($value_type)
-                    : $flags === SORT_STRING || $flags === self::SORT_LOCALE_STRING || $flags === SORT_NATURAL
+                    : in_array($flags, [SORT_STRING, self::SORT_LOCALE_STRING, SORT_NATURAL], true)
                 ) {
                     self::chargeToString($statements_analyzer, $context, $value_type, $arg->value);
                     break;
