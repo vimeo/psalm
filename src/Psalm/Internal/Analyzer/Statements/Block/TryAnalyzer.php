@@ -43,6 +43,7 @@ use function array_merge;
 use function array_merge_recursive;
 use function array_shift;
 use function array_slice;
+use function array_splice;
 use function array_unique;
 use function array_values;
 use function count;
@@ -1112,7 +1113,7 @@ final class TryAnalyzer
         foreach ($finally_scope->case_scopes as [$case_scope, , $references_count_before_try]) {
             $pending_breaks[] = [
                 $case_scope->break_vars,
-                array_slice($case_scope->references_in_scope_at_breaks, $references_count_before_try),
+                array_splice($case_scope->references_in_scope_at_breaks, $references_count_before_try),
             ];
             $case_scope->break_vars = null;
         }
@@ -1282,12 +1283,7 @@ final class TryAnalyzer
 
         // bind variables that were references to each other at the break so a write through one updates the other
         foreach ($break_references as $reference_id => $referenced_id) {
-            $seen = [$reference_id => true];
-
-            while (isset($break_references[$referenced_id]) && !isset($seen[$referenced_id])) {
-                $seen[$referenced_id] = true;
-                $referenced_id = $break_references[$referenced_id];
-            }
+            $referenced_id = $break_context->getReferencedVarId($referenced_id);
 
             if (isset($break_vars[$reference_id], $break_vars[$referenced_id])) {
                 $break_vars[$reference_id] = &$break_vars[$referenced_id];
@@ -1303,6 +1299,7 @@ final class TryAnalyzer
         }
 
         $case_scope->addChangesAtBreak($break_context->parent_remove_vars);
+        $case_scope->references_in_scope_at_breaks[] = $break_context->references_in_scope;
 
         // copied one by one again: the variables the finally binds by reference share a slot
         $vars_after_finally = [];

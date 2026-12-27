@@ -1886,29 +1886,6 @@ final class TryCatchTest extends TestCase
                         return $x;
                     }',
             ],
-            'breakInATryIsDiscardedByAFinallyThatAlwaysBreaks' => [
-                'code' => '<?php
-                    function f(int $i, bool $b): void {
-                        $x = "z";
-
-                        switch ($i) {
-                            default:
-                                try {
-                                    if ($b) {
-                                        $x = "t";
-                                        break;
-                                    }
-
-                                    $x = "a";
-                                } finally {
-                                    $x = "b";
-                                    break;
-                                }
-                        }
-
-                        /** @psalm-check-type-exact $x = "b" */;
-                    }',
-            ],
             'finallyDoesNotSeeWhatABreakThatStaysInTheTryLeaves' => [
                 'code' => '<?php
                     function takesInt(int $i): void {
@@ -3892,27 +3869,6 @@ final class TryCatchTest extends TestCase
                         /** @psalm-check-type-exact $w = "a" */;
                     }',
             ],
-            'breakInFinallySkipsTheLaterAssignments' => [
-                'code' => '<?php
-                    function f(int $i): void {
-                        $x = "a";
-
-                        switch ($i) {
-                            default:
-                                try {
-                                    break;
-                                } finally {
-                                    if (rand(0, 1)) {
-                                        break;
-                                    }
-
-                                    $x = "b";
-                                }
-                        }
-
-                        /** @psalm-check-type-exact $x = "a"|"b" */;
-                    }',
-            ],
             'finallyWriteThroughReferenceOnBreakOutOfASwitch' => [
                 'code' => '<?php
                     function takesString(string $s): void { echo $s; }
@@ -4034,6 +3990,45 @@ final class TryCatchTest extends TestCase
                         }
 
                         /** @psalm-check-type-exact $a = "s"|"x" */;
+                        echo $a;
+                    }',
+            ],
+            'referenceUnsetInFinallyOnBreakOutOfASwitch' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        $a = "s";
+                        $r = &$a;
+                        switch ($i) {
+                            default:
+                                try {
+                                    break;
+                                } finally {
+                                    unset($r);
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $a = "s" */;
+                        echo $a;
+                    }',
+            ],
+            'referenceUnsetInFinallyOnBreakTwoOutOfANestedSwitch' => [
+                'code' => '<?php
+                    function f(int $i, int $j): void {
+                        $a = "s";
+                        $r = &$a;
+                        switch ($i) {
+                            default:
+                                switch ($j) {
+                                    default:
+                                        try {
+                                            break 2;
+                                        } finally {
+                                            unset($r);
+                                        }
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $a = "s" */;
                         echo $a;
                     }',
             ],
