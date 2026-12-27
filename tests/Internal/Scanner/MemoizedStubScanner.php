@@ -757,7 +757,7 @@ final class MemoizedStubScanner extends FileScanner
     {
         /** @var mixed $value */
         foreach (get_object_vars($from) as $name => $value) {
-            $to->$name = $value;
+            $to->{$name} = $value;
         }
     }
 }

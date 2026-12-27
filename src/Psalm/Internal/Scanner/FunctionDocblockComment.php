@@ -211,16 +211,9 @@ final class FunctionDocblockComment
     public array $throws = [];
 
     /**
-     * @var array<int, array{string, ?string, ?string, bool}>
+     * @var list<TemplateTag>
      */
     public array $templates = [];
-
-    /**
-     * The default of each template that has one (`@template T of Bound = Default`), and its line.
-     *
-     * @var array<string, array{type: string, line_number: int}>
-     */
-    public array $template_defaults = [];
 
     /**
      * @var array<int, array{type: string, param_name: string}>
