@@ -918,6 +918,7 @@
             <xs:enumeration value="imagick"/>
             <xs:enumeration value="intl"/>
             <xs:enumeration value="ldap"/>
+            <xs:enumeration value="lz4"/>
             <xs:enumeration value="memcached"/>
             <xs:enumeration value="mongodb"/>
             <xs:enumeration value="mysqli"/>

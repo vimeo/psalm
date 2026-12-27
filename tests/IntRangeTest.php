@@ -23,8 +23,8 @@ final class IntRangeTest extends TestCase
         $range = new TIntRange(5, 10);
         TypeCombiner::combine([new TLiteralInt(1), new TLiteralInt(50), $range]);
 
-        $this->assertEquals(5, $range->min_bound);
-        $this->assertEquals(10, $range->max_bound);
+        $this->assertSame(5, $range->min_bound);
+        $this->assertSame(10, $range->max_bound);
     }
 
     /**
