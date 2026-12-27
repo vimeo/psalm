@@ -38,6 +38,7 @@ use function gc_collect_cycles;
 use function getmypid;
 use function glob;
 use function mkdir;
+use function pcntl_waitpid;
 use function posix_kill;
 use function random_bytes;
 use function rmdir;
@@ -497,7 +498,7 @@ final class PoolTest extends TestCase
      */
     public static function provideDeaths(): iterable
     {
-        yield 'exit()' => ['exit'];
+        yield 'exit' => ['exit'];
         yield 'out of memory' => ['fatal'];
         yield 'signal' => ['signal'];
     }
@@ -522,8 +523,9 @@ final class PoolTest extends TestCase
             $file_left ? [...$files, "next:$dir", "next:$dir"] : $files,
             static function (string $action) use ($dir): void {
                 if ($action === 'hold') {
-                    posix_kill((int) file_get_contents($dir . '/locked'), SIGKILL);
-                    DieTask::waitForTheEndOfTheProcess($dir);
+                    $pid = (int) file_get_contents($dir . '/pid');
+                    posix_kill($pid, SIGKILL);
+                    pcntl_waitpid($pid, $_);
                 }
             },
             new ReportPidTask(),
@@ -578,7 +580,8 @@ final class PoolTest extends TestCase
     /**
      * @param list<string> $files
      * @param ?Closure(string): void $task_done_closure
-     * @param class-string<Task<string, never, never>> $task
+     * @param ?Task<string|WorkerResult, void, void> $final_task
+     * @param class-string<Task<string, void, void>> $task
      */
     private function catchCrash(
         array $files,

@@ -21,18 +21,19 @@ use function getmypid;
 use function ini_set;
 use function memory_get_usage;
 use function posix_kill;
-use function rename;
 use function str_repeat;
+use function touch;
 use function usleep;
 
 use const LOCK_EX;
 use const SIGKILL;
 
 /**
- * The input is "<action>:<dir>". "next" returns at once. "outlive" returns once the process of another worker, which
- * locks "<dir>/lock", is gone. The other actions take this lock, then "hold" returns and the rest end the process.
+ * The input is "<action>:<dir>". "next" returns at once. "hold" writes the id of the process to "<dir>/pid". "outlive"
+ * returns once the process of another worker, which locks "<dir>/lock", ends. The other actions take this lock, then
+ * end the process.
  *
- * @implements Task<string, never, never>
+ * @implements Task<string, void, void>
  */
 final readonly class DieTask implements Task
 {
@@ -46,7 +47,7 @@ final readonly class DieTask implements Task
     #[Override]
     public function run(Channel $channel, Cancellation $cancellation): string
     {
-        [$action, $dir] = explode(':', $this->input, 2);
+        [$action, $dir] = explode(':', $this->input, 2) + [1 => ''];
 
         if ($action === 'outlive') {
             for ($i = 0; $i < 10_000 && !file_exists($dir . '/locked'); $i++) {
@@ -54,14 +55,14 @@ final readonly class DieTask implements Task
                 clearstatcache();
             }
 
-            self::waitForTheEndOfTheProcess($dir);
+            fclose(self::lock($dir));
+        } elseif ($action === 'hold') {
+            file_put_contents($dir . '/pid', (string) (int) getmypid());
         } elseif ($action !== 'next') {
             /** @var resource|null $lock kept open until the process ends */
             static $lock = null;
             $lock = self::lock($dir);
-
-            file_put_contents($dir . '/pid', getmypid());
-            rename($dir . '/pid', $dir . '/locked');
+            touch($dir . '/locked');
         }
 
         match ($action) {
@@ -72,11 +73,6 @@ final readonly class DieTask implements Task
         };
 
         return $action;
-    }
-
-    public static function waitForTheEndOfTheProcess(string $dir): void
-    {
-        fclose(self::lock($dir));
     }
 
     /**
@@ -93,11 +89,12 @@ final readonly class DieTask implements Task
         return $lock;
     }
 
-    private static function runOutOfMemory(): void
+    private static function runOutOfMemory(): string
     {
         ini_set('display_errors', '0');
         ini_set('log_errors', '0');
         ini_set('memory_limit', (string) (memory_get_usage(true) + 8 * 1_024 * 1_024));
-        str_repeat('a', 64 * 1_024 * 1_024);
+
+        return str_repeat('a', 64 * 1_024 * 1_024);
     }
 }
