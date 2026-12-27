@@ -36,7 +36,9 @@ final class ReplacedCharacters
 {
     /** `/[^a-z]/` */
     private const KEEPS_A_SIMPLE_CLASS =
-        '~\A([^\w\s\\\\])\[\^(?:\\\\(?:[.()[\]sw]|\1)|[_|:#. -](?!-)|a-[zZ]|A-Z|0-9)*+\]\1\z~';
+        '~\A([^\w\s\\\\])\[\^(?:\\\\(?:[.()[\]sw]|\1)|[_|:#. -](?!-)|a-[zZ]|A-Z|0-9)*+\][^\w\s]\z~';
+
+    private const SIMPLE_REPLACEMENT = '~\A[\w\s|:#.()[\]-]*+\z~';
 
     private const TAINTS_REMOVED_FROM_ANY_SUBJECT = TaintKind::INPUT_HTML
         | TaintKind::INPUT_HAS_QUOTES
@@ -82,10 +84,13 @@ final class ReplacedCharacters
                 : PatternCharacters::getTaintsOfTextNotIn(self::replaceTexts($searched, $replacements));
         }
 
+        $limit_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 3, 'limit');
+
         // with a limit, the last characters aren't replaced
         if (!is_string($searched)
             || !is_string($replacements)
-            || ArgumentsAnalyzer::getArgByPositionOrName($args, 3, 'limit') !== null
+            || ($limit_arg !== null
+                && $statements_analyzer->node_data->getType($limit_arg->value)?->getId() !== '-1')
         ) {
             return 0;
         }
@@ -103,8 +108,9 @@ final class ReplacedCharacters
             return $removed_taints;
         }
 
-        // the simplest patterns are taken as a check that the subject is a string
+        // the simplest replacements are taken as a check that the subject is a string
         return preg_match(self::KEEPS_A_SIMPLE_CLASS, $searched) === 1
+            && preg_match(self::SIMPLE_REPLACEMENT, $replacements) === 1
             ? $removed_taints & self::TAINTS_REMOVED_FROM_ANY_SUBJECT
             : 0;
     }
