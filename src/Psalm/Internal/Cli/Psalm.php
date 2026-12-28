@@ -1001,7 +1001,7 @@ final class Psalm
     {
         // a valueless `--show-info` is `--show-info=true`
         return isset($options['show-info'])
-            && ($options['show-info'] === false || $options['show-info'] === 'true' || $options['show-info'] === '1');
+            && in_array($options['show-info'], [false, 'true', '1'], true);
     }
 
     /*private static function initIsDiff(array $options): bool
