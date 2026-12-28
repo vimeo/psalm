@@ -13366,7 +13366,7 @@ final class PropertyTypeTest extends TestCase
                             unset($o->a);
                         }
                         w($o);
-                        /** @psalm-check-type-exact $o = object{a: mixed, b: string} */
+                        /** @psalm-check-type-exact $o = object{a?: int, b: string} */
                     }
 
                     function w(object $o): void {
@@ -13377,6 +13377,40 @@ final class PropertyTypeTest extends TestCase
                     function takesShape(object $o): void {}',
                 'assertions' => [],
                 'ignored_issues' => ['UndefinedPropertyFetch'],
+            ],
+            'objectShapeOfAPropertyThatMayBeUnsetKeepsItsTypeAfterACallThatMayWriteIt' => [
+                'code' => '<?php
+                    /** @param object{a?: int, b: string} $o */
+                    function takesOptional(object $o): void {
+                        echo $o->b;
+                    }
+
+                    function fill(object $o): void {
+                        $o->a = 5;
+                    }
+
+                    /** @param object{a?: int, b: string} $o */
+                    function f(object $o): void {
+                        fill($o);
+                        takesOptional($o);
+                    }
+
+                    /** @param object{a?: int, b: string} $o */
+                    function g(object $o): int {
+                        fill($o);
+                        $x = $o->a;
+                        /** @psalm-check-type-exact $x = int|null */;
+                        return $x ?? 0;
+                    }
+
+                    /**
+                     * @param object{a?: int, b: string} $o
+                     * @return object{a?: int, b: string}
+                     */
+                    function h(object $o): object {
+                        fill($o);
+                        return $o;
+                    }',
             ],
             'shapeOfADeclaredPropertyAssignedAgainAfterItsUnsetHoldsTheAssignedType' => [
                 'code' => '<?php
