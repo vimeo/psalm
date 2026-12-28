@@ -264,7 +264,7 @@ final class NewAnalyzer extends CallAnalyzer
                 $method_storage->params,
                 $argument_offset,
                 $arg_type,
-            ) as [$declared_type, $passed_type]) {
+            ) as [$declared_type, $passed_type, $by_ref]) {
                 $param_type = TemplateInferredTypeReplacer::replace($declared_type, $extended_result, $codebase);
 
                 if ($param_type->getId() === $declared_type->getId()) {
@@ -281,6 +281,7 @@ final class NewAnalyzer extends CallAnalyzer
                         $passed_type,
                         $argument_offset,
                         replace: $replace,
+                        by_ref: $by_ref,
                     );
                 }
             }

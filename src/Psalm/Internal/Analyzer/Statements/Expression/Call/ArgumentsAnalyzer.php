@@ -743,7 +743,7 @@ final class ArgumentsAnalyzer
             $function_params,
             $argument_offset,
             $arg_type,
-        ) as $param_offset => [$param_type, $passed_type]) {
+        ) as $param_offset => [$param_type, $passed_type, $by_ref]) {
             $default_type = $arg->unpack
                 ? self::getDefaultLeftByUnpackedArg(
                     $statements_analyzer,
@@ -764,6 +764,7 @@ final class ArgumentsAnalyzer
                     $argument_offset,
                     $context->self,
                     $context->calling_method_id ?: $context->calling_function_id,
+                    by_ref: $by_ref,
                 );
             }
         }
@@ -1033,12 +1034,12 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * The types of the parameters an argument gives a value, each with the type it gives: an unpacked one may pass
-     * several
+     * The types of the parameters an argument gives a value, each with the type it gives and whether the parameter is
+     * by reference: an unpacked one may pass several
      *
      * @param array<int, PhpParser\Node\Arg> $args
      * @param array<int, FunctionLikeParameter> $function_params
-     * @return array<int, array{Union, Union}> by the offset of the parameter
+     * @return array<int, array{Union, Union, bool}> by the offset of the parameter
      */
     public static function getTypesPassedToParams(
         StatementsAnalyzer $statements_analyzer,
@@ -1054,9 +1055,9 @@ final class ArgumentsAnalyzer
                 return [];
             }
 
-            $param_type = $function_params[$offset]->type;
+            $param = $function_params[$offset];
 
-            return $param_type ? [$offset => [$param_type, $arg_type]] : [];
+            return $param->type ? [$offset => [$param->type, $arg_type, $param->by_ref]] : [];
         }
 
         $param_offset = 0;
@@ -1092,7 +1093,7 @@ final class ArgumentsAnalyzer
                     $offset - $param_offset,
                     $function_params,
                     $param_offset_known,
-                )];
+                ), $function_param->by_ref];
             }
         }
 
@@ -1372,6 +1373,7 @@ final class ArgumentsAnalyzer
                     $offset,
                     $context->self,
                     $context->calling_method_id ?? $context->calling_function_id,
+                    by_ref: $param->by_ref,
                 );
             }
         }
@@ -4786,6 +4788,7 @@ final class ArgumentsAnalyzer
                     $param_offset,
                     $context->self,
                     $context->calling_method_id ?: $context->calling_function_id,
+                    by_ref: true,
                 );
 
                 $joined_template_result = TemplateLowerBoundInference::preview(
