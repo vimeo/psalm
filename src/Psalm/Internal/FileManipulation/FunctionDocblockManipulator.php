@@ -648,7 +648,7 @@ final class FunctionDocblockManipulator extends DocblockManipulator
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {

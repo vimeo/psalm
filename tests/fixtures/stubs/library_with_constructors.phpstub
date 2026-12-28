@@ -49,3 +49,13 @@ class LabelledBase
 
     public function __construct() {}
 }
+
+/** @template T */
+class Box
+{
+    /** @var T */
+    protected $content;
+
+    /** @param T $content */
+    public function __construct(mixed $content) {}
+}
