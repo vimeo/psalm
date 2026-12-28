@@ -132,6 +132,35 @@ final class ExtensionRequirementTest extends TestCase
                     }
                 ',
             ],
+            'requiredClassUsesTheTraitItself' => [
+                'code' => '<?php
+                    /** @psalm-require-extends Model */
+                    trait SavesItself {
+                        public function saveTwice(): void {
+                            $this->save();
+                            $this->save();
+                        }
+                    }
+
+                    class Model {
+                        use SavesItself;
+
+                        public function save(): void {}
+                    }
+
+                    /**
+                     * @template T
+                     * @psalm-require-extends Box<T>
+                     */
+                    trait Opens {}
+
+                    /** @template T */
+                    class Box {
+                        /** @use Opens<T> */
+                        use Opens;
+                    }
+                ',
+            ],
             'interfaceRequirementGivesTheMembersOfTheRequiredClass' => [
                 'code' => '<?php
                     abstract class Model {
