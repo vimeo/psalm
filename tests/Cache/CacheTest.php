@@ -737,7 +737,7 @@ final class CacheTest extends TestCase
     /** A warm run takes what each library stub declares from the index of the run before, if the stubs are the same */
     public function testLibraryStubIndexIsReadForTheSameStubs(): void
     {
-        $index = ['/stubs/vendor/package.phpstub' => [['Vendor\Client'], ['vendor\get']]];
+        $index = ['/stubs/vendor/package.phpstub' => [['Vendor\Client'], ['vendor\get'], null]];
         $this->newParserCacheProvider()->saveLibraryStubIndex('/stubs', 'hash of the stubs', $index);
 
         // A fresh instance, so the in-memory cache cannot mask a bad disk read

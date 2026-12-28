@@ -642,7 +642,7 @@ final class Config
     public ?string $library_stubs_dir = null;
 
     /**
-     * @var array<string, array<string, array{0: list<string>, 1: list<lowercase-string>, 2?: string}>> the library
+     * @var array<string, array<string, array{list<string>, list<lowercase-string>, ?string}>> the library
      *     stubs of each set of stub files, by the hash of their paths and contents, with their class-likes, functions
      *     and optional package version constraint
      */
@@ -842,9 +842,9 @@ final class Config
      *     require: list<lowercase-string>,
      *     extensions: array<string, true>,
      *     version: ?string,
-     * }>|null
+     * }>
      */
-    private ?array $installed_composer_packages = null;
+    private array $installed_composer_packages = [];
 
     /**
      * The packages of a monorepo, by the directories of their composer.json below the root of the project (see
@@ -1576,21 +1576,6 @@ final class Config
         }
 
         return [];
-    }
-
-    /**
-     * @return array<lowercase-string, array{
-     *     require: list<lowercase-string>,
-     *     extensions: array<string, true>,
-     *     version: ?string,
-     * }>
-     */
-    private function getInstalledComposerPackages(): array
-    {
-        return $this->installed_composer_packages ??= self::readComposerPackages(
-            $this->getProjectRoot(),
-            $this->getProjectVendorDir(),
-        );
     }
 
     /**
@@ -3816,9 +3801,7 @@ final class Config
                 $codebase->statements_provider->parser_cache_provider,
             )
             : [];
-        foreach ($available_library_stubs as $library_stub => $stub_info) {
-            [$classlikes, $functions] = $stub_info;
-            $version_constraint = $stub_info[2] ?? null;
+        foreach ($available_library_stubs as $library_stub => [$classlikes, $functions, $version_constraint]) {
             if ($version_constraint !== null
                 && !$this->libraryStubMatchesInstalledVersion($library_stub, $version_constraint)
             ) {
@@ -4010,7 +3993,7 @@ final class Config
      * The library stubs of $dir, `<vendor>/<package>.phpstub`, with the class-likes, the functions and the optional
      * `@psalm-package-version` constraint each of them declares
      *
-     * @return array<string, array{0: list<string>, 1: list<lowercase-string>, 2?: string}>
+     * @return array<string, array{list<string>, list<lowercase-string>, ?string}>
      */
     private static function getLibraryStubs(string $dir, ?ParserCacheProvider $parser_cache_provider): array
     {
@@ -4068,12 +4051,13 @@ final class Config
                 }
             }
 
-            $entry = [$classlikes, $functions];
-            if (preg_match('/^\s*\/\/\s*@psalm-package-version\s+(\S[^\r\n]*)/m', $file_contents, $match) === 1) {
-                $entry[2] = trim($match[1]);
-            }
+            $version_constraint = preg_match(
+                '/^\s*\/\/\s*@psalm-package-version\s+(\S[^\r\n]*)/m',
+                $file_contents,
+                $match,
+            ) === 1 ? trim($match[1]) : null;
 
-            $library_stubs[$path] = $entry;
+            $library_stubs[$path] = [$classlikes, $functions, $version_constraint];
         }
 
         $parser_cache_provider?->saveLibraryStubIndex($dir, $hash, $library_stubs);
@@ -4088,7 +4072,7 @@ final class Config
     private function libraryStubMatchesInstalledVersion(string $stub_path, string $version_constraint): bool
     {
         $package = strtolower(basename(dirname($stub_path)) . '/' . basename($stub_path, '.phpstub'));
-        $installed_version = $this->getInstalledComposerPackages()[$package]['version'] ?? null;
+        $installed_version = $this->installed_composer_packages[$package]['version'] ?? null;
         if ($installed_version === null) {
             return true;
         }
@@ -5379,7 +5363,7 @@ final class Config
         $installed_packages = self::readComposerPackages(
             $directory,
             self::getVendorDir($composer_json, $directory),
-        ) + $this->getInstalledComposerPackages();
+        ) + $this->installed_composer_packages;
 
         try {
             $lowest_php_version_id = self::getLowestPhpVersionId($composer_json);
