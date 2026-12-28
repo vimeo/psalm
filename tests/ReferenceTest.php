@@ -4741,6 +4741,17 @@ final class ReferenceTest extends TestCase
                     }',
                 'error_message' => 'UndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:30',
             ],
+            'missingGlobalVariableOfAnItemGivenByReferenceInALoopMayBeDefinedByAnotherFile' => [
+                'code' => '<?php
+                    function set(?string &$e): void {
+                        $e = "x";
+                    }
+
+                    foreach ([1, 2] as $_) {
+                        set($config["user"]);
+                    }',
+                'error_message' => 'PossiblyUndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
+            ],
             'missingVariableInTheKeyOfAnItemGivenByReferenceIsUndefined' => [
                 'code' => '<?php
                     function set(?string &$e): void {
