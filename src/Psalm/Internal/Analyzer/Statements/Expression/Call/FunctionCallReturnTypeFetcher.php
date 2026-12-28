@@ -172,7 +172,10 @@ final class FunctionCallReturnTypeFetcher
             } else {
                 $stmt_type = Type::getClosure();
             }
-        } elseif ($codebase->functions->return_type_provider->has($function_id)) {
+        } elseif (!$statements_analyzer->analysis_stopped
+            && $codebase->functions->return_type_provider->has($function_id)
+        ) {
+            // the provider would check the arguments, whose types may miss what the analysis stopped at
             $stmt_type = $codebase->functions->return_type_provider->getReturnType(
                 $statements_analyzer,
                 $function_id,
