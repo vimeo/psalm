@@ -38,6 +38,7 @@ use Psalm\Storage\PropertyStorage;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
 
+use function array_any;
 use function array_map;
 use function count;
 use function explode;
@@ -730,12 +731,10 @@ final class PropertyAccessAnalyzer
      */
     public static function intersectsWithPhantomClass(Context $context, array $intersection_types): bool
     {
-        foreach ($intersection_types as $intersection_type) {
-            if ($intersection_type instanceof TNamedObject && $context->isPhantomClass($intersection_type->value)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $intersection_types,
+            static fn(Atomic $intersection_type): bool => $intersection_type instanceof TNamedObject
+                && $context->isPhantomClass($intersection_type->value),
+        );
     }
 }

@@ -2193,16 +2193,14 @@ final class AtomicPropertyFetchAnalyzer
      */
     private static function isBackedEnumInterface(Codebase $codebase, TNamedObject $lhs_type_part): bool
     {
-        foreach ([$lhs_type_part, ...$lhs_type_part->extra_types] as $type_part) {
-            if ($type_part instanceof TNamedObject
+        return array_any(
+            [$lhs_type_part, ...$lhs_type_part->extra_types],
+            static fn(Atomic $type_part): bool => $type_part instanceof TNamedObject
                 && $codebase->classlike_storage_provider->has($type_part->value)
-                && isset($codebase->classlike_storage_provider->get($type_part->value)->declaring_property_ids['value'])
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                && isset(
+                    $codebase->classlike_storage_provider->get($type_part->value)->declaring_property_ids['value'],
+                ),
+        );
     }
 
     /**

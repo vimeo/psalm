@@ -24,6 +24,7 @@ use function array_values;
 use function count;
 use function explode;
 use function file_put_contents;
+use function in_array;
 use function is_array;
 use function is_int;
 use function json_encode;
@@ -152,7 +153,7 @@ function normalizeParameters(string $func, array $parameters): array
         if ($byRef) {
             $parts = explode(' ', $normalizedKey, 2);
             if (count($parts) === 2) {
-                if (!($parts[0] === 'rw' || $parts[0] === 'w' || $parts[0] === 'r')) {
+                if (!in_array($parts[0], ['rw', 'w', 'r'], true)) {
                     $normalizedEntry['refMode'] = 'rw';
                 } else {
                     $normalizedEntry['refMode'] = $parts[0];

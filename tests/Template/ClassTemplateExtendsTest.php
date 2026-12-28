@@ -9594,6 +9594,70 @@ final class ClassTemplateExtendsTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'reNamingParentInterfaceAfterChildOrParentClassKeepsTemplateBindings' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template O = string */
+                    interface Pipe {
+                        /** @return O */
+                        public function out(): mixed;
+                    }
+                    /** @extends Pipe<Foo> */
+                    interface FooPipe extends Pipe {}
+
+                    /** @implements Pipe<Foo> */
+                    abstract class Written implements Pipe {}
+
+                    abstract class Alone implements FooPipe {}
+                    abstract class ChildFirst implements FooPipe, Pipe {}
+                    abstract class ParentFirst implements Pipe, FooPipe {}
+                    abstract class Inherited extends Written implements Pipe {}
+                    interface SubInterface extends FooPipe, Pipe {}
+
+                    function f(
+                        Alone $a,
+                        ChildFirst $b,
+                        ParentFirst $c,
+                        Inherited $d,
+                        SubInterface $e,
+                    ): void {
+                        $alone = $a->out();
+                        /** @psalm-check-type-exact $alone = Foo */
+                        $childFirst = $b->out();
+                        /** @psalm-check-type-exact $childFirst = Foo */
+                        $parentFirst = $c->out();
+                        /** @psalm-check-type-exact $parentFirst = Foo */
+                        $inherited = $d->out();
+                        /** @psalm-check-type-exact $inherited = Foo */
+                        $subInterface = $e->out();
+                        /** @psalm-check-type-exact $subInterface = Foo */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+                'php_version' => '8.0',
+            ],
+            'reNamingParentInterfaceWithoutDefaultAfterChildKeepsTemplateBindings' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T */
+                    interface Reader {
+                        /** @return T */
+                        public function read(): mixed;
+                    }
+                    /** @extends Reader<Foo> */
+                    interface FooReader extends Reader {}
+
+                    abstract class A implements FooReader, Reader {}
+
+                    function f(A $a): Foo {
+                        return $a->read();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+                'php_version' => '8.0',
+            ],
             'interfaceBindingAParentImplementedWithoutArgumentsBeforeItWins' => [
                 'code' => '<?php
                     class Foo {}

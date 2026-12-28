@@ -1480,7 +1480,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
      */
     private static function inheritEnvironment(Context $context, Context $use_context): void
     {
-        $use_context->in_cli_only_anonymous_class = $context->in_cli_only_anonymous_class;
+        $use_context->in_cli_only_class = $context->in_cli_only_class;
 
         foreach ([
             Context::PHP_VERSION_ID_VAR_ID,
