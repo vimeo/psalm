@@ -10243,6 +10243,47 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.6',
             ],
+            'ldapSearchReturnsAnArrayOnlyForSeveralConnections' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param \LDAP\Connection|list<\LDAP\Connection> $either */
+                    function f(\LDAP\Connection $ldap, $either, array $args): void {
+                        $one = ldap_search($ldap, 'dc=example', 'cn=*');
+                        /** @psalm-check-type-exact $one = \LDAP\Result|false */;
+
+                        $read = ldap_read(base: 'dc=example', filter: 'cn=*', ldap: $ldap);
+                        /** @psalm-check-type-exact $read = \LDAP\Result|false */;
+
+                        $several = ldap_list([$ldap, $ldap], 'dc=example', ['cn=*', 'cn=a']);
+                        /** @psalm-check-type-exact $several = array<array-key, \LDAP\Result>|false */;
+
+                        $unknown = ldap_search($either, 'dc=example', 'cn=*');
+                        /** @psalm-check-type-exact $unknown = \LDAP\Result|array<array-key, \LDAP\Result>|false */;
+
+                        $spread = ldap_search(...$args);
+                        /** @psalm-check-type-exact $spread = \LDAP\Result|array<array-key, \LDAP\Result>|false */;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.1',
+            ],
+            'ldapSearchReturnsAnArrayOnlyForSeveralConnectionsBeforePhp81' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param resource $ldap */
+                    function f($ldap): void {
+                        $one = ldap_search($ldap, 'dc=example', 'cn=*');
+                        /** @psalm-check-type-exact $one = resource|false */;
+
+                        $several = ldap_read([$ldap], 'dc=example', 'cn=*');
+                        /** @psalm-check-type-exact $several = array<array-key, resource>|false */;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'ldapFreeResultReturnsTrueOnPhp86' => [
                 'code' => <<<'PHP'
                     <?php
