@@ -1175,6 +1175,7 @@ final class MethodCallPurityAnalyzer
 
             if ($runs_on_mixin) {
                 $context->forgetAssignedProperty($mutation_var_id);
+                $result->properties_to_read_again[$mutation_var_id] = true;
 
                 continue;
             }
@@ -1312,7 +1313,8 @@ final class MethodCallPurityAnalyzer
         AtomicMethodCallAnalysisResult $result,
     ): void {
         foreach ($result->property_types_after_call as $property_id => $type) {
-            // a type of the receiver that hides the property writes it too: what it held before the call may be gone
+            // the call writes it for another type of the receiver too, which only forgets it: what it held before the
+            // call may be gone
             if (isset($result->properties_to_read_again[$property_id])) {
                 continue;
             }
