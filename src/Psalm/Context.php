@@ -3394,7 +3394,7 @@ final class Context
     /**
      * The pseudo-variables of symbol and extension checks don't say which symbol was checked:
      * `extension_loaded('x')` and `function_exists('x_f')`, or checks of two functions of one extension or
-     * PHP version, assert the same thing
+     * PHP version, assert the same thing. The one of a constant does, but comes with those of the same `defined()`.
      *
      * @psalm-pure
      */
