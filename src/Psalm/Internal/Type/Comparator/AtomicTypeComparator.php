@@ -439,10 +439,12 @@ final class AtomicTypeComparator
         }
 
         if ($container_type_part instanceof TClosure) {
-            if ($input_type_part instanceof TCallable) {
+            $callable = $input_type_part instanceof TCallableObject ? $input_type_part->callable : $input_type_part;
+
+            if ($callable instanceof TCallable) {
                 if (CallableTypeComparator::isContainedBy(
                     $codebase,
-                    $input_type_part,
+                    $callable,
                     $container_type_part,
                     $atomic_comparison_result,
                 ) && $atomic_comparison_result) {
