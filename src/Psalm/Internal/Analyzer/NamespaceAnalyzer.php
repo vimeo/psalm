@@ -124,7 +124,7 @@ final class NamespaceAnalyzer extends SourceAnalyzer
 
     /**
      * @return array<string, Union>
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public static function getConstantsForNamespace(string $namespace_name): array
     {

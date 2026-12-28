@@ -22,6 +22,7 @@ use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TEmptyMixed;
@@ -184,7 +185,7 @@ final class UnionTypeComparator
         if (isset(self::$failed[$pair])) {
             if ($union_comparison_result) {
                 foreach (get_object_vars(self::$failed[$pair]) as $name => $value) {
-                    $union_comparison_result->$name = $value;
+                    $union_comparison_result->{$name} = $value;
                 }
             }
 
@@ -546,6 +547,10 @@ final class UnionTypeComparator
             }
 
             if ($type_variable_container_parts) {
+                if (self::isCallableOfUnknownReturn($input_type_part, $failed_results)) {
+                    continue;
+                }
+
                 // A type variable in container position is constrained from
                 // below by an input part no concrete container part accepted:
                 // record `name >: part` and treat it as a match. Where several
@@ -671,6 +676,23 @@ final class UnionTypeComparator
                 $upper_bounds,
             );
         }
+    }
+
+    /**
+     * Whether only what a closure returns, which is unknown, keeps it from the `callable(T): bool` of a
+     * `(callable(T): bool)|T`: it is that callable, not an item
+     *
+     * @param list<TypeComparisonResult> $failed_results
+     * @psalm-capabilities read-props
+     */
+    private static function isCallableOfUnknownReturn(Atomic $input_type_part, array $failed_results): bool
+    {
+        return ($input_type_part instanceof TCallable || $input_type_part instanceof TClosure)
+            && ($input_type_part->return_type === null || $input_type_part->return_type->hasMixed())
+            && array_any(
+                $failed_results,
+                static fn(TypeComparisonResult $result): bool => $result->type_coerced_from_mixed === true,
+            );
     }
 
     /**

@@ -505,7 +505,7 @@ final class ObjectHandOffAnalyzer
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_node */
-            $sub_node = $node->$name;
+            $sub_node = $node->{$name};
 
             /** @var mixed $item */
             foreach (is_array($sub_node) ? $sub_node : [$sub_node] as $item) {

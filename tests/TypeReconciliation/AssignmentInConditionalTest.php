@@ -1737,6 +1737,48 @@ final class AssignmentInConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
             ],
+            'noParadoxicalConditionWhenAnAndOperandAssignsAgainAVariableTestedBefore' => [
+                'code' => '<?php
+                    function findNumber(string $a, string $b, bool $flag): string {
+                        if (preg_match("/a(\w+)/", $a, $match)) {
+                            return $match[1];
+                        }
+
+                        if ($flag && preg_match("/b(\w+)/", $b, $match)) {
+                            return $match[1];
+                        }
+
+                        return "";
+                    }
+
+                    function fetch(): ?int {
+                        return rand(0, 1) ? 1 : null;
+                    }
+
+                    function reassigned(?int $x, bool $flag): int {
+                        if ($x === null) {
+                            return 0;
+                        }
+
+                        if ($flag && ($x = fetch()) === null) {
+                            return 1;
+                        }
+
+                        return 2;
+                    }
+
+                    final class A {}
+
+                    function objectReassigned(?A $a, ?A $b): void {
+                        if ($a && $b) {
+                            return;
+                        }
+
+                        if ($a && ($b = new A())) {
+                            echo "reached";
+                        }
+                    }',
+            ],
             'assignmentInIf' => [
                 'code' => '<?php
                     if ($row = (rand(0, 10) ? [5] : null)) {
@@ -2503,6 +2545,21 @@ final class AssignmentInConditionalTest extends TestCase
                         echo $x;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:30',
+            ],
+            'operandContradictedByAnEarlierConditionBeforeTheConditionAssignsItIsStillReported' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function f(?A $a, ?A $b): void {
+                        if ($a && $b) {
+                            return;
+                        }
+
+                        if ($b && $a && ($b = new A())) {
+                            echo "unreachable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:35',
             ],
             'elseifTestsAgainAVariableNoOperandAssigns' => [
                 'code' => '<?php

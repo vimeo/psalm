@@ -792,6 +792,29 @@ final class ArgTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'reflectionMethodInvokeTakesAnyNumberOfArgumentsBeforePhp80' => [
+                'code' => '<?php
+                    final class Named {
+                        public function count(int ...$items): int { return count($items); }
+                    }
+
+                    $method = new ReflectionMethod(Named::class, "count");
+                    $method->invoke(new Named());
+                    $method->invoke(new Named(), 1);
+                    $method->invoke(new Named(), 1, 2);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'reflectionFunctionInvokeTakesAnyNumberOfArgumentsBeforePhp80' => [
+                'code' => '<?php
+                    $function = new ReflectionFunction(static fn(int ...$items): int => count($items));
+                    $function->invoke();
+                    $function->invoke(1, 2);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'namedArgumentsOfArrayObjectAndArrayIteratorUseThePhp8Names' => [
                 'code' => '<?php
                     $object = new ArrayObject(array: [3, 1, 2]);

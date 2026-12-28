@@ -9,6 +9,10 @@ return array (
       'array' => 'array<array-key, mixed>',
       'callback' => 'callable[impure]',
     ),
+    'reflectionproperty::gethooks' => 
+    array (
+      0 => 'array{get?: ReflectionMethod, set?: ReflectionMethod}',
+    ),
     'sodium_crypto_aead_aes256gcm_keygen' => 
     array (
       0 => 'non-empty-string',
