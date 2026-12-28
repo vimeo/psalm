@@ -94,7 +94,9 @@ final class MethodCallProhibitionAnalyzer
         $codebase_methods = $statements_analyzer->codebase->methods;
         $declaring_method_id = $codebase_methods->getDeclaringMethodId($method_id);
 
-        if ($declaring_method_id !== null && $codebase_methods->getStorage($declaring_method_id)->deprecated) {
+        if ($declaring_method_id !== null && $codebase_methods->hasStorage($declaring_method_id)
+            && $codebase_methods->getStorage($declaring_method_id)->deprecated
+        ) {
             IssueBuffer::maybeAdd(
                 new DeprecatedMethod(
                     'The method ' . $codebase_methods->getCasedMethodId($declaring_method_id) .
