@@ -3251,6 +3251,67 @@ final class MagicPropertyTest extends TestCase
                         $component->template->title = "Hello";
                     }',
             ],
+            'narrowedMagicPropertyOfAReceiverOfSeveralTypesIsReadAgainAfterAMethodWritesAPrivatePropertyOfTheSameName' => [
+                'code' => '<?php
+                    interface Template {}
+
+                    final class A implements Template {}
+
+                    final class B implements Template {}
+
+                    /** @psalm-no-seal-properties */
+                    final class Control {
+                        private Template $template;
+
+                        public function __construct() {
+                            $this->template = new A();
+                        }
+
+                        public function __get(string $name): Template {
+                            return $this->template;
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new B();
+                        }
+                    }
+
+                    final class Page {
+                        public A $template;
+
+                        public function __construct() {
+                            $this->template = new A();
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new A();
+                        }
+                    }
+
+                    /** @param Page|Control $component */
+                    function render(object $component): void {
+                        if (!$component->template instanceof A) {
+                            return;
+                        }
+
+                        $component->flashMessage();
+
+                        if ($component->template instanceof B) {
+                            echo "b";
+                        }
+                    }
+
+                    /** @param Control|Page $component */
+                    function renderControl(object $component): void {
+                        if ($component->template instanceof A) {
+                            $component->flashMessage();
+
+                            if ($component->template instanceof B) {
+                                echo "b";
+                            }
+                        }
+                    }',
+            ],
             'magicPropertyOfAGenericReceiverKeepsItsDocblockTypeAfterAMethodWritesAPrivatePropertyOfTheSameName' => [
                 'code' => '<?php
                     interface Template {}
