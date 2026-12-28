@@ -187,6 +187,62 @@ final class TraitTemplateTest extends TestCase
                         public function accept(BarInterface $bar): void {}
                     }',
             ],
+            'closureInAClosureOfATraitMethodTakesTheTemplateOfTheUsingClass' => [
+                'code' => '<?php
+                    /** @template V */
+                    class Coll {
+                        /** @param callable(V): mixed $_f */
+                        public function each(callable $_f): void {}
+                    }
+
+                    /** @template TValue */
+                    trait Builds {
+                        /**
+                         * @param Coll<TValue> $items
+                         * @param callable(TValue): mixed $callback
+                         */
+                        public function build(Coll $items, callable $callback): void {
+                            $run = function () use ($items, $callback): void {
+                                $items->each(function ($item) use ($callback): void {
+                                    $callback($item);
+                                });
+                            };
+                            $run();
+                        }
+                    }
+
+                    /** @template TModel of stdClass */
+                    class Builder {
+                        /** @use Builds<TModel> */
+                        use Builds;
+                    }',
+            ],
+            'arrowFunctionsNestedInATraitMethodTakeTheTemplateOfTheUsingClass' => [
+                'code' => '<?php
+                    /** @template V */
+                    class Coll {
+                        /** @param callable(V): mixed $_f */
+                        public function each(callable $_f): int { return 1; }
+                    }
+
+                    /** @template TValue */
+                    trait Builds {
+                        /**
+                         * @param Coll<TValue> $items
+                         * @param callable(TValue): int $callback
+                         */
+                        public function build(Coll $items, callable $callback): void {
+                            $run = fn(): int => $items->each(fn($item): int => $callback($item));
+                            $run();
+                        }
+                    }
+
+                    /** @template TModel of stdClass */
+                    class Builder {
+                        /** @use Builds<TModel> */
+                        use Builds;
+                    }',
+            ],
             'traitMethodPassesItsCallableOfTheTraitTemplateToATemplatedFunction' => [
                 'code' => '<?php
                     /**
@@ -1772,6 +1828,37 @@ final class TraitTemplateTest extends TestCase
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:47 - Argument 1 expects TValue:Coll as mixed, but TKey:Coll as array-key provided',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'closureInAClosureOfATraitMethodDoesNotTakeTheBoundForTheTemplate' => [
+                'code' => '<?php
+                    /** @template V */
+                    class Coll {
+                        /** @param callable(V): mixed $_f */
+                        public function each(callable $_f): void {}
+                    }
+
+                    /** @template TValue of object */
+                    trait Builds {
+                        /**
+                         * @param Coll<TValue> $items
+                         * @param callable(TValue): mixed $callback
+                         */
+                        public function build(Coll $items, callable $callback): void {
+                            $run = function () use ($items, $callback): void {
+                                $items->each(function ($_item) use ($callback): void {
+                                    $callback(new stdClass());
+                                });
+                            };
+                            $run();
+                        }
+                    }
+
+                    /** @template TModel of stdClass */
+                    class Builder {
+                        /** @use Builds<TModel> */
+                        use Builds;
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:47',
             ],
             'traitMethodReturningNeitherItsTemplateNorTheUseTypeIsStillReported' => [
                 'code' => '<?php
