@@ -748,6 +748,22 @@ final class TraitTemplateTest extends TestCase
                         use UsesFactory;
                     }',
             ],
+            'staticInTheTypeArgumentOfATemplateBoundByStatic' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait HasModel {}
+
+                    /** @template T of static */
+                    class Model {
+                        /** @use HasModel<Model<static>> */
+                        use HasModel;
+
+                        /** @return Model<static> */
+                        public function get(): Model {
+                            throw new Exception();
+                        }
+                    }',
+            ],
             'closureReturnTypeNamesInheritedTemplate' => [
                 'code' => '<?php
                     interface a {}
@@ -1757,7 +1773,7 @@ final class TraitTemplateTest extends TestCase
                         /** @use HasFactory<Factory<static>> */
                         use HasFactory;
                     }',
-                'error_message' => 'InvalidTemplateParam',
+                'error_message' => 'Extended template param T of Factory<static> expects type Model, type Post&static given',
             ],
             'traitMethodPassesItsCallableOfAnotherUseTypeToATemplatedFunction' => [
                 'code' => '<?php
