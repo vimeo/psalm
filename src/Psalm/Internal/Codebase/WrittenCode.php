@@ -11,7 +11,6 @@ use PhpParser\Node\FunctionLike;
 use PhpParser\Node\Scalar;
 use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
-use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
 use Psalm\Codebase;
 use Psalm\Internal\Provider\FileStorageProvider;
@@ -1146,7 +1145,7 @@ final class WrittenCode
         return mb_strimwidth((string) preg_replace('/\s+/', ' ', $code), 0, 32, '...');
     }
 
-    public function getLocation(WrittenExpr $value): CodeLocation
+    public function getLocation(WrittenExpr $value): Raw
     {
         return new Raw(
             $this->codebase->getFileContents($value->file_path),
