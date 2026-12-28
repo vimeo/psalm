@@ -40,9 +40,11 @@ use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
-use Psalm\Internal\TypeVisitor\ContainsConditionalVisitor;
+use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
+use Psalm\Internal\TypeVisitor\ExceedsSizeVisitor;
 use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
 use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
 use Psalm\Internal\TypeVisitor\TypeChecker;
@@ -107,9 +109,11 @@ use Psalm\Storage\PropertyStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIterable;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
@@ -274,7 +278,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         // the methods of an anonymous class, imported trait methods included, run in the process of the code declaring
         // it
         if ($declared_in_cli_only_code) {
-            $class_context->in_cli_only_anonymous_class = true;
+            $class_context->in_cli_only_class = true;
         }
 
         // an anonymous class using a trait whose method creates it again is analysed while it already is
@@ -346,7 +350,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $this->migrateDeclaration($codebase);
 
-        self::reportDocblockIssues($this, $storage, $suppressed_issues);
+        self::reportDocblockIssues($this, $storage, $suppressed_issues, $class->getTraitUses());
 
         $parent_fq_class_name = $this->parent_fq_class_name;
 
@@ -528,7 +532,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 }
 
                 $member_stmts[] = $stmt;
-                AttributesAnalyzer::reportPlaceholders($this, $stmt->attrGroups, $suppressed_issues);
+                AttributesAnalyzer::reportArgumentErrors($this, $stmt->attrGroups, $suppressed_issues);
 
                 self::checkDeprecatedConstantNames(
                     $this,
@@ -680,6 +684,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $trait_storage,
                     new CodeLocation($this, $trait),
                     $storage->template_type_uses_count[strtolower($trait_storage->name)] ?? 0,
+                    self::getSuppressedIssuesOfTraitUse($stmt),
                 );
             }
 
@@ -1122,10 +1127,26 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ClassLikeStorage $storage,
         StatementsSource $statements_source,
     ): array {
-        $suppressed_issues = $member_storage->suppressed_issues + $declaring_storage->suppressed_issues;
-        $class_suppressed_issues = $storage->suppressed_issues + $statements_source->getSuppressedIssues();
+        return self::addSuppressedIssuesOfClass(
+            $member_storage->suppressed_issues + $declaring_storage->suppressed_issues,
+            $storage->suppressed_issues + $statements_source->getSuppressedIssues(),
+            $declaring_storage->location?->file_path === $storage->location?->file_path,
+        );
+    }
 
-        if ($declaring_storage->location?->file_path === $storage->location?->file_path) {
+    /**
+     * @param array<array-key, string> $suppressed_issues
+     * @param array<array-key, string> $class_suppressed_issues
+     * @param bool $is_same_file whether the class is in the file of the other suppressions
+     * @return array<array-key, string>
+     * @psalm-pure
+     */
+    private static function addSuppressedIssuesOfClass(
+        array $suppressed_issues,
+        array $class_suppressed_issues,
+        bool $is_same_file,
+    ): array {
+        if ($is_same_file) {
             return $suppressed_issues + $class_suppressed_issues;
         }
 
@@ -1845,7 +1866,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     && !self::isReservedClassName($atomic->value, $codebase),
             );
 
-            if ($signature_classes) {
+            if ($signature_classes !== []) {
                 /** @psalm-suppress UnusedMethodCall This call has the side effect of creating issues */
                 (new Union($signature_classes))->check(
                     $statements_source,
@@ -2051,6 +2072,20 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     )
                     : $property_type;
 
+                $property_storage = $codebase->properties->findStorage($fq_class_name . '::$' . $property_name);
+
+                // the tag only changes the type of a declared property, not whether it is initialized or can change
+                if ($property_storage !== null) {
+                    $declared_type = $class_context->vars_in_scope['$this->' . $property_name];
+                    $fleshed_out_type = $fleshed_out_type->setProperties([
+                        // a property without a native type is null until it is assigned
+                        'initialized' => $declared_type->initialized
+                            || ($property_storage->signature_type === null && $property_type->isNullable()),
+                        'from_property' => $declared_type->from_property,
+                        'has_mutations' => $declared_type->has_mutations,
+                    ]);
+                }
+
                 $class_context->vars_in_scope['$this->' . $property_name] = $fleshed_out_type;
             }
         }
@@ -2236,7 +2271,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     'PropertyNotSetInConstructor',
                 );
 
-                if ($existing_issues) {
+                if ($existing_issues !== []) {
                     IssueBuffer::addIssues([$this->getFilePath() => $existing_issues]);
                     continue;
                 }
@@ -2271,7 +2306,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
         }
 
-        if (!$uninitialized_properties) {
+        if ($uninitialized_properties === []) {
             return;
         }
 
@@ -2744,12 +2779,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     /**
      * Reports an alias or a precedence rule of a trait use for a method none of the traits it names has, which PHP
      * refuses
+     *
+     * @param array<array-key, string> $suppressed_issues
      */
     private function checkTraitAdaptations(
         Aliases $aliases,
         PhpParser\Node\Stmt\TraitUse $stmt,
-        ClassLikeStorage $storage,
         ?TraitAnalyzer $previous_trait_analyzer,
+        array $suppressed_issues,
     ): void {
         $codebase = $this->getCodebase();
 
@@ -2798,7 +2835,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     new CodeLocation($previous_trait_analyzer ?? $this, $adaptation->method),
                     $method_id,
                 ),
-                $storage->suppressed_issues + $this->getSuppressedIssues(),
+                $suppressed_issues,
             );
         }
     }
@@ -2819,13 +2856,32 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     ): void {
         $codebase = $this->getCodebase();
 
-        $this->checkTraitAdaptations($aliases, $stmt, $storage, $previous_trait_analyzer);
+        $statement_suppressed_issues = self::getSuppressedIssuesOfTraitUse($stmt);
+        IssueBuffer::addUnusedDocblockSuppressions(
+            $codebase,
+            ($previous_trait_analyzer ?? $this)->getFilePath(),
+            $statement_suppressed_issues,
+        );
+
+        $class_suppressed_issues = $storage->suppressed_issues + $this->getSuppressedIssues();
+        $is_same_file = $previous_trait_analyzer === null
+            || $previous_trait_analyzer->getFilePath() === $this->getFilePath();
+        $suppressed_issues = self::addSuppressedIssuesOfClass(
+            $statement_suppressed_issues,
+            $class_suppressed_issues,
+            $is_same_file,
+        );
 
         // a trait used by a trait is reported in that trait, so its suppressions apply too
-        $use_suppressed_issues = $storage->suppressed_issues + $this->getSuppressedIssues();
-        if ($previous_trait_analyzer !== null) {
-            $use_suppressed_issues = $previous_trait_analyzer->storage->suppressed_issues + $use_suppressed_issues;
-        }
+        $use_suppressed_issues = $previous_trait_analyzer !== null
+            ? self::addSuppressedIssuesOfClass(
+                $statement_suppressed_issues + $previous_trait_analyzer->storage->suppressed_issues,
+                $class_suppressed_issues,
+                $is_same_file,
+            )
+            : $suppressed_issues;
+
+        $this->checkTraitAdaptations($aliases, $stmt, $previous_trait_analyzer, $suppressed_issues);
 
         $previous_context_include_location = $class_context->include_location;
 
@@ -2848,7 +2904,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         'Trait ' . $fq_trait_name . ' does not exist',
                         new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
                     ),
-                    $storage->suppressed_issues + $this->getSuppressedIssues(),
+                    $suppressed_issues,
                 );
 
                 $this->uses_missing_trait = true;
@@ -2862,7 +2918,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         'Trait ' . $fq_trait_name . ' has wrong casing',
                         new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
                     ),
-                    $storage->suppressed_issues + $this->getSuppressedIssues(),
+                    $suppressed_issues,
                 );
             }
 
@@ -2920,7 +2976,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                 . ', but ' . $storage->name . ' does not',
                             new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
                         ),
-                        $storage->suppressed_issues + $this->getSuppressedIssues(),
+                        $suppressed_issues,
                     );
                 }
             }
@@ -2943,7 +2999,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                 . $implementation_requirement . ', but ' . $storage->name . ' does not',
                             new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
                         ),
-                        $storage->suppressed_issues + $this->getSuppressedIssues(),
+                        $suppressed_issues,
                     );
                 }
             }
@@ -2956,7 +3012,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
                         $fq_trait_name,
                     ),
-                    $storage->suppressed_issues + $this->getSuppressedIssues(),
+                    $suppressed_issues,
                 );
             }
             $codebase->analyzer->addMutableClass($storage->name, $trait_storage->capabilities);
@@ -3131,6 +3187,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         if ($suggested_type && !$suggested_type->isNull()) {
+            $suggested_type = self::shortenBigArrays($suggested_type, $codebase);
             $printed_type = $suggested_type;
             (new LiteralValueGeneralizer($codebase))->traverse($printed_type);
 
@@ -3172,6 +3229,72 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         );
     }
 
+    /**
+     * Replaces the arrays whose type is too long to suggest by a list or an array of their values, or by `array` if
+     * that is too long as well
+     */
+    private static function shortenBigArrays(Union $type, Codebase $codebase): Union
+    {
+        $atomic_types = [];
+        $has_big_array = false;
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if (($atomic_type instanceof TArray || $atomic_type instanceof TKeyedArray)
+                && ExceedsSizeVisitor::exceeds($atomic_type, $codebase->config->max_shaped_array_size)
+            ) {
+                $atomic_type = self::getArrayOfItsValues($atomic_type, $codebase)
+                    ?? new TArray([Type::getArrayKey(), Type::getMixed()]);
+                $has_big_array = true;
+            }
+
+            $atomic_types[] = $atomic_type;
+        }
+
+        return $has_big_array
+            ? TypeCombiner::combine($atomic_types, $codebase)
+                ->setProperties(['from_docblock' => $type->from_docblock])
+            : $type;
+    }
+
+    /**
+     * Null if its type is too long to suggest
+     */
+    private static function getArrayOfItsValues(
+        TArray|TKeyedArray $array,
+        Codebase $codebase,
+    ): TArray|TKeyedArray|null {
+        if ($array instanceof TArray) {
+            return null;
+        }
+
+        $generalizer = new LiteralValueGeneralizer($codebase);
+        $value_types = array_values($array->properties);
+
+        if ($array->fallback_params !== null) {
+            $value_types[] = $array->fallback_params[1];
+        }
+
+        foreach ($value_types as &$value_type) {
+            // the values may share a big type: combining them would go through it once per key
+            if (ExceedsSizeVisitor::exceeds($value_type, $codebase->config->max_shaped_array_size)) {
+                return null;
+            }
+
+            $generalizer->traverse($value_type);
+        }
+        unset($value_type);
+
+        $value_type = Type::combineUnionTypeArray($value_types, $codebase)->setPossiblyUndefined(false);
+        $key_type = $array->getGenericKeyType();
+        $generalizer->traverse($key_type);
+
+        $short_type = $array->is_list
+            ? Type::getListAtomic($value_type)
+            : new TArray([$key_type, $value_type]);
+
+        return ExceedsSizeVisitor::exceeds($short_type, $codebase->config->max_shaped_array_size) ? null : $short_type;
+    }
+
     private function analyzePromotedPropertyHooks(
         SourceAnalyzer $source,
         PhpParser\Node\Stmt\ClassMethod $stmt,
@@ -3200,7 +3323,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         array $hooks,
         Context $class_context,
     ): void {
-        if (!$hooks) {
+        if ($hooks === []) {
             return;
         }
 
@@ -3452,7 +3575,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $comments = $stmt->getComments();
 
-        if ($comments) {
+        if ($comments !== []) {
             $start = $comments[0]->getStartFilePos();
         }
 
@@ -3644,8 +3767,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         string $original_fq_classlike_name,
         ?string $method_name,
     ): Union {
-        // the replacer below leaves the branches of a conditional type as they are
-        if ((new ContainsConditionalVisitor())->isIn($return_type)) {
+        // the replacer below leaves the types computed from templates, as the branches of a conditional, as they are
+        if ((new ContainsTemplateExpressionVisitor())->isIn($return_type)) {
             $return_type = Methods::localizeType(
                 $codebase,
                 $return_type,
@@ -4276,7 +4399,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             return;
         }
 
-        if ($codebase->alter_code && $codebase->classes_to_move) {
+        if ($codebase->alter_code) {
             $codebase->classlikes->handleClassLikeReferenceInMigration(
                 $codebase,
                 $this,

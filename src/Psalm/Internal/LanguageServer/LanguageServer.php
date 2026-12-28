@@ -190,13 +190,13 @@ final class LanguageServer extends Dispatcher
     private ?SharedSession $shared_session = null;
 
     public function __construct(
-        protected ProtocolReader $protocolReader,
-        protected ProtocolWriter $protocolWriter,
-        protected ProjectAnalyzer $project_analyzer,
-        protected Codebase $codebase,
+        private ProtocolReader $protocolReader,
+        private ProtocolWriter $protocolWriter,
+        private ProjectAnalyzer $project_analyzer,
+        private Codebase $codebase,
         ClientConfiguration $clientConfiguration,
         Progress $progress,
-        protected PathMapper $path_mapper,
+        private PathMapper $path_mapper,
     ) {
         parent::__construct($this, '/');
 
@@ -471,20 +471,16 @@ final class LanguageServer extends Dispatcher
             $this->shared_session = $path === null ? null : SharedSession::listen($path, $session);
         }
 
-        if ($this->textDocument === null) {
-            $this->textDocument = new ServerTextDocument(
-                $this,
-                $this->codebase,
-            );
-        }
+        $this->textDocument ??= new ServerTextDocument(
+            $this,
+            $this->codebase,
+        );
 
-        if ($this->workspace === null) {
-            $this->workspace = new ServerWorkspace(
-                $this,
-                $this->codebase,
-                $this->project_analyzer,
-            );
-        }
+        $this->workspace ??= new ServerWorkspace(
+            $this,
+            $this->codebase,
+            $this->project_analyzer,
+        );
 
         $serverCapabilities = new ServerCapabilities();
 
@@ -1146,9 +1142,9 @@ final class LanguageServer extends Dispatcher
         /** @var mixed $value */
         foreach (get_object_vars($object) as $name => $value) {
             if ($value === null) {
-                unset($object->$name);
+                unset($object->{$name});
             } elseif (is_object($value)) {
-                $object->$name = self::omitNullProperties($value);
+                $object->{$name} = self::omitNullProperties($value);
             }
         }
 
@@ -1305,7 +1301,7 @@ final class LanguageServer extends Dispatcher
         if (!str_ends_with($first, ':')) {
             $first = rawurlencode($first);
         }
-        $parts = array_map('rawurlencode', $parts);
+        $parts = array_map(rawurlencode(...), $parts);
         array_unshift($parts, $first);
         $filepath = implode('/', $parts);
 
@@ -1374,10 +1370,9 @@ final class LanguageServer extends Dispatcher
     }
 
     /**
-     * @return static
      * @psalm-mutation-free
      */
-    public function __get(string $_prop_name): self
+    public function __get(string $_prop_name): static
     {
         return $this;
     }
