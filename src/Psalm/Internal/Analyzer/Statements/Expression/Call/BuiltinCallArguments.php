@@ -267,8 +267,9 @@ final class BuiltinCallArguments
      */
     private static function mayWrite(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): bool
     {
-        foreach (self::getEvaluatedNodes($expr) as $node) {
-            if (ExpressionIdentifier::isVarWrite($node)
+        return array_any(
+            self::getEvaluatedNodes($expr),
+            static fn(PhpParser\Node $node): bool => ExpressionIdentifier::isVarWrite($node)
                 || $node instanceof PhpParser\Node\Expr\Include_
                 || $node instanceof PhpParser\Node\Expr\Eval_
                 || $node instanceof PhpParser\Node\Expr\Yield_
@@ -276,13 +277,8 @@ final class BuiltinCallArguments
                 || $node instanceof PhpParser\Node\Expr\BinaryOp\Pipe
                 || ($node instanceof PhpParser\Node\Expr\CallLike
                     && !$node->isFirstClassCallable()
-                    && !self::onlyReads($statements_analyzer, $node))
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                    && !self::onlyReads($statements_analyzer, $node)),
+        );
     }
 
     /**
@@ -391,7 +387,7 @@ final class BuiltinCallArguments
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed */
-            $sub_nodes = $node->$name;
+            $sub_nodes = $node->{$name};
 
             /** @var mixed $sub_node */
             foreach (is_array($sub_nodes) ? $sub_nodes : [$sub_nodes] as $sub_node) {
