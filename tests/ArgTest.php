@@ -3511,6 +3511,21 @@ final class ArgTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => ['MixedArgument'],
             ],
+            'templateOfNonEmptyMixedOrIntIsInvalidForANullParameter' => [
+                'code' => '<?php
+                    /** @param null $unused */
+                    function takes($unused): void {}
+
+                    /**
+                     * @template T of non-empty-mixed
+                     * @param T $value
+                     */
+                    function f($value, bool $b): void {
+                        takes($b ? 1 : $value);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => ['MixedArgument'],
+            ],
             'scalarIsCoercedToAFalseParameter' => [
                 'code' => '<?php
                     /** @param false $flag */

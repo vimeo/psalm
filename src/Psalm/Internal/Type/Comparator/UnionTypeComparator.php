@@ -1687,6 +1687,13 @@ final class UnionTypeComparator
                     continue;
                 }
 
+                // a truthy value, as a non-empty-mixed, is neither
+                if (($container_type_part instanceof TNull || $container_type_part instanceof TFalse)
+                    && $input_type_part->isTruthy()
+                ) {
+                    continue;
+                }
+
                 $atomic_comparison_result = new TypeComparisonResult();
                 $is_atomic_contained_by = AtomicTypeComparator::isContainedBy(
                     $codebase,
