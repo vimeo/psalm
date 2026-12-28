@@ -4258,6 +4258,26 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => ['DeprecatedMethod'],
                 'php_version' => '7.4',
             ],
+            'intlParseFunctionsTakeANullOffset' => [
+                'code' => '<?php
+                    $number = new NumberFormatter("en", NumberFormatter::DECIMAL);
+                    $parse = null;
+                    numfmt_parse($number, "1", NumberFormatter::TYPE_DOUBLE, $parse);
+                    $parseCurrency = null;
+                    numfmt_parse_currency($number, "$1", $currency, $parseCurrency);
+
+                    $date = new IntlDateFormatter("en");
+                    $dateParse = null;
+                    datefmt_parse($date, "1/1/26", $dateParse);
+                    $localtime = null;
+                    datefmt_localtime($date, "1/1/26", $localtime);',
+                'assertions' => [
+                    '$parse===' => 'int',
+                    '$parseCurrency===' => 'int',
+                    '$dateParse===' => 'int',
+                    '$localtime===' => 'int',
+                ],
+            ],
             'ociLobAndCollectionParametersBeforePhp80' => [
                 'code' => '<?php
                     function lob(OCILob $lob, OCILob $other): void {
