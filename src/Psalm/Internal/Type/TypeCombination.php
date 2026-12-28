@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Type;
 
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TCallableObject;
@@ -90,6 +91,14 @@ final class TypeCombination
      * @var array<string|int, array{array<string, TLiteralString>, array<string, TLiteralInt>}>
      */
     public array $objectlike_entry_literals = [];
+
+    /**
+     * The parent nodes of the entries of objectlike_entries that have many, as combining them once per array would
+     * go through all of them each time. The type of such an entry holds none.
+     *
+     * @var array<string|int, array<string, DataFlowNode>>
+     */
+    public array $objectlike_entry_parent_nodes = [];
 
     /** @var array<string, bool> */
     public array $objectlike_class_string_keys = [];

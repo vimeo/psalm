@@ -76,7 +76,6 @@ use function error_get_last;
 use function file_get_contents;
 use function file_put_contents;
 use function function_exists;
-use function get_class;
 use function getcwd;
 use function getenv;
 use function glob;
@@ -120,10 +119,10 @@ final class ConfigTest extends DeferredAnalyzerTestCase
     protected ProjectAnalyzer $project_analyzer;
 
     /** @var callable|null */
-    protected $original_error_handler = null;
+    private $original_error_handler = null;
 
     /** @var callable(Throwable):void|null */
-    protected $original_exception_handler = null;
+    private $original_exception_handler = null;
 
     #[Override]
     public static function setUpBeforeClass(): void
@@ -1811,10 +1810,6 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $all_possible_handlers = implode(
             ' ',
             array_map(
-                /**
-                 * @param string $issue_name
-                 * @return string
-                 */
                 static fn(string $issue_name): string => '<' . $issue_name . ' errorLevel="suppress" />' . "\n",
                 IssueHandler::getAllIssueTypes(),
             ),
@@ -2551,6 +2546,27 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             'ldap',
             '<?php
                 echo LDAP_OPT_PROTOCOL_VERSION, LDAP_OPT_REFERRALS, LDAP_DEREF_NEVER;',
+        ];
+
+        yield 'lz4' => [
+            'lz4',
+            '<?php
+                /** @psalm-pure */
+                function roundTrip(string $data): string {
+                    $compressed = lz4_compress($data, LZ4_CLEVEL_MAX);
+                    $data = $compressed === false ? false : lz4_uncompress($compressed);
+                    return $data === false ? "" : $data;
+                }
+
+                echo lz4_compress_frame("a", 0, LZ4_BLOCK_SIZE_64KB, LZ4_CHECKSUM_FRAME | LZ4_CHECKSUM_BLOCK);',
+        ];
+
+        yield 'lz4 version of another build' => [
+            'lz4',
+            '<?php
+                echo LZ4_VERSION_NUMBER === 10904 ? "1.9.4" : "other";
+                echo LZ4_VERSION_TEXT === "1.9.4" ? "1.9.4" : "other";
+                echo LZ4_CLEVEL_MIN === 3 ? "3" : "other";',
         ];
 
         yield 'openssl' => [
@@ -3459,6 +3475,150 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         }
 
         $this->analyzeFile($file_path, new Context());
+    }
+
+    #[DataProvider('providerStringsOfAFileTheTaintAnalysisIgnores')]
+    public function testAStringOfAFileTheTaintAnalysisIgnoresIsNotAHardcodedSecret(string $tests, string $src): void
+    {
+        $this->analyzeIgnoredTestsAndSrc($tests, $src);
+
+        self::assertSame(0, IssueBuffer::getErrorCount());
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerStringsOfAFileTheTaintAnalysisIgnores(): iterable
+    {
+        $store = '
+            class Salt {
+                public function get(): string { return (string) getenv("SALT"); }
+            }
+
+            class Store {
+                public function hash(Salt $salt, string $data): string {
+                    return hash_hmac("sha256", $data, $salt->get());
+                }
+            }
+        ';
+
+        yield 'returned by an override' => [
+            '<?php
+                class TestSalt extends Salt {
+                    public function get(): string { return "the salt of a test"; }
+                }
+            ',
+            '<?php' . $store,
+        ];
+        yield 'of another file, returned by an override' => [
+            '<?php
+                class TestSalt extends Salt {
+                    public function get(): string { return Example::SALT; }
+                }
+            ',
+            '<?php
+                class Example {
+                    public const string SALT = "the salt of an example";
+                }
+            ' . $store,
+        ];
+        yield 'returned by a method' => [
+            '<?php
+                class TestKeys {
+                    public static function salt(): string { return "the salt of a test"; }
+                }
+            ',
+            '<?php
+                function sign(string $data): string { return hash_hmac("sha256", $data, TestKeys::salt()); }
+            ',
+        ];
+        yield 'in a constant' => [
+            '<?php
+                class TestKeys {
+                    public const string SALT = "the salt of a test";
+                }
+            ',
+            '<?php
+                function sign(string $data): string { return hash_hmac("sha256", $data, TestKeys::SALT); }
+            ',
+        ];
+    }
+
+    public function testAStringOfATrackedFileIsAHardcodedSecretNextToAnIgnoredOverride(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('TaintedHardcodedSecret - src' . DIRECTORY_SEPARATOR . 'code.php:7:');
+
+        $this->analyzeIgnoredTestsAndSrc(
+            '<?php
+                class TestSalt extends Salt {
+                    public function get(): string { return "the salt of a test"; }
+                }
+            ',
+            '<?php
+                class Salt {
+                    public function get(): string { return "the salt of the project"; }
+                }
+
+                function sign(Salt $salt, string $data): string {
+                    return hash_hmac("sha256", $data, $salt->get());
+                }
+            ',
+        );
+    }
+
+    public function testASuppressedTaintIssueOfAFileTheTaintAnalysisIgnoresIsNotUnused(): void
+    {
+        $code = '<?php
+            /** @psalm-suppress TaintedHtml */
+            echo "a";
+        ';
+        $this->analyzeIgnoredTestsAndSrc($code, $code, false);
+
+        self::assertSame(
+            [(string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'code.php'],
+            array_keys(IssueBuffer::getUnusedSuppressions()),
+        );
+    }
+
+    /**
+     * Analyses a file of tests/, which the taint analysis ignores, and one of src/, both named code.php
+     */
+    private function analyzeIgnoredTestsAndSrc(
+        string $tests_code,
+        string $src_code,
+        bool $track_unused_suppressions = true,
+    ): void {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                        <directory name="tests" />
+                    </projectFiles>
+                    <taintAnalysis>
+                        <ignoreFiles>
+                            <directory name="tests" />
+                        </ignoreFiles>
+                    </taintAnalysis>
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $tests = $directory . 'tests' . DIRECTORY_SEPARATOR . 'code.php';
+        $src = $directory . 'src' . DIRECTORY_SEPARATOR . 'code.php';
+        $this->addFile($src, $src_code);
+        $this->addFile($tests, $tests_code);
+        $this->project_analyzer->getCodebase()->scanner->addFilesToDeepScan([$src => $src, $tests => $tests]);
+
+        $this->analyzeFile($tests, new Context(), $track_unused_suppressions);
+        $this->analyzeFile($src, new Context(), $track_unused_suppressions);
     }
 
     public function testACallFromAFileTheTaintAnalysisIgnoresDoesntAnalyzeTheInheritedMethodAgain(): void
@@ -5526,8 +5686,8 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         }
 
         self::assertContains($extension, $config->getFileExtensions());
-        self::assertSame(get_class($scannerMock), $config->getFiletypeScanners()[$extension] ?? null);
-        self::assertSame(get_class($analyzerMock), $config->getFiletypeAnalyzers()[$extension] ?? null);
+        self::assertSame($scannerMock::class, $config->getFiletypeScanners()[$extension] ?? null);
+        self::assertSame($analyzerMock::class, $config->getFiletypeAnalyzers()[$extension] ?? null);
         self::assertNull($expectedExceptionCode, 'Expected exception code was not thrown');
     }
 
@@ -5794,6 +5954,64 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                     new Raw('aaa', 'aaa.php', 'aaa.php', 1, 2),
                     'Foo\Bar::baZ',
                 ),
+            ),
+        );
+    }
+
+    public function testReferencedFunctionSuppressesANullArgumentForANewVariablePassedByReference(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <issueHandlers>
+                        <NullArgument>
+                            <errorLevel type="suppress">
+                                <referencedFunction name="check" />
+                                <referencedFunction name="C::check" />
+                            </errorLevel>
+                        </NullArgument>
+                    </issueHandlers>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param string $error */
+                function check(string $value, &$error): bool { $error = "bad " . $value; return false; }
+
+                /** @param string $error */
+                function other(string $value, &$error): bool { $error = "bad " . $value; return false; }
+
+                final class C {
+                    /** @param string $error */
+                    public static function check(&$error): void { $error = "bad"; }
+                }
+
+                function f(): void {
+                    check("a", $a);
+                    C::check($b);
+                    other("a", $c);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            ['NullArgument: Argument 2 of other cannot be null, undefined variable passed by reference to parameter with type string'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
     }
