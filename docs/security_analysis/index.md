@@ -865,6 +865,15 @@ in `psalm.xml`:
 </taintAnalysis>
 ```
 
+A plugin can add a directory when Psalm loads it:
+
+```php
+public function __invoke(RegistrationInterface $registration, ?SimpleXMLElement $config = null): void
+{
+    \Psalm\Config::getInstance()->ignoreTaintsInDirectory('tests');
+}
+```
+
 ### Using a baseline
 
 [`--set-baseline`](../running_psalm/dealing_with_code_issues.md#using-a-baseline-file) records existing security issues

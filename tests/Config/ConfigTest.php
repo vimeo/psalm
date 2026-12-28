@@ -3477,6 +3477,70 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    #[DataProvider('providerDirectoriesAPluginLeavesOutOfTheTaintAnalysis')]
+    public function testAPluginLeavesADirectoryOutOfTheTaintAnalysis(string $directory, string $config = ''): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                        <directory name="tests" />
+                    </projectFiles>
+                    ' . $config . '
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->config->ignoreTaintsInDirectory($directory);
+
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'page.php';
+        $tests = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'page.php';
+        $code = '<?php
+            $name = $_GET["name"] ?? "";
+            echo is_string($name) ? $name : "";
+        ';
+        $this->addFile($src, $code);
+        $this->addFile($tests, $code);
+
+        $this->analyzeFile($tests, new Context());
+        self::assertSame(0, IssueBuffer::getErrorCount());
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('TaintedHtml - src' . DIRECTORY_SEPARATOR . 'page.php:3:');
+        $this->analyzeFile($src, new Context());
+    }
+
+    /**
+     * @return iterable<string, array{0: string, 1?: string}>
+     * @psalm-pure
+     */
+    public static function providerDirectoriesAPluginLeavesOutOfTheTaintAnalysis(): iterable
+    {
+        $root = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR;
+
+        yield 'absolute' => [$root . 'tests'];
+        yield 'with a separator at the end' => [$root . 'tests' . DIRECTORY_SEPARATOR];
+        yield 'through a parent directory' => [
+            $root . 'src' . DIRECTORY_SEPARATOR . '..' . DIRECTORY_SEPARATOR . 'tests',
+        ];
+        yield 'relative to the config' => ['tests'];
+        yield 'next to those of the config' => [
+            $root . 'tests',
+            '<taintAnalysis><ignoreFiles><directory name="docs" /></ignoreFiles></taintAnalysis>',
+        ];
+    }
+
+    public function testADirectoryAPluginLeavesOutOfTheTaintAnalysisMayNotExist(): void
+    {
+        $config = TestConfig::loadFromXML(dirname(__DIR__, 2), '<?xml version="1.0"?><psalm></psalm>');
+        $config->ignoreTaintsInDirectory('no-such-directory');
+
+        self::assertTrue($config->trackTaintsInPath(__FILE__));
+    }
+
     public function testACallFromAFileTheTaintAnalysisIgnoresDoesntAnalyzeTheInheritedMethodAgain(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
