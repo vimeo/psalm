@@ -465,6 +465,14 @@ final class AtomicTypeComparator
                 );
             }
 
+            // any object may be a closure, as it may be of any class
+            if ($atomic_comparison_result
+                && $input_type_part instanceof TObject
+                && !$input_type_part instanceof TObjectWithProperties
+            ) {
+                $atomic_comparison_result->type_coerced = true;
+            }
+
             return false;
         }
 
