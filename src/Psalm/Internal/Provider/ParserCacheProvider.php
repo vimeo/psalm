@@ -39,7 +39,7 @@ class ParserCacheProvider
      * The class-likes, functions and optional package version constraint each library stub declares, by stub directory
      * (see Config::getLibraryStubs())
      *
-     * @var Cache<array<string, array{0: list<string>, 1: list<lowercase-string>, 2?: string}>>|null
+     * @var Cache<array<string, array{list<string>, list<lowercase-string>, ?string}>>|null
      */
     private ?Cache $libraryStubCache = null;
 
@@ -58,7 +58,7 @@ class ParserCacheProvider
     }
 
     /**
-     * @return array<string, array{0: list<string>, 1: list<lowercase-string>, 2?: string}>|null
+     * @return array<string, array{list<string>, list<lowercase-string>, ?string}>|null
      */
     public function loadLibraryStubIndex(string $dir, string $hash): ?array
     {
@@ -66,7 +66,7 @@ class ParserCacheProvider
     }
 
     /**
-     * @param array<string, array{0: list<string>, 1: list<lowercase-string>, 2?: string}> $index
+     * @param array<string, array{list<string>, list<lowercase-string>, ?string}> $index
      */
     public function saveLibraryStubIndex(string $dir, string $hash, array $index): void
     {
@@ -74,7 +74,7 @@ class ParserCacheProvider
     }
 
     /**
-     * @return Cache<array<string, array{0: list<string>, 1: list<lowercase-string>, 2?: string}>>
+     * @return Cache<array<string, array{list<string>, list<lowercase-string>, ?string}>>
      */
     private function getLibraryStubCache(): Cache
     {
