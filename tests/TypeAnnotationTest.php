@@ -818,6 +818,31 @@ final class TypeAnnotationTest extends TestCase
                     '$imported_entry===' => 'array{key: string, values: list<string>}',
                 ],
             ],
+            'classTypeAliasTemplateBoundNamingAnAliasDeclaredAfterIt' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type After<T of Id> = array{id: T}
+                     * @psalm-type Id = int|string
+                     */
+                    final class Types {
+                        /** @return After<int> */
+                        public static function given(): array {
+                            return ["id" => 1];
+                        }
+
+                        /** @return After */
+                        public static function omitted(): array {
+                            return ["id" => 1];
+                        }
+                    }
+
+                    $given = Types::given();
+                    $omitted = Types::omitted();',
+                'assertions' => [
+                    '$given===' => 'array{id: int}',
+                    '$omitted===' => 'array{id: int|string}',
+                ],
+            ],
             'typeAliasWithTemplatesGivesItsArgumentsToANestedAlias' => [
                 'code' => '<?php
                     /** @psalm-type Pair<T> = array{T, T} */
@@ -3219,6 +3244,24 @@ final class TypeAnnotationTest extends TestCase
                     /** @psalm-type Tree<T> = array{value: T, children: list<Tree<T>>} */
                     final class Types {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - Type alias Tree has templates, so it cannot refer to itself',
+            ],
+            'classTypeAliasesWithTemplatesImportingEachOther' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-import-type Branch from Branches
+                     * @psalm-type Node<T> = array{value: T, branch: Branch<T>|null}
+                     */
+                    final class Nodes {
+                        /** @param Node<int> $n */
+                        public static function ints(array $n): void {}
+                    }
+
+                    /**
+                     * @psalm-import-type Node from Nodes
+                     * @psalm-type Branch<T> = array{nodes: list<Node<T>>}
+                     */
+                    final class Branches {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33 - Invalid type alias Node provided: it has templates, so it cannot refer to itself',
             ],
             'classTypeAliasWithAnInvalidTemplate' => [
                 'code' => '<?php
