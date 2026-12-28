@@ -17,6 +17,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_map;
 use function sort;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -4727,6 +4728,161 @@ final class IssetTest extends TestCase
                         }
                     }',
             ],
+            'comparisonOfACoalesceWithItsDefaultWrittenAsAClassStringNarrowsBothBranches' => [
+                'code' => '<?php
+                    function classStringValue(?string $s): void
+                    {
+                        if (($s ?? "stdClass") === stdClass::class) {
+                            /** @psalm-check-type-exact $s = stdClass::class|null */
+                        } else {
+                            /** @psalm-check-type-exact $s = string */
+                        }
+                    }
+
+                    function classStringDefault(?string $s): void
+                    {
+                        if (($s ?? stdClass::class) !== "stdClass") {
+                            /** @psalm-check-type-exact $s = string */
+                        } else {
+                            /** @psalm-check-type-exact $s = "stdClass"|null */
+                        }
+                    }
+
+                    /** @param "a"|"b"|null $s */
+                    function defaultTheVariableCannotBe(?string $s): void
+                    {
+                        if (($s ?? "stdClass") === stdClass::class) {
+                            /** @psalm-check-type-exact $s = null */
+                        } else {
+                            /** @psalm-check-type-exact $s = "a"|"b" */
+                        }
+                    }
+
+                    function defaultThatAssignsTheVariable(?string $s): void
+                    {
+                        if (($s ?? ($s = "stdClass")) === stdClass::class) {
+                            /** @psalm-check-type-exact $s = stdClass::class */
+                        } else {
+                            /** @psalm-check-type-exact $s = string */
+                        }
+                    }',
+            ],
+            'comparisonOfACoalesceWithTheAliasOfAClass' => [
+                'code' => '<?php
+                    class A {}
+                    class_alias("A", "AliasOfA");
+
+                    final class K
+                    {
+                        const ALIAS = AliasOfA::class;
+                        const NAME = A::class;
+
+                        public static function ofSelf(?string $s): void
+                        {
+                            if (($s ?? "K") === self::class) {
+                                /** @psalm-check-type-exact $s = K::class|null */
+                            } else {
+                                /** @psalm-check-type-exact $s = string */
+                            }
+                        }
+                    }
+
+                    function f(?string $s): string
+                    {
+                        if (($s ?? "A") === AliasOfA::class) {
+                            return $s;
+                        }
+
+                        return "";
+                    }
+
+                    function aliasOfTheDefault(?string $s): void
+                    {
+                        if (($s ?? "A") === AliasOfA::class) {
+                            /** @psalm-check-type-exact $s = A::class */
+                        } else {
+                            /** @psalm-check-type-exact $s = string|null */
+                        }
+                    }
+
+                    function defaultThatIsTheAlias(?string $s): void
+                    {
+                        if (($s ?? "AliasOfA") === AliasOfA::class) {
+                            /** @psalm-check-type-exact $s = A::class|null */
+                        } else {
+                            /** @psalm-check-type-exact $s = string */
+                        }
+
+                        if (($s ?? AliasOfA::class) === "AliasOfA") {
+                            /** @psalm-check-type-exact $s = "AliasOfA"|null */
+                        } else {
+                            /** @psalm-check-type-exact $s = string */
+                        }
+                    }
+
+                    function classOfTheDefault(?string $s): void
+                    {
+                        if (($s ?? "AliasOfA") === A::class) {
+                            /** @psalm-check-type-exact $s = A::class */
+                        } else {
+                            /** @psalm-check-type-exact $s = string|null */
+                        }
+                    }
+
+                    function aliasInAVariableOrAConstant(?string $s): void
+                    {
+                        $alias = AliasOfA::class;
+
+                        if (($s ?? "A") !== $alias) {
+                            /** @psalm-check-type-exact $s = string|null */
+                        }
+
+                        if (($s ?? "A") !== K::ALIAS) {
+                            /** @psalm-check-type-exact $s = string|null */
+                        }
+
+                        if (($s ?? AliasOfA::class) !== $alias) {
+                            /** @psalm-check-type-exact $s = string|null */
+                        }
+                    }
+
+                    function classInAConstant(?string $s): void
+                    {
+                        if (($s ?? A::class) !== K::NAME) {
+                            /** @psalm-check-type-exact $s = string */
+                        }
+                    }',
+            ],
+            'comparisonOfACoalesceWithAClassStringOtherThanItsDefaultSetsTheLeftOperand' => [
+                'code' => '<?php
+                    function otherValue(?string $s): string
+                    {
+                        return ($s ?? "foo") === stdClass::class ? $s : "";
+                    }
+
+                    function otherLetterCase(?string $s): string
+                    {
+                        return ($s ?? "stdclass") === stdClass::class ? $s : "";
+                    }
+
+                    function otherClass(?string $s): string
+                    {
+                        return ($s ?? ArrayObject::class) === stdClass::class ? $s : "";
+                    }
+
+                    /** @param int|string|null $s */
+                    function stringOfTheIntDefault($s): string
+                    {
+                        return ($s ?? 1) === "1" ? $s : "";
+                    }',
+            ],
+            'comparisonOfACoalesceWithALongStringThatStartsAsItsDefaultSetsTheLeftOperand' => [
+                'code' => '<?php
+                    function f(?string $s): string
+                    {
+                        return ($s ?? "' . str_repeat('a', 80) . '1") === "' . str_repeat('a', 80) . '2" ? $s : "";
+                    }',
+            ],
             'comparisonOfACoalesceWithADefaultTheLeftOperandCannotBeChecksThatItIsSet' => [
                 'code' => '<?php
                     function ofFalse(?string $s): void
@@ -6729,6 +6885,48 @@ final class IssetTest extends TestCase
                 'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'comparisonOfACoalesceWithItsDefaultWrittenAsAClassStringKeepsNull' => [
+                'code' => '<?php
+                    function f(?string $s): string
+                    {
+                        if (($s ?? "stdClass") === stdClass::class) {
+                            return $s;
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'comparisonOfACoalesceToTheAliasOfAClassWithTheClassKeepsNullWhereItFails' => [
+                'code' => '<?php
+                    class A {}
+                    class_alias("A", "AliasOfA");
+
+                    function g(?string $s): string
+                    {
+                        if (($s ?? AliasOfA::class) === A::class) {
+                            return "";
+                        }
+
+                        return $s;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'comparisonOfACoalesceToTheNameOfAClassWithItsAliasKeepsNullWhereItFails' => [
+                'code' => '<?php
+                    class A {}
+                    class_alias("A", "AliasOfA");
+
+                    function f(?string $s): string
+                    {
+                        if (($s ?? "A") !== AliasOfA::class) {
+                            return $s;
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'NullableReturnStatement',
             ],
             'issetOfAnOffsetUnderACallOfAnEmptyArrayIsNeverTrue' => [
                 'code' => <<<'PHP'
