@@ -101,7 +101,7 @@ final class PsalmDebugPerformanceEndToEndTest extends PsalmEndToEndTestCase
         $this->assertLessThanOrEqual($after_ns, $dump['env']['start_unix_ns'] + $dump['totals']['wall_us'] * 1_000);
         // the number of scan rounds depends on the PHP version (stubs are preloaded or not), so only the shape is pinned
         $this->assertMatchesRegularExpression(
-            '/^bootstrap( scan\.setup scan\.files scan\.populate)+ scan\.setup'
+            '/^bootstrap( scan\.setup scan\.files( scan\.populate)?)+ scan\.setup scan\.populate scan\.setup'
             . ' analysis\.setup analysis\.files analysis\.finish post report$/',
             implode(' ', array_column($dump['stages'], 'name')),
         );

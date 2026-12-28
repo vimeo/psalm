@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
+use LanguageServerProtocol\ClientCapabilities;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
@@ -783,6 +784,63 @@ function checkDirRegression(): int
                 $codebase,
             ),
         );
+    }
+
+    #[DataProvider('provideEntryPointsOfARunWithStubs')]
+    public function testAStubReplacesWhatTheDescendantsOfItsClassInherit(string $entry_point): void
+    {
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm>
+                <projectFiles>
+                    <directory name="tests/fixtures/StubOfAParentClass/src" />
+                </projectFiles>
+                <extraFiles>
+                    <directory name="tests/fixtures/StubOfAParentClass/library" />
+                </extraFiles>
+                <stubs>
+                    <file name="tests/fixtures/StubOfAParentClass/library.phpstub" />
+                </stubs>
+            </psalm>',
+        );
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig($config, false);
+        $file_path = self::fixturePath('StubOfAParentClass/src/uses.php');
+
+        if ($entry_point === 'languageServer') {
+            $codebase = $this->project_analyzer->getCodebase();
+            (new LanguageServer(
+                new MockProtocolStream(),
+                new MockProtocolStream(),
+                $this->project_analyzer,
+                $codebase,
+                new ClientConfiguration(),
+                new Progress(),
+                new PathMapper((string) getcwd(), (string) getcwd()),
+            ))->initialize(new ClientCapabilities());
+            $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        } elseif ($entry_point === 'checkPaths') {
+            $this->project_analyzer->checkPaths([$file_path]);
+        } else {
+            $this->project_analyzer->check((string) getcwd());
+        }
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' ' . $issue->message;
+        }
+
+        self::assertSame(['Trace $of_base: mixed', 'Trace $of_child: mixed', "Trace \$format: 'json'"], $issues);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideEntryPointsOfARunWithStubs(): iterable
+    {
+        yield 'check' => ['check'];
+        yield 'checkPaths' => ['checkPaths'];
+        yield 'languageServer' => ['languageServer'];
     }
 
     public function testCheckListsEnabledPlugins(): void

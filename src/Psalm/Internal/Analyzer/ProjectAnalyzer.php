@@ -540,7 +540,7 @@ final class ProjectAnalyzer
         }
 
         Perf\Collector::step('stubs');
-        $this->config->visitStubFiles($this->codebase, $this->progress);
+        $this->config->visitStubFiles($this->codebase, $this->progress, $this->scanThreads);
 
         Perf\Collector::step('plugins.after_populated');
         $this->config->eventDispatcher->dispatchAfterCodebasePopulated(
@@ -622,7 +622,7 @@ final class ProjectAnalyzer
             $this->codebase->scanner->addFilesToDeepScan($project_files);
             $this->codebase->analyzer->addFilesToAnalyze($project_files);
 
-            $this->codebase->scanFiles($this->scanThreads, 'scan.project');
+            $this->codebase->scanFilesWithoutPopulating($this->scanThreads, 'scan.project');
 
             $this->codebase->infer_types_from_usage = true;
         } else {
@@ -1713,7 +1713,7 @@ final class ProjectAnalyzer
         Perf\Collector::step('reference_cache.load');
         $this->file_reference_provider->loadReferenceCache();
 
-        $this->codebase->scanFiles($this->scanThreads, 'scan.project');
+        $this->codebase->scanFilesWithoutPopulating($this->scanThreads, 'scan.project');
 
         $this->finishScan();
 

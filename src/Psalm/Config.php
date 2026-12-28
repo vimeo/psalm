@@ -43,6 +43,7 @@ use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Composer;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\EventDispatcher;
 use Psalm\Internal\Fork\IgbinarySerializer;
@@ -3756,7 +3757,13 @@ final class Config
         return str_starts_with($path, 'phar:\\\\') ? 'phar://' . substr($path, 7) : $path;
     }
 
-    public function visitStubFiles(Codebase $codebase, ?Progress $progress = null): void
+    /**
+     * Scans the stubs, then populates everything scanned: a stub changes a class, so its descendants would be populated
+     * again
+     *
+     * @param int $threads see Codebase::populateScannedFiles()
+     */
+    public function visitStubFiles(Codebase $codebase, ?Progress $progress = null, int $threads = 1): void
     {
         if ($progress === null) {
             $progress = new VoidProgress();
@@ -3792,7 +3799,7 @@ final class Config
         }
 
         if ($library_stubs !== []) {
-            $codebase->scanFiles(1, 'scan.stubs');
+            $codebase->scanFilesWithoutPopulating(1, 'scan.stubs');
         }
 
         $stubsDir = $dir_lvl_2 . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR;
@@ -3919,7 +3926,12 @@ final class Config
 
         $codebase->register_stub_files = true;
 
-        $codebase->scanFiles(1, 'scan.stubs');
+        $codebase->populator->populateFileStorages();
+        $codebase->scanFilesWithoutPopulating(1, 'scan.stubs');
+
+        if (!Deadline::hasStopped()) {
+            $codebase->populateScannedFiles($threads);
+        }
 
         $progress->debug('Finished registering stub files' . "\n");
 

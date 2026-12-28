@@ -193,11 +193,7 @@ final class Populator
 
         Perf\Collector::step('populate.files');
 
-        $all_file_storage = $this->file_storage_provider->getNew();
-
-        foreach ($all_file_storage as $file_storage) {
-            $this->populateFileStorage($file_storage);
-        }
+        $this->populateFileStorages();
 
         $this->type_template_lower_bounds->rebuild();
 
@@ -255,6 +251,17 @@ final class Populator
 
         ClassLikeStorageProvider::populated();
         FileStorageProvider::populated();
+    }
+
+    /**
+     * Gives each file the functions and constants of the files it includes, and of those declaring the class-likes it
+     * names. It needs no populated class-like, but the file that declares each: a stub moves its class-likes to itself.
+     */
+    public function populateFileStorages(): void
+    {
+        foreach ($this->file_storage_provider->getNew() as $file_storage) {
+            $this->populateFileStorage($file_storage);
+        }
     }
 
     /**

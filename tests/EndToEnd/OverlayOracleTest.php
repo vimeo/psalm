@@ -44,6 +44,7 @@ final class OverlayOracleTest extends TestCase
         'psalm.xml' => '<psalm errorLevel="1" cacheDirectory="cache" findUnusedCode="false" runTaintAnalysis="false">
             <projectFiles><directory name="src" /></projectFiles>
             <extraFiles><directory name="lib" /></extraFiles>
+            <stubs><file name="lib.phpstub" /></stubs>
         </psalm>',
         'src/functions.php' => '<?php
             namespace Shop;
@@ -129,6 +130,25 @@ final class OverlayOracleTest extends TestCase
         'lib/Vendor.php' => '<?php
             namespace Lib;
             class Vendor { /** @return Missing */ public function get() { return $GLOBALS["x"]; } }',
+        // the method of the stub, which asserts nothing, replaces that of the trait in Child too
+        'lib/Checks.php' => '<?php
+            namespace Lib;
+            trait Checks {
+                /** @psalm-assert-if-true int $value */
+                public function check(mixed $value): bool { return is_int($value); }
+            }',
+        'lib/Base.php' => '<?php namespace Lib; class Base { use Checks; }',
+        'lib/Child.php' => '<?php namespace Lib; class Child extends Base {}',
+        'lib.phpstub' => '<?php
+            namespace Lib;
+            class Base { public function check(mixed $value): bool {} }',
+        'src/Checked.php' => '<?php
+            namespace Shop;
+            final class Checked {
+                public function f(\Lib\Child $child, mixed $value): int {
+                    return $child->check($value) ? 1 : 0;
+                }
+            }',
         'src/Calls.php' => '<?php
             namespace Shop;
             final class Calls { public function f(\Lib\Vendor $v): void { $v->get(); } }',
@@ -248,6 +268,10 @@ final class OverlayOracleTest extends TestCase
         yield 'function of a file Composer loads' => [
             'src/functions.php', 'string { return "no. " . (string) $id; }', 'int { return $id; }', Strategy::FRESH,
             ['InvalidReturnStatement src/Cart.php:9', 'InvalidReturnType src/Cart.php:9'],
+        ];
+        yield 'use of what the descendant of a stubbed class inherits' => [
+            'src/Checked.php', '? 1', '? $value', Strategy::BODY,
+            ['MixedReturnStatement src/Checked.php:5', 'MixedReturnStatement src/Checked.php:5'],
         ];
 
         yield 'int-mask of the same ints' => [

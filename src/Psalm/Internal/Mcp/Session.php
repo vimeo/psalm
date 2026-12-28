@@ -1167,8 +1167,12 @@ final class Session
         $this->project_analyzer->serverMode();
 
         IssueBuffer::recordAcceptedIssueFiles();
-        $this->codebase->scanFiles($this->project_analyzer->scanThreads);
-        $this->config->visitStubFiles($this->codebase, $this->project_analyzer->progress);
+        $this->codebase->scanFilesWithoutPopulating($this->project_analyzer->scanThreads);
+        $this->config->visitStubFiles(
+            $this->codebase,
+            $this->project_analyzer->progress,
+            $this->project_analyzer->scanThreads,
+        );
         $this->config->eventDispatcher->dispatchAfterCodebasePopulated(
             new AfterCodebasePopulatedEvent($this->codebase),
         );

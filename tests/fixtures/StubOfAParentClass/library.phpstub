@@ -1,0 +1,13 @@
+<?php
+
+namespace Library;
+
+class Base
+{
+    public function check(mixed $value): bool {}
+}
+
+class Child
+{
+    public const FORMAT = 'json';
+}

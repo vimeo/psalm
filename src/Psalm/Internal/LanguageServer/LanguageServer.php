@@ -445,11 +445,15 @@ final class LanguageServer extends Dispatcher
 
         $this->logInfo("Initializing: Scanning files ({$this->project_analyzer->scanThreads} Threads)...");
         $progress->update('scanning files');
-        $this->codebase->scanFiles($this->project_analyzer->scanThreads);
+        $this->codebase->scanFilesWithoutPopulating($this->project_analyzer->scanThreads);
 
         $this->logInfo("Initializing: Registering stub files...");
         $progress->update('registering stub files');
-        $this->codebase->config->visitStubFiles($this->codebase, $this->project_analyzer->progress);
+        $this->codebase->config->visitStubFiles(
+            $this->codebase,
+            $this->project_analyzer->progress,
+            $this->project_analyzer->scanThreads,
+        );
 
         $this->codebase->config->eventDispatcher->dispatchAfterCodebasePopulated(
             new AfterCodebasePopulatedEvent($this->codebase),

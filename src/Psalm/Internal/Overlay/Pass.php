@@ -325,7 +325,6 @@ final class Pass
             $config->suggest_purity_annotations = false;
         }
 
-        $codebase->populateScannedFiles();
         $codebase->infer_types_from_usage = true;
         $config->visitStubFiles($codebase, $project_analyzer->progress);
         $config->eventDispatcher->dispatchAfterCodebasePopulated(new AfterCodebasePopulatedEvent($codebase));
