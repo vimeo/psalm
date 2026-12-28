@@ -28,7 +28,7 @@ final class NotInArray extends Assertion
     }
 
     #[Override]
-    public function getNegation(): Assertion
+    public function getNegation(): InArray
     {
         return new InArray($this->type, $this->haystack, $this->always_held);
     }

@@ -72,9 +72,7 @@ final class PluginList
      */
     public function getAll(): array
     {
-        if (null === $this->all_plugins) {
-            $this->all_plugins = array_flip($this->composer_lock->getPlugins());
-        }
+        $this->all_plugins ??= array_flip($this->composer_lock->getPlugins());
 
         return $this->all_plugins;
     }

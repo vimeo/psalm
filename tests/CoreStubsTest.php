@@ -942,6 +942,16 @@ final class CoreStubsTest extends TestCase
                 takesList(glob( '' ));
                 PHP,
         ];
+        yield 'realpath() returns a path that is never falsy' => [
+            'code' => <<<'PHP'
+                <?php
+                $path = realpath('.');
+                $found = $path ? 'found' : 'missing';
+                PHP,
+            'assertions' => [
+                '$path===' => 'false|non-falsy-string',
+            ],
+        ];
         yield 'glob accepts GLOB_BRACE' => [
             'code' => <<<'PHP'
                 <?php
