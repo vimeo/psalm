@@ -324,10 +324,12 @@ final class IssueBuffer
             return;
         }
 
-        $taint_analysis = $codebase->taint_flow_graph !== null
-            && $codebase->config->trackTaintsInPath($file_path);
+        $tracks_taints = $codebase->config->trackTaintsInPath($file_path);
 
         foreach ($suppressed_issues as $offset => $issue_type) {
+            // no suppression of an unsuppressible issue is used, also not in a file the taint analysis ignores
+            $taint_analysis = $codebase->taint_flow_graph !== null
+                && ($tracks_taints || !$codebase->config->isSuppressible($issue_type));
             self::addUnusedSuppression($file_path, $offset, $issue_type, $taint_analysis);
         }
     }
@@ -345,11 +347,7 @@ final class IssueBuffer
     ): void {
         // Taint issues are only computed when running taint analysis, so outside
         // of it their suppressions can never be observed as used - don't report them.
-        // One of an unsuppressible issue never is.
-        if (!$taint_analysis
-            && str_starts_with($issue_type, 'Tainted')
-            && Config::getInstance()->isSuppressible($issue_type)
-        ) {
+        if (!$taint_analysis && str_starts_with($issue_type, 'Tainted')) {
             return;
         }
 

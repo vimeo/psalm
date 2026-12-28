@@ -567,11 +567,6 @@ final class HardcodedSecretSearch
             return;
         }
 
-        // the key is computed from what the operator joins, as in readJoined()
-        if ($keys === [] && ($place[0] === 'concat' || $place[0] === 'nondivop')) {
-            $keys = [self::WHOLE];
-        }
-
         // a source declared by an annotation
         $source = $this->sources[$id] ?? null;
         $source_location = $source === null ? null : $this->table->getLocation($source);
@@ -1521,14 +1516,6 @@ final class HardcodedSecretSearch
             return true;
         }
 
-        // the key itself, nothing joined with it or computed from it, is written in a file the taint analysis ignores
-        $literal = $keys === [] ? $this->resolve($value) : null;
-        if ($literal?->expr instanceof Scalar\String_
-            && !$this->codebase->config->trackTaintsInPath($literal->file_path)
-        ) {
-            return false;
-        }
-
         $expr = $value->expr;
         $is_whole = self::isWhole($keys);
         $is_part = $keys === [self::PART];
@@ -1619,28 +1606,6 @@ final class HardcodedSecretSearch
             $constant,
             fn(WrittenExpr $constant_value): bool => $this->read($state, $constant_value, $keys),
         ) ?? true);
-    }
-
-    /** What the constant or the array item $value is, itself if it is anything else or isn't known */
-    private function resolve(WrittenExpr $value): WrittenExpr
-    {
-        $constant = $this->code->getConstant($value);
-        if ($constant !== null) {
-            return $this->code->read($constant, $this->resolve(...)) ?? $value;
-        }
-
-        $expr = $value->expr;
-        if (!$expr instanceof Expr\ArrayDimFetch || $expr->dim === null) {
-            return $value;
-        }
-
-        $key = $this->code->getKey($value->with($expr->dim));
-        $array = $this->resolve($value->with($expr->var));
-        $item = $key !== null && $array->expr instanceof Expr\Array_
-            ? $this->getItem($array, $array->expr, $key)
-            : null;
-
-        return $item === null || $item->unpack ? $value : $this->resolve($array->with($item->value));
     }
 
     /**
@@ -2011,16 +1976,11 @@ final class HardcodedSecretSearch
             return;
         }
 
-        // an item may be computed from several arguments too, e.g. by str_replace()
-        if ($is_whole || (count($flows) > 1 && str_starts_with($keys[0] ?? '', "'"))) {
-            $keys = [self::WHOLE, ...($is_whole ? [] : $keys)];
-        }
-
         foreach ($others as [$offset, $flow]) {
             foreach (explode('|', $flow) as $steps) {
                 $id = $function_id . '#' . ($offset + 1) . TaintFlowGraph::SPECIALIZATION_SEPARATOR
                     . $specialization_key;
-                $this->reachThrough($context, $id, $keys, explode('+', $steps), $state);
+                $this->reachThrough($context, $id, $is_whole ? [self::WHOLE] : $keys, explode('+', $steps), $state);
             }
         }
     }
@@ -2083,6 +2043,13 @@ final class HardcodedSecretSearch
     private function addFound(int $state, WrittenExpr $value, string $label): void
     {
         $this->read_literals++;
+        // a string written in a file the taint analysis ignores, e.g. returned by an override or in a constant
+        if ($value->expr instanceof Scalar\String_
+            && !$this->codebase->config->trackTaintsInPath($value->file_path)
+        ) {
+            return;
+        }
+
         $id = $value->file_path . ':' . $value->expr->getStartFilePos() . '-' . $value->expr->getEndFilePos();
         $this->found[$id] ??= [$label, $this->code->getLocation($value), $state];
     }

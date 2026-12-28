@@ -3529,16 +3529,6 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 function sign(string $data): string { return hash_hmac("sha256", $data, TestKeys::SALT); }
             ',
         ];
-        yield 'in an array of a constant' => [
-            '<?php
-                class TestKeys {
-                    public const array SALTS = ["the salt of a test"];
-                }
-            ',
-            '<?php
-                function sign(string $data): string { return hash_hmac("sha256", $data, TestKeys::SALTS[0]); }
-            ',
-        ];
         yield 'in a static property' => [
             '<?php
                 class TestKeys {
@@ -3547,19 +3537,6 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             ',
             '<?php
                 function sign(string $data): string { return hash_hmac("sha256", $data, TestKeys::$salt); }
-            ',
-        ];
-        yield 'in an array item of a variable' => [
-            '<?php
-                class TestKeys {
-                    public const array SALTS = ["test" => ["the salt of a test"]];
-                }
-            ',
-            '<?php
-                function sign(string $data): string {
-                    $salt = TestKeys::SALTS["test"][0];
-                    return hash_hmac("sha256", $data, $salt);
-                }
             ',
         ];
     }
@@ -3651,21 +3628,6 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             ',
             4,
         ];
-        yield 'in an array of a constant' => [
-            '<?php
-                class DefaultKey {
-                    public const string KEY = Example::KEYS[0];
-                }
-            ',
-            '<?php
-                class Example {
-                    public const array KEYS = ["the key of an example"];
-                }
-
-                function sign(string $data): string { return hash_hmac("sha256", $data, DefaultKey::KEY); }
-            ',
-            6,
-        ];
         yield 'joined with one of an ignored file' => [
             '<?php
                 class DefaultKey {
@@ -3683,62 +3645,6 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         ];
     }
 
-    #[DataProvider('providerKeysComputedFromAStringOfAnIgnoredFile')]
-    public function testAKeyComputedFromAStringOfAnIgnoredFileIsAHardcodedSecret(string $code): void
-    {
-        $this->expectException(CodeException::class);
-        $this->expectExceptionMessage('TaintedHardcodedSecret - src' . DIRECTORY_SEPARATOR . 'code.php:4:');
-
-        $this->analyzeIgnoredTestsAndSrc(
-            '<?php
-                class TestKeys {
-                    public const string EMPTY = "";
-                    public const string PREFIX = "test-";
-                    public const array PREFIXES = ["test-"];
-                }
-            ',
-            '<?php
-                function sign(string $data, bool $is_test): string {
-                    $prefix = TestKeys::PREFIX;
-                    ' . $code . '
-                }
-            ',
-        );
-    }
-
-    /**
-     * @return iterable<string, array{string}>
-     * @psalm-pure
-     */
-    public static function providerKeysComputedFromAStringOfAnIgnoredFile(): iterable
-    {
-        yield 'joined' => ['return hash_hmac("sha256", $data, $prefix . "the key of the project");'];
-        yield 'joined with an array item' => [
-            '$item = TestKeys::PREFIXES[0]; return hash_hmac("sha256", $data, $item . "the key of the project");',
-        ];
-        yield 'joined by an assignment' => [
-            '$prefix .= "the key of the project"; return hash_hmac("sha256", $data, $prefix);',
-        ];
-        yield 'joined in one of two cases' => [
-            'return hash_hmac("sha256", $data, $is_test ? $prefix : $prefix . "the key of the project");',
-        ];
-        yield 'joined by sprintf()' => [
-            'return hash_hmac("sha256", $data, sprintf("%s%s", $prefix, "the key of the project"));',
-        ];
-        yield 'joined by a bitwise operator' => [
-            'return hash_hmac("sha256", $data, $prefix ^ "the key of the project");',
-        ];
-        yield 'replaced in an array' => [
-            'return hash_hmac("sha256", $data, str_replace("test", "the key", TestKeys::PREFIXES)[0]);',
-        ];
-        yield 'joined with characters' => [
-            'return hash_hmac("sha256", $data, TestKeys::EMPTY . str_repeat(chr(0), 16));',
-        ];
-        yield 'joined with an array key' => [
-            'return hash_hmac("sha256", $data, TestKeys::EMPTY . array_key_first(["the key" => true]));',
-        ];
-    }
-
     public function testASuppressedTaintIssueOfAFileTheTaintAnalysisIgnoresIsNotUnused(): void
     {
         $code = '<?php
@@ -3753,8 +3659,10 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         );
     }
 
-    public function testASuppressedUnsuppressibleTaintIssueOfAFileTheTaintAnalysisIgnoresIsUnused(): void
-    {
+    #[DataProvider('providerTaintAnalysis')]
+    public function testASuppressedUnsuppressibleTaintIssueOfAnIgnoredFileIsUnusedInTheTaintAnalysis(
+        bool $taint_analysis,
+    ): void {
         $this->analyzeIgnoredTestsAndSrc(
             '<?php
                 /** @psalm-suppress TaintedHtml */
@@ -3763,12 +3671,25 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             '<?php',
             false,
             '<unsuppressibleIssues><issue name="TaintedHtml" /></unsuppressibleIssues>',
+            $taint_analysis,
         );
 
         self::assertSame(
-            [(string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'code.php'],
+            $taint_analysis
+                ? [(string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'code.php']
+                : [],
             array_keys(IssueBuffer::getUnusedSuppressions()),
         );
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function providerTaintAnalysis(): iterable
+    {
+        yield 'on' => [true];
+        yield 'off' => [false];
     }
 
     /**
@@ -3780,6 +3701,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         string $src_code,
         bool $track_unused_suppressions = true,
         string $config = '',
+        bool $taint_analysis = true,
     ): void {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
             TestConfig::loadFromXML(
@@ -3801,7 +3723,9 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             ),
         );
         $this->project_analyzer->setPhpVersion('8.3', 'tests');
-        $this->project_analyzer->trackTaintedInputs();
+        if ($taint_analysis) {
+            $this->project_analyzer->trackTaintedInputs();
+        }
 
         $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
         $tests = $directory . 'tests' . DIRECTORY_SEPARATOR . 'code.php';
