@@ -25,6 +25,9 @@ trait IncluderState
 
     public function seal(): void
     {
+        // a clone of the object that was sealed
+        $this->unseal();
+
         $unsealed = (new ReflectionClass(self::class))->newInstanceWithoutConstructor();
 
         foreach (get_object_vars($this) as $name => $value) {
