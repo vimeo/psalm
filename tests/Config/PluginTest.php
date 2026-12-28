@@ -5129,6 +5129,32 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->assertFalse(class_exists(NotAFileScanner::class, false));
     }
 
+    public function testThePluginClassOfAFileIsTheOneDeclaredAtTheTopLevelAfterAShimInACondition(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <plugin filename="tests/fixtures/ShimBeforeAFilePlugin/ShimBeforeTheHook.php" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $config = $this->project_analyzer->getCodebase()->config;
+        $config->initializePlugins($this->project_analyzer);
+
+        $this->assertSame(
+            ['ShimBeforeAFilePlugin\\ShimBeforeTheHook'],
+            array_values($config->file_plugin_classes),
+        );
+    }
+
     public function testAPluginFileThatDeclaresNoClassIsRejected(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
