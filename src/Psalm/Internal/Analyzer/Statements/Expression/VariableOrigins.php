@@ -38,9 +38,7 @@ final class VariableOrigins
         /** @var array<string, bool>|null $origins */
         $origins = $function->getAttribute(self::ATTRIBUTE);
 
-        if ($origins === null) {
-            $origins = self::find($function);
-        }
+        $origins ??= self::find($function);
 
         /** @var array<string, non-empty-list<Variable>> $passed */
         $passed = $function->getAttribute(self::PASSED_ATTRIBUTE, []);

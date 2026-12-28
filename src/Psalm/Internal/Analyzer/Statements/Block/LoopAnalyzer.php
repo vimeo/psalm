@@ -587,10 +587,8 @@ final class LoopAnalyzer
                 }
 
                 foreach ($unset_in_loop_vars as $var_id => $_) {
-                    if (!isset($continue_context->vars_in_scope[$var_id])) {
-                        $continue_context->vars_in_scope[$var_id]
-                            = $original_parent_context->vars_in_scope[$var_id]->setPossiblyUndefined(true);
-                    }
+                    $continue_context->vars_in_scope[$var_id]
+                        ??= $original_parent_context->vars_in_scope[$var_id]->setPossiblyUndefined(true);
                 }
 
                 // the variables the loop defines are possibly defined where the next iteration starts, holding what
@@ -667,6 +665,8 @@ final class LoopAnalyzer
 
                 $continue_context->clauses = $pre_loop_context->clauses;
                 $continue_context->byref_constraints = $pre_loop_context->byref_constraints;
+                // the pass starts without the variables the previous one defined
+                $continue_context->included_files = [];
 
                 if ($loop_scope->iterations_are_closure_calls) {
                     self::startNextClosureCall($loop_scope, $continue_context, $pre_loop_context);
@@ -951,7 +951,7 @@ final class LoopAnalyzer
                 }
             }
 
-            if (!$condition_written_var_ids) {
+            if ($condition_written_var_ids === []) {
                 $condition_written_var_ids = $first_condition_written_var_ids;
             }
 
@@ -1549,16 +1549,12 @@ final class LoopAnalyzer
      */
     private static function hasNewParentNodes(array $before, array $after): bool
     {
-        foreach ($after as $var_id => $type) {
-            if ($type->parent_nodes
+        return array_any(
+            $after,
+            static fn(Union $type, string $var_id): bool => $type->parent_nodes
                 && isset($before[$var_id])
-                && array_diff_key($type->parent_nodes, $before[$var_id]->parent_nodes)
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                && array_diff_key($type->parent_nodes, $before[$var_id]->parent_nodes),
+        );
     }
 
     /**
@@ -2115,7 +2111,7 @@ final class LoopAnalyzer
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_nodes */
-            $sub_nodes = $node->$name;
+            $sub_nodes = $node->{$name};
 
             /** @var mixed $sub_node */
             foreach (is_array($sub_nodes) ? $sub_nodes : [$sub_nodes] as $sub_node) {
@@ -2419,19 +2415,16 @@ final class LoopAnalyzer
             return false;
         }
 
-        foreach ($conditions as $condition) {
-            if (!self::isNegationRuledOut(
+        return array_all(
+            $conditions,
+            static fn(PhpParser\Node\Expr $condition): bool => self::isNegationRuledOut(
                 $statements_analyzer,
                 $context,
                 $condition,
                 $entry_vars_in_scope,
                 $entry_vars_possibly_in_scope,
-            )) {
-                return false;
-            }
-        }
-
-        return true;
+            ),
+        );
     }
 
     /**
@@ -2877,6 +2870,8 @@ final class LoopAnalyzer
         bool $forgets_mixed_items,
     ): void {
         $body_stopped = $statements_analyzer->analysis_stopped;
+        // a `continue` gets here without what the body includes after it
+        $context->included_files = [];
 
         if ($body_stopped) {
             IssueBuffer::startRecording();
@@ -3607,11 +3602,10 @@ final class LoopAnalyzer
         $node_finder = new PhpParser\NodeFinder();
 
         if ($node_finder->findFirst($nodes, ExpressionIdentifier::mayWriteAnyVariable(...)) !== null) {
-            $written_var_ids += array_filter(
-                $context->vars_in_scope,
-                static fn(string $var_id): bool => $var_id !== '$this',
-                ARRAY_FILTER_USE_KEY,
-            );
+            // only the names: a copy of the array would keep its PHP references, and write into the context below
+            $var_ids_in_scope = array_fill_keys(array_keys($context->vars_in_scope), true);
+            unset($var_ids_in_scope['$this']);
+            $written_var_ids += $var_ids_in_scope;
         }
 
         $calls = $node_finder->findFirst(

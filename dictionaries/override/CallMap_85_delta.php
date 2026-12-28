@@ -271,7 +271,7 @@ return array (
       array (
         0 => 'bool',
         'image' => 'GdImage',
-        'font' => 'int',
+        'font' => 'GdFont|int',
         'x' => 'int',
         'y' => 'int',
         'char' => 'string',
@@ -281,7 +281,7 @@ return array (
       array (
         0 => 'true',
         'image' => 'GdImage',
-        'font' => 'int',
+        'font' => 'GdFont|int',
         'x' => 'int',
         'y' => 'int',
         'char' => 'string',
@@ -294,7 +294,7 @@ return array (
       array (
         0 => 'bool',
         'image' => 'GdImage',
-        'font' => 'int',
+        'font' => 'GdFont|int',
         'x' => 'int',
         'y' => 'int',
         'char' => 'string',
@@ -304,7 +304,7 @@ return array (
       array (
         0 => 'true',
         'image' => 'GdImage',
-        'font' => 'int',
+        'font' => 'GdFont|int',
         'x' => 'int',
         'y' => 'int',
         'char' => 'string',
@@ -878,7 +878,7 @@ return array (
       array (
         0 => 'bool',
         'image' => 'GdImage',
-        'font' => 'int',
+        'font' => 'GdFont|int',
         'x' => 'int',
         'y' => 'int',
         'string' => 'string',
@@ -888,7 +888,7 @@ return array (
       array (
         0 => 'true',
         'image' => 'GdImage',
-        'font' => 'int',
+        'font' => 'GdFont|int',
         'x' => 'int',
         'y' => 'int',
         'string' => 'string',
@@ -901,7 +901,7 @@ return array (
       array (
         0 => 'bool',
         'image' => 'GdImage',
-        'font' => 'int',
+        'font' => 'GdFont|int',
         'x' => 'int',
         'y' => 'int',
         'string' => 'string',
@@ -911,7 +911,7 @@ return array (
       array (
         0 => 'true',
         'image' => 'GdImage',
-        'font' => 'int',
+        'font' => 'GdFont|int',
         'x' => 'int',
         'y' => 'int',
         'string' => 'string',

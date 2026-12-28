@@ -1780,7 +1780,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 : !$function_call_info->function_exists;
 
             if ($function_is_missing) {
-                if ($args) {
+                if ($args !== []) {
                     ArgumentsAnalyzer::analyze(
                         $statements_analyzer,
                         $args,
@@ -2063,6 +2063,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $template_types = self::getInferableTemplateTypes($storage->template_types ?? []);
 
+        [$generic, $template_types] = CallableTemplates::eraseLowerBounded(
+            $codebase,
+            new TClosure($storage->params, $storage->return_type),
+            $template_types,
+        );
+
         if ($template_types === []) {
             return [];
         }
@@ -2091,7 +2097,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             }
         }
 
-        $generic = new TClosure($storage->params, $storage->return_type, $callable->purity);
+        $generic = new TClosure($generic->params, $generic->return_type, $callable->purity);
 
         if ($purity_bounds !== []) {
             $generic = TemplateInferredTypeReplacer::replace(
@@ -2133,6 +2139,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $method_id,
             $codebase->methods->getStorage($method_id),
             $statements_analyzer,
+        );
+        [$closure, $method_template_types] = CallableTemplates::eraseLowerBounded(
+            $codebase,
+            $closure,
+            $method_template_types,
         );
 
         $template_types = self::getInferableTemplateTypes($method_template_types);
@@ -3278,20 +3289,16 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             return false;
         }
 
-        foreach ([$type, ...array_values($type->getIntersectionTypes())] as $part) {
-            if ($part instanceof TNamedObject
+        return array_any(
+            [$type, ...array_values($type->getIntersectionTypes())],
+            static fn(Atomic $part): bool => $part instanceof TNamedObject
                 && ClassLikeAnalyzer::isOfAMissingClass(
                     $statements_analyzer,
                     $context,
                     new CodeLocation($statements_analyzer, $callee),
                     $part,
-                )
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                ),
+        );
     }
 
     private static function analyzeInvokeCall(
@@ -3438,7 +3445,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context->references_in_scope = $op_references_in_scope;
         }
 
-        if ($changed_var_ids) {
+        if ($changed_var_ids !== []) {
             $simplified_clauses = AlgebraAnalyzer::removeReconciledClauses(
                 $simplified_clauses,
                 $changed_var_ids,

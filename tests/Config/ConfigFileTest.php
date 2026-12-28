@@ -12,6 +12,7 @@ use Psalm\Exception\ConfigException;
 use Psalm\Internal\PluginManager\ConfigFile;
 use Psalm\Tests\DeferredAnalyzerTestCase;
 
+use function array_any;
 use function assert;
 use function file_get_contents;
 use function file_put_contents;
@@ -539,14 +540,10 @@ final class ConfigFileTest extends DeferredAnalyzerTestCase
      */
     protected static function compareContentWithTemplateAndTrailingLineEnding(string $expected_template, string $contents): bool
     {
-        $passed = false;
-
-        foreach ([PHP_EOL, "\n", "\r", "\r\n"] as $eol) {
-            if ($contents === ($expected_template . $eol)) {
-                $passed = true;
-                break;
-            }
-        }
+        $passed = array_any(
+            [PHP_EOL, "\n", "\r", "\r\n"],
+            static fn(string $eol): bool => $contents === ($expected_template . $eol),
+        );
 
         return $passed;
     }
