@@ -23,6 +23,7 @@ use Psalm\Internal\Codebase\ConditionalTaintSinks;
 use Psalm\Internal\Codebase\ConditionalTaintSources;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
@@ -268,7 +269,7 @@ final class MethodCallReturnTypeFetcher
             $method_name = $method_id->method_name;
 
             // Enum factories and cases() need value-dependent resolution, not the interface's generic static type.
-            if (InternalCallMapHandler::inCallMap($call_map_id)
+            if (Methods::isInCallMap($codebase->classlike_storage_provider, $declaring_method_id ?? $method_id)
                 && !(in_array($method_name, ['cases', 'from', 'tryfrom'], true)
                     && $codebase->classlike_storage_provider->get($method_id->fq_class_name)->is_enum)
             ) {
