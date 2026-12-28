@@ -3401,6 +3401,42 @@ final class FunctionCallTest extends TestCase
                         return isset($id);
                     }',
             ],
+            'variableReadAfterAReferenceToAVariableVariableMayBeDefined' => [
+                'code' => '<?php
+                    function f(string $name): bool {
+                        $alias = &$$name;
+
+                        return isset($id);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsupportedReferenceUsage', 'MixedAssignment'],
+            ],
+            'variableReadInACatchAfterAWriteToAVariableVariableInTheTryMayBeDefined' => [
+                'code' => '<?php
+                    function f(string $name): bool {
+                        try {
+                            $$name = 1;
+                            throw new RuntimeException();
+                        } catch (RuntimeException $e) {
+                            return isset($id);
+                        }
+                    }',
+            ],
+            'globalOfAVariableVariableInAClosureDoesNotWriteItsReferences' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int> $shared
+                     * @psalm-capabilities read-globals
+                     */
+                    function f(array &$shared, string $name): int {
+                        $g = function () use (&$shared, $name): void {
+                            global $$name;
+                        };
+                        $g();
+
+                        return 1;
+                    }',
+            ],
             'extractKeepsConstants' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $vars */
@@ -10814,6 +10850,13 @@ final class FunctionCallTest extends TestCase
                         return isset($id);
                     }',
                 'error_message' => 'UndefinedVariable',
+            ],
+            'undefinedNameOfAReferencedVariableVariableIsReported' => [
+                'code' => '<?php
+                    function f(): void {
+                        $alias = &$$missing;
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36',
             ],
             'variableReadBeforeAWriteToAVariableVariableIsUndefined' => [
                 'code' => '<?php

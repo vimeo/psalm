@@ -116,7 +116,8 @@ final class GlobalAnalyzer
             }
 
             if (!is_string($var->name)) {
-                AssignmentAnalyzer::analyzeWriteToVariableVariable($statements_analyzer, $context, $var);
+                // binds a variable to the global one without writing it
+                $context->check_variables = false;
 
                 continue;
             }

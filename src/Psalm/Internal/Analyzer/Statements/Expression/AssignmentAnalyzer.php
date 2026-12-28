@@ -2289,8 +2289,6 @@ final class AssignmentAnalyzer
         self::checkGlobalsWrite($statements_analyzer, $stmt->expr, 'Cannot acquire reference to $GLOBALS');
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt->var);
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt->expr);
-        // `$x = &$$name` defines the variable it names too
-        self::analyzeWriteToVariableVariable($statements_analyzer, $context, $stmt->expr);
 
         // Usage through a reference held by a property or array item can't be tracked, so the referenced
         // variable counts as used, like the value of a regular assignment to one.
@@ -2319,6 +2317,8 @@ final class AssignmentAnalyzer
         ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context, false, null, null, true);
         $context->inside_by_ref_offset = $was_inside_by_ref_offset;
         $context->inside_general_use = $was_inside_general_use;
+        // `$x = &$$name` defines the variable it names too, once its name is read
+        self::analyzeWriteToVariableVariable($statements_analyzer, $context, $stmt->expr);
 
         $rhs_var_id = ExpressionIdentifier::getExtendedVarId(
             $stmt->expr,
