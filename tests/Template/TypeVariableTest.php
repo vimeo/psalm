@@ -1820,8 +1820,9 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'nestedVariableAcceptsAPushThatComesBeforeTheSet' => [
-                'code' => '<?php                    /** @template T */
+            'nestedVariableReadsEveryValueThatFlowedIntoIt' => [
+                'code' => '<?php
+                    /** @template T */
                     final class Bag {
                         /** @var list<T> */
                         private array $items = [];
@@ -1841,103 +1842,28 @@ final class TypeVariableTest extends TestCase
                         public function set(mixed $u): void { $this->u = $u; }
                     }
 
-                    function fill(): void {
+                    function pushBeforeSet(): void {
                         $g = new Gen("a");
                         $g->lists->push(["b"]);
                         $g->set("b");
-                    }',
-                'assertions' => [],
-                'ignored_issues' => ['MixedAssignment', 'MixedArgument', 'UnusedParam', 'UnusedVariable', 'PossiblyUnusedProperty', 'UnusedClass', 'UnusedMethod'],
-                'php_version' => '8.1',
-            ],
-            'nestedVariableAcceptsAPushThatComesAfterTheSet' => [
-                'code' => '<?php                    /** @template T */
-                    final class Bag {
-                        /** @var list<T> */
-                        private array $items = [];
-                        /** @param T $item */
-                        public function push(mixed $item): void { $this->items[] = $item; }
                     }
-
-                    /** @template U */
-                    final class Gen {
-                        /** @var Bag<list<U>> */
-                        public Bag $lists;
-                        /** @var U */
-                        public mixed $u;
-                        /** @param U $u */
-                        public function __construct(mixed $u) { $this->u = $u; $this->lists = new Bag(); }
-                        /** @param U $u */
-                        public function set(mixed $u): void { $this->u = $u; }
-                    }
-
-                    function fill(): void {
+                    function pushAfterSet(): void {
                         $g = new Gen("a");
                         $g->set("b");
                         $g->lists->push(["b"]);
-                    }',
-                'assertions' => [],
-                'ignored_issues' => ['MixedAssignment', 'MixedArgument', 'UnusedParam', 'UnusedVariable', 'PossiblyUnusedProperty', 'UnusedClass', 'UnusedMethod'],
-                'php_version' => '8.1',
-            ],
-            'nestedVariableAcceptsANewValuePushedAfterTheSet' => [
-                'code' => '<?php                    /** @template T */
-                    final class Bag {
-                        /** @var list<T> */
-                        private array $items = [];
-                        /** @param T $item */
-                        public function push(mixed $item): void { $this->items[] = $item; }
                     }
-
-                    /** @template U */
-                    final class Gen {
-                        /** @var Bag<list<U>> */
-                        public Bag $lists;
-                        /** @var U */
-                        public mixed $u;
-                        /** @param U $u */
-                        public function __construct(mixed $u) { $this->u = $u; $this->lists = new Bag(); }
-                        /** @param U $u */
-                        public function set(mixed $u): void { $this->u = $u; }
-                    }
-
-                    function fill(): void {
+                    function newValueAfterSet(): void {
                         $g = new Gen("a");
                         $g->set("b");
                         $g->lists->push([1]);
-                    }',
-                'assertions' => [],
-                'ignored_issues' => ['MixedAssignment', 'MixedArgument', 'UnusedParam', 'UnusedVariable', 'PossiblyUnusedProperty', 'UnusedClass', 'UnusedMethod'],
-                'php_version' => '8.1',
-            ],
-            'nestedVariableWidensForANewValue' => [
-                'code' => '<?php                    /** @template T */
-                    final class Bag {
-                        /** @var list<T> */
-                        private array $items = [];
-                        /** @param T $item */
-                        public function push(mixed $item): void { $this->items[] = $item; }
                     }
-
-                    /** @template U */
-                    final class Gen {
-                        /** @var Bag<list<U>> */
-                        public Bag $lists;
-                        /** @var U */
-                        public mixed $u;
-                        /** @param U $u */
-                        public function __construct(mixed $u) { $this->u = $u; $this->lists = new Bag(); }
-                        /** @param U $u */
-                        public function set(mixed $u): void { $this->u = $u; }
-                    }
-
-                    function fill(): void {
+                    function newValueBeforeSet(): void {
                         $g = new Gen("a");
                         $g->lists->push([1]);
                         $g->set("b");
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['MixedAssignment', 'MixedArgument', 'UnusedParam', 'UnusedVariable', 'PossiblyUnusedProperty', 'UnusedClass', 'UnusedMethod'],
+                'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
             'nestedVariableAmphpIterateReductionIsNotAFalsePositive' => [
@@ -1966,7 +1892,7 @@ final class TypeVariableTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['MixedAssignment', 'MixedArgument', 'UnusedParam', 'UnusedVariable', 'PossiblyUnusedProperty', 'UnusedClass', 'UnusedMethod', 'UnusedFunction', 'MixedMethodCall', 'LessSpecificReturnType'],
+                'ignored_issues' => ['MixedAssignment', 'MixedArgument', 'MixedMethodCall', 'LessSpecificReturnType'],
                 'php_version' => '8.1',
             ],
             'objectBuiltEmptyTakesTheTypeOfThePropertyOfAGenericObject' => [
@@ -8397,6 +8323,59 @@ final class TypeVariableTest extends TestCase
                     . 'somefile.php:11:34 - Type \'s\' should be a subtype of int',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'nestedVariableMessageShowsTheValueItStandsFor' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @var list<T> */
+                        private array $items = [];
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+                    }
+
+                    /** @template U */
+                    final class Gen {
+                        /** @var Bag<list<U>> */
+                        public Bag $lists;
+                        /** @param U $u */
+                        public function __construct(mixed $u) { $this->lists = new Bag(); }
+                    }
+
+                    function f(): void {
+                        $g = new Gen("a");
+                        $g->lists->push("notalist");
+                    }',
+                'error_message' => 'Argument 1 of Bag::push expects list<\'a\'>, but \'notalist\' provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nestedVariableRefusesAWrongValueThroughABoundedTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @var list<T> */
+                        private array $items = [];
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+                    }
+
+                    /** @template U of string */
+                    final class Gen {
+                        /** @var Bag<list<U>> */
+                        public Bag $lists;
+                        /** @param U $u */
+                        public function __construct(mixed $u) { $this->lists = new Bag(); }
+                    }
+
+                    function f(): void {
+                        $g = new Gen("a");
+                        $g->lists->push([1]);
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:20:41 - Type 1 should be a subtype of string',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'untypedCallbackSeesObjectAddedAfterConstruction' => [
                 'code' => '<?php

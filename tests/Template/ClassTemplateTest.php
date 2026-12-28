@@ -11414,7 +11414,7 @@ final class ClassTemplateTest extends TestCase
 
                     $m = new Map(fn(int $num) => (string) $num);
                     $m(["a"]);',
-                'error_message' => 'InvalidScalarArgument',
+                'error_message' => 'IncompatibleTypeParameters',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
