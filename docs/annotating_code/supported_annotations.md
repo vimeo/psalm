@@ -243,7 +243,7 @@ foreach ($times as $time) {
 
 ### `@psalm-suppress SomeIssueName`
 
-This annotation is used to suppress issues. It can be used in function docblocks, class docblocks and also inline, applying to the following statement.
+This annotation is used to suppress issues. It can be used in function docblocks, class docblocks, on the `use` statement of a trait and also inline, applying to the following statement.
 
 Function docblock example:
 
@@ -856,6 +856,30 @@ class MyModel extends DatabaseModel {
 class NormalClass {
   // triggers an error
   use SoftDeletingTrait;
+}
+```
+
+On an interface, it requires each implementing class to extend the class, and an object of the interface has the public properties and instance methods of that class:
+
+```php
+<?php
+abstract class DatabaseModel {
+  public function save(): bool {
+    return true;
+  }
+}
+
+/**
+ * @psalm-require-extends DatabaseModel
+ */
+interface SoftDeletes {}
+
+class Post extends DatabaseModel implements SoftDeletes {} // valid
+
+class Comment implements SoftDeletes {} // ExtensionRequirementViolation
+
+function delete(SoftDeletes $model): bool {
+  return $model->save(); // no issue
 }
 ```
 

@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentMapPopulator;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
@@ -171,7 +172,31 @@ final class AtomicStaticCallAnalyzer
                 return;
             }
 
+            $typeof_type_atomic = ClassLikeAnalyzer::putExistingClassFirst(
+                $statements_analyzer->codebase,
+                $typeof_type_atomic,
+                static fn(ClassLikeStorage $storage): bool => !$stmt->name instanceof PhpParser\Node\Identifier
+                    || ClassLikeAnalyzer::declaresMethod($storage, $stmt->name->name),
+            );
             $fq_class_name = $typeof_type_atomic->value;
+
+            if (!$statements_analyzer->codebase->classlikes->traitExists($fq_class_name)) {
+                $class_exists = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                    $statements_analyzer,
+                    $fq_class_name,
+                    new CodeLocation($statements_analyzer, $stmt->class),
+                    $context,
+                    $statements_analyzer->getSuppressedIssues(),
+                    new ClassLikeNameOptions(context: $context),
+                );
+
+                if ($class_exists !== true) {
+                    $class_is_missing = $class_exists === false;
+
+                    return;
+                }
+            }
+
             $intersection_types = $typeof_type_atomic->extra_types;
         } elseif ($lhs_type_part instanceof TLiteralClassString) {
             $fq_class_name = $lhs_type_part->value;
@@ -1097,7 +1122,9 @@ final class AtomicStaticCallAnalyzer
                 return true;
             }
 
-            if (!$context->check_methods) {
+            if (!$context->check_methods
+                || (!$naive_method_exists && GuardedClasses::isMethodChecked($context, $stmt_name))
+            ) {
                 if (!$args_analyzed && ArgumentsAnalyzer::analyze(
                     $statements_analyzer,
                     $args,

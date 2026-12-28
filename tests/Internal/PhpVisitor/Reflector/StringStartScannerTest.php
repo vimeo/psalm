@@ -99,6 +99,26 @@ final class StringStartScannerTest extends TestCase
             ['p:own' => 'L__construct'],
         ];
 
+        yield 'theCallsOfAClassDeclaredInAMethodAreNotItsOwn' => [
+            '<?php
+                class A {
+                    public function run(): object {
+                        $this->called("a_");
+                        return new class {
+                            public function run(): void {
+                                $this->called("b_");
+                            }
+
+                            private function called(string $s): void {}
+                        };
+                    }
+
+                    private function called(string $s): void {}
+                }',
+            'A',
+            ['a:called:0' => 'La_'],
+        ];
+
         yield 'aPrivateMethodNamedByAStringOutsideTheMethods' => [
             '<?php
                 class A {

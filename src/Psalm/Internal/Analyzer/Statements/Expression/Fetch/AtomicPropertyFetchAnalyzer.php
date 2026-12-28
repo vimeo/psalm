@@ -64,6 +64,7 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_flip;
 use function array_intersect_key;
 use function array_keys;
@@ -118,6 +119,10 @@ final class AtomicPropertyFetchAnalyzer
 
         if ($lhs_type_part instanceof TFalse && $stmt_var_type->ignore_falsable_issues) {
             return;
+        }
+
+        if ($lhs_type_part instanceof TNamedObject) {
+            $lhs_type_part = $statements_analyzer->getCodebase()->classlikes->withRequiredParentClass($lhs_type_part);
         }
 
         if (!$lhs_type_part instanceof TNamedObject && !$lhs_type_part instanceof TObject) {
@@ -177,6 +182,19 @@ final class AtomicPropertyFetchAnalyzer
         $getter_nodes = [];
 
         $codebase = $statements_analyzer->codebase;
+
+        if ($intersection_types !== []
+            && $codebase->classExists($lhs_type_part->value)
+            && PropertyAccessAnalyzer::isInheritedFromInterface($codebase, $lhs_type_part->value, $prop_name)
+        ) {
+            $lhs_type_part = PropertyAccessAnalyzer::findPartDeclaringProperty(
+                $codebase,
+                $intersection_types,
+                $prop_name,
+                $context->self,
+                false,
+            ) ?? $lhs_type_part;
+        }
 
         if (!$codebase->classExists($lhs_type_part->value, null, $context)
             && !$codebase->classlikes->enumExists($lhs_type_part->value, null, $context)
@@ -609,7 +627,7 @@ final class AtomicPropertyFetchAnalyzer
                 $stmt,
                 $property_id,
                 $property_storage,
-                $declaring_class_storage,
+                $class_storage,
             );
 
             PropertyAccessAnalyzer::checkDeprecation(
@@ -776,11 +794,17 @@ final class AtomicPropertyFetchAnalyzer
         PhpParser\Node\Expr\PropertyFetch $stmt,
         string $property_id,
         ?PropertyStorage $property_storage,
-        ClassLikeStorage $declaring_class_storage,
+        ClassLikeStorage $class_storage,
     ): void {
         if ($property_storage !== null
             && PropertyAccessAnalyzer::isWriteOnly($property_storage)
-            && !$declaring_class_storage->is_interface
+            && !$class_storage->is_interface
+            && PropertyAccessAnalyzer::findInterfaceWithInheritedHook(
+                $statements_analyzer->codebase,
+                $class_storage,
+                Properties::splitPropertyId($property_id)[1],
+                false,
+            ) === null
         ) {
             IssueBuffer::maybeAdd(
                 new InaccessibleProperty(
@@ -1049,7 +1073,7 @@ final class AtomicPropertyFetchAnalyzer
             $property_class_storage->template_types ?: [],
         );
 
-        if ($template_types) {
+        if ($template_types !== []) {
             // what the class passes to the declaring class (`@extends Base<list<U>>`), with the arguments of the
             // object for its own templates
             $lhs_template_types = [];
@@ -1447,9 +1471,7 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        if ($relevant_enum_case_names === null) {
-            $relevant_enum_case_names = array_keys($class_storage->enum_cases);
-        }
+        $relevant_enum_case_names ??= array_keys($class_storage->enum_cases);
 
         $statements_analyzer->node_data->setType(
             $stmt,
@@ -1610,6 +1632,8 @@ final class AtomicPropertyFetchAnalyzer
      * caller created it, from a class whose contract keeps its changes to itself or with a constructor that
      * can't keep a reference to it (see NewAnalyzer), so nobody else can see or change its properties. This
      * is the same waiver a method call on such an object gets, and writing its properties.
+     *
+     * @psalm-capabilities read-props
      */
     private static function isFreeToAccess(
         StatementsAnalyzer $statements_analyzer,
@@ -1676,8 +1700,9 @@ final class AtomicPropertyFetchAnalyzer
 
     /**
      * The part of an intersection starting with the interface $lhs_type_part whose property is read: of the classes
-     * the interface is intersected with, the one that declares the property wins, then an interface with a matching
-     * hook, then any other class. Null when nothing more is to be read.
+     * the interface is intersected with, the one that declares the property wins, then the interface when a mixin of
+     * it has a property no class has by `@property` either, then an interface with a matching hook, then any other
+     * class. Null when nothing more is to be read.
      *
      * @param array<Atomic> $intersection_types
      */
@@ -1704,6 +1729,25 @@ final class AtomicPropertyFetchAnalyzer
             return $declaring_part;
         }
 
+        $mixin_has_property = PropertyAccessAnalyzer::findMixinWithProperty(
+            $codebase,
+            $lhs_type_part,
+            $prop_name,
+            false,
+        ) !== null;
+
+        if ($mixin_has_property
+            && !array_any(
+                $intersection_types,
+                static fn(Atomic $type): bool => $type instanceof TNamedObject
+                    && $codebase->classExists($type->value)
+                    && isset($codebase->classlike_storage_provider->get($type->value)
+                        ->pseudo_property_get_types['$' . $prop_name]),
+            )
+        ) {
+            return $lhs_type_part;
+        }
+
         $first_class_type = null;
 
         // In PHP Core enum interfaces have properties
@@ -1726,7 +1770,7 @@ final class AtomicPropertyFetchAnalyzer
 
         $interface_may_have_property = $is_enum_interface
             || self::findShapeWithProperty($intersection_types, $prop_name) !== null
-            || PropertyAccessAnalyzer::findMixinWithProperty($codebase, $lhs_type_part, $prop_name, false) !== null;
+            || $mixin_has_property;
 
         if (PropertyAccessAnalyzer::intersectsWithPhantomClass($context, $intersection_types)) {
             $pseudo_property_class = self::findClassWithPseudoProperty(
@@ -2139,16 +2183,14 @@ final class AtomicPropertyFetchAnalyzer
      */
     private static function isBackedEnumInterface(Codebase $codebase, TNamedObject $lhs_type_part): bool
     {
-        foreach ([$lhs_type_part, ...$lhs_type_part->extra_types] as $type_part) {
-            if ($type_part instanceof TNamedObject
+        return array_any(
+            [$lhs_type_part, ...$lhs_type_part->extra_types],
+            static fn(Atomic $type_part): bool => $type_part instanceof TNamedObject
                 && $codebase->classlike_storage_provider->has($type_part->value)
-                && isset($codebase->classlike_storage_provider->get($type_part->value)->declaring_property_ids['value'])
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                && isset(
+                    $codebase->classlike_storage_provider->get($type_part->value)->declaring_property_ids['value'],
+                ),
+        );
     }
 
     /**
@@ -2256,14 +2298,34 @@ final class AtomicPropertyFetchAnalyzer
             $lhs_type_part = new TGenericObject($lhs_type_part->value, $template_types);
         }
 
-        return $lhs_type_part instanceof TGenericObject
-            ? self::localizePropertyType(
+        if ($lhs_type_part instanceof TGenericObject) {
+            $property_type = self::localizePropertyType(
                 $codebase,
                 $property_type,
                 $lhs_type_part,
                 $class_storage,
                 $declaring_class_storage,
                 false,
+            );
+        }
+
+        return self::evaluateUndecidedConditionals($codebase, $property_type);
+    }
+
+    /**
+     * A conditional property type the type arguments of the object don't decide, as inside its class, holds what
+     * either branch does
+     */
+    public static function evaluateUndecidedConditionals(Codebase $codebase, Union $property_type): Union
+    {
+        return $property_type->hasConditional()
+            ? TypeExpander::expandUnion(
+                $codebase,
+                $property_type,
+                null,
+                null,
+                null,
+                evaluate_conditional_types: true,
             )
             : $property_type;
     }

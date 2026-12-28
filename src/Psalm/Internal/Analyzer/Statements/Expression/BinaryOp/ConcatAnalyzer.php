@@ -60,7 +60,6 @@ use Psalm\Type\Union;
 use function array_any;
 use function array_values;
 use function count;
-use function in_array;
 use function preg_match;
 use function rtrim;
 use function str_replace;
@@ -68,7 +67,6 @@ use function str_starts_with;
 use function strcspn;
 use function strlen;
 use function strpbrk;
-use function strtolower;
 use function substr;
 
 /**
@@ -171,11 +169,11 @@ final class ConcatAnalyzer
             || $value instanceof PhpParser\Node\Scalar\InterpolatedString
             || ($value instanceof PhpParser\Node\Expr\FuncCall
                 && $value->name instanceof PhpParser\Node\Name
-                && in_array(
-                    strtolower($value->name->toString()),
+                && $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                    $value->name,
+                    $statements_analyzer,
                     ['sprintf', 'vsprintf', 'implode', 'join', 'str_replace', 'strtr', 'substr_replace'],
-                    true,
-                ))
+                ) !== null)
         ) {
             return false;
         }
@@ -718,13 +716,11 @@ final class ConcatAnalyzer
      */
     public static function hasNonStringTemplateParam(Union $type): bool
     {
-        foreach (self::getAtomicTypesOfTemplatesWithABound(array_values($type->getAtomicTypes())) as $atomic_type) {
-            if ($atomic_type instanceof TTemplateParam && !$atomic_type->as->isString()) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            self::getAtomicTypesOfTemplatesWithABound(array_values($type->getAtomicTypes())),
+            static fn(Atomic $atomic_type): bool => $atomic_type instanceof TTemplateParam
+                && !$atomic_type->as->isString(),
+        );
     }
 
     /**

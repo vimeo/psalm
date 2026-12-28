@@ -21,6 +21,7 @@ use Psalm\Exception\UnpopulatedClasslikeException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
+use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -68,14 +69,18 @@ use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 use ReflectionClass;
 use ReflectionProperty;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_key_exists;
+use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_values;
 use function count;
@@ -628,6 +633,93 @@ final class ClassLikes
     public function interfaceExtends(string $interface_name, string $possible_parent): bool
     {
         return isset($this->getParentInterfaces($interface_name)[$this->getUnAliasedNameLc($possible_parent)]);
+    }
+
+    /**
+     * The classes each class implementing the interface extends: those its `@psalm-require-extends` and those of the
+     * interfaces it extends name, without the ones another of them extends
+     *
+     * @return list<string>
+     * @psalm-mutation-free
+     */
+    public function getRequiredParentClasses(string $fq_interface_name): array
+    {
+        $interface_name_lc = $this->getUnAliasedNameLc($fq_interface_name);
+
+        if (!$this->classlike_storage_provider->has($interface_name_lc)) {
+            return [];
+        }
+
+        $storage = $this->classlike_storage_provider->get($interface_name_lc);
+
+        if (!$storage->is_interface) {
+            return [];
+        }
+
+        $required_classes = [];
+
+        foreach ([$interface_name_lc, ...array_keys($storage->parent_interfaces)] as $name_lc) {
+            $requirement = $this->classlike_storage_provider->has($name_lc)
+                ? $this->classlike_storage_provider->get($name_lc)->extension_requirement
+                : null;
+
+            if ($requirement !== null) {
+                $required_class = $this->getUnAliasedName($requirement);
+
+                if ($this->classlike_storage_provider->has($required_class)) {
+                    $required_classes[strtolower($required_class)] = $this->classlike_storage_provider
+                        ->get($required_class);
+                }
+            }
+        }
+
+        return array_values(array_map(
+            static fn(ClassLikeStorage $required): string => $required->name,
+            array_filter(
+                $required_classes,
+                static fn(ClassLikeStorage $required): bool => !array_any(
+                    $required_classes,
+                    static fn(ClassLikeStorage $other): bool
+                        => isset($other->parent_classes[strtolower($required->name)]),
+                ),
+            ),
+        ));
+    }
+
+    /**
+     * An object of an interface that requires its implementing classes to extend a class is an object of that class
+     * too: `SampleInterface&SomeClass`
+     *
+     * @psalm-mutation-free
+     */
+    public function withRequiredParentClass(TNamedObject $object): TNamedObject
+    {
+        $parts = [$object, ...$object->extra_types];
+
+        foreach ($parts as $part) {
+            if (!$part instanceof TNamedObject) {
+                continue;
+            }
+
+            foreach ($this->getRequiredParentClasses($part->value) as $required_class) {
+                foreach ($parts as $other_part) {
+                    if ($other_part instanceof TNamedObject
+                        && $this->classlike_storage_provider->has($other_part->value)
+                        && (strtolower($this->classlike_storage_provider->get($other_part->value)->name)
+                                === strtolower($required_class)
+                            || $this->classExtends($other_part->value, $required_class))
+                    ) {
+                        continue 2;
+                    }
+                }
+
+                $required_object = new TNamedObject($required_class);
+                $object = $object->addIntersectionType($required_object);
+                $parts[] = $required_object;
+            }
+        }
+
+        return $object;
     }
 
     /**
@@ -1230,6 +1322,21 @@ final class ClassLikes
                     );
                 }
             }
+
+            $constructor_id = $classlike_storage->declaring_method_ids['__construct'] ?? null;
+
+            if ($constructor_id === null) {
+                continue;
+            }
+
+            // `new $class()` with the name of a class-like, or `new static()` in it, may run that of a child
+            foreach ($classlike_storage->class_implements + $classlike_storage->parent_classes as $ancestor_lc => $_) {
+                $code_use_graph->addEdge(
+                    CodeUseGraph::childConstructorNode($ancestor_lc),
+                    CodeUseGraph::functionLikeNode(strtolower((string) $constructor_id)),
+                    CodeUseGraph::EDGE_OVERRIDE,
+                );
+            }
         }
     }
 
@@ -1813,6 +1920,48 @@ final class ClassLikes
         FileManipulationBuffer::addCodeMigrations($code_migrations);
     }
 
+    /**
+     * The class and the method whose code $source is: the code of an anonymous class, or of a closure bound to an
+     * object of one, moves with the code it is written in
+     *
+     * @param lowercase-string|null $calling_method_id
+     * @return array{?string, ?lowercase-string}
+     */
+    public function getCodeAroundAnonymousClasses(StatementsSource $source, ?string $calling_method_id): array
+    {
+        $fq_class_name = $source->getFQCLN();
+
+        if ($fq_class_name === null || !$this->isAnonymous($fq_class_name)) {
+            return [$fq_class_name, $calling_method_id];
+        }
+
+        for ($outer = $source; $outer->getSource() !== $outer; $outer = $outer->getSource()) {
+            if ($outer instanceof ClassLikeAnalyzer) {
+                $outer_fq_class_name = $outer->getFQCLN();
+
+                if (!$this->isAnonymous($outer_fq_class_name)) {
+                    return [$outer_fq_class_name, $calling_method_id];
+                }
+
+                // the method that counts is the one around the anonymous class
+                $calling_method_id = null;
+            } elseif ($outer instanceof MethodAnalyzer && $calling_method_id === null) {
+                $calling_method_id = strtolower((string) $outer->getMethodId());
+            }
+        }
+
+        return [null, $calling_method_id];
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private function isAnonymous(string $fq_class_name): bool
+    {
+        return $this->classlike_storage_provider->has($fq_class_name)
+            && $this->classlike_storage_provider->get($fq_class_name)->anonymous;
+    }
+
     public function handleClassLikeReferenceInMigration(
         Codebase $codebase,
         StatementsSource $source,
@@ -1822,11 +1971,15 @@ final class ClassLikes
         bool $force_change = false,
         bool $was_self = false,
     ): bool {
-        if ($class_name_node instanceof VirtualNode) {
+        // an anonymous class has no name to write, only `self` and `static`
+        if ($class_name_node instanceof VirtualNode || $this->isAnonymous($fq_class_name)) {
             return false;
         }
-        $calling_fq_class_name = $source->getFQCLN();
-        $calling_method_id = $context?->calling_method_id;
+        [$calling_fq_class_name, $calling_method_id] = $this->getCodeAroundAnonymousClasses(
+            $source,
+            $context?->calling_method_id,
+        );
+        $anonymous_class = $calling_fq_class_name === $source->getFQCLN() ? null : $source->getFQCLN();
         $file_path = $source->getFilePath();
         $start = (int) $class_name_node->getAttribute('startFilePos');
         $end = (int) $class_name_node->getAttribute('endFilePos') + 1;
@@ -1852,6 +2005,7 @@ final class ClassLikes
                 $end,
                 $class_name_node instanceof PhpParser\Node\Scalar\MagicConst\Class_,
                 $was_self,
+                $anonymous_class,
             );
 
             return true;
@@ -1874,7 +2028,7 @@ final class ClassLikes
                     $new_fq_class_name,
                     $source_namespace,
                     $uses_flipped,
-                    $migrated_source_fqcln,
+                    $anonymous_class ?? $migrated_source_fqcln,
                     $was_self,
                 ) . ($class_name_node instanceof PhpParser\Node\Scalar\MagicConst\Class_ ? '::class' : '');
             }
@@ -1906,6 +2060,8 @@ final class ClassLikes
                     $start,
                     $end,
                     $class_name_node instanceof PhpParser\Node\Scalar\MagicConst\Class_,
+                    false,
+                    $anonymous_class,
                 );
             }
 
@@ -2032,7 +2188,11 @@ final class ClassLikes
         CodeLocation $type_location,
         ?string $calling_method_id,
     ): void {
-        $calling_fq_class_name = $source->getFQCLN();
+        [$calling_fq_class_name, $calling_method_id] = $this->getCodeAroundAnonymousClasses(
+            $source,
+            $calling_method_id,
+        );
+        $anonymous_class = $calling_fq_class_name === $source->getFQCLN() ? null : $source->getFQCLN();
         $fq_class_name_lc = strtolower($calling_fq_class_name ?? '');
 
         $moved_type = false;
@@ -2053,6 +2213,7 @@ final class ClassLikes
                 $source->getFilePath(),
                 $bounds[0],
                 $bounds[1],
+                $anonymous_class,
             );
 
             $moved_type = true;
@@ -2081,7 +2242,7 @@ final class ClassLikes
                         $type->toNamespacedString(
                             $source_namespace,
                             $uses_flipped,
-                            $migrated_source_fqcln,
+                            $anonymous_class ?? $migrated_source_fqcln,
                             false,
                         ),
                     )]);
@@ -2114,6 +2275,7 @@ final class ClassLikes
                 $source->getFilePath(),
                 $bounds[0],
                 $bounds[1],
+                $anonymous_class,
             );
         }
     }
@@ -2200,6 +2362,7 @@ final class ClassLikes
         int $source_end,
         bool $add_class_constant = false,
         bool $allow_self = false,
+        ?string $this_class = null,
     ): void {
         $destination_class_storage = $this->classlike_storage_provider->get($destination_fq_class_name);
 
@@ -2214,7 +2377,7 @@ final class ClassLikes
                 $fq_class_name,
                 $destination_class_storage->aliases->namespace,
                 $destination_class_storage->aliases->uses_flipped,
-                $destination_class_storage->name,
+                $this_class ?? $destination_class_storage->name,
                 $allow_self,
             ) . ($add_class_constant ? '::class' : ''),
         )]);
@@ -2229,6 +2392,7 @@ final class ClassLikes
         string $source_file_path,
         int $source_start,
         int $source_end,
+        ?string $this_class = null,
     ): void {
         $destination_class_storage = $this->classlike_storage_provider->get($destination_fq_class_name);
 
@@ -2242,7 +2406,7 @@ final class ClassLikes
             $type->toNamespacedString(
                 $destination_class_storage->aliases->namespace,
                 $destination_class_storage->aliases->uses_flipped,
-                $destination_class_storage->name,
+                $this_class ?? $destination_class_storage->name,
                 false,
             ),
         )]);
@@ -3451,7 +3615,7 @@ final class ClassLikes
 
         $filtered_constants_by_visibility = array_filter(
             $resolved_constants,
-            fn(ClassConstantStorage $resolved_constant) => $this->filterConstantNameByVisibility(
+            fn(ClassConstantStorage $resolved_constant): bool => $this->filterConstantNameByVisibility(
                 $resolved_constant,
                 $visibility,
             ),

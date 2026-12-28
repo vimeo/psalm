@@ -43,8 +43,10 @@ use function preg_match_all;
 use function preg_quote;
 use function scandir;
 use function sort;
+use function str_contains;
 use function str_replace;
 use function str_starts_with;
+use function strcasecmp;
 use function strlen;
 use function strpos;
 use function substr;
@@ -125,14 +127,14 @@ final class DocumentationTest extends TestCase
             for ($i = 0, $j = count($file_lines); $i < $j; ++$i) {
                 $current_line = $file_lines[$i];
 
-                if (substr($current_line, 0, 6) === '```php' && $current_issue) {
+                if (str_starts_with($current_line, '```php') && $current_issue) {
                     $current_block = '';
                     ++$i;
 
                     do {
                         $current_block .= $file_lines[$i] . "\n";
                         ++$i;
-                    } while (substr($file_lines[$i], 0, 3) !== '```' && $i < $j);
+                    } while (!str_starts_with($file_lines[$i], '```') && $i < $j);
 
                     $issue_code[$current_issue][] = trim($current_block);
 
@@ -270,7 +272,7 @@ final class DocumentationTest extends TestCase
     #[DataProvider('providerInvalidCodeParse')]
     public function testInvalidCode(string $code, string $error_message, array $ignored_issues = [], bool $check_references = false, string $php_version = '8.0'): void
     {
-        if (strpos($this->getTestName(), 'SKIPPED-') !== false) {
+        if (str_contains($this->getTestName(), 'SKIPPED-')) {
             $this->markTestSkipped();
         }
 
@@ -281,9 +283,9 @@ final class DocumentationTest extends TestCase
             $this->project_analyzer->trackUnusedSuppressions();
         }
 
-        $is_taint_test = strpos($error_message, 'Tainted') !== false;
+        $is_taint_test = str_contains($error_message, 'Tainted');
 
-        $is_array_offset_test = strpos($error_message, 'ArrayOffset') && strpos($error_message, 'PossiblyUndefined') !== false;
+        $is_array_offset_test = strpos($error_message, 'ArrayOffset') && str_contains($error_message, 'PossiblyUndefined');
 
         $this->project_analyzer->getConfig()->ensure_array_string_offsets_exist = $is_array_offset_test;
         $this->project_analyzer->getConfig()->ensure_array_int_offsets_exist = $is_array_offset_test;
@@ -368,6 +370,9 @@ final class DocumentationTest extends TestCase
                 case 'TraitMethodSignatureMismatch':
                 case 'UnanalyzedCode': // reported after the issue that stops the analysis: see AnalysisStopTest
                 case 'UncaughtThrowInGlobalScope':
+                case 'AssertTypeMismatch': // only reported by --test, as the next two: see FixtureTestingEndToEndTest
+                case 'ErrorCommentMismatch':
+                case 'UncheckedTest':
                 case UnusedBaselineEntry::getIssueType():
                 case UnusedIssueHandlerSuppression::getIssueType():
                     continue 2;
@@ -390,6 +395,10 @@ final class DocumentationTest extends TestCase
 
                 case 'MixedStringOffsetAssignment':
                     $ignored_issues = ['MixedAssignment'];
+                    break;
+
+                case 'NoValueGivenDocblockType':
+                    $ignored_issues = ['DocblockTypeContradiction'];
                     break;
 
                 case 'ParadoxicalCondition':
@@ -449,9 +458,9 @@ final class DocumentationTest extends TestCase
                 $issue_name === 'ClassMustBeFinal'
                     || $issue_name === 'MissingInterfaceImmutableAnnotation'
                     || $issue_name === 'MissingImmutableAnnotation'
-                    || strpos($issue_name, 'Unused') !== false
-                    || strpos($issue_name, 'Unevaluated') !== false
-                    || strpos($issue_name, 'Unnecessary') !== false,
+                    || str_contains($issue_name, 'Unused')
+                    || str_contains($issue_name, 'Unevaluated')
+                    || str_contains($issue_name, 'Unnecessary'),
                 $php_version,
             ];
         }
@@ -530,7 +539,7 @@ final class DocumentationTest extends TestCase
     {
         return new class ($inner) extends Constraint
         {
-            private Constraint $inner;
+            private readonly Constraint $inner;
 
             /**
              * @psalm-mutation-free
@@ -592,7 +601,7 @@ final class DocumentationTest extends TestCase
 
         $dir_contents = scandir($issues_dir);
         assert($dir_contents !== false);
-        $issue_files = array_filter(array_map(function (string $issue_file) {
+        $issue_files = array_filter(array_map(function (string $issue_file): false|string {
             if ($issue_file === "." || $issue_file === "..") {
                 return false;
             }
@@ -601,13 +610,13 @@ final class DocumentationTest extends TestCase
         }, $dir_contents));
 
         $unlisted_issues = array_diff($issue_files, $issues_index_list);
-        $this->assertEmpty($unlisted_issues, "Issue documentation missing from issues.md: " . implode(", ", $unlisted_issues));
+        $this->assertCount(0, $unlisted_issues, "Issue documentation missing from issues.md: " . implode(", ", $unlisted_issues));
 
         $missing_documentation = array_diff($issues_index_list, $issue_files);
-        $this->assertEmpty($missing_documentation, "issues.md has link to non-existent documentation for: " . implode(", ", $missing_documentation));
+        $this->assertCount(0, $missing_documentation, "issues.md has link to non-existent documentation for: " . implode(", ", $missing_documentation));
 
         $sorted = $issues_index_list;
-        usort($sorted, "strcasecmp");
+        usort($sorted, strcasecmp(...));
         for ($i = 0; $i < count($sorted); ++$i) {
             $this->assertSame($sorted[$i], $issues_index_list[$i], "issues.md out of order, expected {$sorted[$i]} before {$issues_index_list[$i]}");
         }

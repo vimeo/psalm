@@ -12,7 +12,7 @@ use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
 
-use function strpos;
+use function str_contains;
 
 final class ClassMoveTest extends DeferredAnalyzerTestCase
 {
@@ -28,7 +28,7 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
         array $migrations,
     ): void {
         $test_name = $this->getTestName();
-        if (strpos($test_name, 'SKIPPED-') !== false) {
+        if (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
@@ -312,6 +312,19 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                         use Tr;
                     }
 
+                    /** @template T of A|null super A = A */
+                    interface Bounded {}
+
+                    /**
+                     * @template T of A|null
+                     *     super A
+                     *     = A
+                     */
+                    interface BoundedOnSeveralLines {}
+
+                    /** @template T of array{a:' . "\t" . 'A} super array{a: A} */
+                    interface BoundedWithATab {}
+
                     /**
                      * @template T of A
                      * @template U of T
@@ -350,6 +363,19 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     final class C {
                         use Tr;
                     }
+
+                    /** @template T of B|null super B = B */
+                    interface Bounded {}
+
+                    /**
+                     * @template T of B|null
+                     *     super B
+                     *     = B
+                     */
+                    interface BoundedOnSeveralLines {}
+
+                    /** @template T of array{a: B} super array{a: B} */
+                    interface BoundedWithATab {}
 
                     /**
                      * @template T of B
@@ -1130,6 +1156,137 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\C' => 'Other\D',
                 ],
             ],
+            'moveClassWithTheNamesInItsAnonymousClass' => [
+                'input' => '<?php
+                    namespace Ns {
+                        class A {
+                            public function make(D $d): object {
+                                $bound = (function (): D {
+                                    return new D();
+                                })->call(new class {});
+
+                                return new class ($d) extends D implements I {
+                                    use T;
+
+                                    public ?D $p = null;
+
+                                    /** @param D $x */
+                                    public function same(D $d, $x): D {
+                                        echo D::class;
+                                        $e = new class extends D {};
+                                        return new D();
+                                    }
+                                };
+                            }
+                        }
+                    }
+
+                    namespace Ns {
+                        interface I {}
+                        trait T {}
+                        class D {}
+                    }',
+                'output' => '<?php
+                    namespace Other {
+                        class A {
+                            public function make(\Ns\D $d): object {
+                                $bound = (function (): \Ns\D {
+                                    return new \Ns\D();
+                                })->call(new class {});
+
+                                return new class ($d) extends \Ns\D implements \Ns\I {
+                                    use \Ns\T;
+
+                                    public ?\Ns\D $p = null;
+
+                                    /** @param \Ns\D $x */
+                                    public function same(\Ns\D $d, $x): \Ns\D {
+                                        echo \Ns\D::class;
+                                        $e = new class extends \Ns\D {};
+                                        return new \Ns\D();
+                                    }
+                                };
+                            }
+                        }
+                    }
+
+                    namespace Ns {
+                        interface I {}
+                        trait T {}
+                        class D {}
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Other\A',
+                ],
+            ],
+            'moveClassKeepsSelfInItsAnonymousClass' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public function make(): object {
+                            return new class {
+                                const C = 1;
+
+                                /**
+                                 * @param A $a
+                                 * @return self
+                                 */
+                                public function same(A $a): self {
+                                    echo self::C . static::class . A::class;
+                                    return new self();
+                                }
+                            };
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Other;
+
+                    class B {
+                        public function make(): object {
+                            return new class {
+                                const C = 1;
+
+                                /**
+                                 * @param B $a
+                                 * @return self
+                                 */
+                                public function same(B $a): self {
+                                    echo self::C . static::class . B::class;
+                                    return new self();
+                                }
+                            };
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Other\B',
+                ],
+            ],
+            'renameClassNextToAFileClosureBoundToAnAnonymousObject' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+                    class D {}
+
+                    $o = new class {};
+                    (function (): D {
+                        return new D();
+                    })->call($o);',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+                    class D {}
+
+                    $o = new class {};
+                    (function (): D {
+                        return new D();
+                    })->call($o);',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
             'renameClassKeepsTheWordsWrittenLikeAnImport' => [
                 'input' => '<?php
                     namespace Ns {
@@ -1495,6 +1652,47 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                         public function c(): void {
                             throw $this;
                         }
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassKeepsTheTypeAliasInThrows' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A extends \Exception {}
+
+                    /** @psalm-type Failure = \LogicException|A */
+                    class C {
+                        /** @throws Failure */
+                        public function a(): void {}
+
+                        /** @throws A */
+                        public function b(): void {}
+                    }
+
+                    class D extends \Exception {
+                        /** @throws self|A */
+                        public function c(): void {}
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B extends \Exception {}
+
+                    /** @psalm-type Failure = \LogicException|B */
+                    class C {
+                        /** @throws Failure */
+                        public function a(): void {}
+
+                        /** @throws B */
+                        public function b(): void {}
+                    }
+
+                    class D extends \Exception {
+                        /** @throws self|A */
+                        public function c(): void {}
                     }',
                 'migrations' => [
                     'Ns\A' => 'Ns\B',

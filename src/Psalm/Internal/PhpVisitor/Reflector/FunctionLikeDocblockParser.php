@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\FunctionDocblockComment;
 use Psalm\Internal\Scanner\ParsedDocblock;
+use Psalm\Internal\Scanner\TemplateTag;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\MissingDocblockType;
@@ -47,7 +48,7 @@ use function trim;
  * @internal
  * @psalm-import-type VariableTag from FunctionDocblockComment
  */
-final class FunctionLikeDocblockParser
+final readonly class FunctionLikeDocblockParser
 {
     /**
      * The assertion target of `PHP_SAPI` and `php_sapi_name()`. The `$` of a parameter target is dropped, so
@@ -55,17 +56,17 @@ final class FunctionLikeDocblockParser
      */
     public const PHP_SAPI_ASSERTION_TARGET = '\\PHP_SAPI';
 
-    private readonly FunctionDocblockComment $info;
+    private FunctionDocblockComment $info;
 
     /**
      * @psalm-capabilities read-props
      */
     private function __construct(
-        private readonly Codebase $codebase,
-        private readonly ParsedDocblock $parsed_docblock,
-        private readonly PhpParser\Comment\Doc $comment,
-        private readonly CodeLocation $code_location,
-        private readonly string $cased_function_id,
+        private Codebase $codebase,
+        private ParsedDocblock $parsed_docblock,
+        private PhpParser\Comment\Doc $comment,
+        private CodeLocation $code_location,
+        private string $cased_function_id,
     ) {
         $this->info = new FunctionDocblockComment();
     }
@@ -209,7 +210,7 @@ final class FunctionLikeDocblockParser
 
         if (isset($parsed_docblock->tags['psalm-purity-template'])) {
             // a purity template is a template whose values are capability sets
-            foreach ($parsed_docblock->tags['psalm-purity-template'] as $purity_template_line) {
+            foreach ($parsed_docblock->tags['psalm-purity-template'] as $offset => $purity_template_line) {
                 foreach (PurityTemplateParser::parse($purity_template_line) as $purity_template) {
                     if ($purity_template['default'] !== null || $purity_template['lower'] !== null) {
                         throw new IncorrectDocblockException(
@@ -217,23 +218,27 @@ final class FunctionLikeDocblockParser
                         );
                     }
 
-                    $templates[$purity_template['name']]['psalm']
-                        = [$purity_template['name'], 'of', $purity_template['bound'], TemplateVariance::Invariant, 0];
+                    $templates[$purity_template['name']]['psalm'] = new TemplateTag(
+                        $purity_template['name'],
+                        $purity_template['bound'],
+                        null,
+                        null,
+                        TemplateVariance::Invariant,
+                        // before the type templates, wherever it is declared
+                        0,
+                        DocblockParser::getTagLineNumber($this->comment, $offset),
+                    );
                     $info->purity_templates[] = $purity_template['name'];
                 }
             }
         }
 
-        [$templates, $info->template_defaults] = TemplateTagParser::parseTags(
+        $info->templates = TemplateTagParser::parseTags(
             $parsed_docblock,
             $this->comment,
             ['template' => TemplateVariance::Invariant],
             $templates,
         );
-
-        foreach ($templates as [$template_name, $modifier, $bound]) {
-            $info->templates[] = [$template_name, $modifier, $bound, false];
-        }
 
         $info->assertions = $this->readAssertions('psalm-assert', 'phpstan-assert');
         $info->if_true_assertions = $this->readAssertions('psalm-assert-if-true', 'phpstan-assert-if-true');
@@ -617,7 +622,9 @@ final class FunctionLikeDocblockParser
             foreach ($this->parsed_docblock->tags['return-taint'] ?? [] as $source) {
                 $taint_type = DocblockParser::getFirstWord($source);
 
-                if ($taint_type && $taint_type !== 'none') {
+                if ($taint_type === 'escaped') {
+                    $info->removed_taints = [...$info->removed_taints, 'html', 'has_quotes'];
+                } elseif ($taint_type && $taint_type !== 'none') {
                     $info->taint_source_types |= $this->registerTaintOfTag($taint_type) ?? 0;
                 }
             }
@@ -838,7 +845,7 @@ final class FunctionLikeDocblockParser
         }
 
         $this->info->return_type = $type;
-        $this->info->return_type_description = $line_parts ? implode(' ', $line_parts) : null;
+        $this->info->return_type_description = $line_parts !== [] ? implode(' ', $line_parts) : null;
         $this->info->return_type_line_number = DocblockParser::getTagLineNumber($this->comment, $offset);
         $this->info->return_type_start = $offset;
         $this->info->return_type_end = $offset + strlen($written_type);
