@@ -489,6 +489,40 @@ final class TypeAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'templateBoundOfAnArrayOrAnImportedAliasOfAnotherArray' => [
+                'code' => '<?php
+                    /** @psalm-type Point = array{x: int} */
+                    final class Types {}
+
+                    /** @psalm-import-type Point from Types */
+                    final class Reader {
+                        /**
+                         * @template T of array<string, bool>|Point
+                         * @param T $value
+                         * @return T
+                         */
+                        public static function one(array $value): array {
+                            return $value;
+                        }
+
+                        /**
+                         * @template T of Point|array<string, bool>
+                         * @param T $value
+                         * @return T
+                         */
+                        public static function two(array $value): array {
+                            return $value;
+                        }
+                    }
+
+                    /** @param array<string, bool> $flags */
+                    function f(array $flags): void {
+                        Reader::one($flags);
+                        Reader::two($flags);
+                        Reader::one(["x" => 1]);
+                        Reader::two(["x" => 1]);
+                    }',
+            ],
             'typeAliasOfAClassWithATemplateNamedLikeTheOneOfAClassStringMap' => [
                 'code' => '<?php
                     /**
@@ -2778,6 +2812,23 @@ final class TypeAnnotationTest extends TestCase
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:6:21 - Type alias Shape cannot use the template T of its class',
+            ],
+            'templateBoundOfAnImportedAliasRefusesAnotherArray' => [
+                'code' => '<?php
+                    /** @psalm-type Point = array{x: int} */
+                    final class Types {}
+
+                    /** @psalm-import-type Point from Types */
+                    final class Reader {
+                        /**
+                         * @template T of array<string, bool>|Point
+                         * @param T $value
+                         */
+                        public static function one(array $value): void {}
+                    }
+
+                    Reader::one(["x" => "a"]);',
+                'error_message' => 'InvalidArgument',
             ],
             'typeAliasUsingTheTemplateOfItsClassAfterAClassStringMapBindingTheSameName' => [
                 'code' => '<?php
