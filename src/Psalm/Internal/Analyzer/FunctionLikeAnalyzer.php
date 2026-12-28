@@ -33,6 +33,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFet
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\DestructorAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\SyntaxVersionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter;
 use Psalm\Internal\Codebase\CliOutput;
@@ -47,6 +48,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Scope\PendingReturn;
 use Psalm\Internal\Type\CallableTemplates;
@@ -56,6 +58,7 @@ use Psalm\Internal\Type\IterationPurity;
 use Psalm\Internal\Type\PurityWildcardPaths;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateLowerBoundDeclaration;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
@@ -449,6 +452,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $this->getSuppressedIssues(),
         );
 
+        TemplateLowerBoundDeclaration::check(
+            $this,
+            $storage,
+            $context->self,
+            $context->parent,
+            ($storage instanceof MethodStorage ? $storage->defining_fqcln . '::' : '') . $storage->cased_name,
+            $this->getSuppressedIssues(),
+        );
+
         $function_information = $this->getFunctionInformation(
             $context,
             $codebase,
@@ -548,6 +560,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             && $this->function instanceof ArrowFunction
             && $this->source instanceof StatementsAnalyzer
         ) {
+            $statements_analyzer->included_unanalyzed_file = $this->source->included_unanalyzed_file;
+
             $param_var_ids = [];
 
             foreach ($this->function->params as $param) {
@@ -898,7 +912,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
             }
 
-            if ($asserted_types) {
+            if ($asserted_types !== []) {
                 /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
                 $this->checkOutputTypeTemplates(
                     (new Union($asserted_types))->setFromDocblock(),
@@ -1271,6 +1285,19 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Whether PHP calls the method on an object nothing else has yet
+     *
+     * @psalm-mutation-free
+     */
+    private static function fillsNewObject(Codebase $codebase, string $method_name_lc, ?string $class_name): bool
+    {
+        return in_array($method_name_lc, ['__construct', '__unserialize', '__wakeup', '__clone'], true)
+            || ($method_name_lc === 'unserialize'
+                && $class_name !== null
+                && isset($codebase->classlikes->getStorageFor($class_name)->class_implements['serializable']));
+    }
+
+    /**
      * Records what the body does to the state around it, to resolve the purity of the function-like after the analysis
      *
      * @param array<PhpParser\Node\Stmt> $function_stmts
@@ -1286,7 +1313,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         if ($storage instanceof MethodStorage
             && $storage->has_mutations_annotation
-            && !Capabilities::allowsAnyOf($storage->containing_class_capabilities, $storage->capabilities)
+            && !Capabilities::allowsAnyOf(
+                $storage->containing_class_capabilities
+                    | (self::fillsNewObject($codebase, strtolower((string) $storage->cased_name), $context->self)
+                        ? Capabilities::WRITE_THIS_PROPS | Capabilities::WRITE_REFS
+                        : Capabilities::NONE),
+                $storage->capabilities,
+            )
         ) {
             IssueBuffer::maybeAdd(
                 new ImpureFunctionCall(
@@ -1421,7 +1454,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $this->has_unanalyzed_code,
         );
 
-        if (!$inferred_return_types) {
+        if ($inferred_return_types === []) {
             return true;
         }
 
@@ -2463,6 +2496,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         Context $context,
         FunctionLikeParameter $param,
     ): void {
+        SyntaxVersionAnalyzer::analyzeInitializer(
+            $statements_analyzer,
+            [$default],
+            $statements_analyzer->getSuppressedIssues(),
+        );
+
         $capabilities = $context->capabilities;
         $track_mutations = $this->track_mutations;
 
@@ -3421,7 +3460,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                 if ($inherits_docblock_type && $signature_type) {
                     $checked_types = array_diff_key($param_type->getAtomicTypes(), $signature_type->getAtomicTypes());
-                    $checked_type = $checked_types ? new Union($checked_types) : null;
+                    $checked_type = $checked_types !== [] ? new Union($checked_types) : null;
                 }
 
                 if ($function_param->type_location && !$inherited_type) {
@@ -4597,7 +4636,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {
@@ -4835,6 +4874,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $storage,
                 $codeLocation,
                 $this->getSuppressedIssues(),
+                StatementsProvider::getPhpVersionIdOfFile($codebase, $this->getFilePath()),
             );
             MethodAnalyzer::checkDeprecatedMagicMethodSignature($storage, $codeLocation, $this->getSuppressedIssues());
             MethodAnalyzer::checkSoftDeprecatedMagicMethod(
@@ -4892,6 +4932,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && $codebase->classlike_storage_provider->get($static_class)->final;
 
             foreach ($storage->params as $param) {
+                // the next analysis of the closure, e.g. in the next pass of a loop, infers the types of the
+                // parameters in the storage again, which must not change the type given here
+                $param = clone $param;
                 $closure_params[] = $param->type
                     ? $param->setType(TypeExpander::expandUnion(
                         $codebase,

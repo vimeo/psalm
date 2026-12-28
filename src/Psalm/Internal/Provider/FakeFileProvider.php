@@ -97,7 +97,7 @@ final class FakeFileProvider extends FileProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     #[Override]
     public function openFile(string $file_path, ?string $file_contents = null): void
@@ -110,7 +110,7 @@ final class FakeFileProvider extends FileProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     #[Override]
     public function closeFile(string $file_path): void
