@@ -227,9 +227,7 @@ final class TypeVariableTracker
 
     private static function hasTypeVariable(TemplateBound $bound): bool
     {
-        if ($bound->has_type_variable === null) {
-            $bound->has_type_variable = (new ContainsTypeVariableVisitor())->isIn($bound->type);
-        }
+        $bound->has_type_variable ??= (new ContainsTypeVariableVisitor())->isIn($bound->type);
 
         return $bound->has_type_variable;
     }

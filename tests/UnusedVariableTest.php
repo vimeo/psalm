@@ -3243,6 +3243,23 @@ final class UnusedVariableTest extends TestCase
                         echo $s;
                     }',
             ],
+            'finallyAssignmentUsedAfterABreakOutOfASwitch' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        switch ($s) {
+                            case "A":
+                                try {
+                                    break;
+                                } finally {
+                                    $fin = 1;
+                                }
+                            default:
+                                $fin = 2;
+                        }
+
+                        echo $fin;
+                    }',
+            ],
             'divAssignOp' => [
                 'code' => '<?php
                     function hslToRgb(float $hue): float {
@@ -4083,6 +4100,15 @@ final class UnusedVariableTest extends TestCase
                     $a = 1;
                     $b = &$a;
                     echo $b;
+                ',
+            ],
+            'referencedVariableBoundToItselfIsUsedThroughItsReference' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = &$a;
+                    $a = &$a;
+                    $b = 2;
+                    echo $a;
                 ',
             ],
             'referenceAssignmentToNonReferenceCountsAsUse' => [

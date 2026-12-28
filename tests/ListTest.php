@@ -681,6 +681,77 @@ final class ListTest extends TestCase
                     '$a===' => 'int|null|string',
                 ],
             ],
+            'destructuringOfAShapeOrMixedKeepsTheMixedPart' => [
+                'code' => '<?php
+                    /** @param mixed $r */
+                    function f($r): void {
+                        $v = is_string($r) ? [$r, ""] : $r;
+                        [, $b] = $v;
+
+                        if ($b !== "") {
+                            echo "reached";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedAssignment'],
+            ],
+            'destructuringOfANonEmptyMixedItemOrMixedKeepsTheMixedPart' => [
+                'code' => '<?php
+                    /** @param array{non-empty-mixed}|mixed $v */
+                    function f($v): void {
+                        [$a] = $v;
+
+                        if (!$a) {
+                            echo "reached";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedAssignment'],
+            ],
+            'destructuringOfAShapeOrMixedIntoAPropertyIsLikeADirectRead' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var int */
+                        public $p = 0;
+                    }
+                    /** @param array{"a"}|mixed $v */
+                    function f($v, A $a): void {
+                        $a->p = $v[0];
+                        [$a->p] = $v;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedAssignment'],
+            ],
+            'destructuringOfAnArrayOrMixedGivesWhatADirectReadGives' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function value() {
+                        return [];
+                    }
+
+                    $s = rand(0, 1) ? ["k" => 1, "n" => [""]] : value();
+                    ["k" => $keyed, "n" => [$nested]] = $s;
+
+                    /** @var array<string, int> $m */
+                    $m = [];
+                    $t = rand(0, 1) ? $m : value();
+                    ["k" => $of_map] = $t;
+
+                    foreach ([rand(0, 1) ? [1] : value()] as [$looped]) {}
+
+                    $n = rand(0, 1) ? [1] : (rand(0, 1) ? null : value());
+                    [$nullable] = $n;
+                    $read = $n[0];',
+                'assertions' => [
+                    '$keyed===' => '1|mixed',
+                    '$nested===' => 'mixed',
+                    '$of_map===' => 'int|mixed',
+                    '$looped===' => '1|mixed',
+                    '$nullable===' => '1|mixed|null',
+                    '$read===' => '1|mixed|null',
+                ],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedAssignment', 'PossiblyNullArrayAccess'],
+            ],
             'nestedDestructuringUnderAKeyTakesTheItemOfTheShapeAtTheKey' => [
                 'code' => '<?php
                     /** @var array{user: array{id: int, name: string}, ok: bool} $data */
@@ -1312,6 +1383,41 @@ final class ListTest extends TestCase
                 'error_message' => 'ArgumentTypeCoercion',
             ],
         ];
+    }
+
+    public function testDestructuringAShapeOrMixedIsOneMixedAssignment(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param mixed $r */
+                function f($r): void {
+                    /** @psalm-suppress MixedAssignment */
+                    $v = is_string($r) ? [$r, ""] : $r;
+                    /** @psalm-suppress MixedArrayAccess */
+                    [$a, $b] = $v;
+                    /** @psalm-trace $a, $b */;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->line_from . ' ' . $issue->type . ' ' . $issue->message;
+        }
+
+        self::assertSame(
+            [
+                '7 MixedAssignment Unable to determine the type of this assignment',
+                '8 Trace $a: mixed|string',
+                '8 Trace $b: \'\'|mixed',
+            ],
+            $issues,
+        );
     }
 
     public function testDestructuringAnOptionalKeyGivesNullLikeADirectRead(): void
