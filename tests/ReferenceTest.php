@@ -286,14 +286,14 @@ final class ReferenceTest extends TestCase
                         return $z;
                     }
 
-                    set($top["k"]);
-                    set($appended[]);
-                    $bound = &$globalBound["k"];',
-                'assertions' => [
-                    '$top===' => 'array{k: null|string}',
-                    '$appended===' => 'list{null|string}',
-                    '$globalBound===' => 'array{k: null}',
-                ],
+                    function types(): void {
+                        set($item["k"]);
+                        /** @psalm-check-type-exact $item = array{k: null|string} */;
+                        set($appended[]);
+                        /** @psalm-check-type-exact $appended = list{null|string} */;
+                        $r = &$referenced["k"];
+                        /** @psalm-check-type-exact $referenced = array{k: null} */;
+                    }',
             ],
             'itemOfAPartlyDefinedVariableGivenByReferenceCreatesTheArray' => [
                 'code' => '<?php
@@ -4732,6 +4732,14 @@ final class ReferenceTest extends TestCase
                         show($errors["a"]);
                     }',
                 'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30',
+            ],
+            'missingGlobalVariableOfAnItemGivenByReferenceMayBeDefinedByAnotherFile' => [
+                'code' => '<?php
+                    $user = &$config["user"];
+                    if ($user !== null) {
+                        echo "logged in";
+                    }',
+                'error_message' => 'UndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:30',
             ],
             'missingVariableInTheKeyOfAnItemGivenByReferenceIsUndefined' => [
                 'code' => '<?php
