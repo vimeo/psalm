@@ -2672,8 +2672,10 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
     }
 
     /**
-     * PHP 8 makes every exception `Stringable`, which reflection reports for an older analysed version too
+     * PHP 8 makes every exception `Stringable`, which reflection reports for an older analysed version too.
+     * On PHP 8.6, Psalm reports an `ImmutableDependency` for it.
      */
+    #[RequiresPhp('< 8.6.0')]
     public function testAPolyfilledStringableAsksNothingOfTheExceptionsOfAProject(): void
     {
         $project_dir = TemporaryDirectory::create('PsalmEndToEndPolyfilledStringable_');
