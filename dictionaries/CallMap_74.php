@@ -8119,7 +8119,7 @@ return array (
     0 => 'bool',
     'source_file' => 'string',
     'destination_file' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'cos' => 
@@ -27863,7 +27863,7 @@ return array (
     0 => 'false|list<string>',
     'filename' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'file_exists' => 
@@ -27886,9 +27886,9 @@ return array (
   array (
     0 => 'false|int<0, max>',
     'filename' => 'string',
-    'data' => 'array<array-key, string>|resource|string',
+    'data' => 'array<array-key, float|int|stringable-object|string>|float|int|stringable-object|resource|string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'fileatime' => 
@@ -28288,7 +28288,7 @@ return array (
     0 => 'false|string',
     'string' => 'string',
     'options=' => 'int',
-    'context=' => 'null|resource',
+    'context=' => 'resource',
     -2 => 'none',
   ),
   'finfo::file' => 
@@ -28296,7 +28296,7 @@ return array (
     0 => 'false|string',
     'filename' => 'string',
     'options=' => 'int',
-    'context=' => 'null|resource',
+    'context=' => 'resource',
     -2 => 'none',
   ),
   'finfo::finfo' => 
@@ -72448,7 +72448,7 @@ return array (
     0 => 'false|int',
     'filename' => 'string',
     'flags=' => 'bool',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'readgzfile' => 
@@ -80214,7 +80214,7 @@ return array (
     0 => 'bool',
     'old_name' => 'string',
     'new_name' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'rename_function' => 
@@ -80344,7 +80344,7 @@ return array (
   array (
     0 => 'bool',
     'dirname' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'round' => 
@@ -82464,13 +82464,13 @@ return array (
     0 => 'bool',
     'open' => 'callable[impure](string, string):bool',
     'close=' => 'callable[impure]():bool',
-    'read=' => 'callable[impure](string):string',
+    'read=' => 'callable[impure](string):(false|string)',
     'write=' => 'callable[impure](string, string):bool',
     'destroy=' => 'callable[impure](string):bool',
-    'gc=' => 'callable[impure](string):bool',
+    'gc=' => 'callable[impure](int):(bool|int)',
     'create_sid=' => 'callable[impure]():string',
     'validate_sid=' => 'callable[impure](string):bool',
-    'update_timestamp=' => 'callable[impure](string):bool',
+    'update_timestamp=' => 'callable[impure](string, string):bool',
     -2 => 'none',
   ),
   'session_set_save_handler\'1' => 
@@ -92772,7 +92772,7 @@ return array (
   ),
   'stream_socket_pair' => 
   array (
-    0 => 'array<array-key, resource>|false',
+    0 => 'false|list{resource, resource}',
     'domain' => 'int',
     'type' => 'int',
     'protocol' => 'int',
@@ -112289,7 +112289,7 @@ return array (
   array (
     0 => 'bool',
     'filename' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'unpack' => 
@@ -115902,20 +115902,20 @@ return array (
   'xsltprocessor::transformtodoc' => 
   array (
     0 => 'DOMDocument|false',
-    'doc' => 'DOMNode',
+    'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     -2 => 'none',
   ),
   'xsltprocessor::transformtouri' => 
   array (
     0 => 'int',
-    'doc' => 'DOMDocument',
+    'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     'uri' => 'string',
     -2 => 'none',
   ),
   'xsltprocessor::transformtoxml' => 
   array (
     0 => 'false|string',
-    'doc' => 'DOMDocument',
+    'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     -2 => 'none',
   ),
   'yac::__construct' => 

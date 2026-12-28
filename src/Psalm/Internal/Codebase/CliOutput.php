@@ -185,6 +185,8 @@ final class CliOutput
     /**
      * Whether a method of the analyzed code is known to only run from the command line, by an annotation of its own or
      * of its class
+     *
+     * @psalm-capabilities read-props
      */
     public static function declaresCliOnlyMethods(Codebase $codebase): bool
     {
@@ -214,6 +216,7 @@ final class CliOutput
      *
      * @param array<string, true> $method_ids
      * @return array<lowercase-string, true> the method ids
+     * @psalm-capabilities read-props
      */
     public static function getCliOnlyMethods(Codebase $codebase, array $method_ids): array
     {
@@ -250,6 +253,7 @@ final class CliOutput
      * the code use graph: any other node it walks through is an entry point of its own
      *
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     public static function getPrivateMethodNodes(Codebase $codebase): array
     {
@@ -261,6 +265,7 @@ final class CliOutput
      * returns, which don't stand for a method of their own)
      *
      * @return array{array<string, true>, array<string, lowercase-string|null>}
+     * @psalm-capabilities read-props
      */
     private static function getMethodNodes(Codebase $codebase): array
     {

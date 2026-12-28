@@ -76,7 +76,6 @@ use function error_get_last;
 use function file_get_contents;
 use function file_put_contents;
 use function function_exists;
-use function get_class;
 use function getcwd;
 use function getenv;
 use function glob;
@@ -120,10 +119,10 @@ final class ConfigTest extends DeferredAnalyzerTestCase
     protected ProjectAnalyzer $project_analyzer;
 
     /** @var callable|null */
-    protected $original_error_handler = null;
+    private $original_error_handler = null;
 
     /** @var callable(Throwable):void|null */
-    protected $original_exception_handler = null;
+    private $original_exception_handler = null;
 
     #[Override]
     public static function setUpBeforeClass(): void
@@ -1811,10 +1810,6 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $all_possible_handlers = implode(
             ' ',
             array_map(
-                /**
-                 * @param string $issue_name
-                 * @return string
-                 */
                 static fn(string $issue_name): string => '<' . $issue_name . ' errorLevel="suppress" />' . "\n",
                 IssueHandler::getAllIssueTypes(),
             ),
@@ -2551,6 +2546,27 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             'ldap',
             '<?php
                 echo LDAP_OPT_PROTOCOL_VERSION, LDAP_OPT_REFERRALS, LDAP_DEREF_NEVER;',
+        ];
+
+        yield 'lz4' => [
+            'lz4',
+            '<?php
+                /** @psalm-pure */
+                function roundTrip(string $data): string {
+                    $compressed = lz4_compress($data, LZ4_CLEVEL_MAX);
+                    $data = $compressed === false ? false : lz4_uncompress($compressed);
+                    return $data === false ? "" : $data;
+                }
+
+                echo lz4_compress_frame("a", 0, LZ4_BLOCK_SIZE_64KB, LZ4_CHECKSUM_FRAME | LZ4_CHECKSUM_BLOCK);',
+        ];
+
+        yield 'lz4 version of another build' => [
+            'lz4',
+            '<?php
+                echo LZ4_VERSION_NUMBER === 10904 ? "1.9.4" : "other";
+                echo LZ4_VERSION_TEXT === "1.9.4" ? "1.9.4" : "other";
+                echo LZ4_CLEVEL_MIN === 3 ? "3" : "other";',
         ];
 
         yield 'openssl' => [
@@ -5526,8 +5542,8 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         }
 
         self::assertContains($extension, $config->getFileExtensions());
-        self::assertSame(get_class($scannerMock), $config->getFiletypeScanners()[$extension] ?? null);
-        self::assertSame(get_class($analyzerMock), $config->getFiletypeAnalyzers()[$extension] ?? null);
+        self::assertSame($scannerMock::class, $config->getFiletypeScanners()[$extension] ?? null);
+        self::assertSame($analyzerMock::class, $config->getFiletypeAnalyzers()[$extension] ?? null);
         self::assertNull($expectedExceptionCode, 'Expected exception code was not thrown');
     }
 

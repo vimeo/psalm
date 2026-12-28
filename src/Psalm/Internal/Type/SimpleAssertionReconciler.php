@@ -2693,6 +2693,10 @@ final class SimpleAssertionReconciler extends Reconciler
      */
     private static function getCallableNamedObject(Codebase $codebase, TNamedObject $type): ?TNamedObject
     {
+        if (CallableTypeComparator::isCallableForSomeValues($type)) {
+            return $type->addIntersectionType(new TCallableObject());
+        }
+
         $invoke_member = CallableTypeComparator::getInvokeMember($codebase, $type);
         if ($invoke_member !== null
             && ($codebase->classExists($invoke_member->value)

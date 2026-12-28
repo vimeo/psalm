@@ -503,6 +503,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
         // the call itself may have made the context forget it
         $known_type = $context->vars_in_scope[$method_var_id] ?? $memoized_type;
 
+        // an assertion on the call (`@psalm-assert-if-true T $this->first()`) gives its type, not its flows
+        if ($known_type !== null && $known_type->parent_nodes === [] && $result->return_type !== null) {
+            $known_type = $known_type->setParentNodes($result->return_type->parent_nodes);
+        }
+
         if ($known_type !== null) {
             $result->return_type = $known_type;
             $context->vars_in_scope[$method_var_id] = $known_type;
@@ -940,7 +945,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
         $union_receiver_assertions?->endCall($context, $codebase);
 
         self::setCommonAssertions(
-            $statements_analyzer->node_data,
+            $statements_analyzer,
             $stmt,
             $targets_if_true_assertions,
             $targets_if_false_assertions,

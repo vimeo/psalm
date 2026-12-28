@@ -34,7 +34,7 @@ use function strtr;
 
 /**
  * What the enabled plugins say they read (see PluginFileReadsInterface). Nothing else interprets a declaration: the
- * keys of the caches, the overlays Psalm refuses and the plugins an answer lists as not modelled come from here.
+ * keys of the caches, the overlays Psalm refuses and the plugins an answer lists with unknown reads come from here.
  *
  * @internal
  */
@@ -78,7 +78,7 @@ final class PluginFileReadSet
      * @return list<string>
      * @psalm-capabilities read-props
      */
-    public function getNotModelled(): array
+    public function getPluginsWithUnknownReads(): array
     {
         $plugins = [];
         foreach ($this->declarations as [$plugin, $reads]) {
