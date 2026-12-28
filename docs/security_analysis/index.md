@@ -260,6 +260,23 @@ if (ctype_print($page)) {
 }
 ```
 
+Replacing characters says which ones are left, and so does what a pattern matches:
+
+```php
+<?php
+$name = (string) $_GET['name'];
+
+if (preg_match('/id-(\w+)/', $name, $matches)) {
+    echo $matches[1]; // no issue
+}
+
+unlink('/data/' . preg_replace('/[^a-z0-9]/', '', $name)); // no issue
+unlink('/data/' . preg_replace('/[^a-z0-9.]/', '', $name)); // TaintedFile
+echo str_replace(['<', '>', '"', "'", '`', '(', '=', '&'], '', $name); // no issue
+echo str_replace(['<', '>', '"', "'", '`'], '', $name); // TaintedHtml: `alert(1)` in a script
+echo str_replace('<script>', '', $name); // TaintedHtml
+```
+
 A dot can make a `..` segment of a URL path (`url_path`), and so can `%` (`%2e%2e`). A pattern allowing dots still
 removes `url_path` when it allows no other characters than ASCII letters, digits, `_`, `~`, `-` and dots, and every
 match holds one of these other than a dot, outside any group: such a string is no `.` or `..` segment, nor makes one
