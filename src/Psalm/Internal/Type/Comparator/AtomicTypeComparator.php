@@ -30,6 +30,7 @@ use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TEmptyMixed;
 use Psalm\Type\Atomic\TEnumCase;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
@@ -378,7 +379,11 @@ final class AtomicTypeComparator
                 && $input_type_part->as->isMixed()
                 && !$input_type_part->extra_types)
         ) {
-            if ($atomic_comparison_result) {
+            // a non-empty-mixed is neither null nor false
+            if ($atomic_comparison_result
+                && !($input_type_part instanceof TNonEmptyMixed
+                    && ($container_type_part instanceof TNull || $container_type_part instanceof TFalse))
+            ) {
                 $atomic_comparison_result->type_coerced = true;
                 $atomic_comparison_result->type_coerced_from_mixed = true;
             }

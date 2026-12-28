@@ -460,7 +460,7 @@ final class UnionTypeComparator
                     && !$input_type_part instanceof TFalse
                     && !$input_type_part instanceof TMixed
                     && $input_type_part::class !== TBool::class
-                    && $input_type_part::class !== TScalar::class
+                    && !$input_type_part instanceof TScalar
                 ) {
                     continue;
                 }
