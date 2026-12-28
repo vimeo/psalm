@@ -859,6 +859,7 @@ final class PreloaderList {
         \Psalm\Internal\Codebase\ReceiverPropertyTaints::class,
         \Psalm\Internal\Codebase\ReferenceMapGenerator::class,
         \Psalm\Internal\Codebase\Reflection::class,
+        \Psalm\Internal\Codebase\ReplacedCharacters::class,
         \Psalm\Internal\Codebase\Scanner::class,
         \Psalm\Internal\Codebase\ServerVariableTaints::class,
         \Psalm\Internal\Codebase\ShellCommandTaints::class,

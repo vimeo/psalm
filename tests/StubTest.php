@@ -2539,6 +2539,65 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testBundledStubOfRdKafkaKnowsTheSignaturesOfVersion6(): void
+    {
+        $this->setUpWithStubFile('stubs/extensions/rdkafka.phpstub', '8.4');
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param list<RdKafka\TopicPartition> $partitions */
+                function consume(RdKafka\KafkaConsumer $consumer, RdKafka\Message $message, array $partitions): int
+                {
+                    $consumer->incrementalAssign($partitions);
+                    $consumer->incrementalUnassign($partitions);
+                    $consumer->commitAsync();
+                    $consumer->commitAsync($message);
+                    $consumer->commitAsync($partitions);
+
+                    return $consumer->poll(10) + $consumer->getControllerId(10);
+                }
+
+                function produce(RdKafka\ProducerTopic $topic): void
+                {
+                    $topic->produce(0, 0, null, null, "opaque");
+                    $topic->producev(partition: 0, msgflags: 0, payload: "a", msg_opaque: "opaque");
+                }
+
+                /** @param list<RdKafka\TopicPartition> $partitions */
+                function handle(RdKafka\Producer $producer, RdKafka\Queue $queue, array $partitions): int
+                {
+                    $producer->pausePartitions($partitions);
+                    $producer->resumePartitions($partitions);
+                    $producer->oauthbearerSetToken("token", 1000, "principal");
+                    $queue->consume(10);
+                    $partition = (new RdKafka\TopicPartition("topic", 0))->setOffset(5);
+
+                    return $producer->poll(10) + ($partition->getErr() ?? 0);
+                }
+
+                function describe(RdKafka\KafkaConsumer $consumer, RdKafka\Topic $topic): int
+                {
+                    $count = 0;
+                    foreach ($consumer->getMetadata(false, $topic, timeout_ms: 10)->getTopics() as $metadata) {
+                        $count += $metadata->getPartitions()->count();
+                        foreach ($metadata->getPartitions() as $partition) {
+                            $count += array_sum(iterator_to_array($partition->getReplicas()));
+                        }
+                    }
+
+                    $consumer->getCommittedOffsets(topic_partitions: [], timeout_ms: 10);
+                    echo rd_kafka_err2name($count) ?? count(rd_kafka_get_err_descs());
+
+                    return $count + rd_kafka_thread_cnt();
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testPropertyMapStillOverridesPropertyTypeOfRealSource(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(

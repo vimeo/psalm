@@ -25710,7 +25710,7 @@ final class TaintTest extends TestCase
             'taintTheVariableTheKeyOfAnArrayItemWritesByReference' => [
                 'code' => '<?php
                     $out = [];
-                    $out[(int) preg_match("/(a)/", (string) $_GET["s"], $m)] = $m[1] ?? "";
+                    $out[(int) preg_match("/(.+)/", (string) $_GET["s"], $m)] = $m[1] ?? "";
                     echo implode($out);',
                 'error_message' => 'TaintedHtml',
             ],
@@ -36725,7 +36725,7 @@ final class TaintTest extends TestCase
                     }
 
                     function save(Row $row, string $name): void {
-                        preg_match("/a/", (string) $_GET["x"], $row->$name);
+                        preg_match("/.+/", (string) $_GET["x"], $row->$name);
                     }
 
                     function show(Row $row): void {
@@ -42012,9 +42012,9 @@ final class TaintTest extends TestCase
                     curl_init(rawurlencode((string) $_GET["host"]));',
                 'error_message' => 'TaintedSSRF',
             ],
-            'taintSsrfInHttpBuildQuery' => [
+            'taintSsrfInTheNumericPrefixOfHttpBuildQuery' => [
                 'code' => '<?php // --taint-analysis
-                    file_get_contents(http_build_query(["q" => (string) $_GET["value"]]));',
+                    file_get_contents(http_build_query(["a"], (string) $_GET["value"]));',
                 'error_message' => 'TaintedSSRF',
             ],
             'taintSsrfInFopen' => [
@@ -48390,6 +48390,13 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     function deleteUser(MongoDB\Driver\BulkWrite $bulk) : void {
                         $bulk->delete(["username" => $_GET["username"]]);
+                    }',
+                'error_message' => 'TaintedNosql',
+            ],
+            'taintedNosqlFromMongoBulkWriteCommand' => [
+                'code' => '<?php
+                    function deleteUser(MongoDB\Driver\BulkWriteCommand $bulk) : void {
+                        $bulk->deleteMany("db.users", ["username" => $_GET["username"]]);
                     }',
                 'error_message' => 'TaintedNosql',
             ],
