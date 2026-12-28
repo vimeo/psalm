@@ -674,9 +674,9 @@ abstract class CallAnalyzer
             return;
         }
 
-        foreach ($storage->called_function_like_ids as $function_like_id => $_) {
-            $callee_storage = ObjectHandOffAnalyzer::getCallableStorage($statements_analyzer, $function_like_id);
+        $callees = GlobalAnalyzer::getFunctionLikesCalledBy($statements_analyzer, $storage);
 
+        foreach ($callees as $function_like_id => $callee_storage) {
             if (!$callee_storage instanceof MethodStorage && !$callee_storage instanceof FunctionStorage) {
                 continue;
             }
@@ -689,21 +689,6 @@ abstract class CallAnalyzer
                     ? MethodIdentifier::wrap($function_like_id)
                     : null,
             );
-
-            $nested_storages = GlobalAnalyzer::getFunctionLikesCalledBy($statements_analyzer, $callee_storage);
-
-            foreach ($nested_storages as $nested_storage) {
-                if (!$nested_storage instanceof MethodStorage && !$nested_storage instanceof FunctionStorage) {
-                    continue;
-                }
-
-                self::forgetStaticPropertiesWrittenDirectlyByFunctionLike(
-                    $statements_analyzer,
-                    $context,
-                    $nested_storage,
-                    null,
-                );
-            }
         }
     }
 

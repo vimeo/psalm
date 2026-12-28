@@ -55,7 +55,7 @@ final class GlobalAnalyzer
      * The function-likes each function-like calls by name, transitively
      *
      * @see getFunctionLikesCalledBy()
-     * @var ?WeakMap<FunctionLikeStorage, list<FunctionLikeStorage>>
+     * @var ?WeakMap<FunctionLikeStorage, array<lowercase-string, FunctionLikeStorage>>
      */
     private static ?WeakMap $function_likes_called_by = null;
 
@@ -520,7 +520,7 @@ final class GlobalAnalyzer
     /**
      * The other function-likes that the function-like of $storage calls by name, and those that they do
      *
-     * @return list<FunctionLikeStorage>
+     * @return array<lowercase-string, FunctionLikeStorage> keyed by the id used at the call site
      */
     public static function getFunctionLikesCalledBy(
         StatementsAnalyzer $statements_analyzer,
@@ -533,7 +533,7 @@ final class GlobalAnalyzer
         $file_key = $statements_analyzer->getRootFilePath() . "\0" . $statements_analyzer->getFilePath();
 
         if (self::$function_likes_called_by === null || self::$function_likes_file !== $file_key) {
-            /** @var WeakMap<FunctionLikeStorage, list<FunctionLikeStorage>> */
+            /** @var WeakMap<FunctionLikeStorage, array<lowercase-string, FunctionLikeStorage>> */
             self::$function_likes_called_by = new WeakMap();
             self::$function_likes_file = $file_key;
         }
@@ -554,9 +554,14 @@ final class GlobalAnalyzer
             foreach (array_pop($queue)->called_function_like_ids as $function_like_id => $_) {
                 $callee_storage = self::getCalleeStorage($codebase, $statements_analyzer, $function_like_id);
 
-                if ($callee_storage !== null && !isset($seen[$callee_storage])) {
+                if ($callee_storage === null || $callee_storage === $storage) {
+                    continue;
+                }
+
+                // Inherited methods share a body, but static:: can name a different class at each call.
+                $callee_storages[$function_like_id] = $callee_storage;
+                if (!isset($seen[$callee_storage])) {
                     $seen[$callee_storage] = true;
-                    $callee_storages[] = $callee_storage;
                     $queue[] = $callee_storage;
                 }
             }
