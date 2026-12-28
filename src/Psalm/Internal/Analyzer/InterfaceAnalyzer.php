@@ -184,6 +184,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
         );
 
         $interface_context = new Context($this->getFQCLN());
+        $interface_context->in_cli_only_class = $class_context->in_cli_only_class;
 
         AttributesAnalyzer::analyze(
             $this,
