@@ -1493,7 +1493,9 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         }
 
         foreach ($context->vars_in_scope as $var_id => $type) {
-            if (str_starts_with($var_id, Context::PHP_EXTENSION_VAR_ID_PREFIX)) {
+            if (str_starts_with($var_id, Context::PHP_EXTENSION_VAR_ID_PREFIX)
+                || str_starts_with($var_id, Context::PHP_CONSTANT_VAR_ID_PREFIX)
+            ) {
                 $use_context->vars_in_scope[$var_id] = $type;
             }
         }

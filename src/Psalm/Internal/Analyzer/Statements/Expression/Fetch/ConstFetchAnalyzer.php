@@ -560,8 +560,7 @@ final class ConstFetchAnalyzer
                 >= $since_php_version_id
             || self::isDeclaredInCode($codebase, $fq_const_name)
             || self::isDeclaredInCode($codebase, $const_name)
-            // a define() of this function
-            || $context->hasVariable($const_name)
+            || ($context->vars_in_scope[Context::PHP_CONSTANT_VAR_ID_PREFIX . $const_name] ?? null)?->isTrue() === true
         ) {
             return;
         }

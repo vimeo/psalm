@@ -486,6 +486,15 @@ final class NativeSymbolAvailabilityTest extends TestCase
                     return \IMAGETYPE_AVIF;
                 }
 
+                // a constant PHP 8.5 does not know
+                function unknown_to_php(): mixed {
+                    if (!defined("OPENSSL_RSA_PSS_SALTLEN_AUTO")) {
+                        define("OPENSSL_RSA_PSS_SALTLEN_AUTO", -2);
+                    }
+
+                    return OPENSSL_RSA_PSS_SALTLEN_AUTO;
+                }
+
                 /** @return \Closure(): int */
                 function in_closure(): \Closure {
                     define("IMAGETYPE_AVIF", 19);
@@ -1329,6 +1338,36 @@ final class NativeSymbolAvailabilityTest extends TestCase
                 . ' IMAGETYPE_SVG is not defined for the analysed PHP version 8.3',
             'error_levels' => [],
             'php_version' => '8.3',
+        ];
+
+        yield 'constantBelowItsVersionDefinedInOneBranch' => [
+            'code' => '<?php
+                function type(bool $define): int {
+                    if ($define) {
+                        define("IMAGETYPE_AVIF", 19);
+                    }
+
+                    return IMAGETYPE_AVIF;
+                }',
+            'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:28 - Constant'
+                . ' IMAGETYPE_AVIF is not defined for the analysed PHP version 8.0',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'constantReadBelowItsVersionWhereItIsNotDefined' => [
+            'code' => '<?php
+                function auto(): mixed {
+                    if (!defined("OPENSSL_RSA_PSS_SALTLEN_AUTO")) {
+                        return OPENSSL_RSA_PSS_SALTLEN_AUTO;
+                    }
+
+                    return null;
+                }',
+            'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Constant'
+                . ' OPENSSL_RSA_PSS_SALTLEN_AUTO is not defined for the analysed PHP version 8.5',
+            'error_levels' => [],
+            'php_version' => '8.5',
         ];
 
         yield 'windowsOnlyConstantBelowItsVersion' => [

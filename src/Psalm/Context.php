@@ -109,6 +109,12 @@ final class Context
     public const PHP_EXTENSION_VAR_ID_PREFIX = 'PHP_EXTENSION ';
 
     /**
+     * The prefix of the pseudo-variables that are true where a native constant newer than the analysed PHP version is
+     * known to be defined: a `defined()` check or a `define()` of it
+     */
+    public const PHP_CONSTANT_VAR_ID_PREFIX = 'PHP_CONSTANT ';
+
+    /**
      * The pseudo-variable through which comparisons of the PHP_SAPI constant and of php_sapi_name() narrow them, so
      * a branch knows the SAPI it runs in (e.g. `if (PHP_SAPI === 'cli')`); it can't clash with a variable name.
      */
@@ -3395,7 +3401,8 @@ final class Context
     public static function isSymbolCheckVarId(string $var_id): bool
     {
         return $var_id === self::PHP_SYMBOL_GUARD_VAR_ID
-            || str_starts_with($var_id, self::PHP_EXTENSION_VAR_ID_PREFIX);
+            || str_starts_with($var_id, self::PHP_EXTENSION_VAR_ID_PREFIX)
+            || str_starts_with($var_id, self::PHP_CONSTANT_VAR_ID_PREFIX);
     }
 
     /**
