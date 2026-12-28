@@ -18985,6 +18985,43 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'untaintedIfTrueAssertionRemovesACustomTaintWhereTheResultIsTrue' => [
+                'code' => '<?php
+                    /** @psalm-taint-source tracking_id */
+                    function getTrackingId(): string {
+                        return "";
+                    }
+
+                    /** @psalm-taint-sink tracking_id $id */
+                    function logTracking(string $id): void {}
+
+                    /** @psalm-assert-untainted-if-true tracking_id $id */
+                    function isAnonymous(string $id): bool {
+                        return $id === "";
+                    }
+
+                    $id = getTrackingId();
+                    if (isAnonymous($id)) {
+                        logTracking($id);
+                    }',
+            ],
+            'untaintedIfTrueAssertionRemovesTheUserSecretTaintWhereTheResultIsTrue' => [
+                'code' => '<?php
+                    /** @psalm-taint-source user_secret */
+                    function getPassword(): string {
+                        return "";
+                    }
+
+                    /** @psalm-assert-untainted-if-true user_secret $password */
+                    function isRedacted(string $password): bool {
+                        return $password === "***";
+                    }
+
+                    $password = getPassword();
+                    if (isRedacted($password)) {
+                        echo $password;
+                    }',
+            ],
             'untaintedIfTrueAssertionIsInheritedByAnOverrideWithATypeAssertion' => [
                 'code' => '<?php
                     interface Validator {
@@ -35419,6 +35456,27 @@ final class TaintTest extends TestCase
                         }
                     }',
                 'error_message' => 'TaintedSql',
+            ],
+            'untaintedIfTrueAssertionOfACustomTaintDoesNotHoldWhereTheResultIsFalse' => [
+                'code' => '<?php
+                    /** @psalm-taint-source tracking_id */
+                    function getTrackingId(): string {
+                        return "";
+                    }
+
+                    /** @psalm-taint-sink tracking_id $id */
+                    function logTracking(string $id): void {}
+
+                    /** @psalm-assert-untainted-if-true tracking_id $id */
+                    function isAnonymous(string $id): bool {
+                        return $id === "";
+                    }
+
+                    $id = getTrackingId();
+                    if (!isAnonymous($id)) {
+                        logTracking($id);
+                    }',
+                'error_message' => 'TaintedCustom',
             ],
             'untaintedIfFalseAssertionDoesNotHoldWhereTheResultIsTrue' => [
                 'code' => '<?php

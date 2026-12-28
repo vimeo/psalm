@@ -6406,6 +6406,57 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'typeAssertionIfTrueIsNegatedWhereTheResultIsFalseWithATaintAssertionOfAnOmittedArgument' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true string $value
+                     * @psalm-assert-untainted-if-true html $label
+                     */
+                    function isText(string|int $value, string $label = ""): bool {
+                        return is_string($value) && $label !== "x";
+                    }
+
+                    /** @var int|string $value */
+                    $omitted = isText($value) ? 0 : $value;
+                    /** @var int|string $value */
+                    $literal = isText($value, "label") ? 0 : $value;',
+                'assertions' => [
+                    '$omitted===' => 'int',
+                    '$literal===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'typeAssertionIfTrueOfAUnionOfMethodsIsNegatedWhereOnlyOneAssertsATaint' => [
+                'code' => '<?php
+                    final class A {
+                        /**
+                         * @psalm-assert-if-true string $value
+                         * @psalm-assert-untainted-if-true html $value
+                         */
+                        public function isText(string|int $value): bool {
+                            return is_string($value);
+                        }
+                    }
+
+                    final class B {
+                        /**
+                         * @psalm-assert-if-true string $value
+                         */
+                        public function isText(string|int $value): bool {
+                            return is_string($value);
+                        }
+                    }
+
+                    $checker = rand(0, 1) ? new A() : new B();
+                    /** @var int|string $value */
+                    $other = $checker->isText($value) ? 0 : $value;',
+                'assertions' => [
+                    '$other===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assertStaticOnUnrelatedClass' => [
                 'code' => '<?php
                     class A {

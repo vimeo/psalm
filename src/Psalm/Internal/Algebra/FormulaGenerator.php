@@ -1528,21 +1528,16 @@ final class FormulaGenerator
             ? [$assertions[1], $assertions[0], $assertions[3], $assertions[2], $assertions[5]]
             : $assertions;
 
-        // the taints of `@psalm-assert-untainted-if-true` don't hold where the call returns false, but they don't make
-        // the type assertions hold there either
-        $failing = array_values(array_filter(
-            $failing,
-            static fn(array $anded): bool => !array_all(
-                $anded,
-                static fn(array $anded_types): bool => array_all($anded_types, AssertionFinder::isOfTaints(...)),
-            ),
-        ));
-
         $clauses = self::getClausesOfAssertions($holding, $conditional_object_id, $creating_object_id);
 
-        // the other side doesn't fail as a whole where one of its tags asserted nothing or only some targets make one
+        // the other side doesn't fail as a whole where one of its type tags asserted nothing or only some targets make
+        // one. The taints of `@psalm-assert-untainted-if-true` don't hold where the call returns false, but they don't
+        // make the type assertions hold there either.
         $failing_clauses = $failing_complete
-            ? self::getClausesOfAssertions($failing, $conditional_object_id, $creating_object_id)
+            ? array_values(array_filter(
+                self::getClausesOfAssertions($failing, $conditional_object_id, $creating_object_id),
+                static fn(Clause $clause): bool => !array_all($clause->possibilities, AssertionFinder::isOfTaints(...)),
+            ))
             : [];
 
         if ($failing_clauses === []) {
