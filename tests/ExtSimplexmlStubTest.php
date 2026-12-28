@@ -42,26 +42,6 @@ final class ExtSimplexmlStubTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
-            'simplexml_import_dom accepts SimpleXMLElement on PHP 7.4' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $xml = simplexml_import_dom(new SimpleXMLElement('<root/>'));
-                    PHP,
-                'assertions' => ['$xml===' => 'SimpleXMLElement|null'],
-                'ignored_issues' => [],
-                'php_version' => '7.4',
-            ],
-            'SimpleXMLElement implements RecursiveIterator on PHP 8.0' => [
-                'code' => <<<'PHP'
-                    <?php
-                    function useRecursiveIterator(RecursiveIterator $xml): void {}
-
-                    useRecursiveIterator(new SimpleXMLElement('<root/>'));
-                    PHP,
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
             'the elements a child class of SimpleXMLElement gives are of that class' => [
                 'code' => <<<'PHP'
                     <?php
@@ -237,6 +217,26 @@ final class ExtSimplexmlStubTest extends TestCase
                         return rand(0, 1) ? $entries->current() : $entries->getChildren();
                     }
                     PHP,
+            ],
+            'simplexml_import_dom accepts SimpleXMLElement on PHP 7.4' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $xml = simplexml_import_dom(new SimpleXMLElement('<root/>'));
+                    PHP,
+                'assertions' => ['$xml===' => 'SimpleXMLElement|null'],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'SimpleXMLElement implements RecursiveIterator on PHP 8.0' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function useRecursiveIterator(RecursiveIterator $xml): void {}
+
+                    useRecursiveIterator(new SimpleXMLElement('<root/>'));
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
         ];
     }
