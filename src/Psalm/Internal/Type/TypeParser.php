@@ -920,23 +920,13 @@ final class TypeParser
             );
         }
 
-        // an imported `@psalm-type Name<T> = ...`
-        if ($purity_params === [] && ($type_aliases[$generic_type] ?? null) instanceof LinkableTypeAlias) {
-            $type_alias = $type_aliases[$generic_type];
+        // a `@psalm-type Name<T> = ...`, of the class or imported
+        if ($purity_params === [] && ($this->type_aliases[$generic_type] ?? null) instanceof LinkableTypeAlias) {
+            $type_alias = $this->type_aliases[$generic_type];
             $alias_type_params = [];
 
             foreach ($parse_tree->children as $child_tree) {
-                $tree_type = self::getTypeFromTree(
-                    $child_tree,
-                    $codebase,
-                    $template_type_map,
-                    $type_aliases,
-                    $from_docblock,
-                );
-
-                $alias_type_params[] = $tree_type instanceof Union
-                    ? $tree_type
-                    : new Union([$tree_type], ['from_docblock' => $from_docblock]);
+                $alias_type_params[] = $this->getUnionFromTree($child_tree);
             }
 
             return new TTypeAlias(

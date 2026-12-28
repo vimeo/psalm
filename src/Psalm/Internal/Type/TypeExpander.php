@@ -839,6 +839,13 @@ final class TypeExpander
             return null;
         }
 
+        // its unfolded type would be kept without its arguments: `Node<T>` imports `Branch<T>`, which names `Node<T>`
+        $storage = $codebase->classlikes->getStorageFor($fq_classlike_name);
+
+        if (($storage->type_aliases[$alias_name]->template_params ?? []) !== []) {
+            return 'it has templates, so it cannot refer to itself';
+        }
+
         if (self::namesStatic($codebase, $fq_classlike_name, $alias_name)) {
             return 'it refers to itself, so it can\'t use static';
         }
