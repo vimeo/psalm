@@ -7,6 +7,7 @@ namespace Psalm\Internal\Codebase;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\Closure as ClosureNode;
+use PhpParser\Node\Name;
 use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
@@ -88,7 +89,7 @@ final class Functions
 
     /**
      * @param non-empty-lowercase-string $function_id
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
      */
     public function getStorage(
         ?StatementsAnalyzer $statements_analyzer,
@@ -112,7 +113,7 @@ final class Functions
      * Like getStorage(), but null for a function without storage
      *
      * @param non-empty-lowercase-string $function_id
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
      */
     public function findStorage(
         ?StatementsAnalyzer $statements_analyzer,
@@ -152,7 +153,10 @@ final class Functions
             return $root_file_storage->functions[$function_id];
         }
 
-        $declaring_file_path = $root_file_storage->declaring_function_ids[$function_id] ?? null;
+        // the root file may not know what a file it includes through a path only analysis tells declares
+        $declaring_file_path = $root_file_storage->declaring_function_ids[$function_id]
+            ?? $checked_file_storage->declaring_function_ids[$function_id]
+            ?? null;
 
         // PHP skips a polyfill in an included file, but only when the analysed version has the function
         if ($this->reflection->hasFunction($function_id)
@@ -220,7 +224,7 @@ final class Functions
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public function addGlobalFunction(string $function_id, FunctionStorage $storage): void
     {
@@ -342,7 +346,7 @@ final class Functions
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public function hasStubbedFunction(string $function_id): bool
     {
@@ -379,7 +383,10 @@ final class Functions
 
         $file_storage = $this->file_storage_provider->get($statements_analyzer->getRootFilePath());
 
-        if (isset($file_storage->declaring_function_ids[$function_id])) {
+        if (isset($file_storage->declaring_function_ids[$function_id])
+            || isset($this->file_storage_provider->get($statements_analyzer->getFilePath())
+                ->declaring_function_ids[$function_id])
+        ) {
             if (InternalCallMapHandler::inCallMap($function_id)) {
                 // findStorage() gives it to the files that include a polyfill
                 $this->reflection->registerFunction($function_id);
@@ -437,6 +444,73 @@ final class Functions
         $namespace = $source->getNamespace();
 
         return ($namespace ? $namespace . '\\' : '') . $function_name;
+    }
+
+    /**
+     * PHP falls back to the global function only for an unqualified name that `use function` doesn't import
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function canBeGlobalFunction(Name $name, StatementsSource $source): bool
+    {
+        return $name->isUnqualified()
+            && !isset($source->getAliases()->functions[strtolower($name->getFirst())]);
+    }
+
+    /**
+     * The function a call of $name calls, whether or not it exists: the function of the namespace or the imported one,
+     * or the global one PHP falls back to. Its name has the casing of the code.
+     *
+     * @return non-empty-string
+     */
+    public function getCalledFunctionName(Name $name, StatementsAnalyzer $statements_analyzer): string
+    {
+        $written_name = $name->toString();
+
+        if ($name->isFullyQualified()) {
+            return $written_name;
+        }
+
+        $function_name = $this->getFullyQualifiedFunctionNameFromString($written_name, $statements_analyzer);
+
+        return $function_name !== $written_name
+            && self::canBeGlobalFunction($name, $statements_analyzer)
+            && !$this->functionExists($statements_analyzer, strtolower($function_name))
+                ? $written_name
+                : $function_name;
+    }
+
+    /**
+     * @return non-empty-lowercase-string
+     */
+    public function getCalledFunctionId(Name $name, StatementsAnalyzer $statements_analyzer): string
+    {
+        return strtolower($this->getCalledFunctionName($name, $statements_analyzer));
+    }
+
+    /**
+     * The one of the global functions that a call of $name calls, if it calls one of them
+     *
+     * @param list<lowercase-string> $function_ids
+     * @return non-empty-lowercase-string|null
+     */
+    public function getCalledFunctionAmong(
+        Name $name,
+        StatementsAnalyzer $statements_analyzer,
+        array $function_ids,
+    ): ?string {
+        $written_name = $name->toLowerString();
+
+        // only an import gives a global function another name: most calls need no resolution
+        if (!in_array($written_name, $function_ids, true)
+            && !isset($statements_analyzer->getAliases()->functions[$written_name])
+        ) {
+            return null;
+        }
+
+        $function_id = $this->getCalledFunctionId($name, $statements_analyzer);
+
+        return in_array($function_id, $function_ids, true) ? $function_id : null;
     }
 
     /**
@@ -620,7 +694,7 @@ final class Functions
             return Capabilities::IO;
         }
 
-        if (($function_id === 'var_export' || $function_id === 'print_r' || $function_id === 'highlight_string')
+        if (in_array($function_id, ['var_export', 'print_r', 'highlight_string'], true)
             // they print, unless they are told to return what they print
             && !(isset($args[1])
                 && (AssertionFinder::isBoolLiteral($args[1]->value, true)
@@ -821,7 +895,7 @@ final class Functions
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {

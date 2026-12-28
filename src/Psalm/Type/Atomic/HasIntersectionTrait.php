@@ -45,6 +45,7 @@ trait HasIntersectionTrait
                     && $extra_type instanceof TTemplateParam
                     && !$extra_type->extra_types)
                     || ($extra_type instanceof TCallableObject && $extra_type->hasSignature())
+                    || ($extra_type instanceof TClosure && $extra_type->params !== null)
                         ? '(' . $extra_type->getId($exact) . ')'
                         : $extra_type->getId($exact),
                 $this->extra_types,
@@ -63,7 +64,8 @@ trait HasIntersectionTrait
             '&',
             array_map(
                 static fn(Atomic $extra_type): string => $extra_type instanceof TCallableObject
-                    ? $extra_type->getKey()
+                    || $extra_type instanceof TClosure
+                    ? '(' . $extra_type->getKey() . ')'
                     : $extra_type->getId(),
                 $this->extra_types,
             ),
@@ -83,7 +85,7 @@ trait HasIntersectionTrait
             return false;
         }
 
-        if (!$other_types) {
+        if ($other_types === []) {
             return true;
         }
 
@@ -127,6 +129,7 @@ trait HasIntersectionTrait
             // a callable-object with a signature is parenthesised as in getIntersectionTypesId()
             $type_strings[] = TypeTokenizer::hasTopLevelOperator($type_string, '|')
                 || (!$use_phpdoc_format && $extra_type instanceof TCallableObject && $extra_type->hasSignature())
+                || (!$use_phpdoc_format && $extra_type instanceof TClosure && $extra_type->params !== null)
                 ? '(' . $type_string . ')'
                 : $type_string;
         }
@@ -167,6 +170,30 @@ trait HasIntersectionTrait
     public function getIntersectionTypes(): array
     {
         return $this->extra_types;
+    }
+
+    /**
+     * The callable this type is intersected with, as in `object{a: int}&callable-object`: one with a signature if any
+     *
+     * @internal
+     */
+    public function getCallableMember(): TCallableObject|TClosure|null
+    {
+        $callable_member = null;
+
+        foreach ($this->extra_types as $extra_type) {
+            if ($extra_type instanceof TClosure
+                || ($extra_type instanceof TCallableObject && $extra_type->callable !== null)
+            ) {
+                return $extra_type;
+            }
+
+            if ($extra_type instanceof TCallableObject) {
+                $callable_member = $extra_type;
+            }
+        }
+
+        return $callable_member;
     }
 
     /**

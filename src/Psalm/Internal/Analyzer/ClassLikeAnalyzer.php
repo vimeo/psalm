@@ -13,16 +13,21 @@ use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\DocComment;
 use Psalm\FileManipulation;
+use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\MixinLookup;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Scanner\DocblockParser;
+use Psalm\Internal\Type\Comparator\LowerBoundProof;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PurityArguments;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateLowerBoundDeclaration;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
@@ -67,8 +72,11 @@ use function count;
 use function end;
 use function explode;
 use function gettype;
+use function implode;
 use function in_array;
+use function preg_match;
 use function str_starts_with;
+use function strlen;
 use function strtolower;
 use function substr;
 
@@ -467,6 +475,33 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Reports a class, interface or trait internal to other code that $user_name extends, implements or uses
+     *
+     * @param array<string> $suppressed_issues
+     */
+    protected static function checkInternalInheritance(
+        ClassLikeStorage $inherited_storage,
+        string $inherited_name,
+        string $user_name,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        if (NamespaceAnalyzer::isWithinAny($user_name, $inherited_storage->internal)) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new InternalClass(
+                $inherited_name . ' is internal to ' . InternalClass::listToPhrase($inherited_storage->internal)
+                    . ' but called from ' . $user_name,
+                $code_location,
+                $inherited_name,
+            ),
+            $suppressed_issues,
+        );
+    }
+
+    /**
      * Reports a static member of the trait $fq_class_name accessed on the trait, and returns whether it is one
      */
     public static function checkTraitMemberAccess(
@@ -497,6 +532,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
      * Whether the storage was built from this declaration. The scanner skips a declaration under a guard it knows
      * to be false (`if (interface_exists(...))` for a missing interface) and takes the class from another one, e.g.
      * in the `else`.
+     *
+     * @psalm-capabilities read-props
      */
     public static function isStorageDeclaration(
         ClassLikeStorage $storage,
@@ -521,6 +558,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     {
         $class_context = new Context($this->fq_class_name);
         $class_context->parent = $this->parent_fq_class_name;
+        // the imported trait methods have this context too, wherever the trait is declared
+        $class_context->in_cli_only_class = CliOutput::isCliOnlyLoaded($this->getCodebase(), $this->fq_class_name);
 
         if (!$global_context) {
             return $class_context;
@@ -692,9 +731,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         ?ClassLikeNameOptions $options = null,
         bool $check_classes = true,
     ): ?bool {
-        if ($options === null) {
-            $options = new ClassLikeNameOptions();
-        }
+        $options ??= new ClassLikeNameOptions();
 
         $codebase = $statements_source->getCodebase();
         if ($fq_class_name === '') {
@@ -930,6 +967,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
     /**
      * Gets the fully-qualified class name from a Name object
+     *
+     * @psalm-capabilities read-props
      */
     public static function getFQCLNFromNameObject(
         PhpParser\Node\Name $class_name,
@@ -1171,6 +1210,11 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         // a property redeclared by a subclass or its trait is the one of the class that had it first, from a trait or
         // not
         foreach ($codebase->classlike_storage_provider->get($appearing_class)->parent_classes as $parent_class) {
+            // a parent that does not exist is reported where the class extends it
+            if (!$codebase->classlike_storage_provider->has($parent_class)) {
+                continue;
+            }
+
             $parent_property = $codebase->properties->findStorage($parent_class . '::$' . $property_name);
 
             if ($parent_property !== null
@@ -1185,18 +1229,31 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Reports the docblock issues found when the class-like was scanned, and the template defaults naming undefined
-     * classes or outside their bounds, which can only be checked once the codebase is populated.
+     * Reports the docblock issues found when the class-like was scanned, and the template defaults and lower bounds
+     * naming undefined classes or outside their bounds, which can only be checked once the codebase is populated.
      *
      * @param array<string> $suppressed_issues
+     * @param array<PhpParser\Node\Stmt\TraitUse> $trait_uses
      */
     protected static function reportDocblockIssues(
         StatementsSource $source,
         ClassLikeStorage $storage,
         array $suppressed_issues,
+        array $trait_uses = [],
     ): void {
+        $trait_use_suppressed_issues = [];
+
+        foreach ($trait_uses as $trait_use) {
+            $trait_use_suppressed_issues[$trait_use->getStartFilePos()]
+                = self::getSuppressedIssuesOfTraitUse($trait_use);
+        }
+
         foreach ($storage->docblock_issues as $docblock_issue) {
-            IssueBuffer::maybeAdd($docblock_issue, $suppressed_issues);
+            IssueBuffer::maybeAdd(
+                $docblock_issue,
+                ($trait_use_suppressed_issues[$docblock_issue->code_location->raw_file_start] ?? [])
+                    + $suppressed_issues,
+            );
         }
 
         $location = $storage->location;
@@ -1217,6 +1274,15 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $storage->template_types ?? [],
             $storage->template_defaults,
             $storage->template_default_locations,
+            $storage->name,
+            $storage->parent_class,
+            $storage->name,
+            $suppressed_issues,
+        );
+
+        TemplateLowerBoundDeclaration::check(
+            $source,
+            $storage,
             $storage->name,
             $storage->parent_class,
             $storage->name,
@@ -1295,7 +1361,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if (!$mixins) {
+        if ($mixins === []) {
             return;
         }
 
@@ -1395,6 +1461,97 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         }
     }
 
+    /**
+     * Renames the class-like where it is declared, and its namespace
+     */
+    protected function migrateDeclaration(Codebase $codebase): void
+    {
+        if (!$codebase->alter_code || $this->class->name === null || !$codebase->classes_to_move) {
+            return;
+        }
+
+        $destination_class = $codebase->classes_to_move[strtolower($this->fq_class_name)] ?? null;
+
+        if ($destination_class !== null) {
+            $source_ns = implode('\\', explode('\\', $this->fq_class_name, -1));
+            $destination_ns = implode('\\', explode('\\', $destination_class, -1));
+
+            if (strtolower($source_ns) !== strtolower($destination_ns)) {
+                if ($this->storage->namespace_name_location) {
+                    $bounds = $this->storage->namespace_name_location->getSelectionBounds();
+
+                    FileManipulationBuffer::add(
+                        $this->getFilePath(),
+                        [$this->getNamespaceMoveManipulation($bounds, $destination_ns)],
+                    );
+                } elseif (!$source_ns) {
+                    $first_statement_pos = $this->getFileAnalyzer()->getFirstStatementOffset();
+
+                    if ($first_statement_pos === -1) {
+                        $first_statement_pos = (int) $this->class->getAttribute('startFilePos');
+                    }
+
+                    FileManipulationBuffer::add($this->getFilePath(), [
+                        new FileManipulation(
+                            $first_statement_pos,
+                            $first_statement_pos,
+                            'namespace ' . $destination_ns . ';' . "\n\n",
+                            true,
+                        ),
+                    ]);
+                }
+            }
+        }
+
+        $codebase->classlikes->handleClassLikeReferenceInMigration(
+            $codebase,
+            $this,
+            $this->class->name,
+            $this->fq_class_name,
+            null,
+        );
+    }
+
+    /**
+     * @param array{0: int, 1: int} $bounds
+     */
+    private function getNamespaceMoveManipulation(array $bounds, string $destination_ns): FileManipulation
+    {
+        if ($destination_ns === '') {
+            $file_path = $this->getFilePath();
+            $codebase = $this->getCodebase();
+
+            foreach ($codebase->getStatementsForFile($file_path) as $stmt) {
+                if (!$stmt instanceof PhpParser\Node\Stmt\Namespace_
+                    || !$stmt->name
+                    || $stmt->name->getStartFilePos() !== $bounds[0]
+                ) {
+                    continue;
+                }
+
+                // the global namespace has no "namespace X;" statement
+                if ($stmt->getAttribute('kind') === PhpParser\Node\Stmt\Namespace_::KIND_SEMICOLON
+                    && preg_match(
+                        '/\G(?:\s|\/\*.*?\*\/|(?:\/\/|#)[^\n]*\n)*;/s',
+                        $codebase->getFileContents($file_path),
+                        $semicolon,
+                        0,
+                        $bounds[1],
+                    ) === 1
+                    && isset($semicolon[0])
+                ) {
+                    return new FileManipulation(
+                        $stmt->getStartFilePos(),
+                        $bounds[1] + strlen($semicolon[0]),
+                        '',
+                    );
+                }
+            }
+        }
+
+        return new FileManipulation($bounds[0], $bounds[1], $destination_ns);
+    }
+
     protected function renameProperty(Codebase $codebase, PhpParser\Node\PropertyItem $prop): void
     {
         $property_id = strtolower($this->fq_class_name) . '::$' . $prop->name->name;
@@ -1411,14 +1568,34 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         }
     }
 
+    /**
+     * The issues the docblock of the `use` statement of a trait suppresses, by offset
+     *
+     * @return array<int, string>
+     */
+    protected static function getSuppressedIssuesOfTraitUse(PhpParser\Node\Stmt\TraitUse $stmt): array
+    {
+        $docblock = $stmt->getDocComment();
+
+        return $docblock !== null
+            ? DocblockParser::getSuppressedIssues(
+                DocComment::parsePreservingLength($docblock, true)->tags['psalm-suppress'] ?? [],
+            )
+            : [];
+    }
+
+    /**
+     * @param array<int, string> $statement_suppressed_issues those of the statement naming the parent
+     */
     protected function checkTemplateParams(
         ClassLikeStorage $parent_storage,
         CodeLocation $code_location,
         int $given_param_count,
+        array $statement_suppressed_issues = [],
     ): void {
         $codebase = $this->getCodebase();
         $storage = $this->storage;
-        $suppressed_issues = $storage->suppressed_issues + $this->getSuppressedIssues();
+        $suppressed_issues = $statement_suppressed_issues + $storage->suppressed_issues + $this->getSuppressedIssues();
 
         $written_type_args = $storage->template_extended_offsets[strtolower($parent_storage->name)] ?? null;
         [$type_args, $purity_args] = PurityArguments::split($written_type_args ?? []);
@@ -1499,7 +1676,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             // a parent template left to its default is checked where the default is declared: any of them
             // when no arguments are written, else a type template past the written type arguments (type
             // templates come first, so $i is its position among them)
-            if (!$template_type->isMixed()
+            if ((!$template_type->isMixed() || isset($parent_storage->type_template_lower_bounds[$template_name]))
                 && !TemplateDefaults::isLeftToBound($extended_type, $template_type)
                 && !(isset($parent_storage->template_defaults[$template_name])
                     && ($given_param_count === 0
@@ -1711,17 +1888,17 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $storage->final,
         );
 
-        $lower_bound = $parent_storage->template_lower_bounds[$template_name] ?? null;
+        $problem = self::getTemplateBoundProblem(
+            $codebase,
+            $parent_storage,
+            $template_name,
+            $parent_storage->name,
+            $storage,
+            $bound,
+            $extended_type,
+        );
 
-        if (!UnionTypeComparator::isContainedBy($codebase, $extended_type, $bound)) {
-            $problem = ' expects type ' . $bound->getId() . ', type ';
-        } elseif ($lower_bound !== null
-            && Capabilities::isPurityType($extended_type)
-            && !Capabilities::allowsAnyOf(Capabilities::fromType($extended_type), $lower_bound)
-        ) {
-            // a purity template with a lower bound: the value must require at least that
-            $problem = ' must include at least ' . Capabilities::toString($lower_bound) . ', ';
-        } else {
+        if ($problem === null) {
             return;
         }
 
@@ -1732,6 +1909,47 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             ),
             $suppressed_issues,
         );
+    }
+
+    /**
+     * What a type argument of a template lacks to be within the bounds of the template, for the message of an issue:
+     * `expects type Animal, type int`
+     *
+     * @param ClassLikeStorage $class_storage the class whose template it is
+     * @param ClassLikeStorage $seen_from the class `static` in the lower bound is
+     */
+    public static function getTemplateBoundProblem(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $template_name,
+        string $defining_class,
+        ClassLikeStorage $seen_from,
+        Union $bound,
+        Union $type_argument,
+    ): ?string {
+        if (!UnionTypeComparator::isContainedBy($codebase, $type_argument, $bound)) {
+            return ' expects type ' . $bound->getId() . ', type ';
+        }
+
+        $required_capabilities = $class_storage->template_lower_bounds[$template_name] ?? null;
+
+        // a purity template with a lower bound: the value must require at least that
+        if ($required_capabilities !== null
+            && Capabilities::isPurityType($type_argument)
+            && !Capabilities::allowsAnyOf(Capabilities::fromType($type_argument), $required_capabilities)
+        ) {
+            return ' must include at least ' . Capabilities::toString($required_capabilities) . ', ';
+        }
+
+        $lower_bound = $codebase->type_template_lower_bounds->getForClass(
+            $defining_class,
+            $template_name,
+            $seen_from,
+        );
+
+        return $lower_bound !== null && !LowerBoundProof::isContainedBy($codebase, $lower_bound, $type_argument)
+            ? ' expects a supertype of ' . $lower_bound->getId() . ', type '
+            : null;
     }
 
     /**

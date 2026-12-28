@@ -1457,8 +1457,8 @@ return array (
   array (
     0 => 'array<string, int>',
     -1 => 'array<array-key, mixed>|bool',
-    'values' => 'array<string, mixed>',
-    'unused=' => 'mixed',
+    'key' => 'array<string, mixed>',
+    'value=' => 'mixed',
     'ttl=' => 'int',
   ),
   'apcu_cache_info' => 
@@ -1519,7 +1519,7 @@ return array (
   array (
     0 => 'array<array-key, mixed>',
     -1 => 'array<array-key, mixed>|bool',
-    'keys' => 'array<array-key, string>',
+    'key' => 'array<array-key, string>',
   ),
   'apcu_fetch' => 
   array (
@@ -1565,8 +1565,8 @@ return array (
   array (
     0 => 'array<array-key, mixed>',
     -1 => 'array<array-key, mixed>|bool',
-    'values' => 'array<array-key, mixed>',
-    'unused=' => 'mixed',
+    'key' => 'array<array-key, mixed>',
+    'value=' => 'mixed',
     'ttl=' => 'int',
   ),
   'apcuiterator::__construct' => 
@@ -6150,7 +6150,7 @@ return array (
     -1 => 'bool',
     'from' => 'string',
     'to' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'cos' => 
   array (
@@ -12606,7 +12606,7 @@ return array (
   array (
     0 => 'string',
     -1 => 'array<array-key, mixed>|string',
-    'input' => 'string',
+    'string' => 'string',
     'mode=' => '3|4',
   ),
   'countable::count' => 
@@ -13920,8 +13920,8 @@ return array (
   'dateperiod::__construct\'2' => 
   array (
     0 => 'void',
-    'iso' => 'string',
-    'options=' => 'int',
+    'start' => 'string',
+    'interval=' => 'int',
     -2 => 'none',
   ),
   'dateperiod::__set_state' => 
@@ -13969,7 +13969,7 @@ return array (
   'datetime::__construct\'1' => 
   array (
     0 => 'void',
-    'time' => 'null|string',
+    'datetime' => 'null|string',
     'timezone' => 'DateTimeZone|null',
     -2 => 'none',
   ),
@@ -15347,7 +15347,7 @@ return array (
   array (
     -1 => 'Directory|false',
     'directory' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'directory::close' => 
   array (
@@ -24742,7 +24742,7 @@ return array (
     -1 => 'array<array-key, mixed>|false',
     'filename' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'file_exists' => 
   array (
@@ -24763,9 +24763,9 @@ return array (
     0 => 'false|int<0, max>',
     -1 => 'false|int',
     'filename' => 'string',
-    'data' => 'array<array-key, string>|resource|string',
+    'data' => 'array<array-key, float|int|stringable-object|string>|float|int|stringable-object|resource|string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'fileatime' => 
   array (
@@ -25191,7 +25191,7 @@ return array (
     'finfo' => 'finfo',
     'string' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'finfo_close' => 
   array (
@@ -25204,7 +25204,7 @@ return array (
     'finfo' => 'finfo',
     'filename' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'finfo_open' => 
   array (
@@ -36192,7 +36192,7 @@ return array (
   array (
     -1 => 'bool',
     'image' => 'GdImage',
-    'font' => 'int',
+    'font' => 'GdFont|int',
     'x' => 'int',
     'y' => 'int',
     'char' => 'string',
@@ -36202,7 +36202,7 @@ return array (
   array (
     -1 => 'bool',
     'image' => 'GdImage',
-    'font' => 'int',
+    'font' => 'GdFont|int',
     'x' => 'int',
     'y' => 'int',
     'char' => 'string',
@@ -36604,12 +36604,12 @@ return array (
   'imagefontheight' => 
   array (
     -1 => 'int',
-    'font' => 'int',
+    'font' => 'GdFont|int',
   ),
   'imagefontwidth' => 
   array (
     -1 => 'int',
-    'font' => 'int',
+    'font' => 'GdFont|int',
   ),
   'imageftbbox' => 
   array (
@@ -36864,7 +36864,7 @@ return array (
   array (
     -1 => 'bool',
     'image' => 'GdImage',
-    'font' => 'int',
+    'font' => 'GdFont|int',
     'x' => 'int',
     'y' => 'int',
     'string' => 'string',
@@ -36874,7 +36874,7 @@ return array (
   array (
     -1 => 'bool',
     'image' => 'GdImage',
-    'font' => 'int',
+    'font' => 'GdFont|int',
     'x' => 'int',
     'y' => 'int',
     'string' => 'string',
@@ -45553,7 +45553,7 @@ return array (
     'string1' => 'string',
     'string2' => 'string',
     'insertion_cost' => 'int',
-    'repetition_cost' => 'int',
+    'replacement_cost' => 'int',
     'deletion_cost' => 'int',
   ),
   'libxml_clear_errors' => 
@@ -58087,7 +58087,7 @@ return array (
   array (
     0 => 'false|resource',
     'directory' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'openlog' => 
@@ -61810,7 +61810,7 @@ return array (
   array (
     -1 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_column' => 'int',
+    'fetchMode' => 'int',
     'colno=' => 'int',
     -2 => 'tentative',
   ),
@@ -61818,7 +61818,7 @@ return array (
   array (
     -1 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_class' => 'int',
+    'fetchMode' => 'int',
     'classname' => 'string',
     'constructorArgs' => 'array<array-key, mixed>',
     -2 => 'tentative',
@@ -61827,7 +61827,7 @@ return array (
   array (
     -1 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_into' => 'int',
+    'fetchMode' => 'int',
     'object' => 'object',
     -2 => 'tentative',
   ),
@@ -66748,7 +66748,7 @@ return array (
     -1 => 'false|int',
     'filename' => 'string',
     'use_include_path=' => 'bool',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'readgzfile' => 
   array (
@@ -73880,7 +73880,7 @@ return array (
   'reflectionmethod::__construct\'1' => 
   array (
     0 => 'void',
-    'class_method' => 'string',
+    'objectOrMethod' => 'string',
     -2 => 'none',
   ),
   'reflectionmethod::__tostring' => 
@@ -74676,7 +74676,7 @@ return array (
   'reflectionproperty::setvalue\'1' => 
   array (
     -1 => 'void',
-    'value' => 'mixed',
+    'objectOrValue' => 'mixed',
     -2 => 'tentative',
   ),
   'reflectionreference::__clone' => 
@@ -74875,7 +74875,7 @@ return array (
     -1 => 'bool',
     'from' => 'string',
     'to' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'rename_function' => 
   array (
@@ -75001,7 +75001,7 @@ return array (
   array (
     -1 => 'bool',
     'directory' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'round' => 
   array (
@@ -76308,7 +76308,7 @@ return array (
     -1 => 'array<array-key, mixed>|false',
     'directory' => 'string',
     'sorting_order=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'sdo_das_changesummary::beginlogging' => 
   array (
@@ -77078,20 +77078,20 @@ return array (
   'session_set_cookie_params\'1' => 
   array (
     -1 => 'bool',
-    'options' => 'array{domain?: null|string, httponly?: bool|null, lifetime?: int|null, path?: null|string, samesite?: null|string, secure?: bool|null}',
+    'lifetime_or_options' => 'array{domain?: null|string, httponly?: bool|null, lifetime?: int|null, path?: null|string, samesite?: null|string, secure?: bool|null}',
   ),
   'session_set_save_handler' => 
   array (
     -1 => 'bool',
     'open' => 'callable[impure](string, string):bool',
     'close=' => 'callable[impure]():bool',
-    'read=' => 'callable[impure](string):string',
+    'read=' => 'callable[impure](string):(false|string)',
     'write=' => 'callable[impure](string, string):bool',
     'destroy=' => 'callable[impure](string):bool',
-    'gc=' => 'callable[impure](string):bool',
+    'gc=' => 'callable[impure](int):(bool|int)',
     'create_sid=' => 'callable[impure]():string',
     'validate_sid=' => 'callable[impure](string):bool',
-    'update_timestamp=' => 'callable[impure](string):bool',
+    'update_timestamp=' => 'callable[impure](string, string):bool',
   ),
   'session_set_save_handler\'1' => 
   array (
@@ -77280,7 +77280,7 @@ return array (
     -1 => 'bool',
     'name' => 'string',
     'value=' => 'string',
-    'options=' => 'array<array-key, mixed>',
+    'expires_or_options=' => 'array<array-key, mixed>',
   ),
   'setleftfill' => 
   array (
@@ -77333,7 +77333,7 @@ return array (
     -1 => 'bool',
     'name' => 'string',
     'value=' => 'string',
-    'options=' => 'array<array-key, mixed>',
+    'expires_or_options=' => 'array<array-key, mixed>',
   ),
   'setrightfill' => 
   array (
@@ -78691,7 +78691,7 @@ return array (
   'socket_get_status' => 
   array (
     -1 => 'array<array-key, mixed>',
-    'stream' => 'Socket',
+    'stream' => 'resource',
   ),
   'socket_getopt' => 
   array (
@@ -78804,7 +78804,7 @@ return array (
   'socket_set_blocking' => 
   array (
     -1 => 'bool',
-    'stream' => 'Socket',
+    'stream' => 'resource',
     'enable' => 'bool',
   ),
   'socket_set_nonblock' => 
@@ -87329,7 +87329,7 @@ return array (
   ),
   'stream_socket_pair' => 
   array (
-    0 => 'array<array-key, resource>|false',
+    0 => 'false|list{resource, resource}',
     -1 => 'array<array-key, mixed>|false',
     'domain' => 'int',
     'type' => 'int',
@@ -87358,7 +87358,7 @@ return array (
     '&w error_code=' => 'int',
     '&w error_message=' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'stream_socket_shutdown' => 
@@ -102528,7 +102528,7 @@ return array (
   array (
     -1 => 'bool',
     'filename' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'unpack' => 
   array (
@@ -107087,7 +107087,7 @@ return array (
   array (
     -1 => 'bool',
     'namespace' => 'string',
-    'options' => 'array<array-key, mixed>',
+    'name' => 'array<array-key, mixed>',
     -2 => 'tentative',
   ),
   'xsltprocessor::setprofiling' => 
@@ -107106,21 +107106,21 @@ return array (
   array (
     0 => 'DOMDocument|false',
     -1 => 'false|object',
-    'document' => 'DOMNode',
+    'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     'returnClass=' => 'null|string',
     -2 => 'tentative',
   ),
   'xsltprocessor::transformtouri' => 
   array (
     -1 => 'int',
-    'document' => 'DOMDocument',
+    'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     'uri' => 'string',
     -2 => 'tentative',
   ),
   'xsltprocessor::transformtoxml' => 
   array (
     -1 => 'false|null|string',
-    'document' => 'DOMDocument',
+    'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     -2 => 'tentative',
   ),
   'yac::__construct' => 

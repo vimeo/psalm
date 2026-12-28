@@ -37,6 +37,7 @@ wrong is where the fix belongs: a missing return type, a missing template, an un
   to the plugin's tracker; the link Psalm prints fills in the issue.
 - No statement named: rerun with `--debug` (it runs on one thread) to see the last file it was working on,
   then `--debug-by-line <file>` to find the statement.
-- Memory: `--memory-limit=4G`.
+- Memory: `--memory-limit=4G`, or `PSALM_MEMORY_LIMIT=4G` in the environment when something else starts Psalm. The
+  limit is per process.
 - Slow: `--no-cache --debug-performance` (short name `--profile`) prints where the time went (`docs/running_psalm/performance.md`).
 - Reduce it to a small repro: [bug-report.md](bug-report.md).

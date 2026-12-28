@@ -48,6 +48,23 @@ final class CallableStringResolver
     }
 
     /**
+     * The class a name stands for in the callback of code of $self_class: `self` and `static` that class (in a trait,
+     * the one using it), `parent` its parent, in any case. Null when there is no such class.
+     *
+     * @psalm-mutation-free
+     */
+    public static function getClassInScope(Codebase $codebase, string $class_name, ?string $self_class): ?string
+    {
+        return match (strtolower($class_name)) {
+            'self', 'static' => $self_class,
+            'parent' => $self_class !== null
+                ? $codebase->classlikes->getStorageFor($self_class)?->parent_class
+                : null,
+            default => $class_name,
+        };
+    }
+
+    /**
      * Resolves a callable string used (passed as a callable or called) at $location, and records the
      * reference to the function or method it names.
      *

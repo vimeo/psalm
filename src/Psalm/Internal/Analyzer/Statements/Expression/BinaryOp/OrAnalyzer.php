@@ -34,6 +34,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_diff_assoc;
 use function array_diff_key;
 use function array_filter;
@@ -82,6 +83,7 @@ final class OrAnalyzer
         $pre_phantom_classes = $context->phantom_classes;
 
         $post_leaving_if_context = null;
+        $if_conditional_scope = null;
 
         $context->calculateClauseNegations();
         $pre_left_clauses = $context->clauses;
@@ -217,19 +219,28 @@ final class OrAnalyzer
 
         $right_context = clone $context;
 
+        if ($if_conditional_scope !== null) {
+            IfConditionalAnalyzer::narrowVarsWhereFalse($statements_analyzer, $if_conditional_scope, $right_context);
+        }
+
         // the classes the right side is only reached for when they exist, and those of checks on the left whose
         // result GuardedClasses doesn't follow, which every check adds (the left context no longer has those of a
         // negated check: they are missing where the left holds)
         $right_context->phantom_classes = [
             ...$pre_phantom_classes,
             ...GuardedClasses::notCheckedIn(
+                $statements_analyzer,
                 array_diff_key($context->phantom_classes + $left_context->phantom_classes, $pre_phantom_classes),
                 $stmt->left,
             ),
-            ...GuardedClasses::unknownWhenResult($stmt->left, false, $codebase),
+            ...GuardedClasses::unknownWhenResult($statements_analyzer, $stmt->left, false),
         ];
 
-        $right_context->phantom_functions += GuardedClasses::functionsWhenResult($stmt->left, false);
+        $right_context->phantom_functions += GuardedClasses::functionsWhenResult(
+            $statements_analyzer,
+            $stmt->left,
+            false,
+        );
 
         // the classes checked with class_exists() on the left are checked after the condition too
         $context->phantom_classes = array_merge($context->phantom_classes, $left_context->phantom_classes);
@@ -245,7 +256,7 @@ final class OrAnalyzer
             );
         }
 
-        if ($negated_type_assertions) {
+        if ($negated_type_assertions !== []) {
             // while in an or, we allow scope to boil over to support
             // statements of the form if ($x === null || $x->foo())
             self::reconcileNegatedLeft(
@@ -494,7 +505,7 @@ final class OrAnalyzer
         $codebase = $statements_analyzer->codebase;
         $right_changed_vars = array_diff_assoc($right_context->parent_remove_vars, $pre_right_remove_vars);
 
-        if ($right_changed_vars) {
+        if ($right_changed_vars !== []) {
             $right_vars_in_scope = $right_context->vars_in_scope;
 
             self::applyClauses(
@@ -531,7 +542,7 @@ final class OrAnalyzer
         $if_body_context->released_references = $left_context->released_references;
 
         if (!$right_context->has_returned) {
-            if ($right_changed_vars) {
+            if ($right_changed_vars !== []) {
                 self::applyClauses(
                     $statements_analyzer,
                     $if_body_context,
@@ -796,11 +807,11 @@ final class OrAnalyzer
 
         unset($new_types[$var_id], $active_new_types[$var_id]);
 
-        if ($parts) {
+        if ($parts !== []) {
             $new_types[$var_id] = $parts;
         }
 
-        if ($active_parts) {
+        if ($active_parts !== []) {
             $active_new_types[$var_id] = $active_parts;
         }
     }
@@ -850,13 +861,10 @@ final class OrAnalyzer
      */
     private static function isInOtherKey(string $var_id, array $keys): bool
     {
-        foreach ($keys as $key => $_) {
-            if (ExpressionIdentifier::dependsOnVar($key, $var_id)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $keys,
+            static fn(mixed $_, string $key): bool => ExpressionIdentifier::dependsOnVar($key, $var_id),
+        );
     }
 
     /**
@@ -912,7 +920,7 @@ final class OrAnalyzer
     {
         $changed_vars = array_diff_key($changed_vars, array_filter($assigned_var_ids));
 
-        if (!$changed_vars) {
+        if ($changed_vars === []) {
             return $clauses;
         }
 
