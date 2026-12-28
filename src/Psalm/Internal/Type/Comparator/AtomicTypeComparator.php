@@ -57,6 +57,7 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeVariable;
+use Psalm\Type\Atomic\TUnknownClassString;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Union;
 
@@ -160,10 +161,21 @@ final class AtomicTypeComparator
                 return $input_type_part instanceof TTemplateParam
                     && self::isTemplateWithinTemplate($codebase, $input_type_part, $container_type_part);
             }
-        } elseif ($container_type_part instanceof TTemplateParamClass && LowerBoundProof::isRunning()) {
-            return $input_type_part instanceof TTemplateParamClass
-                && $input_type_part->param_name === $container_type_part->param_name
-                && $input_type_part->defining_class === $container_type_part->defining_class;
+        } elseif ($container_type_part instanceof TTemplateParamClass) {
+            if (self::isClassStringContainedByLowerBound($codebase, $input_type_part, $container_type_part)) {
+                return true;
+            }
+
+            if (LowerBoundProof::isRunning()) {
+                return $input_type_part instanceof TTemplateParamClass
+                    && (!$container_type_part->is_interface || $input_type_part->is_interface)
+                    && (!$container_type_part->is_enum || $input_type_part->is_enum)
+                    && self::isTemplateWithinTemplate(
+                        $codebase,
+                        $input_type_part->getTemplateParam(),
+                        $container_type_part->getTemplateParam(),
+                    );
+            }
         }
 
         // like key-of<T> (see below): what the properties of a template are is known once the template is
@@ -861,7 +873,14 @@ final class AtomicTypeComparator
                 || $input_type_part instanceof TKeyedArray
                 || $input_type_part instanceof TClassStringMap
             ) {
+                $input_values = null;
+
                 if ($input_type_part instanceof TKeyedArray) {
+                    // each value on its own, as for an array
+                    if (ArrayTypeComparator::holdsAMixedNextToANullOrFalse($input_type_part)) {
+                        $input_values = ArrayTypeComparator::getValues($input_type_part);
+                    }
+
                     $input_type_part = $input_type_part->getGenericArrayType();
                 } elseif ($input_type_part instanceof TClassStringMap) {
                     // the classes of the bound and their objects
@@ -887,15 +906,22 @@ final class AtomicTypeComparator
                         continue;
                     }
 
-                    if (!$input_param->isNever()) {
+                    if ($input_param->isNever()) {
+                        continue;
+                    }
+
+                    // a value that fails for good means the param is not coerced from a mixed in another value
+                    $param_failures_from_mixed = null;
+
+                    foreach ($i === 1 && $input_values !== null ? $input_values : [$input_param] as $input_part) {
                         $array_comparison_result = $atomic_comparison_result ? new TypeComparisonResult() : null;
 
                         if (!UnionTypeComparator::isContainedBy(
                             $codebase,
-                            $input_param,
+                            $input_part,
                             $container_param,
-                            $input_param->ignore_nullable_issues,
-                            $input_param->ignore_falsable_issues,
+                            $input_part->ignore_nullable_issues,
+                            $input_part->ignore_falsable_issues,
                             $array_comparison_result,
                             $allow_interface_equality,
                             $allow_float_int_equality,
@@ -904,8 +930,8 @@ final class AtomicTypeComparator
                                 && $array_comparison_result?->type_coerced === true;
                             $all_failures_from_scalar = $all_failures_from_scalar
                                 && $array_comparison_result?->type_coerced_from_scalar === true;
-                            $some_failure_from_mixed = $some_failure_from_mixed
-                                || $array_comparison_result?->type_coerced_from_mixed === true;
+                            $param_failures_from_mixed = $param_failures_from_mixed !== false
+                                && $array_comparison_result?->type_coerced_from_mixed === true;
                             $all_types_contain = false;
                         } else {
                             if ($atomic_comparison_result && $array_comparison_result) {
@@ -915,6 +941,8 @@ final class AtomicTypeComparator
                             }
                         }
                     }
+
+                    $some_failure_from_mixed = $some_failure_from_mixed || $param_failures_from_mixed === true;
                 }
                 if ($atomic_comparison_result && !$all_types_contain) {
                     // A coercible parameter must not hide a hard mismatch in another parameter.
@@ -1936,11 +1964,15 @@ final class AtomicTypeComparator
     /**
      * A list has every key below the highest it has, so it can only be identical to a shape that allows all the
      * keys below the highest int key the shape requires (`array{0: int, 2: int}` is not a list).
+     *
+     * @param bool $for_coercion whether the items the list declares are already compared, and the type of its other
+     *                           items may also be coerced to the one the shape declares
      */
     public static function listCanHaveTheRequiredKeysOf(
         Codebase $codebase,
         TKeyedArray $list,
         TKeyedArray $other,
+        bool $for_coercion = false,
     ): bool {
         if (!$list->is_list) {
             return true;
@@ -1974,13 +2006,28 @@ final class AtomicTypeComparator
             }
 
             if ($list_item !== null
+                && !($for_coercion && isset($list->properties[$key]))
                 && !UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $list_item, $other_item)
+                && !($for_coercion && self::canBeCoerced($codebase, $list_item, $other_item))
             ) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    private static function canBeCoerced(Codebase $codebase, Union $input, Union $container): bool
+    {
+        $comparison_result = new TypeComparisonResult();
+
+        return UnionTypeComparator::isContainedBy(
+            $codebase,
+            $input,
+            $container,
+            union_comparison_result: $comparison_result,
+        )
+            || $comparison_result->type_coerced === true;
     }
 
     private static function canShapeBeIdenticalToArray(
@@ -2183,6 +2230,66 @@ final class AtomicTypeComparator
         }
 
         return true;
+    }
+
+    /**
+     * Whether a class-string input is within the class-string of a template via its lower bound
+     * (`class-string<Cat>` fits `class-string<T>` when `@template T super Cat`)
+     */
+    private static function isClassStringContainedByLowerBound(
+        Codebase $codebase,
+        Atomic $input_type_part,
+        TTemplateParamClass $container_type_part,
+    ): bool {
+        if ($codebase->type_template_lower_bounds->get(
+            $container_type_part->defining_class,
+            $container_type_part->param_name,
+        ) === null) {
+            return false;
+        }
+
+        $template = $container_type_part->getTemplateParam();
+
+        if ($input_type_part instanceof TLiteralClassString) {
+            if (($container_type_part->is_interface && !$codebase->classlikes->interfaceExists($input_type_part->value))
+                || ($container_type_part->is_enum && !$codebase->classlikes->enumExists($input_type_part->value))
+            ) {
+                return false;
+            }
+
+            return self::isContainedByLowerBound($codebase, new TNamedObject($input_type_part->value), $template);
+        }
+
+        if ($input_type_part instanceof TDependentGetClass) {
+            if ($container_type_part->is_interface || $container_type_part->is_enum) {
+                return false;
+            }
+
+            return array_all(
+                $input_type_part->as_type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => self::isContainedByLowerBound($codebase, $atomic, $template),
+            );
+        }
+
+        if ($input_type_part instanceof TClassString) {
+            if (($container_type_part->is_interface && !$input_type_part->is_interface)
+                || ($container_type_part->is_enum && !$input_type_part->is_enum)
+            ) {
+                return false;
+            }
+
+            if ($input_type_part instanceof TTemplateParamClass) {
+                $input_object = $input_type_part->getTemplateParam();
+            } elseif ($input_type_part instanceof TUnknownClassString) {
+                $input_object = $input_type_part->as_unknown_type ?? new TObject();
+            } else {
+                $input_object = $input_type_part->as_type ?? new TObject();
+            }
+
+            return self::isContainedByLowerBound($codebase, $input_object, $template);
+        }
+
+        return false;
     }
 
     /**

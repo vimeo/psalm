@@ -62,6 +62,7 @@ use function array_map;
 use function array_values;
 use function class_exists;
 use function constant;
+use function in_array;
 use function interface_exists;
 use function is_array;
 use function is_int;
@@ -413,7 +414,7 @@ final readonly class ConstantFlags
 
         foreach ($node->getSubNodeNames() as $sub_node_name) {
             /** @var mixed $sub_node */
-            $sub_node = $node->$sub_node_name;
+            $sub_node = $node->{$sub_node_name};
 
             /** @var mixed $child */
             foreach (is_array($sub_node) ? $sub_node : [$sub_node] as $child) {
@@ -624,7 +625,7 @@ final readonly class ConstantFlags
 
         $scope = $fetch->class->toLowerString();
 
-        if ($scope === 'self' || $scope === 'static' || $scope === 'parent') {
+        if (in_array($scope, ['self', 'static', 'parent'], true)) {
             $self = $this->self !== null ? $this->getClass($this->self) : null;
             $class = match ($scope) {
                 'self' => $self,

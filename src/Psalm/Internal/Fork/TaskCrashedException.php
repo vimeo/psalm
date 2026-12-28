@@ -23,9 +23,10 @@ use const PHP_EOL;
 final class TaskCrashedException extends RuntimeException
 {
     /**
+     * @param ?string $path null when the worker was on no file
      * @psalm-mutation-free
      */
-    private function __construct(public readonly string $path, string $message, Throwable $previous)
+    private function __construct(public readonly ?string $path, string $message, Throwable $previous)
     {
         parent::__construct($message, 0, $previous);
     }
@@ -88,6 +89,23 @@ final class TaskCrashedException extends RuntimeException
             $path,
             'Psalm crashed on ' . Config::getInstance()->shortenFileName($path) . PHP_EOL
                 . 'The worker process died: out of memory, a segfault or a signal.' . PHP_EOL
+                . $throwable::class . ': ' . $throwable->getMessage(),
+            $throwable,
+        );
+    }
+
+    /**
+     * The worker is gone, but not because of a file: it died between two files, or before or after all of them
+     */
+    public static function idleWorkerLost(?string $last_path, Throwable $throwable): self
+    {
+        return new self(
+            null,
+            'Psalm crashed' . PHP_EOL
+                . 'A worker process died while it was on no file: out of memory, a segfault or a signal.' . PHP_EOL
+                . ($last_path === null
+                    ? ''
+                    : 'The last file it finished is ' . Config::getInstance()->shortenFileName($last_path) . PHP_EOL)
                 . $throwable::class . ': ' . $throwable->getMessage(),
             $throwable,
         );

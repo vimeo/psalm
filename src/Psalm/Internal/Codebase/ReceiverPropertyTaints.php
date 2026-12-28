@@ -39,6 +39,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
 use function array_all;
+use function array_any;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_intersect_key;
@@ -1015,17 +1016,14 @@ final class ReceiverPropertyTaints
      */
     private static function isPropertyBag(Codebase $codebase, ClassLikeStorage $class_storage, string $property): bool
     {
-        foreach ([
-            $class_storage,
-            ...self::getAncestors($codebase, $class_storage),
-            ...self::getSubclasses($codebase, $class_storage),
-        ] as $storage) {
-            if ($storage->taint_property_bag === $property) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            [
+                $class_storage,
+                ...self::getAncestors($codebase, $class_storage),
+                ...self::getSubclasses($codebase, $class_storage),
+            ],
+            static fn(ClassLikeStorage $storage): bool => $storage->taint_property_bag === $property,
+        );
     }
 
     /**
@@ -1574,13 +1572,10 @@ final class ReceiverPropertyTaints
             return true;
         }
 
-        foreach ([$class_storage, ...$ancestors] as $storage) {
-            if (self::hasPropertyTag($storage, $prop_name)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            [$class_storage, ...$ancestors],
+            static fn(ClassLikeStorage $storage): bool => self::hasPropertyTag($storage, $prop_name),
+        );
     }
 
     /**
@@ -1609,13 +1604,11 @@ final class ReceiverPropertyTaints
      */
     private static function isDeclared(ClassLikeStorage $class_storage, array $ancestors, string $prop_name): bool
     {
-        foreach ([$class_storage, ...$ancestors] as $storage) {
-            if (isset($storage->properties[$prop_name]) && !$storage->properties[$prop_name]->is_static) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            [$class_storage, ...$ancestors],
+            static fn(ClassLikeStorage $storage): bool => isset($storage->properties[$prop_name])
+                && !$storage->properties[$prop_name]->is_static,
+        );
     }
 
     /**
