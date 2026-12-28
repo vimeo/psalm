@@ -1772,6 +1772,9 @@ final class MethodCallReturnTypeFetcher
 
     /**
      * The return type of a called method with its templates replaced by what the call binds them to
+     *
+     * @param ?string $static_class the class `static` stands for, if not the one of $method_id: `parent::of()` is
+     *                              looked up in the parent class, for an object of the caller's
      */
     public static function getCallReturnType(
         StatementsAnalyzer $statements_analyzer,
@@ -1781,6 +1784,7 @@ final class MethodCallReturnTypeFetcher
         MethodIdentifier $method_id,
         ?FunctionLikeStorage $overload = null,
         ?ClassLikeStorage $static_call_class_storage = null,
+        ?string $static_class = null,
     ): Union {
         return self::replaceTemplateTypes(
             ReturnTypeVariables::open(
@@ -1789,6 +1793,7 @@ final class MethodCallReturnTypeFetcher
                 $overload ?? $method_id,
                 $return_type_candidate,
                 $template_result,
+                $static_class ?? $method_id->fq_class_name,
             ),
             $template_result,
             $method_id,
