@@ -1349,6 +1349,10 @@ final class TemplateInferredTypeReplacer
         TTemplateKeyOf|TTemplateValueOf $atomic_type,
         Union $template_type,
     ): ?Atomic {
+        if ($template_type->isNever()) {
+            return new TNever(true);
+        }
+
         // the template stands for a template of a callable type: `key-of<T>` with `T` of a callable type opened or
         // renamed, which is the template under its bound
         $template = $template_type->isSingleAtomic() ? $template_type->getSingleAtomic() : null;
