@@ -18647,8 +18647,10 @@ final class PropertyTypeTest extends TestCase
                     abstract class Counter {
                         abstract public int $initial { set; }
 
+                        public int $value;
+
                         public function __construct() {
-                            echo $this->initial;
+                            $this->value = $this->initial;
                         }
                     }',
                 'error_message' => 'UninitializedProperty',
