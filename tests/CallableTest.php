@@ -14421,6 +14421,28 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
             ],
+            'callableObjectWithTheSignatureOfAClosureIsCoercedToIt' => [
+                'code' => '<?php
+                    /** @param Closure(string): int $closure */
+                    function takesClosure(Closure $closure): void {}
+
+                    /** @param callable-object(string): int $object */
+                    function f(object $object): void {
+                        takesClosure($object);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'callableObjectWithAnotherSignatureIsNotCoercedToAClosure' => [
+                'code' => '<?php
+                    /** @param Closure(string): int $closure */
+                    function takesClosure(Closure $closure): void {}
+
+                    /** @param callable-object(int, int): string $object */
+                    function f(object $object): void {
+                        takesClosure($object);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
             'objectShapeIsNotAClosure' => [
                 'code' => '<?php
                     function takesClosure(Closure $closure): void {}
