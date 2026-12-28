@@ -2178,6 +2178,13 @@ final class AtomicTypeComparator
         Atomic $input_type_part,
         TTemplateParamClass $container_type_part,
     ): bool {
+        if ($codebase->type_template_lower_bounds->get(
+            $container_type_part->defining_class,
+            $container_type_part->param_name,
+        ) === null) {
+            return false;
+        }
+
         $template = $container_type_part->getTemplateParam();
 
         if ($input_type_part instanceof TLiteralClassString) {
@@ -2193,10 +2200,6 @@ final class AtomicTypeComparator
         if ($input_type_part instanceof TDependentGetClass) {
             if ($container_type_part->is_interface || $container_type_part->is_enum) {
                 return false;
-            }
-
-            if ($input_type_part->as_type->isMixed()) {
-                return self::isContainedByLowerBound($codebase, new TObject(), $template);
             }
 
             return array_all(
