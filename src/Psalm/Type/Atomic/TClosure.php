@@ -94,7 +94,48 @@ final class TClosure extends TNamedObject
     {
         $key = $this->getSignatureKey();
 
-        return $this->callable_id === null ? $key : $key . '#' . $this->callable_id;
+        if ($this->callable_id !== null) {
+            $key .= '#' . $this->callable_id;
+        }
+
+        // parenthesised so that the intersection doesn't read as part of the return type
+        return $include_extra && $this->extra_types
+            ? '(' . $key . ')&' . $this->getIntersectionTypesKey()
+            : $key;
+    }
+
+    #[Override]
+    public function getId(bool $exact = true): string
+    {
+        return $this->params !== null && $this->extra_types
+            ? '(' . $this->getSignatureId($exact) . ')' . $this->getIntersectionTypesId($exact)
+            : $this->getSignatureId($exact) . $this->getIntersectionTypesId($exact);
+    }
+
+    /**
+     * @param  array<lowercase-string, string> $aliased_classes
+     */
+    #[Override]
+    public function toNamespacedString(
+        ?string $namespace,
+        array $aliased_classes,
+        ?string $this_class,
+        bool $use_phpdoc_format,
+    ): string {
+        $type_string = $use_phpdoc_format
+            ? $this->getNamespacedName($namespace, $aliased_classes, $this_class)
+            : $this->toNamespacedSignature($namespace, $aliased_classes, $this_class, true);
+        $intersection_types = $this->getNamespacedIntersectionTypes(
+            $namespace,
+            $aliased_classes,
+            $this_class,
+            $use_phpdoc_format,
+        );
+
+        // the PHPDoc format has no signatures
+        return !$use_phpdoc_format && $this->params !== null && $intersection_types
+            ? '(' . $type_string . ')' . $intersection_types
+            : $type_string . $intersection_types;
     }
 
     #[Override]
@@ -135,14 +176,11 @@ final class TClosure extends TNamedObject
             && $this->canExpressIntersectionTypesInPhp($analysis_php_version_id);
     }
 
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithArgTypes(
         TemplateResult $template_result,
         ?Codebase $codebase,
-    ): self {
+    ): static {
         $replaced = $this->replaceCallableTemplateTypesWithArgTypes($template_result, $codebase);
         $intersection = $this->replaceIntersectionTemplateTypesWithArgTypes($template_result, $codebase);
         if (!$replaced && $intersection === null) {
@@ -164,9 +202,6 @@ final class TClosure extends TNamedObject
         );
     }
 
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithStandins(
         TemplateResult $template_result,
@@ -179,7 +214,7 @@ final class TClosure extends TNamedObject
         bool $replace = true,
         bool $add_lower_bound = false,
         int $depth = 0,
-    ): self {
+    ): static {
         $replaced = $this->replaceCallableTemplateTypesWithStandins(
             $template_result,
             $codebase,

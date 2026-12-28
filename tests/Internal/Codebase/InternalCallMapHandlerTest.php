@@ -48,9 +48,10 @@ use function json_encode;
 use function method_exists;
 use function preg_match;
 use function print_r;
+use function str_contains;
 use function str_ends_with;
+use function str_starts_with;
 use function strcmp;
-use function strncmp;
 use function strpos;
 use function substr;
 use function version_compare;
@@ -295,6 +296,45 @@ final class InternalCallMapHandlerTest extends TestCase
                     $this->assertContains($name, $names, $function_id . ': ' . $annotation);
                 }
             }
+        }
+    }
+
+    /**
+     * Without the extension, which has no stub, no code can name the class
+     */
+    public function testXsltProcessorTransformsAnyDocumentObject(): void
+    {
+        /** @var array<string, array<string, array<string>>> $call_maps */
+        $call_maps = [
+            '7.0' => require dirname(__DIR__, 3) . '/dictionaries/CallMap_70.php',
+            '8.0' => require dirname(__DIR__, 3) . '/dictionaries/CallMap_80.php',
+            '8.5' => require dirname(__DIR__, 3) . '/dictionaries/CallMap_85.php',
+        ];
+
+        foreach ($call_maps as $version => $call_map) {
+            foreach (['transformtodoc', 'transformtouri', 'transformtoxml'] as $method) {
+                $signature = $call_map['xsltprocessor::' . $method];
+                $document = $signature['document'] ?? $signature['doc'] ?? null;
+
+                $this->assertSame('DOMNode|Dom\\Node|SimpleXMLElement', $document, "$method with PHP $version");
+            }
+        }
+    }
+
+    /**
+     * Without the extension, which has no stub, no code can name the class
+     */
+    public function testMethodsOfFinfoTakeANullContextSincePhp80(): void
+    {
+        /** @var array<string, array<string, array<string>>> $call_maps */
+        $call_maps = [
+            'resource' => require dirname(__DIR__, 3) . '/dictionaries/CallMap_74.php',
+            'null|resource' => require dirname(__DIR__, 3) . '/dictionaries/CallMap_80.php',
+        ];
+
+        foreach ($call_maps as $context => $call_map) {
+            $this->assertSame($context, $call_map['finfo::buffer']['context='] ?? null);
+            $this->assertSame($context, $call_map['finfo::file']['context='] ?? null);
         }
     }
 
@@ -571,7 +611,7 @@ final class InternalCallMapHandlerTest extends TestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     private function isIgnored(string $functionName): bool
     {
@@ -589,7 +629,7 @@ final class InternalCallMapHandlerTest extends TestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     private function isReturnTypeOnlyIgnored(string $functionName): bool
     {
@@ -607,7 +647,7 @@ final class InternalCallMapHandlerTest extends TestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     private function isUnreflectableIgnored(string $functionName): bool
     {
@@ -721,7 +761,7 @@ final class InternalCallMapHandlerTest extends TestCase
     private function getReflectionFunction(string $functionName): ?ReflectionFunctionAbstract
     {
         try {
-            if (strpos($functionName, '::') !== false) {
+            if (str_contains($functionName, '::')) {
                 if (PHP_VERSION_ID < 8_03_00) {
                     return new ReflectionMethod($functionName);
                 }
@@ -761,13 +801,13 @@ final class InternalCallMapHandlerTest extends TestCase
             ];
 
             do {
-                if (strncmp($normalizedKey, '...', 3) === 0) {
+                if (str_starts_with($normalizedKey, '...')) {
                     $normalizedEntry['variadic'] = true;
                     $normalizedKey = substr($normalizedKey, 3);
                     continue;
                 }
 
-                if (strncmp($normalizedKey, '&', 1) === 0) {
+                if (str_starts_with($normalizedKey, '&')) {
                     $normalizedEntry['byRef'] = true;
                     $normalizedKey = substr($normalizedKey, 1);
                     continue;
@@ -779,7 +819,7 @@ final class InternalCallMapHandlerTest extends TestCase
             if ($normalizedEntry['byRef']) {
                 $parts = explode(' ', $normalizedKey, 2);
                 if (count($parts) === 2) {
-                    if (!($parts[0] === 'rw' || $parts[0] === 'w' || $parts[0] === 'r')) {
+                    if (!in_array($parts[0], ['rw', 'w', 'r'], true)) {
                         throw new InvalidArgumentException('Invalid refMode: '.$parts[0]);
                     }
                     $normalizedEntry['refMode'] = $parts[0];

@@ -281,6 +281,21 @@ final class AtomicIdTest extends TestCase
         $atomic->getId();
     }
 
+    public function testATypeHasNoNativeDeclarationByDefault(): void
+    {
+        $atomic = new /** @psalm-immutable */ class extends Atomic {
+            /** @psalm-pure */
+            #[Override]
+            public function getKey(bool $include_extra = true): string
+            {
+                return 'foo';
+            }
+        };
+
+        $this->assertNull($atomic->toPhpString(null, [], null, 8_05_00));
+        $this->assertFalse($atomic->canBeFullyExpressedInPhp(8_05_00));
+    }
+
     public function testIdIsDeclaredWithTheKey(): void
     {
         $files = glob(__DIR__ . '/../../src/Psalm/Type/Atomic/*.php');

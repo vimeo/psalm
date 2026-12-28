@@ -481,6 +481,20 @@ final class DeprecatedAnnotationTest extends TestCase
                         return $d->foo + $d->foo + $d->{"foo"};
                     }',
             ],
+            'suppressDeprecatedTraitOnTheTraitUsingIt' => [
+                'code' => '<?php
+                    /** @deprecated */
+                    trait OldT {}
+
+                    /** @psalm-suppress DeprecatedTrait */
+                    trait T {
+                        use OldT;
+                    }
+
+                    class C {
+                        use T;
+                    }',
+            ],
             'deprecatedPropertyUsedByItsOwnHooks' => [
                 'code' => '<?php
                     final class ShortSet {
@@ -610,6 +624,25 @@ final class DeprecatedAnnotationTest extends TestCase
 
                     Foo::barBar();',
                 'error_message' => 'DeprecatedMethod',
+            ],
+            'deprecatedReadPreferenceHedgeMethod' => [
+                'code' => '<?php
+                    $manager = new MongoDB\Driver\Manager("mongodb://localhost:27017");
+                    $manager->getReadPreference()->getHedge();',
+                'error_message' => 'DeprecatedMethod',
+            ],
+            'deprecatedReadPreferenceHedgeProperty' => [
+                'code' => '<?php
+                    $manager = new MongoDB\Driver\Manager("mongodb://localhost:27017");
+                    $hedge = $manager->getReadPreference()->hedge;',
+                'error_message' => 'DeprecatedProperty',
+            ],
+            'deprecatedInheritedMethodIsNamedForTheDeclaringClass' => [
+                'code' => '<?php
+                    class MyConnection extends \AMQPConnection {}
+
+                    (new MyConnection())->getTimeout();',
+                'error_message' => 'AMQPConnection::getTimeout',
             ],
             'deprecatedCloneMethodWithCall' => [
                 'code' => '<?php

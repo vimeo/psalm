@@ -650,6 +650,14 @@ final class ToStringTest extends TestCase
                     }',
                 'error_message' => 'InvalidToString',
             ],
+            'invalidToStringReturnTypeWithInvalidReturnTypeSuppressed' => [
+                'code' => '<?php
+                    class A {
+                        function __toString(): void { }
+                    }',
+                'error_message' => 'InvalidToString',
+                'error_levels' => ['InvalidReturnType'],
+            ],
             'invalidInferredToStringReturnType' => [
                 'code' => '<?php
                     class A {
