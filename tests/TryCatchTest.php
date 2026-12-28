@@ -4862,6 +4862,109 @@ final class TryCatchTest extends TestCase
                     PHP,
                 'error_message' => 'TypeDoesNotContainType',
             ],
+            'aCheckOfAMethodCallGivenAnArgumentInTheTryIsNotTrustedAfterACatchThatGoesOn' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+                    }
+
+                    function mayThrow(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(Translations $t): string {
+                        try {
+                            mayThrow();
+                            if ($t->get("en") === null) {
+                                return "";
+                            }
+                        } catch (Exception $e) {
+                        }
+
+                        return $t->get("en");
+                    }',
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:27:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'aCheckOfAMethodCallGivenAVariableInTheTryIsNotTrustedAfterACatchThatGoesOn' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+                    }
+
+                    function mayThrow(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(Translations $t, string $k): string {
+                        try {
+                            mayThrow();
+                            if ($t->get($k) === null) {
+                                return "";
+                            }
+                        } catch (Exception $e) {
+                        }
+
+                        return $t->get($k);
+                    }',
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:27:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'aCheckOfAMethodCallGivenAnArgumentReassignedInTheTryIsNotTrustedInTheCatch' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+                    }
+
+                    function mayThrow(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function g(Translations $t, string $k): string {
+                        if ($t->get($k) === null) {
+                            return "";
+                        }
+                        try {
+                            $k = "other";
+                            mayThrow();
+                            if ($t->get($k) === null) {
+                                return "";
+                            }
+                        } catch (Exception $e) {
+                            return $t->get($k);
+                        }
+                        return "";
+                    }',
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:29:36',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'catchSeesAVariableAssignedInABranchThatCallsAndReturns' => [
                 'code' => <<<'PHP'
                     <?php
