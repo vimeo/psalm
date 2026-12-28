@@ -32049,6 +32049,18 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedItemOfAGlobalOfAnotherFileReadByReference' => [
+                'code' => '<?php
+                    function init(): void {
+                        global $config;
+                        $config["user"] = (string) $_GET["user"];
+                    }
+
+                    /** @psalm-suppress UndefinedGlobalVariable, MixedArrayAccess */
+                    $user = &$config["user"];
+                    echo (string) $user;',
+                'error_message' => 'TaintedHtml',
+            ],
             'sessionItemEscapedForAnotherReader' => [
                 'code' => '<?php
                     function remember(): void {
