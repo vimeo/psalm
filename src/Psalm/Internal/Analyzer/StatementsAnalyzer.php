@@ -2545,7 +2545,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $template_types = $this->getTemplateTypeMap() ?? [];
 
         $source = $this->source;
-        while ($source instanceof FunctionLikeAnalyzer) {
+        while ($source instanceof FunctionLikeAnalyzer || $source instanceof self) {
             $source = $source->getSource();
         }
 
