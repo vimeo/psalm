@@ -2671,6 +2671,59 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame(2, $analysis->getExitCode(), $output);
     }
 
+    /**
+     * PHP 8 makes every exception `Stringable`, which reflection reports for an older analysed version too
+     */
+    public function testAPolyfilledStringableAsksNothingOfTheExceptionsOfAProject(): void
+    {
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndPolyfilledStringable_');
+
+        try {
+            mkdir($project_dir . '/src');
+            file_put_contents(
+                $project_dir . '/psalm.xml',
+                '<?xml version="1.0"?>'
+                    . '<psalm errorLevel="1" autoloader="autoload.php" runTaintAnalysis="false" findUnusedCode="false">'
+                    . '<projectFiles><directory name="src"/></projectFiles></psalm>',
+            );
+            file_put_contents(
+                $project_dir . '/autoload.php',
+                "<?php\n"
+                    . "\$loader = new \\Composer\\Autoload\\ClassLoader(__DIR__);\n"
+                    . "\$loader->addClassMap(['Stringable' => __DIR__ . '/Stringable.php']);\n"
+                    . "\$loader->register(true);\n",
+            );
+            file_put_contents(
+                $project_dir . '/Stringable.php',
+                '<?php interface Stringable { /** @return string */ public function __toString(); }',
+            );
+            file_put_contents(
+                $project_dir . '/src/a.php',
+                '<?php final class Failure extends RuntimeException {}',
+            );
+
+            $analysis = self::newProcess(
+                [
+                    PHP_BINARY,
+                    $this->psalm,
+                    '--no-cache',
+                    '--no-progress',
+                    '--php-version=7.4',
+                    '--output-format=json',
+                ],
+                $project_dir,
+                self::agentEnvVarsToUnset(),
+            );
+            $analysis->run();
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $output = $analysis->getOutput() . $analysis->getErrorOutput();
+        $this->assertSame([], json_decode($analysis->getOutput(), true, 512, JSON_THROW_ON_ERROR), $output);
+        $this->assertSame(0, $analysis->getExitCode(), $output);
+    }
+
     /*
     public function testPsalmDiff(): void
     {

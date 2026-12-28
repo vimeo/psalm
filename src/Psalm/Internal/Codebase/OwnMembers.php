@@ -9,6 +9,8 @@ use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type\Union;
 
+use function array_intersect_key;
+
 /**
  * What the scan and the plugins gave a class-like of the members it also inherits. The populator gives them back before
  * it populates the class-like again: a stub may since have changed what it inherits.
@@ -30,7 +32,6 @@ final class OwnMembers
      * @param array<string, array<string>> $overridden_property_ids
      * @param array<string, Union> $pseudo_property_get_types
      * @param array<string, Union> $pseudo_property_set_types
-     * @param array<string, array<string, Union>>|null $template_extended_params
      * @psalm-mutation-free
      */
     private function __construct(
@@ -41,7 +42,6 @@ final class OwnMembers
         private readonly array $overridden_property_ids,
         private readonly array $pseudo_property_get_types,
         private readonly array $pseudo_property_set_types,
-        private readonly ?array $template_extended_params,
     ) {
     }
 
@@ -58,7 +58,6 @@ final class OwnMembers
             $storage->overridden_property_ids,
             $storage->pseudo_property_get_types,
             $storage->pseudo_property_set_types,
-            $storage->template_extended_params,
         );
     }
 
@@ -107,11 +106,6 @@ final class OwnMembers
             $populated?->pseudo_property_set_types,
             $storage->pseudo_property_set_types,
         );
-        $storage->template_extended_params = self::getOwn(
-            $this->template_extended_params ?? [],
-            $populated !== null ? $populated->template_extended_params ?? [] : null,
-            $storage->template_extended_params ?? [],
-        ) ?: $this->template_extended_params;
     }
 
     /**
@@ -125,16 +119,14 @@ final class OwnMembers
      */
     private static function getOwn(array $own, ?array $populated, array $members): array
     {
-        if ($populated === null) {
-            return $own;
-        }
-
-        foreach ($members as $name => $member) {
-            if (($populated[$name] ?? null) !== $member) {
-                $own[$name] = $member;
+        if ($populated !== null) {
+            foreach ($members as $name => $member) {
+                if (($populated[$name] ?? null) !== $member) {
+                    $own[$name] = $member;
+                }
             }
         }
 
-        return $own;
+        return array_intersect_key($own, $members);
     }
 }

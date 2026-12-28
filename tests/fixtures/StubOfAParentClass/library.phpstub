@@ -30,14 +30,6 @@ class MagicChild
 {
 }
 
-/**
- * @template T
- * @extends Box<string>
- */
-class LabelledBox
-{
-}
-
 class PreloadedChild
 {
     public const FORMAT = 'json';

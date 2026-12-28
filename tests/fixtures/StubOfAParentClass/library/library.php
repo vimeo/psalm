@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Library;
 
-use Exception;
-
 trait Checks
 {
     /**
@@ -64,31 +62,5 @@ class Magic
 }
 
 class MagicChild extends Magic
-{
-}
-
-/**
- * @template T
- */
-class Box
-{
-    /**
-     * @return T
-     */
-    public function get()
-    {
-        throw new Exception();
-    }
-}
-
-/**
- * @template T
- * @extends Box<int>
- */
-class LabelledBox extends Box
-{
-}
-
-class Label extends LabelledBox
 {
 }

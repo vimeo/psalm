@@ -3585,7 +3585,6 @@ final class StubTest extends DeferredAnalyzerTestCase
                 $storage->inheritable_property_ids['id'] = 'Lib\Record::$id';
                 $storage->overridden_method_ids['foo']['Lib\Contract'] = new MethodIdentifier('Lib\Contract', 'foo');
                 $storage->pseudo_property_get_types['$magic'] = Type::getInt();
-                $storage->template_extended_params = ['Lib\Box' => ['T' => Type::getString()]];
             }
         };
 
@@ -3599,9 +3598,6 @@ final class StubTest extends DeferredAnalyzerTestCase
                     /** @param string $value */
                     public function foo($value): void;
                 }
-
-                /** @template T */
-                interface Box {}
 
                 class Proxy {
                     public function foo($value): void {}
@@ -3644,13 +3640,6 @@ final class StubTest extends DeferredAnalyzerTestCase
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
-
-        $storage = $this->project_analyzer->getCodebase()->classlike_storage_provider->get($proxy);
-        $box_params = $storage->template_extended_params['Lib\Box'] ?? [];
-        $this->assertSame(
-            ['T' => 'string'],
-            array_map(static fn(Union $type): string => $type->getId(), $box_params),
-        );
     }
 
     /**
@@ -3662,6 +3651,22 @@ final class StubTest extends DeferredAnalyzerTestCase
         yield 'populated once' => ['Lib\Proxy'];
         yield 'populated again after the stub of its parent' => ['Lib\ChildProxy'];
         yield 'given while its stub is scanned' => ['Lib\StubbedProxy'];
+    }
+
+    #[RequiresPhp('>= 8.3.0')]
+    public function testCasesOfANativeEnumAreNoConstantsOnceItsStubDeclaresThem(): void
+    {
+        $this->analyzeWithStubsOfALibrary(
+            '',
+            [],
+            '<?php
+                echo \Random\IntervalBoundary::ClosedOpen->name;',
+        );
+
+        $storage = $this->project_analyzer->getCodebase()->classlike_storage_provider->get('Random\IntervalBoundary');
+
+        $this->assertArrayHasKey('ClosedOpen', $storage->enum_cases);
+        $this->assertSame([], $storage->constants);
     }
 
     public function testConstantOfATraitOfAStubWinsOverTheOneAnotherTraitLeft(): void

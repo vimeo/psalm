@@ -841,13 +841,11 @@ function checkDirRegression(): int
             'Trace $property: string',
             'Trace $magic_property: string',
             'Trace $own_magic_property: string',
-            'Trace $template: string',
         ], $issues);
 
         $storage = $this->project_analyzer->getCodebase()->classlike_storage_provider->get('Library\User');
         self::assertSame(['id' => 'Library\NamedRecord::$id'], $storage->appearing_property_ids);
         self::assertSame(['id' => ['Library\Record::$id']], $storage->overridden_property_ids);
-        self::assertNull($storage->template_extended_params);
     }
 
     /**

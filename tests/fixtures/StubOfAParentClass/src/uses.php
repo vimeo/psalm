@@ -7,7 +7,6 @@ namespace App;
 use Library\Base;
 use Library\Child;
 use Library\GrandChild;
-use Library\Label;
 use Library\MagicChild;
 use Library\PreloadedChild;
 use Library\User;
@@ -40,10 +39,4 @@ function properties(User $user, MagicChild $magic): void
     /** @psalm-trace $property, $magic_property, $own_magic_property */
 
     $magic->size = 1;
-}
-
-function template(Label $label): void
-{
-    $template = $label->get();
-    /** @psalm-trace $template */
 }
