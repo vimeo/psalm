@@ -1491,6 +1491,7 @@ final class ReceiverPropertyTaints
      * @param bool $of_bag whether what is set are elements of the property bag
      * @param bool $is_named whether the names are that of the property a flow names (`($value) -> $this->data`): in
      *                       the method, that is the property the class declares if it declares one
+     * @param bool $is_array whether what is set is an array
      * @psalm-capabilities read-props|write-props
      */
     private static function addWrite(
@@ -1502,6 +1503,7 @@ final class ReceiverPropertyTaints
         CodeLocation $location,
         bool $of_bag = false,
         bool $is_named = false,
+        bool $is_array = false,
     ): void {
         $ancestors = self::getAncestors($codebase, $class_storage);
         $subclasses = self::getSubclasses($codebase, $class_storage);
@@ -1516,6 +1518,7 @@ final class ReceiverPropertyTaints
             $write_node,
             false,
             $of_bag,
+            $is_array,
         );
 
         // a name not known exactly may be that of a property the class doesn't have, and so is one known exactly that
@@ -1675,6 +1678,7 @@ final class ReceiverPropertyTaints
      * @param list<ClassLikeStorage> $ancestors
      * @param list<ClassLikeStorage> $subclasses
      * @param list<string> $prop_names
+     * @param bool $is_array whether what reaches $write_node is an array, which some properties can't hold
      * @psalm-capabilities read-props|write-props
      */
     private static function addPropertyWrites(
@@ -1687,6 +1691,7 @@ final class ReceiverPropertyTaints
         DataFlowNode $write_node,
         bool $keyed,
         bool $of_bag,
+        bool $is_array = false,
     ): void {
         $subclasses_holding = self::getSubclassesHolding($class_storage, $subclasses, $prop_names);
 
@@ -1694,7 +1699,9 @@ final class ReceiverPropertyTaints
             $path_type = $keyed ? 'arrayvalue-fetch-\'' . $prop_name . '\'' : 'property-assignment';
 
             foreach ([$class_storage, ...$ancestors, ...$subclasses_holding[$prop_name] ?? []] as $storage) {
-                if ($of_bag && self::isHeldOutsideBag($codebase, $storage, $prop_name)) {
+                if ($of_bag && self::isHeldOutsideBag($codebase, $storage, $prop_name)
+                    || $is_array && self::rejectsArrays($codebase, $storage, $prop_name)
+                ) {
                     continue;
                 }
 
@@ -1704,7 +1711,10 @@ final class ReceiverPropertyTaints
             }
 
             // what the subclasses read of a property they inherit (see InstancePropertyAssignmentAnalyzer)
-            if (!$class_storage->final && !($of_bag && self::isHeldOutsideBag($codebase, $class_storage, $prop_name))) {
+            if (!$class_storage->final
+                && !($of_bag && self::isHeldOutsideBag($codebase, $class_storage, $prop_name))
+                && !($is_array && self::rejectsArrays($codebase, $class_storage, $prop_name))
+            ) {
                 $inherited_property_node = DataFlowNode::getForInheritedProperty(
                     $class_storage->name . '::$' . $prop_name,
                 );
@@ -1712,6 +1722,30 @@ final class ReceiverPropertyTaints
                 $graph->addPath($write_node, $inherited_property_node, $path_type);
             }
         }
+    }
+
+    /**
+     * Whether PHP throws when an array is set to the property: its type, declared in the code, has none, and it has no
+     * hook that converts the value
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function rejectsArrays(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $prop_name,
+    ): bool {
+        $property = self::getDeclaredProperty($codebase, $class_storage, $prop_name);
+        if ($property === null || $property->signature_type === null || $property->hook_set !== null) {
+            return false;
+        }
+
+        $type = $property->signature_type;
+
+        return !$type->hasArray()
+            && !$type->hasIterable()
+            && !$type->hasMixed()
+            && self::isHeldOutsideBag($codebase, $class_storage, $prop_name);
     }
 
     /**
@@ -2050,6 +2084,7 @@ final class ReceiverPropertyTaints
      * over, if those arguments are the variables of the loop (see getElementCopySource()).
      *
      * @param list<array{bool, string}> $names
+     * @param bool $is_array whether what is set is an array
      */
     public static function addWriteUnderNames(
         StatementsAnalyzer $statements_analyzer,
@@ -2061,6 +2096,7 @@ final class ReceiverPropertyTaints
         DataFlowNode $write_node,
         Context $context,
         CodeLocation $location,
+        bool $is_array,
     ): void {
         $codebase = $statements_analyzer->codebase;
         $copied_array_nodes = $value_arg === null ? null : self::getElementCopySource(
@@ -2071,7 +2107,15 @@ final class ReceiverPropertyTaints
         );
 
         if ($copied_array_nodes === null) {
-            self::addWrite($codebase, $graph, $class_storage, $names, $write_node, $location);
+            self::addWrite(
+                $codebase,
+                $graph,
+                $class_storage,
+                $names,
+                $write_node,
+                $location,
+                is_array: $is_array,
+            );
 
             return;
         }
