@@ -135,6 +135,7 @@ final class TypeVariableTest extends TestCase
         );
     }
 
+    /** @param list<string> $expected */
     #[DataProvider('providerMixedArrayTypeVariableBoundaries')]
     public function testMixedArrayTypeVariableBoundaries(string $code, array $expected): void
     {
@@ -324,6 +325,306 @@ final class TypeVariableTest extends TestCase
                     /** @psalm-check-type-exact $items = array<"a", 1> */;
                 }',
             ['26:30 MixedArgumentTypeCoercion: Type mixed should be a subtype of array-key'],
+        ];
+    }
+
+
+    /** @param list<string> $expected */
+    #[DataProvider('providerRejectedMixedBounds')]
+    public function testRejectedMixedBounds(string $code, array $expected): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertEqualsCanonicalizing(
+            $expected,
+            array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ' ' . $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    /** @return iterable<string, array{string, list<string>}> */
+    public static function providerRejectedMixedBounds(): iterable
+    {
+        yield 'reportedWithCleanReads' => [
+            '<?php
+                /** @template T of array-key */
+                final class Items {
+                    /** @var list<T> */
+                    public array $keys = [];
+                    /** @param T $key */
+                    public function __construct(string|int $key) { $this->keys[] = $key; }
+                    /** @param array<T> $keys */
+                    public function add(array $keys): void { foreach ($keys as $key) { $this->keys[] = $key; } }
+                }
+
+                /** @param Items<string> $items */
+                function g(Items $items, array $more): void {
+                    $items->add($more);
+                }
+                function f(array $more): void {
+                    $items = new Items("a");
+                    $items->add($more);
+                    foreach (array_flip($items->keys) as $key => $_) { echo $key; }
+                    foreach ($items->keys as $key) { echo $key; }
+                }',
+            ['14 MixedArgumentTypeCoercion', '18 MixedArgumentTypeCoercion'],
+        ];
+
+        yield 'legalDownstream' => [
+            '<?php
+                /** @template T of array-key */
+                final class Items {
+                    /** @var list<T> */
+                    public array $keys = [];
+                    /** @param T $key */
+                    public function __construct(string|int $key) { $this->keys[] = $key; }
+                    /** @param array<T> $keys */
+                    public function add(array $keys): void { foreach ($keys as $key) { $this->keys[] = $key; } }
+                }
+
+                /** @param Items<string> $items */
+                function takesStrings(Items $items): void {}
+                /** @return Items<string> */
+                function f(array $more): Items {
+                    $items = new Items("a");
+                    $items->add($more);
+                    takesStrings($items);
+                    return $items;
+                }',
+            ['17 MixedArgumentTypeCoercion'],
+        ];
+
+        yield 'propertyAssignmentWithDownstream' => [
+            '<?php
+                /** @template T of array-key */
+                final class Items {
+                    /** @var list<T> */
+                    public array $keys = [];
+                    /** @param T $key */
+                    public function __construct(string|int $key) { $this->keys[] = $key; }
+                    /** @param array<T> $keys */
+                    public function add(array $keys): void { foreach ($keys as $key) { $this->keys[] = $key; } }
+                }
+
+                /** @param Items<string> $items */
+                function takesStrings(Items $items): void {}
+
+                /** @param list<mixed> $more */
+                function f(array $more): void {
+                    $items = new Items("a");
+                    $items->keys = $more;
+                    takesStrings($items);
+                }',
+            ['18 MixedPropertyTypeCoercion'],
+        ];
+
+        yield 'propertyAssignmentEagerControl' => [
+            '<?php
+                /** @template T of array-key */
+                final class Items {
+                    /** @var list<T> */
+                    public array $keys = [];
+                }
+
+                /**
+                 * @param Items<string> $items
+                 * @param list<mixed> $more
+                 */
+                function f(Items $items, array $more): void {
+                    $items->keys = $more;
+                    $keys = $items->keys;
+                    /** @psalm-check-type-exact $keys = list<mixed> */;
+                }',
+            ['13 MixedPropertyTypeCoercion'],
+        ];
+
+        yield 'emptyBagInitialControl' => [
+            '<?php
+                /** @template T of array-key */
+                final class Bag {
+                    /** @param list<T> $values */
+                    public function __construct(public array $values) {}
+                    /** @param array<T> $values */
+                    public function add(array $values): void { foreach ($values as $value) { $this->values[] = $value; } }
+                }
+                function f(): void {
+                    $bag = new Bag([]);
+                    $values = $bag->values;
+                    /** @psalm-check-type-exact $values = list<array-key> */;
+                }',
+            [],
+        ];
+
+
+        yield 'templateMixed' => [
+            '<?php
+                /** @template T of array-key */
+                final class Items {
+                    /** @var list<T> */
+                    public array $keys = [];
+                    /** @param T $key */
+                    public function __construct(string|int $key) { $this->keys[] = $key; }
+                    /** @param array<T> $keys */
+                    public function add(array $keys): void { foreach ($keys as $key) { $this->keys[] = $key; } }
+                }
+
+                /**
+                 * @template U
+                 * @param list<U> $more
+                 */
+                function f(array $more): void {
+                    $items = new Items("a");
+                    $items->add($more);
+                    $keys = $items->keys;
+                    /** @psalm-check-type-exact $keys = list<"a"> */;
+                }',
+            ['18 MixedArgumentTypeCoercion'],
+        ];
+
+        yield 'loopRollback' => [
+            '<?php
+                /** @template T of array-key */
+                final class Items {
+                    /** @var list<T> */
+                    public array $keys = [];
+                    /** @param T $key */
+                    public function __construct(string|int $key) { $this->keys[] = $key; }
+                    /** @param array<T> $keys */
+                    public function add(array $keys): void { foreach ($keys as $key) { $this->keys[] = $key; } }
+                }
+
+                function f(array $more, bool $again): void {
+                    $items = new Items("a");
+                    while ($again) {
+                        $items->add($more);
+                        $again = false;
+                    }
+                    $keys = $items->keys;
+                    /** @psalm-check-type-exact $keys = list<"a"> */;
+                }',
+            ['15 MixedArgumentTypeCoercion'],
+        ];
+
+        yield 'suppressionNoWidening' => [
+            '<?php
+                /** @template T of array-key */
+                final class Items {
+                    /** @var list<T> */
+                    public array $keys = [];
+                    /** @param T $key */
+                    public function __construct(string|int $key) { $this->keys[] = $key; }
+                    /** @param array<T> $keys */
+                    public function add(array $keys): void { foreach ($keys as $key) { $this->keys[] = $key; } }
+                }
+
+                function f(array $more): void {
+                    $items = new Items("a");
+                    /** @psalm-suppress MixedArgumentTypeCoercion */
+                    $items->add($more);
+                    $keys = $items->keys;
+                    /** @psalm-check-type-exact $keys = list<"a"> */;
+                }',
+            [],
+        ];
+
+        yield 'forwardedUnboundedTemplate' => [
+            '<?php
+                /** @template T */
+                final class Box {
+                    /** @var list<T> */
+                    public array $values = [];
+                    /** @param T $value */
+                    public function __construct(mixed $value) { $this->values[] = $value; }
+                    /** @param array<T> $values */
+                    public function add(array $values): void { foreach ($values as $value) { $this->values[] = $value; } }
+                }
+
+                /**
+                 * @template T of array-key
+                 * @param T $key
+                 * @return Box<T>
+                 */
+                function make(string|int $key): Box { return new Box($key); }
+                /**
+                 * @template T
+                 * @param Box<T> $box
+                 * @param array<T> $values
+                 */
+                function addAll(Box $box, array $values): void { $box->add($values); }
+                function f(array $more): void {
+                    $box = make("a");
+                    addAll($box, $more);
+                    $values = $box->values;
+                    /** @psalm-check-type-exact $values = list<"a"> */;
+                }',
+            ['26 MixedArgumentTypeCoercion'],
+        ];
+
+
+        yield 'compoundMixed' => [
+            '<?php
+                /** @template T of array<int> */
+                final class Items {
+                    /** @var list<T> */
+                    public array $keys = [];
+                    /** @param T $key */
+                    public function __construct(array $key) { $this->keys[] = $key; }
+                    /** @param array<T> $keys */
+                    public function add(array $keys): void { foreach ($keys as $key) { $this->keys[] = $key; } }
+                }
+                /** @param Items<array<int>> $items */
+                function takesInts(Items $items): void {}
+                /** @param list<array> $more */
+                function f(array $more): void {
+                    $items = new Items([1]);
+                    $items->add($more);
+                    takesInts($items);
+                }',
+            ['16 MixedArgumentTypeCoercion'],
+        ];
+
+        yield 'nonEmptyMixed' => [
+            '<?php
+                /** @template T of non-empty-mixed */
+                final class Items {
+                    /** @var list<T> */
+                    public array $keys = [];
+                    /** @param T $key */
+                    public function __construct(mixed $key) { $this->keys[] = $key; }
+                    /** @param array<T> $keys */
+                    public function add(array $keys): void { foreach ($keys as $key) { $this->keys[] = $key; } }
+                }
+                function f(array $more): void {
+                    $items = new Items("a");
+                    $items->add($more);
+                    $keys = $items->keys;
+                    /** @psalm-check-type-exact $keys = list<"a"> */;
+                }',
+            ['13 MixedArgumentTypeCoercion'],
+        ];
+
+        yield 'emptyBag' => [
+            '<?php
+                /** @template T of array-key */
+                final class Bag {
+                    /** @param list<T> $values */
+                    public function __construct(public array $values) {}
+                    /** @param array<T> $values */
+                    public function add(array $values): void { foreach ($values as $value) { $this->values[] = $value; } }
+                }
+                function f(array $more): void {
+                    $bag = new Bag([]);
+                    $bag->add($more);
+                    $values = $bag->values;
+                    /** @psalm-check-type-exact $values = list<array-key> */;
+                }',
+            ['11 MixedArgumentTypeCoercion'],
         ];
     }
 

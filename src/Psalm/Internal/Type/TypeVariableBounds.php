@@ -26,6 +26,13 @@ final class TypeVariableBounds
     public readonly int $initial_lower_bound_count;
 
     /**
+     * Invalid mixed values and the declared constraints they failed; these values do not bind the variable.
+     *
+     * @var list<array{TemplateBound, TemplateBound, Comparator\TypeComparisonResult}>
+     */
+    public array $rejected_mixed_bounds = [];
+
+    /**
      * @param list<TemplateBound> $lower_bounds
      * @param list<TemplateBound> $upper_bounds
      * @param bool $from_call whether the variable stands for a template of a called function-like: a use that what

@@ -2905,7 +2905,13 @@ final class NewAnalyzer extends CallAnalyzer
             );
         }
 
-        $constraint_bound = new TemplateBound($constraint, 0, null, null, new CodeLocation($statements_analyzer, $stmt));
+        $constraint_bound = new TemplateBound(
+            $constraint,
+            0,
+            null,
+            null,
+            new CodeLocation($statements_analyzer, $stmt),
+        );
         $constraint_bound->from_declared_constraint = true;
         $type_variable_bounds->upper_bounds = [$constraint_bound];
 
