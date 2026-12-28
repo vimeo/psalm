@@ -42,7 +42,6 @@ use function array_keys;
 use function array_map;
 use function array_values;
 use function debug_zval_dump;
-use function get_class;
 use function getcwd;
 use function ob_get_clean;
 use function ob_start;
@@ -622,7 +621,7 @@ final class CodebaseTest extends TestCase
             }
         };
         (new PluginRegistrationSocket($this->codebase->config, $this->codebase))
-            ->registerHooksFromClass(get_class($hook));
+            ->registerHooksFromClass($hook::class);
 
         $this->addFile(
             'somefile.php',
@@ -760,7 +759,7 @@ final class CodebaseTest extends TestCase
             }
         };
         (new PluginRegistrationSocket($this->codebase->config, $this->codebase))
-            ->registerHooksFromClass(get_class($hook));
+            ->registerHooksFromClass($hook::class);
         $this->codebase->classlike_storage_provider->cache = new ClassLikeStorageCacheProvider($this->codebase->config, '', CacheMode::Memory);
 
         $this->analyzeFile('somefile.php', new Context);
@@ -1010,7 +1009,7 @@ final class CodebaseTest extends TestCase
         };
 
         (new PluginRegistrationSocket($this->codebase->config, $this->codebase))
-            ->registerHooksFromClass(get_class($eventHandler));
+            ->registerHooksFromClass($eventHandler::class);
 
         $this->analyzeFile('somefile.php', new Context);
         self::assertSame(0, IssueBuffer::getErrorCount());
@@ -1034,7 +1033,7 @@ final class CodebaseTest extends TestCase
         };
 
         (new PluginRegistrationSocket($this->codebase->config, $this->codebase))
-            ->registerHooksFromClass(get_class($eventHandler));
+            ->registerHooksFromClass($eventHandler::class);
 
         $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
         $this->addFile($file_path, '<?php');
@@ -1097,7 +1096,7 @@ final class CodebaseTest extends TestCase
         };
 
         (new PluginRegistrationSocket($this->codebase->config, $this->codebase))
-            ->registerHooksFromClass(get_class($eventHandler));
+            ->registerHooksFromClass($eventHandler::class);
 
         $this->analyzeFile(
             (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php',

@@ -1374,7 +1374,7 @@ final class ConditionalTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantConditionGivenDocblockType'],
                 'php_version' => '8.3',
             ],
             'strlenAsACondition' => [
@@ -2532,6 +2532,148 @@ final class ConditionalTest extends TestCase
                         needs($c[$k]);
                     }',
                 'assertions' => [],
+            ],
+            'mixedArrayItemEmptyOrOfCheckedTypeKeepsTheCheckedType' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $config */
+                    function f(array $config): void {
+                        if (!empty($config["sql"]) && !is_string($config["sql"])) {
+                            throw new InvalidArgumentException();
+                        }
+
+                        if (!empty($config["sql"])) {
+                            echo trim($config["sql"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'mixedArrayItemEmptyOrOfCheckedTypeInElseif' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): void {
+                        if (is_string($c["i"])) {
+                            echo 1;
+                        } elseif ($c["i"]) {
+                            return;
+                        }
+
+                        if (!empty($c["i"])) {
+                            echo trim($c["i"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'mixedArrayItemEmptyOrOfCheckedTypeInSwitch' => [
+                'code' => '<?php
+                    /** @param array{i: mixed} $c */
+                    function f(array $c): void {
+                        switch (true) {
+                            case is_string($c["i"]):
+                                echo 1;
+                                break;
+                            case !$c["i"]:
+                                echo 2;
+                                break;
+                            default:
+                                return;
+                        }
+
+                        if (!empty($c["i"])) {
+                            echo trim($c["i"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'mixedArrayItemEmptyOrOfCheckedTypeBeforeTheIf' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): void {
+                        if ($c["i"] && !is_string($c["i"])) {
+                            return;
+                        }
+
+                        $d = ["i" => $c["i"]];
+                        if ($d["i"] && $d["i"] !== "a") {
+                            return;
+                        }
+
+                        if ($d["i"]) {
+                            echo trim($d["i"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'mixedArrayItemNotEmptyOrOfCheckedTypeStaysMixed' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function orNull(array $c): array {
+                        if ($c["i"] !== null && !$c["i"]) {
+                            return [];
+                        }
+
+                        if ($c["i"] === null) {
+                            return [];
+                        }
+
+                        return $c["i"];
+                    }
+
+                    /** @param array<string, mixed> $c */
+                    function orString(array $c): array {
+                        if (!is_string($c["i"]) && !$c["i"]) {
+                            return [];
+                        }
+
+                        if ($c["i"] === "") {
+                            return [];
+                        }
+
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedArrayItemNarrowedMixedCoversTheCheckedType' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function notEmpty(array $c): string {
+                        if (is_array($c["i"]) && $c["i"]) {
+                            echo 1;
+                        } elseif (!$c["i"]) {
+                            return "";
+                        }
+
+                        return $c["i"];
+                    }
+
+                    /** @param array<string, mixed> $c */
+                    function isEmpty(array $c): array {
+                        if ($c["i"] === null) {
+                            echo 1;
+                        } elseif ($c["i"]) {
+                            return [];
+                        }
+
+                        return $c["i"];
+                    }
+
+                    /** @param array<string, mixed> $c */
+                    function emptyBefore(array $c): array {
+                        if ($c["i"]) {
+                            return [];
+                        }
+                        if (is_string($c["i"])) {
+                            echo 1;
+                        }
+
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
             ],
             'mixedArrayItemKnownBeforeTheIfStaysMixedAfterIt' => [
                 'code' => '<?php
@@ -5865,6 +6007,25 @@ final class ConditionalTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
+            ],
+            'shortTernaryToAnEmptyArrayIsNotRisky' => [
+                'code' => '<?php
+                    /** @param list<int>|null $ids */
+                    function orEmpty(?array $ids): array {
+                        return $ids ?: [];
+                    }
+
+                    /** @param array{a?: int}|false $shape */
+                    function shapeOrEmpty(array|false $shape): array {
+                        return $shape ?: [];
+                    }
+
+                    foreach (glob("*.php") ?: [] as $file) {
+                        echo $file;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'nonEmptyThing' => [
                 'code' => '<?php
@@ -12904,6 +13065,51 @@ final class ConditionalTest extends TestCase
                         return $a === $b;
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'shortTernaryOfAStringToAnEmptyArrayIsRisky' => [
+                'code' => '<?php
+                    function f(?string $s): string|array {
+                        return $s ?: [];
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'shortTernaryToAnArrayWithItemsIsRisky' => [
+                'code' => '<?php
+                    function f(?array $a): array {
+                        return $a ?: [1];
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'shortTernaryOfNegatedArrayToAnEmptyArrayIsRisky' => [
+                'code' => '<?php
+                    function f(?array $a): array|bool {
+                        return !$a ?: [];
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'shortTernaryOfEmptyArrayToAnEmptyArrayIsRisky' => [
+                'code' => '<?php
+                    function f(?array $a): array|bool {
+                        return empty($a) ?: [];
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ternaryToAnEmptyArrayIsRisky' => [
+                'code' => '<?php
+                    function f(?array $a): array {
+                        return $a ? [1] : [];
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'possiblyEmptyLiteralStringAfterFalsyBranch' => [
                 'code' => '<?php
