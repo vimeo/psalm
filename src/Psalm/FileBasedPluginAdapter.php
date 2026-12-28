@@ -64,6 +64,7 @@ final readonly class FileBasedPluginAdapter implements PluginEntryPointInterface
         assert(class_exists($fq_class_name));
 
         $registration->registerHooksFromClass($fq_class_name);
+        $this->config->file_plugin_classes[$this->path] = $fq_class_name;
     }
 
     /**

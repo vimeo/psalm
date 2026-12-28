@@ -14,6 +14,11 @@ final class FunctionStorage extends FunctionLikeStorage
     public array $byref_uses = [];
 
     /**
+     * Whether only command-line processes load the function (see ClassLikeStorage::$cli_only_loaded)
+     */
+    public bool $cli_only_loaded = false;
+
+    /**
      * Of a closure: the variables of the enclosing scope it captures, by `use` or as an arrow function, and
      * `this` unless it is static
      *

@@ -109,7 +109,7 @@ final class PluginFileReadSetTest extends BaseTestCase
         $this->assertTrue($reads->isOutdated($other_state), 'the other state changed');
     }
 
-    public function testNotModelledAreThePluginsThatDoNotDeclareEverything(): void
+    public function testPluginsThatDoNotDeclareEverythingHaveUnknownReads(): void
     {
         $reads = new PluginFileReadSet($this->project, [
             ['silent', null],
@@ -117,7 +117,7 @@ final class PluginFileReadSetTest extends BaseTestCase
             ['partial', PluginFileReads::atLeast(['config'])],
         ]);
 
-        $this->assertSame(['partial', 'silent'], $reads->getNotModelled());
+        $this->assertSame(['partial', 'silent'], $reads->getPluginsWithUnknownReads());
     }
 
     public function testLinksAreFollowed(): void
