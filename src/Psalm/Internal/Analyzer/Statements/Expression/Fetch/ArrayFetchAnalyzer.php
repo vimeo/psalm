@@ -314,11 +314,11 @@ final class ArrayFetchAnalyzer
             $statements_analyzer,
             $stmt->var,
             $context,
-            // PHP creates the array too, for a variable that does not exist
+            // PHP creates the array too, where the variable is not defined; a superglobal is, and its item is read
             $was_inside_by_ref_offset
                 && $stmt->var instanceof PhpParser\Node\Expr\Variable
                 && is_string($stmt->var->name)
-                && !$context->hasVariable('$' . $stmt->var->name),
+                && !VariableFetchAnalyzer::isSuperGlobal('$' . $stmt->var->name),
         );
 
         $context->inside_by_ref_offset = $was_inside_by_ref_offset;
