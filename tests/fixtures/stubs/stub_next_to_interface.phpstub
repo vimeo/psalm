@@ -1,0 +1,9 @@
+<?php
+
+namespace StubDependency;
+
+class Cache implements Contract
+{
+    /** @return non-empty-string */
+    public static function declared(): string {}
+}

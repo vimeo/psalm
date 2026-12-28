@@ -2591,6 +2591,67 @@ final class TypeVariableTest extends TestCase
                         });
                     }',
             ],
+            'closureOfUnknownReturnTypeIsTheCallableNotAnItem' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param (callable(T): bool)|T $key */
+                        public function contains(mixed $key): bool { return $key === $this->items; }
+                    }
+
+                    /** @param list<DateTime> $models */
+                    function f(mixed $x, array $models): void {
+                        $collection = new Collection($models);
+                        $collection->contains(fn($model) => $x[$model->getTimestamp()]);
+                        $collection->contains(fn($model) => $x[$model->getTimestamp()]);
+                        /** @psalm-check-type-exact $collection = Collection<DateTime> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType', 'MixedArrayAccess'],
+                'php_version' => '8.1',
+            ],
+            'closureThatIsNotTheCallableIsAnItem' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param (callable(T): bool)|T $key */
+                        public function contains(mixed $key): bool { return $key === $this->items; }
+                    }
+
+                    $collection = new Collection([1]);
+                    $collection->contains(fn(): string => "a");
+                    /** @psalm-check-type-exact $collection = Collection<1|Closure[pure]():"a"> */;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureThatIsNotTheCallableIsAnItemWhateverItsParameterTakes' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param (callable(array<string, mixed>): bool)|T $key */
+                        public function contains(mixed $key): bool { return $key === $this->items; }
+                    }
+
+                    /** @param Closure(array<string, int>): string $closure */
+                    function f(Closure $closure): void {
+                        $collection = new Collection([1]);
+                        $collection->contains($closure);
+                        /** @psalm-check-type-exact $collection = Collection<1|Closure(array<string, int>):string> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'closureRet' => [
                 'code' => '<?php
 
@@ -3612,6 +3673,34 @@ final class TypeVariableTest extends TestCase
                             echo count($ids);
                         }
                     }',
+            ],
+            'closureThatIsAnItemOfTheCollectionItsParameterComesFrom' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param (callable(T): bool)|T $key */
+                        public function contains(mixed $key): bool { return $key === $this->items; }
+                    }
+
+                    /**
+                     * @param list<int> $groups
+                     * @param list<DateTime> $models
+                     */
+                    function f(array $groups, array $models): bool {
+                        $collection = new Collection($models);
+                        $found = false;
+                        foreach ($groups as $_) {
+                            $found = $collection->contains(fn($model) => [$model]);
+                        }
+
+                        return $found;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType'],
+                'php_version' => '8.1',
             ],
             'mixedConstructorArgumentKeepsPlainMixedParam' => [
                 'code' => '<?php
@@ -5571,6 +5660,56 @@ final class TypeVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'callResultOfAMethodReturningStaticIsWidenedToTheDeclaredType' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Items {
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return static<R>
+                         */
+                        abstract public function map(callable $callback): static;
+                    }
+
+                    /**
+                     * @param Items<int> $numbers
+                     * @return Items<string>
+                     */
+                    function names(Items $numbers): Items {
+                        return $numbers->map(fn(int $number): string => "item.$number");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callResultOfATraitMethodReturningStaticIsWidenedToTheDeclaredType' => [
+                'code' => '<?php
+                    trait Mapping {
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return static<R>
+                         */
+                        abstract public function with(mixed $value): static;
+                    }
+
+                    /** @template T */
+                    abstract class Items {
+                        use Mapping;
+                    }
+
+                    /**
+                     * @param Items<int> $numbers
+                     * @return Items<int|string>
+                     */
+                    function withName(Items $numbers, string $name): Items {
+                        return $numbers->with($name);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'callResultTakesTheTypeOfPropertiesAndParameters' => [
                 'code' => '<?php
@@ -9064,6 +9203,29 @@ final class TypeVariableTest extends TestCase
                     . 'somefile.php:27:32 - The inferred type \'Collection<lowercase-string&non-falsy-string>\' does not match',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'callResultOfAMethodReturningStaticOfAnotherTypeThanTheDeclaredOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Items {
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return static<R>
+                         */
+                        abstract public function map(callable $callback): static;
+                    }
+
+                    /**
+                     * @param Items<int> $numbers
+                     * @return Items<int>
+                     */
+                    function names(Items $numbers): Items {
+                        return $numbers->map(fn(int $number): string => "item.$number");
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:32',
+                'error_levels' => ['InvalidReturnType'],
+                'php_version' => '8.0',
             ],
             'callResultOfAnotherTypeThanTheParameter' => [
                 'code' => '<?php

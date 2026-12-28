@@ -25,6 +25,7 @@ use function is_file;
 use function ksort;
 use function preg_match;
 use function str_replace;
+use function strnatcasecmp;
 use function substr;
 use function sys_get_temp_dir;
 use function tempnam;
@@ -42,7 +43,7 @@ use const PHP_MINOR_VERSION;
  */
 final class CallMapTest extends TestCase
 {
-    protected const DICTIONARY_PATH = 'dictionaries';
+    private const DICTIONARY_PATH = 'dictionaries';
 
     public function testBuiltinVersionAvailability(): void
     {
@@ -266,7 +267,7 @@ final class CallMapTest extends TestCase
             $deltaFiles[$deltaFile] = include($deltaFilePath);
         }
 
-        uksort($deltaFiles, 'strnatcasecmp');
+        uksort($deltaFiles, strnatcasecmp(...));
 
         return $deltaFiles;
     }
