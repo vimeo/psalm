@@ -77,6 +77,7 @@ use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
 use function array_fill;
 use function array_filter;
@@ -4320,19 +4321,15 @@ final class ArrayAssignmentAnalyzer
      */
     private static function isArrayOnWrite(Union $type): bool
     {
-        foreach (self::getAtomicTypesOfBounds($type) as $atomic_type) {
-            if (!$atomic_type instanceof TArray
-                && !$atomic_type instanceof TKeyedArray
-                && !$atomic_type instanceof TClassStringMap
-                && !$atomic_type instanceof TNull
-                && !$atomic_type instanceof TFalse
-                && !$atomic_type instanceof TNever
-            ) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all(
+            self::getAtomicTypesOfBounds($type),
+            static fn(Atomic $atomic_type): bool => $atomic_type instanceof TArray
+                || $atomic_type instanceof TKeyedArray
+                || $atomic_type instanceof TClassStringMap
+                || $atomic_type instanceof TNull
+                || $atomic_type instanceof TFalse
+                || $atomic_type instanceof TNever,
+        );
     }
 
     /**

@@ -25,6 +25,7 @@ use Psalm\Internal\Analyzer\Statements\TypeMismatch\ArgumentTypeMismatchReporter
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -70,7 +71,10 @@ use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -524,6 +528,7 @@ final class ArgumentAnalyzer
                     ? $context->self
                     : null,
                 $context->calling_method_id ?: $context->calling_function_id,
+                by_ref: $function_param->by_ref,
             );
 
             self::addConstraintFallbacks(
@@ -547,7 +552,7 @@ final class ArgumentAnalyzer
             );
         }
 
-        // only read for a mixed argument, so it is expanded on demand
+        // expanded on demand, as few arguments need it
         $signature_type = $function_param->signature_type;
         $fleshed_out_signature_type = $signature_type
             ? static fn(): Union => TypeExpander::expandUnion(
@@ -1979,6 +1984,14 @@ final class ArgumentAnalyzer
             );
         }
 
+        if (!$type_match_found
+            && !$context->strict_types
+            && $signature_param_type !== null
+            && self::castsToANumericString($input_type, $param_type, $signature_param_type())
+        ) {
+            $union_comparison_results->scalar_type_match_found = true;
+        }
+
         $mismatch_reporter = new ArgumentTypeMismatchReporter(
             $statements_analyzer,
             $input_type,
@@ -2031,6 +2044,44 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * Whether PHP casts the argument to a numeric string: an int or a float given to a native `string` parameter that
+     * the docblock narrows to `numeric-string`. It is then a scalar mismatch, as it is for `non-empty-string`, which
+     * TypeHintResolver::markNativeParts() marks as native
+     *
+     * @psalm-pure
+     */
+    private static function castsToANumericString(Union $input_type, Union $param_type, Union $signature_type): bool
+    {
+        if (!$signature_type->isSingleAndMaybeNullable() || !isset($signature_type->getAtomicTypes()['string'])) {
+            return false;
+        }
+
+        foreach ($param_type->getAtomicTypes() as $param_atomic_type) {
+            if (!$param_atomic_type instanceof TNumericString && !$param_atomic_type instanceof TNull) {
+                return false;
+            }
+        }
+
+        $has_number = false;
+
+        foreach ($input_type->getAtomicTypes() as $input_atomic_type) {
+            // a null or a false next to a number is reported on its own
+            if ($input_atomic_type instanceof TNull || $input_atomic_type instanceof TFalse) {
+                continue;
+            }
+
+            // a numeric string already fits, so a union with one only possibly mismatches
+            if (!$input_atomic_type instanceof TInt && !$input_atomic_type instanceof TFloat) {
+                return false;
+            }
+
+            $has_number = true;
+        }
+
+        return $has_number;
+    }
+
+    /**
      * Whether a native function or method calls the callback, which it does in the scope of its caller
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
@@ -2041,8 +2092,9 @@ final class ArgumentAnalyzer
         ?MethodIdentifier $method_id,
     ): bool {
         if ($method_id) {
-            return InternalCallMapHandler::inCallMap(
-                (string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id),
+            return Methods::isInCallMap(
+                $codebase->classlike_storage_provider,
+                $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id,
             );
         }
 
