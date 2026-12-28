@@ -1340,7 +1340,7 @@ final class AssertionFinder
             $expr,
             $negate,
             $first_arg !== null
-                ? self::getNullCoalescedVarId($first_arg->value, $this_class_name, $source)
+                ? self::getNullCoalescedOrNullsafeVarId($first_arg->value, $this_class_name, $source)
                 : null,
             $first_arg?->value,
             $this_class_name,
@@ -3210,6 +3210,23 @@ final class AssertionFinder
                 $if_types[$coalesced_var_name] = $function_id === 'is_null'
                     ? [[new IsNotIsset()]]
                     : $coalesced_assertions;
+
+                // negated, the assertions are an `or` the reconciler doesn't find impossible
+                if ($negate
+                    && $function_id !== 'is_null'
+                    && $first_var_type
+                    && $codebase
+                    && $assertion_type instanceof IsType
+                ) {
+                    self::processIrreconcilableTypeCheck(
+                        $first_var_type,
+                        $assertion_type,
+                        $expr,
+                        $source,
+                        $codebase,
+                        $negate,
+                    );
+                }
             } elseif ($first_arg_expr !== null
                 && ($coalesced_with_default = self::getCoalescedWithDefaultAssertions(
                     $first_arg_expr,
@@ -3268,6 +3285,27 @@ final class AssertionFinder
         }
 
         return ExpressionIdentifier::getExtendedVarId($expr->left, $this_class_name, $source);
+    }
+
+    /**
+     * The id of `$a` for `$a ?? null`, and of `$a->b` for `$a?->b`, which is null where `$a->b ?? null` is. Not when
+     * the class an `instanceof` compares with is given by an expression, which may write the receiver after the fetch
+     */
+    private static function getNullCoalescedOrNullsafeVarId(
+        PhpParser\Node\Expr $expr,
+        ?string $this_class_name,
+        FileSource $source,
+        PhpParser\Node\Expr|PhpParser\Node\Name|null $instanceof_class = null,
+    ): ?string {
+        if (!$expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch) {
+            return self::getNullCoalescedVarId($expr, $this_class_name, $source);
+        }
+
+        return $instanceof_class === null
+            || $instanceof_class instanceof PhpParser\Node\Name
+            || $instanceof_class instanceof PhpParser\Node\Expr\Variable
+            ? self::getNullsafeChainVarId($expr, $this_class_name, $source)
+            : null;
     }
 
     /**
@@ -6332,10 +6370,11 @@ final class AssertionFinder
                         }
                     }
                 }
-            } elseif (($coalesced_var_name = self::getNullCoalescedVarId(
+            } elseif (($coalesced_var_name = self::getNullCoalescedOrNullsafeVarId(
                 $conditional->expr,
                 $this_class_name,
                 $source,
+                $conditional->class,
             )) !== null
                 && ($coalesced_assertions = self::getNullCoalescedAssertions(
                     $source instanceof StatementsAnalyzer ? $source->node_data->getType($conditional->expr) : null,
@@ -6344,6 +6383,25 @@ final class AssertionFinder
                 )) !== null
             ) {
                 $if_types[$coalesced_var_name] = $coalesced_assertions;
+
+                // negated, the assertions are an `or` the reconciler doesn't find impossible
+                if ($inside_negation
+                    && $codebase
+                    && $source instanceof StatementsAnalyzer
+                    && $conditional->class instanceof PhpParser\Node\Name
+                    && !in_array(strtolower($conditional->class->toString()), ['self', 'static', 'parent'], true)
+                    && $instanceof_assertions[0] instanceof IsType
+                    && ($var_type = $source->node_data->getType($conditional->expr))
+                ) {
+                    self::processIrreconcilableTypeCheck(
+                        $var_type,
+                        $instanceof_assertions[0],
+                        $conditional,
+                        $source,
+                        $codebase,
+                        $inside_negation,
+                    );
+                }
             } elseif (count($instanceof_assertions) === 1
                 && ($coalesced_with_default = self::getCoalescedWithDefaultAssertions(
                     $conditional->expr,
