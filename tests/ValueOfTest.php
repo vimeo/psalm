@@ -326,6 +326,43 @@ final class ValueOfTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'valueOfInTheTypeArgumentAClassImplementsWithStandsForTheTypeOfItsValues' => [
+                'code' => '<?php
+                    final class Sizes {
+                        const ALL = ["s" => 1, "m" => 2];
+                        const SMALL = 1;
+                        const MEDIUM = 2;
+                    }
+
+                    /** @template V */
+                    interface Box {}
+
+                    /** @implements Box<key-of<Sizes::ALL>> */
+                    final class Names implements Box {}
+
+                    /** @implements Box<list<key-of<Sizes::ALL>>> */
+                    final class Lists implements Box {}
+
+                    /** @implements Box<value-of<Sizes::ALL>> */
+                    final class Values implements Box {}
+
+                    /** @implements Box<int-mask<Sizes::SMALL, Sizes::MEDIUM>> */
+                    final class Masks implements Box {}
+
+                    /** @param Box<string> $box */
+                    function takesString(Box $box): void {}
+
+                    /** @param Box<list<string>> $box */
+                    function takesStrings(Box $box): void {}
+
+                    /** @param Box<int> $box */
+                    function takesInt(Box $box): void {}
+
+                    takesString(new Names());
+                    takesStrings(new Lists());
+                    takesInt(new Values());
+                    takesInt(new Masks());',
+            ],
             'valueOfTemplatedEnum' => [
                 'code' => '<?php
                     /**
