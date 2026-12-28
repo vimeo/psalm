@@ -861,6 +861,8 @@ final class ReturnTypeTest extends TestCase
                             }
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
             ],
             'exitDoesNotRunTheFinally' => [
                 'code' => '<?php
@@ -1662,6 +1664,28 @@ final class ReturnTypeTest extends TestCase
                             echo "hello";
                         }
                     }',
+            ],
+            'mixedDocblockReturnWithoutReturnStatements' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function logLine(string $line) {
+                        echo $line;
+                    }
+
+                    abstract class Command {
+                        /** @return mixed */
+                        abstract public function handle();
+                    }
+
+                    final class Greet extends Command {
+                        #[Override]
+                        public function handle() {
+                            echo "hello";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
             ],
             'nativeArrayReturnTypeTakesTheInheritedIterableDocblock' => [
                 'code' => '<?php
@@ -5916,6 +5940,20 @@ final class ReturnTypeTest extends TestCase
                 'error_message' => 'MixedReturnTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33',
                 'error_levels' => ['InvalidReturnType'],
             ],
+            'mixedReturnTypeCoercionOfAnItemBeforeTheLastOne' => [
+                'code' => '<?php
+                    /** @template TKey of array-key */
+                    class Collection {}
+
+                    /**
+                     * @param Collection<array-key> $ids
+                     * @return list{Collection<int>, int}
+                     */
+                    function withCount(Collection $ids): array {
+                        return [$ids, 1];
+                    }',
+                'error_message' => 'MixedReturnTypeCoercion',
+            ],
             'detectMagicMethodBadReturnType' => [
                 'code' => '<?php
                     class C {
@@ -6765,6 +6803,35 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => "No return statements were found for method T2::m but return type"
                     . " 'numeric-string' was expected",
+            ],
+            'nativeMixedReturnWithoutReturnStatements' => [
+                'code' => '<?php
+                    function logLine(string $line): mixed {
+                        echo $line;
+                    }',
+                'error_message' => 'InvalidReturnType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nonEmptyMixedDocblockReturnWithoutReturnStatements' => [
+                'code' => '<?php
+                    /** @return non-empty-mixed */
+                    function logLine(string $line) {
+                        echo $line;
+                    }',
+                'error_message' => "No return statements were found for method logLine but return type 'non-empty-mixed' was expected",
+            ],
+            'templateDocblockReturnWithoutReturnStatements' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @return T
+                     */
+                    function f($t) {
+                        echo "x";
+                    }',
+                'error_message' => "No return statements were found for method f but return type 'T:fn-f as mixed' was expected",
             ],
             'invalidNullableReturnTypeShowsExactDocblockType' => [
                 'code' => '<?php

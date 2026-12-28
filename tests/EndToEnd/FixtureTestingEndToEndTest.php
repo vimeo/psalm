@@ -110,6 +110,7 @@ final class FixtureTestingEndToEndTest extends TestCase
                     // not called for a file that comes from the cache
                     public static function afterClassLikeVisit($event): void {
                         $path = $event->getStatementsSource()->getFilePath();
+                        if (basename($path) === 'ExitScan.php') { exit(0); }
                         if (getenv('SCAN_LOG') && preg_match('~[\\\\/](fixtures|support)[\\\\/]~', $path)) {
                             file_put_contents(getenv('SCAN_LOG'), basename($path) . "\n", FILE_APPEND);
                         }
@@ -994,6 +995,8 @@ final class FixtureTestingEndToEndTest extends TestCase
      */
     public static function provideExitsOfAPlugin(): iterable
     {
+        $forks = function_exists('pcntl_fork') && extension_loaded('posix');
+
         yield 'in its constructor' => ['', [], [], ['EXIT_IN_CONSTRUCTOR' => '1']];
         yield 'in a file the autoloader loads' => [
             'Psalm stopped while loading the autoloader',
@@ -1007,9 +1010,20 @@ final class FixtureTestingEndToEndTest extends TestCase
         ];
         yield 'during the analysis' => ['', ['--threads=1'], ['fixtures/Exit.php' => "<?php\n"]];
         yield 'in a worker' => [
-            function_exists('pcntl_fork') && extension_loaded('posix') ? 'The worker process died' : '',
+            $forks ? "Psalm crashed on fixtures/Exit.php\nThe worker process died" : '',
             ['--threads=2'],
             ['fixtures/Exit.php' => "<?php\n"],
+        ];
+
+        // enough files for a pool
+        $files = ['fixtures/ExitScan.php' => "<?php\nfinal class ExitScan {}"];
+        for ($i = 0; $i < 600; $i++) {
+            $files["fixtures/scan/F$i.php"] = "<?php\n";
+        }
+        yield 'in a worker that scans' => [
+            $forks ? "Psalm crashed on fixtures/ExitScan.php\nThe worker process died" : '',
+            ['--threads=2'],
+            $files,
         ];
     }
 
@@ -1225,6 +1239,38 @@ final class FixtureTestingEndToEndTest extends TestCase
         yield 'a malformed config' => [['psalm.xml' => '<psalm'], 'psalm.xml'];
         yield 'no config' => [[], 'Config not found'];
         yield 'no Composer installation' => [['composer.json' => '{}'], 'Could not find any composer autoloaders'];
+    }
+
+    public function testRelativeExpectedTypeMismatchShowsResolvedType(): void
+    {
+        $this->write([
+            'fixtures/Relative.php' => <<<'PHP'
+                <?php
+
+                namespace Shop {
+                    final class Cart {}
+                }
+
+                namespace App {
+                    use function Psalm\Testing\assertType;
+
+                    assertType('Shop\Cart', new \Shop\Cart());
+                    assertType('\Shop\Cart', new \Shop\Cart());
+
+                    function nullable(?\Shop\Cart $cart): void
+                    {
+                        assertType('?Shop\Cart', $cart);
+                    }
+                }
+                PHP,
+        ]);
+
+        $this->assertRun(
+            2,
+            "ERROR fixtures/Relative.php:10:5 AssertTypeMismatch: Expected App\\Shop\\Cart, actual Shop\\Cart\n"
+                . "ERROR fixtures/Relative.php:15:9 AssertTypeMismatch: Expected App\\Shop\\Cart|null, actual Shop\\Cart|null\n",
+            $this->runTests(['--threads=1', '--test']),
+        );
     }
 
     /**
