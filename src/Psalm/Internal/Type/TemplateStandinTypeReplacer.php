@@ -4463,7 +4463,7 @@ final class TemplateStandinTypeReplacer
      * @return list<Union>
      * @psalm-pure
      */
-    private static function getOwnTemplateParams(array $template_types): array
+    public static function getOwnTemplateParams(array $template_types): array
     {
         $params = [];
 
