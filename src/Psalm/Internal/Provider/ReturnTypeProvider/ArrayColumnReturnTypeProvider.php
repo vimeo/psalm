@@ -231,7 +231,7 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
             $properties[$key] = $value_type->setPossiblyUndefined($possibly_undefined);
         }
 
-        return $properties
+        return $properties !== []
             ? new Union([TKeyedArray::make($properties, $class_strings ?: null, null, $is_list)])
             : Type::getEmptyArray();
     }

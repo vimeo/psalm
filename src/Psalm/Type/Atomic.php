@@ -904,15 +904,24 @@ abstract class Atomic implements TypeNode, Stringable
      * @psalm-mutation-free
      * @param  array<lowercase-string, string> $aliased_classes
      */
-    abstract public function toPhpString(
+    public function toPhpString(
         ?string $namespace,
         array $aliased_classes,
         ?string $this_class,
         int $analysis_php_version_id,
-    ): ?string;
+    ): ?string {
+        return null;
+    }
 
-    /** @psalm-mutation-free */
-    abstract public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool;
+    /**
+     * Whether the native type is enough, without a docblock. It is for a literal: `5` is declared `int`
+     *
+     * @psalm-mutation-free
+     */
+    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
+    {
+        return false;
+    }
 
     /**
      * @return static

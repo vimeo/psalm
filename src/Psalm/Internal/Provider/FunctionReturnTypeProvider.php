@@ -45,7 +45,6 @@ use Psalm\Internal\Provider\ReturnTypeProvider\FgetcsvReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\FilterArrayReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\FilterInputReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\FilterVarReturnTypeProvider;
-use Psalm\Internal\Provider\ReturnTypeProvider\FirstArgStringReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\GetCalledClassReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\GetClassMethodsReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\GetObjectVarsReturnTypeProvider;
@@ -149,7 +148,6 @@ final class FunctionReturnTypeProvider
         $this->registerClass(DateCreateReturnTypeProvider::class);
         $this->registerClass(GetObjectVarsReturnTypeProvider::class);
         $this->registerClass(GetClassMethodsReturnTypeProvider::class);
-        $this->registerClass(FirstArgStringReturnTypeProvider::class);
         $this->registerClass(HexdecReturnTypeProvider::class);
         $this->registerClass(HtmlSpecialCharsReturnTypeProvider::class);
         $this->registerClass(ImplodeReturnTypeProvider::class);
