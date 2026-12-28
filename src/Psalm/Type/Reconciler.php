@@ -2596,7 +2596,7 @@ class Reconciler
                 return $existing_keys[$key] ?? Type::getString();
             }
 
-            if (str_starts_with($key, Context::PHP_EXTENSION_VAR_ID_PREFIX)) {
+            if (Context::isSymbolCheckVarId($key)) {
                 return $existing_keys[$key] ?? Type::getBool();
             }
 

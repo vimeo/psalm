@@ -674,6 +674,13 @@ final class NamedFunctionCallHandler
                 $statements_analyzer->node_data->getType($args[1]->value) ?? Type::getMixed(),
                 $context,
             );
+
+            $codebase = $statements_analyzer->codebase;
+            if (ConstFetchAnalyzer::getIntroducingPhpVersionId($codebase, $fq_const_name) !== null) {
+                $var_id = Context::PHP_CONSTANT_VAR_ID_PREFIX . $fq_const_name;
+                $context->vars_in_scope[$var_id] = Type::getTrue();
+                $context->assigned_var_ids[$var_id] = (int) $stmt->getAttribute('startFilePos');
+            }
         }
     }
 
