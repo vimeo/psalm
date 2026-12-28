@@ -824,41 +824,6 @@ final class WrittenCode
     }
 
     /**
-     * The files of the strings $value, all written in the code (see isWritten()), is computed from, without the keys of
-     * its arrays
-     *
-     * @return array<string, true>
-     */
-    public function getFilesOfStrings(WrittenExpr $value): array
-    {
-        $expr = $value->expr;
-
-        if ($expr instanceof Scalar\String_) {
-            return [$value->file_path => true];
-        }
-
-        $constant = $this->getConstant($value);
-        if ($constant !== null) {
-            return $this->read($constant, $this->getFilesOfStrings(...)) ?? [];
-        }
-
-        $file_paths = [];
-        foreach ($expr instanceof Expr\ArrayDimFetch ? [$expr->var] : self::getChildren($expr) as $child) {
-            if ($child instanceof Node\ArrayItem || $child instanceof Node\Arg) {
-                $child = $child->value;
-            }
-
-            if ($child instanceof Node\InterpolatedStringPart) {
-                $file_paths[$value->file_path] = true;
-            } elseif ($child instanceof Expr) {
-                $file_paths += $this->getFilesOfStrings($value->with($child));
-            }
-        }
-
-        return $file_paths;
-    }
-
-    /**
      * What $read returns for $constant, the value of a constant, null for one whose value has itself in it, which PHP
      * refuses
      *

@@ -18,7 +18,6 @@ use Psalm\Internal\DataFlow\Path;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type\TaintKind;
 
-use function array_any;
 use function array_fill_keys;
 use function array_filter;
 use function array_intersect_key;
@@ -566,6 +565,11 @@ final class HardcodedSecretSearch
         $top = $keys[count($keys) - 1] ?? '';
         if (!$this->canHave($base_id, $place[0], $top)) {
             return;
+        }
+
+        // the key is computed from what the operator joins, as in readJoined()
+        if ($keys === [] && ($place[0] === 'concat' || $place[0] === 'nondivop')) {
+            $keys = [self::WHOLE];
         }
 
         // a source declared by an annotation
@@ -1234,8 +1238,7 @@ final class HardcodedSecretSearch
 
     /**
      * Whether flows are followed from the code of a file, as TaintFlowResolution::isWalkedFrom() says: not in project
-     * files where tainted input isn't reported. Files the taint analysis ignores are followed: only the strings written
-     * there aren't reported (see addFound()).
+     * files where tainted input isn't reported
      */
     private function isFollowedFrom(string $file_path): bool
     {
@@ -1518,6 +1521,14 @@ final class HardcodedSecretSearch
             return true;
         }
 
+        // the key itself, nothing joined with it or computed from it, is written in a file the taint analysis ignores
+        $literal = $keys === [] ? $this->resolve($value) : null;
+        if ($literal?->expr instanceof Scalar\String_
+            && !$this->codebase->config->trackTaintsInPath($literal->file_path)
+        ) {
+            return false;
+        }
+
         $expr = $value->expr;
         $is_whole = self::isWhole($keys);
         $is_part = $keys === [self::PART];
@@ -1608,6 +1619,28 @@ final class HardcodedSecretSearch
             $constant,
             fn(WrittenExpr $constant_value): bool => $this->read($state, $constant_value, $keys),
         ) ?? true);
+    }
+
+    /** What the constant or the array item $value is, itself if it is anything else or isn't known */
+    private function resolve(WrittenExpr $value): WrittenExpr
+    {
+        $constant = $this->code->getConstant($value);
+        if ($constant !== null) {
+            return $this->code->read($constant, $this->resolve(...)) ?? $value;
+        }
+
+        $expr = $value->expr;
+        if (!$expr instanceof Expr\ArrayDimFetch || $expr->dim === null) {
+            return $value;
+        }
+
+        $key = $this->code->getKey($value->with($expr->dim));
+        $array = $this->resolve($value->with($expr->var));
+        $item = $key !== null && $array->expr instanceof Expr\Array_
+            ? $this->getItem($array, $array->expr, $key)
+            : null;
+
+        return $item === null || $item->unpack ? $value : $this->resolve($array->with($item->value));
     }
 
     /**
@@ -1978,11 +2011,16 @@ final class HardcodedSecretSearch
             return;
         }
 
+        // an item may be computed from several arguments too, e.g. by str_replace()
+        if ($is_whole || (count($flows) > 1 && str_starts_with($keys[0] ?? '', "'"))) {
+            $keys = [self::WHOLE, ...($is_whole ? [] : $keys)];
+        }
+
         foreach ($others as [$offset, $flow]) {
             foreach (explode('|', $flow) as $steps) {
                 $id = $function_id . '#' . ($offset + 1) . TaintFlowGraph::SPECIALIZATION_SEPARATOR
                     . $specialization_key;
-                $this->reachThrough($context, $id, $is_whole ? [self::WHOLE] : $keys, explode('+', $steps), $state);
+                $this->reachThrough($context, $id, $keys, explode('+', $steps), $state);
             }
         }
     }
@@ -2042,19 +2080,9 @@ final class HardcodedSecretSearch
             . ($call->class === null ? '' : DataFlowNode::getLocationSuffix($this->states[$state][1]));
     }
 
-    /**
-     * Adds $value to what was found, unless all the strings it is computed from are in files the taint analysis ignores
-     */
     private function addFound(int $state, WrittenExpr $value, string $label): void
     {
         $this->read_literals++;
-
-        // a value computed from numbers only has no string
-        $file_paths = array_keys($this->code->getFilesOfStrings($value)) ?: [$value->file_path];
-        if (!array_any($file_paths, $this->codebase->config->trackTaintsInPath(...))) {
-            return;
-        }
-
         $id = $value->file_path . ':' . $value->expr->getStartFilePos() . '-' . $value->expr->getEndFilePos();
         $this->found[$id] ??= [$label, $this->code->getLocation($value), $state];
     }
