@@ -500,6 +500,7 @@ final class ArrayAssignmentTest extends TestCase
                         $open[$section]["tr"][] = 5;
                         $floats[$section]["height"] = 0;
                         /** @psalm-check-type-exact $item = mixed */;
+                        /** @psalm-check-type-exact $floats = array{cases: int, tbody?: array{height: 0}|float, thead?: array{height: 0}|float, ...<string, float>} */;
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAssignment', 'MixedAssignment'],
@@ -10585,6 +10586,25 @@ final class ArrayAssignmentTest extends TestCase
                     $e = ["a" => 1];
                     $e["b"] ??= 2;',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - Type null for $e["b"] is never isset',
+            ],
+            'nestedWriteUnderAKeyThatMayBeAListedOneIsChecked' => [
+                'code' => '<?php
+                    /** @param array{cases: int, ...} $table */
+                    function f(array $table): void {
+                        $section = rand(0, 1) ? "thead" : "cases";
+                        $table[$section]["height"] = 0;
+                    }',
+                'error_message' => 'InvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
+            ],
+            'nestedWriteUnderKeysTheMixedFallbackCannotHold' => [
+                'code' => '<?php
+                    /** @param array{cases: int, ...<int, mixed>} $table */
+                    function f(array $table): void {
+                        $section = rand(0, 1) ? "thead" : "tbody";
+                        $table[$section]["height"] = 0;
+                        echo $table[$section]["tr"];
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:30',
             ],
             'nestedWriteUnderAnUnlistedKeyOfAShapeWithAMixedFallback' => [
                 'code' => '<?php
