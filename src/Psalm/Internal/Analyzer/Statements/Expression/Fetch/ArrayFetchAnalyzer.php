@@ -2875,8 +2875,7 @@ final class ArrayFetchAnalyzer
 
         if ($key_values !== []) {
             $properties = $type->properties;
-            $missing_key_in_isset = false;
-            $missing_key_outside_isset = false;
+            $is_key_missing = false;
             $distinct_keys = [];
             foreach ($key_values as $key_value) {
                 $distinct_keys[$key_value->value] = true;
@@ -3014,17 +3013,13 @@ final class ArrayFetchAnalyzer
 
                     $expected_offset_types[] = $key_string;
 
-                    if ($context->inside_isset) {
-                        $missing_key_in_isset = true;
-                    } else {
-                        $missing_key_outside_isset = true;
-                    }
+                    $is_key_missing = true;
                 }
             }
 
-            // the offset of a key the shape has gives its value, the missing ones are reported
-            if (($missing_key_in_isset || $missing_key_outside_isset) && $array_access_type === null) {
-                $array_access_type = $missing_key_in_isset ? Type::getNull() : Type::getMixed();
+            // the offset of a key the shape has gives its value, the missing ones are reported (as null in isset())
+            if ($is_key_missing && $array_access_type === null) {
+                $array_access_type = $context->inside_isset ? Type::getNull() : Type::getMixed();
             }
 
             // a read leaves the shape as it is
