@@ -785,6 +785,43 @@ final class TraitTemplateTest extends TestCase
                         }
                     }',
             ],
+            'staticOfAFinalClassNestedInTheTypeArgumentsOfWhatItInheritsAndUses' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /** @template T of Box<FinalPost> */
+                    class PostBoxFactory {}
+
+                    /** @template T of Box<Suit> */
+                    class SuitBoxFactory {}
+
+                    /** @template T */
+                    class Model {}
+
+                    /** @template T */
+                    trait HasFactory {}
+
+                    /** @template T */
+                    interface Made {}
+
+                    /**
+                     * @extends Model<PostBoxFactory<Box<static>>>
+                     * @implements Made<PostBoxFactory<Box<static>>>
+                     */
+                    final class FinalPost extends Model implements Made {
+                        /** @use HasFactory<PostBoxFactory<Box<static>>> */
+                        use HasFactory;
+                    }
+
+                    /** @implements Made<SuitBoxFactory<Box<static>>> */
+                    enum Suit implements Made {
+                        case Hearts;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'staticInTheTypeArgumentsOfAUsedTrait' => [
                 'code' => '<?php
                     class Model {}
@@ -1746,6 +1783,38 @@ final class TraitTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'staticOfAClassThatIsNotFinalNestedInTheTypeArgumentsOfWhatItExtends' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /** @template T of Box<Post> */
+                    class PostBoxFactory {}
+
+                    /** @template T */
+                    class Model {}
+
+                    /** @extends Model<PostBoxFactory<Box<static>>> */
+                    class Post extends Model {}',
+                'error_message' => 'InvalidTemplateParam',
+            ],
+            'staticOfAnotherFinalClassNestedInTheTypeArgumentsOfWhatItExtends' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /** @template T of Box<Post> */
+                    class PostBoxFactory {}
+
+                    /** @template T */
+                    class Model {}
+
+                    final class Post {}
+
+                    /** @extends Model<PostBoxFactory<Box<static>>> */
+                    final class Comment extends Model {}',
+                'error_message' => 'InvalidTemplateParam',
+            ],
             'traitMethodPassesAnotherObjectToAMethodOfItsParamOfTheTraitTemplate' => [
                 'code' => '<?php
                     /** @template TFoo of FooInterface */

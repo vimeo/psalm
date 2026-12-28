@@ -694,6 +694,10 @@ final class TypeChecker extends TypeVisitor
             }
         }
 
+        // in a final class, `static` is that class
+        $fq_class_name = $this->source->getFQCLN();
+        $is_final = $fq_class_name !== null && $codebase->classlikes->getStorageFor($fq_class_name)?->final === true;
+
         $param_variances = [];
         foreach ($atomic->type_params as $i => $type_param) {
             $expected_template_name = $template_names[$i] ?? null;
@@ -757,8 +761,9 @@ final class TypeChecker extends TypeVisitor
                         $codebase,
                         $type_param,
                         $defining_class,
-                        $this->source->getFQCLN(),
+                        $fq_class_name,
                         null,
+                        final: $is_final,
                     );
 
                     // a template inside its own bound is the template with that bound
