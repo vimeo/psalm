@@ -65824,7 +65824,7 @@ return array (
   ),
   'pdo::pgsqllobopen' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'oid' => 'string',
     'mode=' => 'string',
   ),
@@ -117823,7 +117823,7 @@ return array (
   ),
   'zip_read' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'zip' => 'resource',
     -2 => 'none',
   ),

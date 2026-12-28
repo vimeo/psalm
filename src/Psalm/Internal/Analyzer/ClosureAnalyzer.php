@@ -1476,7 +1476,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
     /**
      * A closure runs on the PHP version and in the SAPI of the code creating it, with the extensions, the classes and
-     * the functions that code checked by name
+     * the functions that code checked by name and the constants it defined
      */
     private static function inheritEnvironment(Context $context, Context $use_context): void
     {
@@ -1484,7 +1484,6 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
         foreach ([
             Context::PHP_VERSION_ID_VAR_ID,
-            Context::PHP_SYMBOL_GUARD_VAR_ID,
             Context::PHP_SAPI_VAR_ID,
         ] as $var_id) {
             if (isset($context->vars_in_scope[$var_id])) {
@@ -1493,7 +1492,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         }
 
         foreach ($context->vars_in_scope as $var_id => $type) {
-            if (str_starts_with($var_id, Context::PHP_EXTENSION_VAR_ID_PREFIX)) {
+            if (Context::isSymbolCheckVarId($var_id)) {
                 $use_context->vars_in_scope[$var_id] = $type;
             }
         }
