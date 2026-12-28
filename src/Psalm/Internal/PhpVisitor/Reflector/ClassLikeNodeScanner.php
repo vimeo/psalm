@@ -32,7 +32,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAss
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\Expression\SyntaxVersionAnalyzer;
-use Psalm\Internal\Codebase\Populator;
+use Psalm\Internal\Codebase\OwnMembers;
 use Psalm\Internal\Codebase\PropertyMap;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -281,7 +281,10 @@ final class ClassLikeNodeScanner
                     $storage = $this->storage = $duplicate_storage;
                     $this->codebase->classlike_storage_provider->makeNew($fq_classlike_name_lc);
                     $storage->populated = false;
-                    Populator::resetMarkerInterface($storage);
+
+                    if ($storage->own_members !== null) {
+                        $storage->own_members->populated ??= OwnMembers::of($storage);
+                    }
 
                     // A stub keeps what it doesn't restate of the class. But reflection describes the class of the
                     // running PHP version, with the inherited interfaces among its own: a bundled stub, written for the
@@ -574,7 +577,6 @@ final class ClassLikeNodeScanner
                     );
 
                     $storage->yield = $yield_type;
-                    $storage->declaring_yield_fqcn = null;
                 } catch (TypeParseTreeException $e) {
                     self::addDocblockIssue($storage, $e, $fq_classlike_name, $docblock_location);
                 }
@@ -1886,12 +1888,14 @@ final class ClassLikeNodeScanner
                 unset($storage->constants[$const->name->name]);
             }
 
-            // the class a stub declares again has the constants it inherited when it was populated
-            if (isset($storage->inherited_constants[$const->name->name])) {
-                unset(
-                    $storage->constants[$const->name->name],
-                    $storage->inherited_constants[$const->name->name],
-                );
+            $inherited_constant = $storage->constants[$const->name->name] ?? null;
+
+            if ($inherited_constant !== null
+                && $storage->own_members?->isInheritedConstant($const->name->name, $inherited_constant)
+            ) {
+                unset($storage->constants[$const->name->name]);
+            } else {
+                $inherited_constant = null;
             }
 
             if (isset($storage->constants[$const->name->name])
@@ -2004,6 +2008,15 @@ final class ClassLikeNodeScanner
                 $this->getValueConstants($const->value, $fq_classlike_name, $storage->parent_class),
             );
 
+            if ($inherited_constant !== null) {
+                $this->replaceConstantOfDescendants(
+                    $storage,
+                    $const->name->name,
+                    $inherited_constant,
+                    $constant_storage,
+                );
+            }
+
             // a docblock type is declared too: an override is checked against it
             if ($this->codebase->analysis_php_version_id >= 8_03_00
                 && !$storage->final
@@ -2032,6 +2045,36 @@ final class ClassLikeNodeScanner
             if ($inferred_type && !$unresolved_node) {
                 $existing_constants[$const->name->name] = $constant_storage;
             }
+        }
+    }
+
+    /**
+     * The descendants are only populated again once the stubs are scanned, which may read the constant through them
+     */
+    private function replaceConstantOfDescendants(
+        ClassLikeStorage $storage,
+        string $name,
+        ClassConstantStorage $replaced_constant,
+        ClassConstantStorage $constant,
+    ): void {
+        $provider = $this->codebase->classlike_storage_provider;
+
+        foreach ($storage->dependent_classlikes as $descendant_name_lc => $_) {
+            $descendant_storage = $provider->has($descendant_name_lc) ? $provider->get($descendant_name_lc) : null;
+
+            if ($descendant_storage === null
+                || ($descendant_storage->constants[$name] ?? null) !== $replaced_constant
+            ) {
+                continue;
+            }
+
+            $descendant_storage->constants[$name] = $constant;
+
+            if (isset($descendant_storage->own_members->populated)) {
+                $descendant_storage->own_members->populated->constants[$name] = $constant;
+            }
+
+            $this->replaceConstantOfDescendants($descendant_storage, $name, $replaced_constant, $constant);
         }
     }
 

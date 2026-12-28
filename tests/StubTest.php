@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
+use Closure;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhp;
@@ -23,6 +24,8 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
+use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
 use Psalm\PluginRegistrationSocket;
 use Psalm\Storage\Capabilities;
@@ -3561,38 +3564,211 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->assertTrue($storage->sealed_methods);
     }
 
-    public function testClassKeepsAnInterfaceItsStubNamesWhenItsNativeParentHasNone(): void
+    #[DataProvider('providerClassWithMembersOfAPlugin')]
+    public function testClassKeepsTheMembersAPluginGivesItWhenItIsScanned(string $proxy): void
     {
-        // DatePeriod implements IteratorAggregate since PHP 8.0
+        $hook = new class implements AfterClassLikeVisitInterface {
+            #[Override]
+            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
+            {
+                $storage = $event->getStorage();
+
+                if (!isset($storage->methods['foo'])
+                    || $storage->is_interface
+                    || ($storage->name === 'Lib\StubbedProxy' && !$storage->stubbed)
+                ) {
+                    return;
+                }
+
+                $storage->declaring_property_ids['id'] = 'Lib\Record';
+                $storage->appearing_property_ids['id'] = 'Lib\Record::$id';
+                $storage->inheritable_property_ids['id'] = 'Lib\Record::$id';
+                $storage->overridden_method_ids['foo']['Lib\Contract'] = new MethodIdentifier('Lib\Contract', 'foo');
+                $storage->pseudo_property_get_types['$magic'] = Type::getInt();
+                $storage->template_extended_params = ['Lib\Box' => ['T' => Type::getString()]];
+            }
+        };
+
         $file_path = $this->analyzeWithStubsOfALibrary(
             '<?php
-                class Period extends DatePeriod {}',
-            ['<?php
-                class Period implements IteratorAggregate {}'],
-            '<?php
-                function takesAggregate(IteratorAggregate $_aggregate): void {}
+                namespace Lib;
 
-                function f(Period $period): void {
-                    takesAggregate($period);
+                class Record { public string $id = "a"; }
+
+                interface Contract {
+                    /** @param string $value */
+                    public function foo($value): void;
+                }
+
+                /** @template T */
+                interface Box {}
+
+                class Proxy {
+                    public function foo($value): void {}
+                    public function __get(string $name): mixed { return $name; }
+                }
+
+                class Model {
+                    public function __get(string $name): mixed { return $name; }
+                }
+
+                class ChildProxy extends Model { public function foo($value): void {} }
+
+                class StubbedProxy extends Model { public function foo($value): void {} }',
+            ['<?php
+                namespace Lib;
+
+                class Model {}
+
+                class StubbedProxy {}'],
+            '<?php
+                function f(\\' . $proxy . ' $proxy): void {
+                    $id = $proxy->id;
+                    $magic = $proxy->magic;
+                    /** @psalm-trace $id, $magic */
+                    $proxy->foo(1);
                 }',
-            '7.4',
+            static function (ProjectAnalyzer $project_analyzer) use ($hook): void {
+                $project_analyzer->getConfig()->eventDispatcher->registerClass($hook::class);
+            },
         );
 
-        self::assertNotContains('InvalidArgument', array_map(
+        $this->assertSame(
+            [
+                "InvalidArgument Argument 1 of $proxy::foo expects string, but 1 provided",
+                'Trace $id: string',
+                'Trace $magic: int',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+
+        $storage = $this->project_analyzer->getCodebase()->classlike_storage_provider->get($proxy);
+        $box_params = $storage->template_extended_params['Lib\Box'] ?? [];
+        $this->assertSame(
+            ['T' => 'string'],
+            array_map(static fn(Union $type): string => $type->getId(), $box_params),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerClassWithMembersOfAPlugin(): iterable
+    {
+        yield 'populated once' => ['Lib\Proxy'];
+        yield 'populated again after the stub of its parent' => ['Lib\ChildProxy'];
+        yield 'given while its stub is scanned' => ['Lib\StubbedProxy'];
+    }
+
+    public function testConstantOfATraitOfAStubWinsOverTheOneAnotherTraitLeft(): void
+    {
+        $file_path = $this->analyzeWithStubsOfALibrary(
+            '<?php
+                namespace Lib;
+
+                trait Later { public const string LIMIT = "a"; }
+
+                class QuotaBase {
+                    /** @psalm-taint-source sql */
+                    public const string LIMIT = "a";
+                }
+
+                class Quota extends QuotaBase { use Earlier, Later; }',
+            ['<?php
+                namespace Lib;
+
+                trait Earlier {
+                    /** @psalm-taint-source system_secret */
+                    public const string LIMIT = "a";
+                }'],
+            '<?php
+                echo \Lib\Quota::LIMIT;',
+            static function (ProjectAnalyzer $project_analyzer): void {
+                $project_analyzer->trackTaintedInputs();
+            },
+        );
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(['TaintedSystemSecret'], array_map(
             static fn(IssueData $issue): string => $issue->type,
             IssueBuffer::getIssuesDataForFile($file_path),
         ));
     }
 
+    public function testConstantsAreThoseOfTheLastStubDeclaringOneTheClassInherits(): void
+    {
+        $file_path = $this->analyzeWithStubsOfALibrary(
+            '<?php
+                namespace Lib;
+
+                class Root { public const FORMAT = "xml"; }
+                class Base extends Root {}
+                class Child extends Base {}
+                class GrandChild extends Child {}
+                class OtherChild extends Base { public const FORMAT = "toml"; }
+                class Moment extends \DateTime {}',
+            [
+                '<?php
+                    namespace Lib;
+
+                    // the class has its own already
+                    class Root { public const FORMAT = "ignored"; }
+                    class Child { public const VERSION = 1; }
+                    class Base { public const FORMAT = "json"; }
+
+                    const OF_GRAND_CHILD = GrandChild::FORMAT;
+                    const OF_OTHER_CHILD = OtherChild::FORMAT;',
+                '<?php
+                    namespace Lib;
+
+                    class Child {
+                        public const FORMAT = "yaml";
+                        public const VERSION = 2;
+                    }',
+                '<?php
+                    class DateTime {
+                        /** @var string */
+                        public const COOKIE = "";
+                    }',
+            ],
+            '<?php
+                namespace Lib;
+
+                $formats = [Root::FORMAT, Base::FORMAT, Child::FORMAT, GrandChild::FORMAT, OtherChild::FORMAT];
+                $others = [OF_GRAND_CHILD, OF_OTHER_CHILD, Child::VERSION, Moment::COOKIE];
+                /** @psalm-trace $formats, $others */',
+            static function (ProjectAnalyzer $project_analyzer): void {
+                // a class then only knows the classes extending it directly
+                $project_analyzer->getConfig()->run_taint_analysis = false;
+            },
+        );
+
+        $this->assertSame(
+            [
+                "\$formats: list{'xml', 'json', 'yaml', 'yaml', 'toml'}",
+                "\$others: list{'json', 'toml', 1, string}",
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * @param list<string> $stubs
+     * @param Closure(ProjectAnalyzer): void|null $set_up
      * @return string the path of the file with $code
      */
     private function analyzeWithStubsOfALibrary(
         string $library,
         array $stubs,
         string $code,
-        string $php_version = '8.3',
+        ?Closure $set_up = null,
     ): string {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
             TestConfig::loadFromXML(
@@ -3607,9 +3783,10 @@ final class StubTest extends DeferredAnalyzerTestCase
                     </issueHandlers>
                 </psalm>',
             ),
-            $php_version,
+            '8.3',
         );
         $this->project_analyzer->getConfig()->throw_exception = false;
+        $set_up?->__invoke($this->project_analyzer);
 
         // visitStubFiles() reads the stubs under the separators of the platform
         $library_directory = (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR;

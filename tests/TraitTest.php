@@ -199,10 +199,13 @@ final class TraitTest extends TestCase
     public function testConstantOfTheFirstTraitWinsOverALaterOneLeftByAnEarlierPopulation(): void
     {
         $this->project_analyzer->setPhpVersion('8.5', 'tests');
-        $codebase = $this->project_analyzer->getCodebase();
         $file_path = self::$src_dir_path . 'somefile.php';
 
         $this->addFile($file_path, '<?php
+            trait HasLimit {
+                public const int LIMIT = 10;
+            }
+
             trait HasDeprecatedLimit {
                 #[\\Deprecated]
                 public const int LIMIT = 10;
@@ -212,21 +215,16 @@ final class TraitTest extends TestCase
                 use HasLimit, HasDeprecatedLimit;
             }');
 
-        $codebase->scanner->addFileToDeepScan($file_path);
-        $codebase->scanFiles();
+        $this->analyzeFile($file_path, new Context());
 
+        $codebase = $this->project_analyzer->getCodebase();
         $storage = $codebase->classlike_storage_provider->get('Quota');
-        self::assertTrue($storage->constants['LIMIT']->deprecated);
+        $storage->constants['LIMIT'] = $codebase->classlike_storage_provider->get('HasDeprecatedLimit')
+            ->constants['LIMIT'];
+        $storage->populated = false;
+        $codebase->classlike_storage_provider->makeNew('quota');
 
-        $trait_file_path = self::$src_dir_path . 'trait.php';
-
-        $this->addFile($trait_file_path, '<?php
-            trait HasLimit {
-                public const int LIMIT = 10;
-            }');
-
-        $codebase->scanner->addFileToDeepScan($trait_file_path);
-        $codebase->scanFiles();
+        $codebase->populator->populateCodebase();
 
         self::assertFalse($storage->constants['LIMIT']->deprecated);
     }

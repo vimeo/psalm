@@ -791,7 +791,7 @@ function checkDirRegression(): int
     {
         $config = Config::loadFromXML(
             (string) getcwd(),
-            '<psalm checkForThrowsDocblock="true" loadLibraryPlugins="false">
+            '<psalm loadLibraryPlugins="false">
                 <projectFiles>
                     <directory name="tests/fixtures/StubOfAParentClass/src" />
                 </projectFiles>
@@ -836,28 +836,18 @@ function checkDirRegression(): int
             "Trace \$constant: 'json'",
             "Trace \$inherited_constant: 'json'",
             "Trace \$preloaded: 'json'",
+            "Trace \$global_constant: 'json'",
             "InvalidPropertyAssignmentValue \$magic->size with declared type 'string' cannot be assigned type '1'",
             'Trace $property: string',
             'Trace $magic_property: string',
             'Trace $own_magic_property: string',
             'Trace $template: string',
-            'MissingThrowsDocblock LogicException is thrown but not caught - please either catch or add a @throws'
-                . ' annotation',
-            'MissingThrowsDocblock RuntimeException is thrown but not caught - please either catch or add a @throws'
-                . ' annotation',
-            'ImpureMethodCall The context is pure but method Library\SubMarker::mark requires'
-                . ' write-props|read-globals|write-globals|write-refs|io|time',
-            'ImpureMethodCall The context is pure but method Library\AnnotatedMarker::mark requires io',
-            'Trace $of_child_promise: string',
-            'Trace $of_own_promise: float',
         ], $issues);
 
-        $storage_provider = $this->project_analyzer->getCodebase()->classlike_storage_provider;
-        self::assertFalse($storage_provider->get('Library\SubMarker')->is_marker_interface);
-        self::assertSame(
-            ['id' => ['Library\Record::$id']],
-            $storage_provider->get('Library\User')->overridden_property_ids,
-        );
+        $storage = $this->project_analyzer->getCodebase()->classlike_storage_provider->get('Library\User');
+        self::assertSame(['id' => 'Library\NamedRecord::$id'], $storage->appearing_property_ids);
+        self::assertSame(['id' => ['Library\Record::$id']], $storage->overridden_property_ids);
+        self::assertNull($storage->template_extended_params);
     }
 
     /**

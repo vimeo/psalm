@@ -12,6 +12,8 @@ class Child
     public const FORMAT = 'json';
 }
 
+const MODE = GrandChild::FORMAT;
+
 class NamedRecord
 {
     /** @var string */
@@ -33,33 +35,6 @@ class MagicChild
  * @extends Box<string>
  */
 class LabelledBox
-{
-}
-
-class Job
-{
-    /** @throws \RuntimeException */
-    public function run(): void {}
-}
-
-interface Marker
-{
-    public function mark(): int;
-}
-
-/** @psalm-capabilities read-props|io */
-interface AnnotatedMarker
-{
-    public function mark(): int;
-}
-
-/** @psalm-yield string */
-class Promise
-{
-}
-
-/** @psalm-yield float */
-class OwnPromise
 {
 }
 

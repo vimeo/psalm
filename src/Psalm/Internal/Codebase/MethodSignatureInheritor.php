@@ -75,18 +75,10 @@ final class MethodSignatureInheritor
     }
 
     /**
-     * Gives back to a method its own signature and `@throws`, as before a stub declares it again
+     * Gives back to a method its own signature, as before a stub declares it again
      */
     public static function resetMethod(MethodStorage $storage): void
     {
-        if ($storage->inherits_throws) {
-            $storage->throws = [];
-            $storage->throw_intersections = [];
-            $storage->throws_alone = [];
-            $storage->inherited_throw_templates = [];
-            $storage->inherits_throws = false;
-        }
-
         $own_signature = $storage->own_signature;
 
         if ($own_signature === null) {

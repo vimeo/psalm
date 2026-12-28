@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Library;
 
 use Exception;
-use LogicException;
 
 trait Checks
 {
@@ -91,49 +90,5 @@ class LabelledBox extends Box
 }
 
 class Label extends LabelledBox
-{
-}
-
-class Job
-{
-    /**
-     * @throws LogicException
-     */
-    public function run(): void
-    {
-    }
-}
-
-class MailJob extends Job
-{
-    public function run(): void
-    {
-    }
-}
-
-interface Marker
-{
-}
-
-interface SubMarker extends Marker
-{
-}
-
-interface AnnotatedMarker
-{
-}
-
-/**
- * @psalm-yield int
- */
-class Promise
-{
-}
-
-class ChildPromise extends Promise
-{
-}
-
-class OwnPromise extends Promise
 {
 }

@@ -10,6 +10,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Codebase\OwnMembers;
 use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\TemplateResult;
@@ -43,19 +44,18 @@ final class ClassLikeStorage implements HasAttributesInterface
     public array $constants = [];
 
     /**
-     * The constants the class-like only has because one it inherits from declares them
-     *
-     * @internal
-     * @var array<string, ClassConstantStorage>
-     */
-    public array $inherited_constants = [];
-
-    /**
      * Aliases to help Psalm understand constant refs
      */
     public ?Aliases $aliases = null;
 
     public bool $populated = false;
+
+    /**
+     * Null until the class-like is populated
+     *
+     * @internal
+     */
+    public ?OwnMembers $own_members = null;
 
     public bool $stubbed = false;
 
@@ -190,14 +190,6 @@ final class ClassLikeStorage implements HasAttributesInterface
      * @var  array<lowercase-string, string>
      */
     public array $parent_interfaces = [];
-
-    /**
-     * Those of $class_implements and $parent_interfaces the class-like only has through those it names
-     *
-     * @internal
-     * @var array<lowercase-string, string>
-     */
-    public array $inherited_interfaces = [];
 
     /**
      * There can only be one direct parent class
@@ -446,22 +438,6 @@ final class ClassLikeStorage implements HasAttributesInterface
      * @var array<string, Union>
      */
     public array $pseudo_property_get_types = [];
-
-    /**
-     * The types of $pseudo_property_set_types the class-like only has because one it inherits from declares them
-     *
-     * @internal
-     * @var array<string, Union>
-     */
-    public array $inherited_pseudo_property_set_types = [];
-
-    /**
-     * The types of $pseudo_property_get_types the class-like only has because one it inherits from declares them
-     *
-     * @internal
-     * @var array<string, Union>
-     */
-    public array $inherited_pseudo_property_get_types = [];
 
     /**
      * The names (`$name`) of the `@property` and `@property-write` tags in the docblock of the class itself, not
