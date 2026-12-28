@@ -8,6 +8,10 @@ use Override;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_map;
+use function implode;
+use function range;
+
 use const DIRECTORY_SEPARATOR;
 
 final class ValueOfTest extends TestCase
@@ -349,6 +353,20 @@ final class ValueOfTest extends TestCase
                     /** @implements Box<int-mask<Sizes::SMALL, Sizes::MEDIUM>> */
                     final class Masks implements Box {}
 
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    /** @implements Box<Sizes::SMALL> */
+                    final class Constant implements Box {}
+
+                    /** @implements Box<Suit::Hearts> */
+                    final class EnumCase implements Box {}
+
+                    /** @param Box<Suit> $box */
+                    function takesSuit(Box $box): void {}
+
                     /** @param Box<string> $box */
                     function takesString(Box $box): void {}
 
@@ -361,7 +379,33 @@ final class ValueOfTest extends TestCase
                     takesString(new Names());
                     takesStrings(new Lists());
                     takesInt(new Values());
-                    takesInt(new Masks());',
+                    takesInt(new Masks());
+                    takesInt(new Constant());
+                    takesSuit(new EnumCase());',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnEnumOfManyCasesInTheTypeArgumentAClassImplementsWith' => [
+                'code' => '<?php
+                    enum Many: string {' . implode('', array_map(
+                    static fn(int $i): string => " case C$i = 'c$i';",
+                    range(1, 600),
+                )) . '}
+
+                    /** @template V */
+                    interface Box {}
+
+                    /** @implements Box<value-of<Many>> */
+                    final class Values implements Box {}
+
+                    /** @param Box<value-of<Many>> $box */
+                    function takesValues(Box $box): void {}
+
+                    takesValues(new Values());',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'valueOfTemplatedEnum' => [
                 'code' => '<?php
