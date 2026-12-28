@@ -1233,14 +1233,12 @@ final class HardcodedSecretSearch
 
     /**
      * Whether flows are followed from the code of a file, as TaintFlowResolution::isWalkedFrom() says: not in project
-     * files where tainted input isn't reported, and not in files the taint analysis ignores, whose functions and
-     * overrides the calls in other files still reach
+     * files where tainted input isn't reported
      */
     private function isFollowedFrom(string $file_path): bool
     {
-        return $this->followed_files[$file_path] ??= $this->codebase->config->trackTaintsInPath($file_path)
-            && (!$this->project_analyzer->canReportIssues($file_path)
-                || $this->codebase->config->reportIssueInFile('TaintedInput', $file_path));
+        return $this->followed_files[$file_path] ??= !$this->project_analyzer->canReportIssues($file_path)
+            || $this->codebase->config->reportIssueInFile('TaintedInput', $file_path);
     }
 
     /**
@@ -2045,8 +2043,10 @@ final class HardcodedSecretSearch
     private function addFound(int $state, WrittenExpr $value, string $label): void
     {
         $this->read_literals++;
-        // e.g. a constant that a file the taint analysis ignores declares
-        if (!$this->codebase->config->trackTaintsInPath($value->file_path)) {
+        // a string written in a file the taint analysis ignores, e.g. returned by an override or in a constant
+        if ($value->expr instanceof Scalar\String_
+            && !$this->codebase->config->trackTaintsInPath($value->file_path)
+        ) {
             return;
         }
 
