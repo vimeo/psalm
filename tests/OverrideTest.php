@@ -526,6 +526,17 @@ final class OverrideTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.5',
             ],
+            'propertyOverrideAttributeBeforePhp83' => [
+                'code' => '<?php
+                    final class C {
+                        #[\Override]
+                        public ?bool $done = null;
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'propertyOverridingAPropertyNeedsNoOverrideAttributeBeforePhp85' => [
                 'code' => '<?php
                     class P {
@@ -939,6 +950,31 @@ final class OverrideTest extends TestCase
                 'error_message' => 'InvalidOverride',
                 'error_levels' => [],
                 'php_version' => '8.6',
+            ],
+            'promotedPropertyOverrideAttributeOnPhp83' => [
+                'code' => '<?php
+                    final class C {
+                        public function __construct(#[\Override] public int $x) {}
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:55 - Attribute Override cannot be used on a promoted property',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyOverrideAttributeBeforePhp85' => [
+                'code' => '<?php
+                    class P {
+                        public ?bool $done = null;
+                    }
+
+                    class C extends P {
+                        #[\Override]
+                        public ?bool $done = null;
+                    }
+                ',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:27 - Attribute Override cannot be used on a property',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'constantOverrideAttributeBeforePhp86' => [
                 'code' => '<?php
