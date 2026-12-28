@@ -33610,7 +33610,7 @@ return array (
   ),
   'hash_init' => 
   array (
-    0 => 'false|resource',
+    0 => 'resource',
     'algo' => 'string',
     'options=' => 'int',
     'key=' => 'string',

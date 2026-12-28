@@ -841,7 +841,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|resource',
+        0 => 'resource',
         'algo' => 'string',
         'options=' => 'int',
         'key=' => 'string',

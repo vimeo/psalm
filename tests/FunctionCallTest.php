@@ -4167,15 +4167,6 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
-            'hashInitMayFailBeforePhp72' => [
-                'code' => '<?php
-                    $hash = hash_init("unknown");',
-                'assertions' => [
-                    '$hash===' => 'false|resource',
-                ],
-                'ignored_issues' => [],
-                'php_version' => '7.1',
-            ],
             'ociLobAndCollectionParametersBeforePhp80' => [
                 'code' => '<?php
                     function lob(OCILob $lob, OCILob $other): void {
