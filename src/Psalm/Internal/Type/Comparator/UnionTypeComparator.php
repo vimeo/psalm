@@ -953,7 +953,7 @@ final class UnionTypeComparator
             return array_values($input_type->getAtomicTypes());
         }
 
-        $expand_template_projections = !self::hasTemplateProjection($container_type);
+        $expand_template_projections = !self::hasTemplateProjection($container_parts);
         $input_parts = self::withDependentGetClassesOfUnionsSplit(self::withConditionalsSplit(
             $codebase,
             self::getTypeParts($codebase, $input_type, $expand_template_projections),
@@ -2030,16 +2030,16 @@ final class UnionTypeComparator
     }
 
     /**
+     * @param list<Atomic> $atomic_types
      * @psalm-pure
      */
-    private static function hasTemplateProjection(Union $type): bool
+    private static function hasTemplateProjection(array $atomic_types): bool
     {
-        if (self::hasTemplateKeyOrValueOf($type)) {
-            return true;
-        }
-
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateIndexedAccess) {
+        foreach ($atomic_types as $atomic_type) {
+            if ($atomic_type instanceof TTemplateKeyOf
+                || $atomic_type instanceof TTemplateValueOf
+                || $atomic_type instanceof TTemplateIndexedAccess
+            ) {
                 return true;
             }
         }
