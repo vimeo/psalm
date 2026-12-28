@@ -16,11 +16,13 @@ use Psalm\Internal\PhpVisitor\Reflector\FunctionLikeDocblockParser;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\RuntimeCaches;
+use Psalm\Internal\Scanner\TemplateTag;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\MissingDocblockType;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 
 use function array_column;
+use function array_map;
 
 final class FunctionLikeDocblockParserTest extends BaseTestCase
 {
@@ -244,7 +246,7 @@ final class FunctionLikeDocblockParserTest extends BaseTestCase
             $this->test_code_location,
             $this->test_cased_function_id,
         );
-        $this->assertSame([['T', 'of', 'string', false]], $function_docblock->templates);
+        $this->assertSame([['T', 'string', null, 0]], self::getTemplates($function_docblock->templates));
     }
 
     public function testTemplateDefaults(): void
@@ -269,23 +271,14 @@ final class FunctionLikeDocblockParserTest extends BaseTestCase
         );
         $this->assertSame(
             [
-                ['T', 'of', 'string', false],
-                ['U', 'of', 'callable(int=): void', false],
-                ['V', null, null, false],
-                ['W', 'of', '\'b\\\'=c\'', false],
-                ['X', 'of', '"d\\"=e"', false],
-                ['Y', 'of', 'int', false],
+                ['T', 'string', '\'a\'', 21],
+                ['U', 'callable(int=): void', 'callable(int=): void', 23],
+                ['V', null, null, 24],
+                ['W', '\'b\\\'=c\'', null, 25],
+                ['X', '"d\\"=e"', '"d\\"=e"', 26],
+                ['Y', 'int', '', 27],
             ],
-            $function_docblock->templates,
-        );
-        $this->assertSame(
-            [
-                'T' => ['type' => '\'a\'', 'line_number' => 21],
-                'U' => ['type' => 'callable(int=): void', 'line_number' => 23],
-                'X' => ['type' => '"d\\"=e"', 'line_number' => 26],
-                'Y' => ['type' => '', 'line_number' => 27],
-            ],
-            $function_docblock->template_defaults,
+            self::getTemplates($function_docblock->templates),
         );
     }
 
@@ -303,10 +296,23 @@ final class FunctionLikeDocblockParserTest extends BaseTestCase
             $this->test_code_location,
             $this->test_cased_function_id,
         );
-        $this->assertSame([['T', 'of', '\'a  b\'|\'c\'', false]], $function_docblock->templates);
         $this->assertSame(
-            ['T' => ['type' => '\'a  b\'', 'line_number' => 21]],
-            $function_docblock->template_defaults,
+            [['T', '\'a  b\'|\'c\'', '\'a  b\'', 21]],
+            self::getTemplates($function_docblock->templates),
+        );
+    }
+
+    /**
+     * @param list<TemplateTag> $templates
+     * @return list<array{string, ?string, ?string, int}> the name, upper bound, default and line of each
+     * @psalm-pure
+     */
+    private static function getTemplates(array $templates): array
+    {
+        return array_map(
+            static fn(TemplateTag $template): array
+                => [$template->name, $template->upper_bound, $template->default, $template->line_number],
+            $templates,
         );
     }
 

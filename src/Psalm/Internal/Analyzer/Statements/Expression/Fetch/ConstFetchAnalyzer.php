@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
+use Psalm\Internal\Analyzer\Statements\Expression\SyntaxVersionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CodeUseGraph;
@@ -559,6 +560,16 @@ final class ConstFetchAnalyzer
                 >= $since_php_version_id
             || self::isDeclaredInCode($codebase, $fq_const_name)
             || self::isDeclaredInCode($codebase, $const_name)
+        ) {
+            return;
+        }
+
+        $is_defined = $context->vars_in_scope[Context::PHP_CONSTANT_VAR_ID_PREFIX . $const_name] ?? null;
+
+        // a loop or a `try` may not have reached the define()
+        if ($is_defined?->isTrue() === true
+            && !$is_defined->possibly_undefined
+            && !$is_defined->possibly_undefined_from_try
         ) {
             return;
         }
@@ -1241,6 +1252,12 @@ final class ConstFetchAnalyzer
                 $statements_analyzer,
                 $const->name->name,
                 new CodeLocation($statements_analyzer, $const->name),
+            );
+
+            SyntaxVersionAnalyzer::analyzeInitializer(
+                $statements_analyzer,
+                [$const->value],
+                $statements_analyzer->getSuppressedIssues(),
             );
 
             ExpressionAnalyzer::analyze($statements_analyzer, $const->value, $context);
