@@ -4116,6 +4116,57 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'functionsReturningAResourceMayFail' => [
+                'code' => '<?php
+                    $dba = dba_open("a", "c");
+                    if ($dba === false) {
+                        echo "failed";
+                    }
+                    $persistent = dba_popen("a", "c");
+
+                    /**
+                     * @param resource $odbc
+                     * @param resource $zip
+                     */
+                    function f($odbc, $zip, PDO $pdo): void {
+                        $exec = odbc_exec($odbc, "select 1");
+                        /** @psalm-check-type-exact $exec = resource|false */;
+                        $do = odbc_do($odbc, "select 1");
+                        /** @psalm-check-type-exact $do = resource|false */;
+                        $types = odbc_gettypeinfo($odbc);
+                        /** @psalm-check-type-exact $types = resource|false */;
+                        $entry = zip_read($zip);
+                        /** @psalm-check-type-exact $entry = resource|false */;
+                        $lob = $pdo->pgsqlLOBOpen("1", "r");
+                        /** @psalm-check-type-exact $lob = resource|false */;
+                    }',
+                'assertions' => [
+                    '$persistent===' => 'false|resource',
+                ],
+                'ignored_issues' => ['DeprecatedFunction', 'DeprecatedMethod'],
+                'php_version' => '8.3',
+            ],
+            'socketAndXmlParserFunctionsMayFailBeforePhp80' => [
+                'code' => '<?php
+                    /** @param resource $address */
+                    function f($address): void {
+                        $bound = socket_addrinfo_bind($address);
+                        /** @psalm-check-type-exact $bound = resource|false */;
+                        $connected = socket_addrinfo_connect($address);
+                        /** @psalm-check-type-exact $connected = resource|false */;
+                    }
+
+                    $parser = xml_parser_create("UTF-7");
+                    $ns_parser = xml_parser_create_ns("UTF-7");
+                    // only an unsupported encoding fails: an unchecked parser is not reported
+                    xml_parse(xml_parser_create(), "<a/>");',
+                'assertions' => [
+                    '$parser===' => 'false|resource',
+                    '$ns_parser===' => 'false|resource',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'ociLobAndCollectionParametersBeforePhp80' => [
                 'code' => '<?php
                     function lob(OCILob $lob, OCILob $other): void {

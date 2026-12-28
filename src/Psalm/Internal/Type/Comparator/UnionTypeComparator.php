@@ -32,6 +32,8 @@ use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntMask;
+use Psalm\Type\Atomic\TIntMaskOf;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
@@ -43,6 +45,7 @@ use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
+use Psalm\Type\Atomic\TPropertiesOf;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
@@ -949,7 +952,7 @@ final class UnionTypeComparator
             return array_values($input_type->getAtomicTypes());
         }
 
-        $expand_template_projections = !self::hasTemplateProjection($container_type);
+        $expand_template_projections = !self::hasTemplateProjection($container_parts);
         $input_parts = self::withDependentGetClassesOfUnionsSplit(self::withConditionalsSplit(
             $codebase,
             self::getTypeParts($codebase, $input_type, $expand_template_projections),
@@ -2031,16 +2034,16 @@ final class UnionTypeComparator
     }
 
     /**
+     * @param list<Atomic> $atomic_types
      * @psalm-pure
      */
-    private static function hasTemplateProjection(Union $type): bool
+    private static function hasTemplateProjection(array $atomic_types): bool
     {
-        if (self::hasTemplateKeyOrValueOf($type)) {
-            return true;
-        }
-
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateIndexedAccess) {
+        foreach ($atomic_types as $atomic_type) {
+            if ($atomic_type instanceof TTemplateKeyOf
+                || $atomic_type instanceof TTemplateValueOf
+                || $atomic_type instanceof TTemplateIndexedAccess
+            ) {
                 return true;
             }
         }
@@ -2225,6 +2228,11 @@ final class UnionTypeComparator
     {
         return $type instanceof TTypeAlias
             || $type instanceof TIndexedAccess
+            || $type instanceof TKeyOf
+            || $type instanceof TValueOf
+            || $type instanceof TPropertiesOf
+            || $type instanceof TIntMask
+            || $type instanceof TIntMaskOf
             || ConstFetchAnalyzer::isConstantType($codebase, $type);
     }
 
