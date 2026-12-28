@@ -27,7 +27,7 @@ final class ParsedDocblock
      * @param array<string, array<int, string>> $tags
      * @psalm-mutation-free
      */
-    public function __construct(public string $description, public array $tags, public string $first_line_padding = '')
+    public function __construct(public string $description, public array $tags)
     {
     }
 
@@ -66,7 +66,7 @@ final class ParsedDocblock
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|read-globals
      */
     public function render(string $left_padding): string
     {
@@ -78,7 +78,7 @@ final class ParsedDocblock
             $description_lines = explode("\n", $this->description);
 
             foreach ($description_lines as $line) {
-                $doc_comment_text .= $left_padding . ' *' . (trim($line) ? ' ' . $line : '') . "\n";
+                $doc_comment_text .= $left_padding . ' *' . (trim($line) !== '' ? ' ' . $line : '') . "\n";
             }
         }
 
@@ -115,7 +115,7 @@ final class ParsedDocblock
     /**
      * Sets whether a new line should be added between the annotations or not.
      *
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function addNewLineBetweenAnnotations(bool $should = true): void
     {
@@ -123,7 +123,7 @@ final class ParsedDocblock
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function resetNewlineBetweenAnnotations(): void
     {

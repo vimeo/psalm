@@ -11,10 +11,12 @@ use Psalm\Exception\ScopeAnalysisException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
+use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -87,6 +89,16 @@ final class TernaryAnalyzer
                 ? clone $context
                 : null;
 
+            // `!$array` and `empty($array)` don't give the array they compare
+            if ($stmt->if === null
+                && $stmt->else instanceof PhpParser\Node\Expr\Array_
+                && $stmt->else->items === []
+                && !$stmt->cond instanceof PhpParser\Node\Expr\BooleanNot
+                && !$stmt->cond instanceof PhpParser\Node\Expr\Empty_
+            ) {
+                $stmt->cond->setAttribute(ExpressionAnalyzer::REPLACED_BY_EMPTY_ARRAY_ATTRIBUTE, true);
+            }
+
             $if_conditional_scope = IfConditionalAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt->cond,
@@ -135,7 +147,7 @@ final class TernaryAnalyzer
 
         $changed_var_ids = [];
 
-        if ($reconcilable_if_types) {
+        if ($reconcilable_if_types !== []) {
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_if_types,
                 AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
@@ -149,7 +161,7 @@ final class TernaryAnalyzer
                 new CodeLocation($statements_analyzer, $stmt->cond),
             );
 
-            if ($changed_var_ids) {
+            if ($changed_var_ids !== []) {
                 $if_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
                     $if_context->clauses,
                     $changed_var_ids,
@@ -166,6 +178,7 @@ final class TernaryAnalyzer
         $if_start_assigned_var_ids = $if_context->assigned_var_ids;
 
         $t_else_context = clone $context;
+        IfConditionalAnalyzer::narrowVarsWhereFalse($statements_analyzer, $if_conditional_scope, $t_else_context);
 
         // the else runs when every operand of an `||` was evaluated and falsy, so what they assigned is known there
         $else_rederived_var_ids = array_fill_keys(array_keys($reassigned_var_ids), 1)
@@ -221,7 +234,7 @@ final class TernaryAnalyzer
                 new CodeLocation($statements_analyzer, $stmt->else),
             );
 
-            if ($changed_var_ids) {
+            if ($changed_var_ids !== []) {
                 $t_else_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
                     $t_else_context->clauses,
                     $changed_var_ids,
@@ -254,8 +267,8 @@ final class TernaryAnalyzer
         // a branch that never finishes (throw, exit) leaves the other one as the only way past the ternary
         $if_type = $stmt->if ? $statements_analyzer->node_data->getType($stmt->if) : null;
         $else_type = $statements_analyzer->node_data->getType($stmt->else);
-        $if_exits = $if_type !== null && $if_type->isNever();
-        $else_exits = $else_type !== null && $else_type->isNever();
+        $if_exits = ScopeAnalyzer::neverReturns($if_type);
+        $else_exits = ScopeAnalyzer::neverReturns($else_type);
 
         $if_branch = new TernaryBranch(
             $if_context,
@@ -290,6 +303,14 @@ final class TernaryAnalyzer
             $pre_cond_remove_vars,
             $pre_cond_assigned_var_ids,
         );
+
+        if ($if_exits !== $else_exits) {
+            $context->phantom_functions += GuardedClasses::functionsWhenResult(
+                $statements_analyzer,
+                $stmt->cond,
+                $else_exits,
+            );
+        }
 
         self::setResultType($statements_analyzer, $stmt, $context);
 

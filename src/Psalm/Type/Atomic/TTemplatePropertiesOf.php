@@ -64,23 +64,11 @@ final class TTemplatePropertiesOf extends Atomic
         return 'array';
     }
 
-    /**
-     * @psalm-pure
-     */
-    #[Override]
-    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
-    {
-        return false;
-    }
-
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithArgTypes(
         TemplateResult $template_result,
         ?Codebase $codebase,
-    ): self {
+    ): static {
         $param = new TTemplateParam(
             $this->as->param_name,
             TemplateInferredTypeReplacer::replace(

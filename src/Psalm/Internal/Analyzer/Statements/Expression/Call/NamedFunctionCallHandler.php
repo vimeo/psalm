@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
@@ -231,10 +232,7 @@ final class NamedFunctionCallHandler
         self::checkForbiddenFunction($statements_analyzer, $stmt, $function_id);
         self::checkDeprecatedArguments($statements_analyzer, $stmt, $function_id);
 
-        if ($function_id === 'get_class'
-            || $function_id === 'gettype'
-            || $function_id === 'get_debug_type'
-        ) {
+        if (in_array($function_id, ['get_class', 'gettype', 'get_debug_type'], true)) {
             self::handleDependentTypeFunction(
                 $statements_analyzer,
                 $stmt,
@@ -251,14 +249,12 @@ final class NamedFunctionCallHandler
         $args = ArgumentsAnalyzer::getCallMapArgs($function_id, $stmt->getArgs());
         $first_arg = $args[0] ?? null;
 
-        if ($function_id === 'method_exists') {
-            $second_arg = $args[1] ?? null;
-
-            if (!$first_arg?->value instanceof PhpParser\Node\Expr\Variable
-                || !$second_arg?->value instanceof PhpParser\Node\Scalar\String_
-            ) {
-                $context->check_methods = false;
-            }
+        if (in_array($function_id, ['function_exists', 'method_exists', 'is_callable'], true)) {
+            $context->phantom_functions += GuardedClasses::getCheckedFunctions(
+                $statements_analyzer,
+                $function_id,
+                $args,
+            );
 
             return;
         }
@@ -280,11 +276,7 @@ final class NamedFunctionCallHandler
             }
         }
 
-        if ($function_id === 'class_alias'
-            || $function_id === 'class_exists'
-            || $function_id === 'interface_exists'
-            || $function_id === 'enum_exists'
-        ) {
+        if (in_array($function_id, ['class_alias', 'class_exists', 'interface_exists', 'enum_exists'], true)) {
             self::handleClassLikeDeclarationCheck($codebase, $args, $function_id, $context);
 
             return;
@@ -304,22 +296,6 @@ final class NamedFunctionCallHandler
                 $context->check_classes = false;
             }
 
-            return;
-        }
-
-        if ($function_id === 'function_exists') {
-            if ($first_arg && $first_arg->value instanceof PhpParser\Node\Scalar\String_) {
-                $context->phantom_functions[strtolower(ltrim($first_arg->value->value, '\\'))] = true;
-            } else {
-                $context->check_functions = false;
-            }
-
-            return;
-        }
-
-        if ($function_id === 'is_callable') {
-            $context->check_methods = false;
-            $context->check_functions = false;
             return;
         }
 
@@ -768,7 +744,7 @@ final class NamedFunctionCallHandler
         $location = new CodeLocation($statements_analyzer, $function_name);
 
         IssueBuffer::maybeAdd(
-            $first_arg_type->from_docblock
+            $first_arg_type->from_docblock || $first_arg_type->kind_from_docblock
                 ? new RedundantFunctionCallGivenDocblockType($docblock_message, $location)
                 : new RedundantFunctionCall($message, $location),
             $statements_analyzer->getSuppressedIssues(),
@@ -1017,6 +993,7 @@ final class NamedFunctionCallHandler
                             $atomic_type = new TDependentGetDebugType($var_id);
                         }
 
+                        Context::addVarWithTypeRead($var_id);
                         $statements_analyzer->node_data->setType($real_stmt, new Union([$atomic_type]));
 
                         return;

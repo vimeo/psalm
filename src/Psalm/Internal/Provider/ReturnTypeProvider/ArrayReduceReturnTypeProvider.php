@@ -10,7 +10,6 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
@@ -26,8 +25,6 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
@@ -35,8 +32,6 @@ use function array_all;
 use function array_any;
 use function array_filter;
 use function count;
-use function explode;
-use function strtolower;
 
 /**
  * @internal
@@ -88,7 +83,7 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
             ($array_atomic_type ? ArrayType::infer($array_atomic_type)?->value : null) ?? Type::getMixed(),
         );
 
-        if (!$callables) {
+        if ($callables === []) {
             return Type::getMixed();
         }
 
@@ -138,15 +133,19 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
         $callables = [];
 
         foreach (self::getCallbacks($callback_type) as $callback) {
-            $callable = self::getRelativeCallable($statements_analyzer, $callback, $expected_callable)
-                ?? CallableTypeComparator::getCallableFromAtomic(
-                    $codebase,
-                    $callback,
-                    $expected_callable,
-                    $statements_analyzer,
-                    $context,
-                    true,
-                );
+            $callable = CallableTypeComparator::getRelativeCallable(
+                $codebase,
+                $callback,
+                $expected_callable,
+                $context->self,
+            ) ?? CallableTypeComparator::getCallableFromAtomic(
+                $codebase,
+                $callback,
+                $expected_callable,
+                $statements_analyzer,
+                $context,
+                true,
+            );
 
             if (!$callable) {
                 return [];
@@ -192,50 +191,6 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
         }
 
         return $callbacks;
-    }
-
-    /**
-     * The signature of `"self::method"` or `["parent", "method"]`, called on the class the code is in
-     */
-    private static function getRelativeCallable(
-        StatementsAnalyzer $statements_analyzer,
-        Atomic $callback,
-        TCallable $expected_callable,
-    ): ?TCallable {
-        if ($callback instanceof TLiteralString) {
-            $parts = explode('::', $callback->value);
-        } elseif ($callback instanceof TKeyedArray) {
-            $parts = [];
-
-            foreach ($callback->properties as $property) {
-                $parts[] = $property->isSingleStringLiteral() ? $property->getSingleStringLiteral()->value : '';
-            }
-        } else {
-            return null;
-        }
-
-        if (count($parts) !== 2) {
-            return null;
-        }
-
-        $calling_class = $statements_analyzer->getFQCLN();
-        $class_name = match (strtolower($parts[0])) {
-            'self', 'static' => $calling_class,
-            'parent' => $statements_analyzer->getParentFQCLN(),
-            default => null,
-        };
-
-        if ($calling_class === null || $class_name === null) {
-            return null;
-        }
-
-        return CallableTypeComparator::getCallableFromMethodId(
-            $statements_analyzer->codebase,
-            new MethodIdentifier($class_name, strtolower($parts[1])),
-            $expected_callable,
-            new TNamedObject($calling_class, true),
-            false,
-        );
     }
 
     /**
@@ -285,7 +240,7 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
                 && !UnionTypeComparator::isContainedBy($codebase, $type, $param_type),
         );
 
-        if (!$rejected_types) {
+        if ($rejected_types === []) {
             return;
         }
 

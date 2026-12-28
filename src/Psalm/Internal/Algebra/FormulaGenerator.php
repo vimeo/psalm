@@ -524,7 +524,7 @@ final class FormulaGenerator
             );
         }
 
-        if (!$clauses) {
+        if ($clauses === []) {
             $possibilities = [$conditional_ref => [(string) $truthy => $truthy]];
             $non_empty_string_comparison = AssertionFinder::getOneWayNonEmptyStringLengthComparison(
                 $conditional,
@@ -625,7 +625,7 @@ final class FormulaGenerator
         // value that follows the assignment
         $right_assigned_ids = self::getAssignedTargetIds($right, $this_class_name, self::getNodeData($source));
 
-        if ($right_assigned_ids) {
+        if ($right_assigned_ids !== []) {
             $left_clauses = self::renameAssignedHaystacks(
                 self::withoutClausesMentioning($left_clauses, $right_assigned_ids),
                 $right_assigned_ids,
@@ -658,7 +658,7 @@ final class FormulaGenerator
             ? self::getAssignedVarIds($right, $this_class_name, self::getNodeData($source))
             : [];
 
-        if ($right_assigned_var_ids) {
+        if ($right_assigned_var_ids !== []) {
             $right_clauses = array_map(
                 static fn(Clause $clause): Clause => $clause->wedge || !$clause->reconcilable
                     ? new Clause(
@@ -1023,7 +1023,7 @@ final class FormulaGenerator
 
     /**
      * The expressions that were all evaluated, from left to right, where the condition has the result, each with its
-     * own result: `$a || $b` and `!(!$a && !$b)` are false where both `$a` and `$b` are
+     * own result: `$a || $b`, `!(!$a && !$b)` and `($a || $b) === true` are false where both `$a` and `$b` are
      *
      * @return non-empty-list<array{PhpParser\Node\Expr, bool}>
      * @psalm-mutation-free
@@ -1032,6 +1032,12 @@ final class FormulaGenerator
     {
         if ($cond instanceof PhpParser\Node\Expr\BooleanNot) {
             return self::getExprsEvaluatedWhere($cond->expr, !$result);
+        }
+
+        $compared_condition = self::getComparedCondition($cond);
+
+        if ($compared_condition !== null) {
+            return self::getExprsEvaluatedWhere($compared_condition[0], $compared_condition[1] === $result);
         }
 
         if ($result
@@ -1047,6 +1053,41 @@ final class FormulaGenerator
         }
 
         return [[$cond, $result]];
+    }
+
+    /**
+     * The `&&`, `||` or negation that a comparison with `true` or `false` tests, and its result where the comparison
+     * holds: always a bool, it has the other result where the comparison doesn't hold
+     *
+     * @return array{PhpParser\Node\Expr, bool}|null
+     * @psalm-mutation-free
+     */
+    private static function getComparedCondition(PhpParser\Node\Expr $expr): ?array
+    {
+        if (!$expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            && !$expr instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+            && !$expr instanceof PhpParser\Node\Expr\BinaryOp\Equal
+            && !$expr instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
+        ) {
+            return null;
+        }
+
+        $is_equality = $expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Equal;
+
+        foreach ([[$expr->left, $expr->right], [$expr->right, $expr->left]] as [$constant, $operand]) {
+            if (AssertionFinder::isBoolLiteral($constant)
+                && ($operand instanceof PhpParser\Node\Expr\BooleanNot
+                    || $operand instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+                    || $operand instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+                    || $operand instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+                    || $operand instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr)
+            ) {
+                return [$operand, AssertionFinder::isBoolLiteral($constant, $is_equality)];
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -1431,7 +1472,6 @@ final class FormulaGenerator
 
     /**
      * @psalm-assert-if-true PhpParser\Node\Expr\CallLike $conditional
-     * @psalm-capabilities read-props
      */
     private static function isConditionalCall(PhpParser\Node\Expr $conditional, FileSource $source): bool
     {
@@ -1489,8 +1529,8 @@ final class FormulaGenerator
             ? self::getClausesOfAssertions($failing, $conditional_object_id, $creating_object_id)
             : [];
 
-        if (!$failing_clauses) {
-            if ($clauses) {
+        if ($failing_clauses === []) {
+            if ($clauses !== []) {
                 return $clauses;
             }
 
@@ -1587,15 +1627,30 @@ final class FormulaGenerator
         PhpParser\Node\Expr $conditional,
         FileSource $source,
     ): ?PhpParser\Node\Expr\BinaryOp {
-        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical) {
+        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+        ) {
             $false_position = AssertionFinder::hasFalseVariable($conditional, self::getNodeData($source));
             $call = $false_position === AssertionFinder::ASSIGNMENT_TO_LEFT ? $conditional->right : $conditional->left;
 
-            return $false_position !== null
-                && $call instanceof PhpParser\Node\Expr\CallLike
-                && self::getNodeData($source)?->getIfTrueAssertions($call) !== null
-                    ? new VirtualNotIdentical($conditional->left, $conditional->right, $conditional->getAttributes())
+            if ($false_position === null || !$call instanceof PhpParser\Node\Expr\CallLike) {
+                return null;
+            }
+
+            [$left, $right, $attributes] = [$conditional->left, $conditional->right, $conditional->getAttributes()];
+
+            if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical) {
+                return self::getNodeData($source)?->getIfTrueAssertions($call) !== null
+                    ? new VirtualNotIdentical($left, $right, $attributes)
                     : null;
+            }
+
+            // every `@psalm-assert-if-false` tag holds where the call returned false, which the negation of what
+            // several say where it didn't can't tell
+            return count(self::getNodeData($source)?->getIfFalseAssertions($call) ?? []) > 1
+                || (self::getNodeData($source)?->getAssertionsOfSomeTargets($call)[1] ?? []) !== []
+                ? new VirtualIdentical($left, $right, $attributes)
+                : null;
         }
 
         if (!$conditional instanceof PhpParser\Node\Expr\BinaryOp
@@ -2030,7 +2085,7 @@ final class FormulaGenerator
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_node */
-            $sub_node = $node->$name;
+            $sub_node = $node->{$name};
 
             if ($sub_node instanceof PhpParser\Node) {
                 if (self::hasAssigningRightSide($sub_node, $this_class_name, $node_data)) {
@@ -2129,6 +2184,7 @@ final class FormulaGenerator
      * @param list<Clause> $clauses
      * @param array<string, true> $assigned_ids
      * @return list<Clause>
+     * @psalm-capabilities read-props
      */
     private static function renameAssignedHaystacks(
         array $clauses,
@@ -2575,7 +2631,7 @@ final class FormulaGenerator
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_node */
-            $sub_node = $node->$name;
+            $sub_node = $node->{$name};
 
             if ($sub_node instanceof PhpParser\Node) {
                 self::addWrittenExprs($sub_node, $with_arguments, $node_data, $targets, $iterated);
@@ -2590,8 +2646,12 @@ final class FormulaGenerator
         }
     }
 
-    /** @psalm-mutation-free */
-    private static function bindsItemByReference(PhpParser\Node\Expr $target): bool
+    /**
+     * Whether a destructuring binds an item to a reference: `[&$a]`, `[[$a, &$b]]`
+     *
+     * @psalm-mutation-free
+     */
+    public static function bindsItemByReference(PhpParser\Node\Expr $target): bool
     {
         if ($target instanceof PhpParser\Node\Expr\List_ || $target instanceof PhpParser\Node\Expr\Array_) {
             foreach ($target->items as $item) {

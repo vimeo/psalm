@@ -119,7 +119,11 @@ final class VariableFetchAnalyzer
             }
         } elseif ($array_assignment || $assigned_to_reference) {
             self::createVariable($statements_analyzer, $stmt, $var_name, $context, $assigned_to_reference);
-        } elseif (!$context->inside_isset || $statements_analyzer->getSource() instanceof FunctionLikeAnalyzer) {
+        } elseif (!$context->inside_isset
+            || ($statements_analyzer->getSource() instanceof FunctionLikeAnalyzer
+                // what `isset()` checks may be a variable the included file defined
+                && !$statements_analyzer->included_unanalyzed_file)
+        ) {
             self::analyzeUndefinedVariable($statements_analyzer, $stmt, $var_name, $context);
         }
 
@@ -556,6 +560,9 @@ final class VariableFetchAnalyzer
         }
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function getPossiblyUndefinedIssue(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Variable $stmt,
@@ -574,6 +581,9 @@ final class VariableFetchAnalyzer
             : new PossiblyUndefinedVariable('Possibly undefined variable ' . $var_name . $origin, $location);
     }
 
+    /**
+     * @psalm-capabilities read-props|write-props
+     */
     private static function addReferenceToFirstAppearance(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Variable $stmt,
@@ -697,12 +707,7 @@ final class VariableFetchAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         // Add superglobal server taint sources
-        if ($var_name === '$_GET'
-            || $var_name === '$_POST'
-            || $var_name === '$_COOKIE'
-            || $var_name === '$_REQUEST'
-            || $var_name === '$_ENV'
-        ) {
+        if (in_array($var_name, ['$_GET', '$_POST', '$_COOKIE', '$_REQUEST', '$_ENV'], true)) {
             $taints = $codebase->getInputTaints();
         } else {
             $taints = 0;

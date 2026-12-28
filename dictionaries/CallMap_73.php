@@ -1617,8 +1617,8 @@ return array (
   'apcu_add\'1' => 
   array (
     0 => 'array<string, int>',
-    'values' => 'array<string, mixed>',
-    'unused=' => 'mixed',
+    'key' => 'array<string, mixed>',
+    'value=' => 'mixed',
     'ttl=' => 'int',
     -2 => 'none',
   ),
@@ -1684,7 +1684,7 @@ return array (
   'apcu_exists\'1' => 
   array (
     0 => 'array<array-key, mixed>',
-    'keys' => 'array<array-key, string>',
+    'key' => 'array<array-key, string>',
     -2 => 'none',
   ),
   'apcu_fetch' => 
@@ -1733,8 +1733,8 @@ return array (
   'apcu_store\'1' => 
   array (
     0 => 'array<array-key, mixed>',
-    'values' => 'array<array-key, mixed>',
-    'unused=' => 'mixed',
+    'key' => 'array<array-key, mixed>',
+    'value=' => 'mixed',
     'ttl=' => 'int',
     -2 => 'none',
   ),
@@ -8129,7 +8129,7 @@ return array (
     0 => 'bool',
     'source_file' => 'string',
     'destination_file' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'cos' => 
@@ -16506,8 +16506,8 @@ return array (
   'dateperiod::__construct\'2' => 
   array (
     0 => 'void',
-    'iso' => 'string',
-    'options=' => 'int',
+    'start' => 'string',
+    'interval=' => 'int',
     -2 => 'none',
   ),
   'dateperiod::__set_state' => 
@@ -16551,7 +16551,7 @@ return array (
   'datetime::__construct\'1' => 
   array (
     0 => 'void',
-    'time' => 'null|string',
+    'datetime' => 'null|string',
     'timezone' => 'DateTimeZone|null',
     -2 => 'none',
   ),
@@ -27643,7 +27643,7 @@ return array (
     0 => 'false|list<string>',
     'filename' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'file_exists' => 
@@ -27666,9 +27666,9 @@ return array (
   array (
     0 => 'false|int<0, max>',
     'filename' => 'string',
-    'data' => 'array<array-key, string>|resource|string',
+    'data' => 'array<array-key, float|int|stringable-object|string>|float|int|stringable-object|resource|string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'fileatime' => 
@@ -28063,7 +28063,7 @@ return array (
     0 => 'false|string',
     'string' => 'string',
     'options=' => 'int',
-    'context=' => 'null|resource',
+    'context=' => 'resource',
     -2 => 'none',
   ),
   'finfo::file' => 
@@ -28071,7 +28071,7 @@ return array (
     0 => 'false|string',
     'filename' => 'string',
     'options=' => 'int',
-    'context=' => 'null|resource',
+    'context=' => 'resource',
     -2 => 'none',
   ),
   'finfo::finfo' => 
@@ -49580,7 +49580,7 @@ return array (
     'string1' => 'string',
     'string2' => 'string',
     'insertion_cost' => 'int',
-    'repetition_cost' => 'int',
+    'replacement_cost' => 'int',
     'deletion_cost' => 'int',
     -2 => 'none',
   ),
@@ -66990,7 +66990,7 @@ return array (
   array (
     0 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_column' => 'int',
+    'fetchMode' => 'int',
     'colno=' => 'int',
     -2 => 'none',
   ),
@@ -66998,7 +66998,7 @@ return array (
   array (
     0 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_class' => 'int',
+    'fetchMode' => 'int',
     'classname' => 'string',
     'constructorArgs' => 'array<array-key, mixed>',
     -2 => 'none',
@@ -67007,7 +67007,7 @@ return array (
   array (
     0 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_into' => 'int',
+    'fetchMode' => 'int',
     'object' => 'object',
     -2 => 'none',
   ),
@@ -72188,7 +72188,7 @@ return array (
     0 => 'false|int',
     'filename' => 'string',
     'flags=' => 'bool',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'readgzfile' => 
@@ -78185,7 +78185,7 @@ return array (
   'reflectionmethod::__construct\'1' => 
   array (
     0 => 'void',
-    'class_method' => 'string',
+    'objectOrMethod' => 'string',
     -2 => 'none',
   ),
   'reflectionmethod::__tostring' => 
@@ -78930,7 +78930,7 @@ return array (
   'reflectionproperty::setvalue\'1' => 
   array (
     0 => 'void',
-    'value' => 'mixed',
+    'objectOrValue' => 'mixed',
     -2 => 'none',
   ),
   'reflectiontype::__clone' => 
@@ -79120,7 +79120,7 @@ return array (
     0 => 'bool',
     'old_name' => 'string',
     'new_name' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'rename_function' => 
@@ -79250,7 +79250,7 @@ return array (
   array (
     0 => 'bool',
     'dirname' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'round' => 
@@ -81350,7 +81350,7 @@ return array (
   'session_set_cookie_params\'1' => 
   array (
     0 => 'bool',
-    'options' => 'array{domain?: null|string, httponly?: bool|null, lifetime?: int|null, path?: null|string, samesite?: null|string, secure?: bool|null}',
+    'lifetime_or_options' => 'array{domain?: null|string, httponly?: bool|null, lifetime?: int|null, path?: null|string, samesite?: null|string, secure?: bool|null}',
     -2 => 'none',
   ),
   'session_set_save_handler' => 
@@ -81358,13 +81358,13 @@ return array (
     0 => 'bool',
     'open' => 'callable[impure](string, string):bool',
     'close=' => 'callable[impure]():bool',
-    'read=' => 'callable[impure](string):string',
+    'read=' => 'callable[impure](string):(false|string)',
     'write=' => 'callable[impure](string, string):bool',
     'destroy=' => 'callable[impure](string):bool',
-    'gc=' => 'callable[impure](string):bool',
+    'gc=' => 'callable[impure](int):(bool|int)',
     'create_sid=' => 'callable[impure]():string',
     'validate_sid=' => 'callable[impure](string):bool',
-    'update_timestamp=' => 'callable[impure](string):bool',
+    'update_timestamp=' => 'callable[impure](string, string):bool',
     -2 => 'none',
   ),
   'session_set_save_handler\'1' => 
@@ -81562,7 +81562,7 @@ return array (
     0 => 'bool',
     'name' => 'string',
     'value=' => 'string',
-    'options=' => 'array<array-key, mixed>',
+    'expires_or_options=' => 'array<array-key, mixed>',
     -2 => 'none',
   ),
   'setleftfill' => 
@@ -81618,7 +81618,7 @@ return array (
     0 => 'bool',
     'name' => 'string',
     'value=' => 'string',
-    'options=' => 'array<array-key, mixed>',
+    'expires_or_options=' => 'array<array-key, mixed>',
     -2 => 'none',
   ),
   'setrightfill' => 
@@ -91542,7 +91542,7 @@ return array (
   ),
   'stream_socket_pair' => 
   array (
-    0 => 'array<array-key, resource>|false',
+    0 => 'false|list{resource, resource}',
     'domain' => 'int',
     'type' => 'int',
     'protocol' => 'int',
@@ -110991,7 +110991,7 @@ return array (
   array (
     0 => 'bool',
     'filename' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'unpack' => 
@@ -114572,7 +114572,7 @@ return array (
   array (
     0 => 'bool',
     'namespace' => 'string',
-    'options' => 'array<array-key, mixed>',
+    'name' => 'array<array-key, mixed>',
     -2 => 'none',
   ),
   'xsltprocessor::setprofiling' => 
@@ -114590,20 +114590,20 @@ return array (
   'xsltprocessor::transformtodoc' => 
   array (
     0 => 'DOMDocument|false',
-    'doc' => 'DOMNode',
+    'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     -2 => 'none',
   ),
   'xsltprocessor::transformtouri' => 
   array (
     0 => 'int',
-    'doc' => 'DOMDocument',
+    'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     'uri' => 'string',
     -2 => 'none',
   ),
   'xsltprocessor::transformtoxml' => 
   array (
     0 => 'false|string',
-    'doc' => 'DOMDocument',
+    'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     -2 => 'none',
   ),
   'yac::__construct' => 

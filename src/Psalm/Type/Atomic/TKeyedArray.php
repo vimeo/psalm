@@ -574,15 +574,6 @@ final class TKeyedArray extends Atomic
         return 'array';
     }
 
-    /**
-     * @psalm-pure
-     */
-    #[Override]
-    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
-    {
-        return false;
-    }
-
     public function getGenericKeyType(bool $possibly_undefined = false): Union
     {
         $key_type = $this->getUnmarkedGenericKeyType($possibly_undefined);

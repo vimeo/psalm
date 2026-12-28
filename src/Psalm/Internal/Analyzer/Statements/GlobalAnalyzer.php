@@ -26,6 +26,9 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Union;
 use WeakMap;
 
@@ -49,6 +52,19 @@ final class GlobalAnalyzer
     private static ?WeakMap $globals_written_by = null;
 
     /**
+     * The function-likes each function-like calls by name, transitively
+     *
+     * @see getFunctionLikesCalledBy()
+     * @var ?WeakMap<FunctionLikeStorage, array<lowercase-string, FunctionLikeStorage>>
+     */
+    private static ?WeakMap $function_likes_called_by = null;
+
+    /**
+     * The root and checked file paths of the function-like caches
+     */
+    private static ?string $function_likes_file = null;
+
+    /**
      * The root and checked file paths of $globals_written_by
      */
     private static ?string $globals_written_by_file = null;
@@ -60,6 +76,8 @@ final class GlobalAnalyzer
     {
         self::$globals_written_by = null;
         self::$globals_written_by_file = null;
+        self::$function_likes_called_by = null;
+        self::$function_likes_file = null;
     }
 
     public static function analyze(
@@ -265,7 +283,7 @@ final class GlobalAnalyzer
     /**
      * What a function may find in a global without a declared type, when it starts or after a call: a value of the
      * type the file scope holds, $held_type. null, false and an empty array only are what the global is initialized
-     * to.
+     * to, as are null and an empty array for an item.
      */
     private static function getTypeWritableByCalls(
         Codebase $codebase,
@@ -274,7 +292,54 @@ final class GlobalAnalyzer
     ): Union {
         return $held_type->isNull() || $held_type->isFalse() || $held_type->isEmptyArray()
             ? VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id)
-            : ClosureAnalyzer::widenLiterals($held_type);
+            : self::forgetInitialItems(ClosureAnalyzer::widenLiterals($held_type));
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function forgetInitialItems(Union $type): Union
+    {
+        if ($type->getRecursiveParts() !== null) {
+            return $type;
+        }
+
+        $atomics = $type->getAtomicTypes();
+
+        foreach ($atomics as $key => $atomic) {
+            if ($atomic instanceof TKeyedArray) {
+                $properties = [];
+
+                foreach ($atomic->properties as $property_key => $property) {
+                    $properties[$property_key] = self::forgetInitialItem($property);
+                }
+
+                $fallback_params = $atomic->fallback_params;
+
+                if ($fallback_params !== null) {
+                    $fallback_params[1] = self::forgetInitialItem($fallback_params[1]);
+                }
+
+                $atomics[$key] = $atomic->withItems($properties, $fallback_params);
+            } elseif ($atomic instanceof TArray) {
+                $atomics[$key] = $atomic->setTypeParams([
+                    $atomic->type_params[0],
+                    self::forgetInitialItem($atomic->type_params[1]),
+                ]);
+            }
+        }
+
+        return $type->setTypes($atomics);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function forgetInitialItem(Union $item): Union
+    {
+        return $item->isNull() || $item->isEmptyArray()
+            ? $item->setTypes(['mixed' => new TMixed()])
+            : self::forgetInitialItems($item);
     }
 
     /**
@@ -455,12 +520,30 @@ final class GlobalAnalyzer
     /**
      * The other function-likes that the function-like of $storage calls by name, and those that they do
      *
-     * @return list<FunctionLikeStorage>
+     * @return array<lowercase-string, FunctionLikeStorage> keyed by the id used at the call site
      */
     public static function getFunctionLikesCalledBy(
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeStorage $storage,
     ): array {
+        if (!$storage->called_function_like_ids) {
+            return [];
+        }
+
+        $file_key = $statements_analyzer->getRootFilePath() . "\0" . $statements_analyzer->getFilePath();
+
+        if (self::$function_likes_called_by === null || self::$function_likes_file !== $file_key) {
+            /** @var WeakMap<FunctionLikeStorage, array<lowercase-string, FunctionLikeStorage>> */
+            self::$function_likes_called_by = new WeakMap();
+            self::$function_likes_file = $file_key;
+        }
+
+        $memoized = self::$function_likes_called_by[$storage] ?? null;
+
+        if ($memoized !== null) {
+            return $memoized;
+        }
+
         $codebase = $statements_analyzer->codebase;
         $callee_storages = [];
         $seen = new WeakMap();
@@ -471,13 +554,20 @@ final class GlobalAnalyzer
             foreach (array_pop($queue)->called_function_like_ids as $function_like_id => $_) {
                 $callee_storage = self::getCalleeStorage($codebase, $statements_analyzer, $function_like_id);
 
-                if ($callee_storage !== null && !isset($seen[$callee_storage])) {
+                if ($callee_storage === null || $callee_storage === $storage) {
+                    continue;
+                }
+
+                // Inherited methods share a body, but static:: can name a different class at each call.
+                $callee_storages[$function_like_id] = $callee_storage;
+                if (!isset($seen[$callee_storage])) {
                     $seen[$callee_storage] = true;
-                    $callee_storages[] = $callee_storage;
                     $queue[] = $callee_storage;
                 }
             }
         }
+
+        self::$function_likes_called_by[$storage] = $callee_storages;
 
         return $callee_storages;
     }

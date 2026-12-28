@@ -16,12 +16,12 @@ use Psalm\Type\Union;
  *
  * @internal
  */
-final class TernaryBranch
+final readonly class TernaryBranch
 {
     /** @var list<PhpParser\Node\Expr> none for the omitted branch of `$a ?: $b` */
-    public readonly array $nodes;
+    public array $nodes;
 
-    public readonly BranchWrites $writes;
+    public BranchWrites $writes;
 
     /**
      * @param array<string, Union> $start_vars the variables once the condition is applied
@@ -29,11 +29,11 @@ final class TernaryBranch
      * @param array<string, int> $cond_assigned_var_ids the variables the condition assigned
      */
     public function __construct(
-        public readonly Context $context,
+        public Context $context,
         ?PhpParser\Node\Expr $expr,
-        public readonly array $start_vars,
-        public readonly array $start_assigned_var_ids,
-        public readonly array $cond_assigned_var_ids,
+        public array $start_vars,
+        public array $start_assigned_var_ids,
+        public array $cond_assigned_var_ids,
         StatementsAnalyzer $statements_analyzer,
     ) {
         $this->nodes = $expr ? [$expr] : [];

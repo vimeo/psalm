@@ -48,7 +48,6 @@ use function array_map;
 use function array_reverse;
 use function array_slice;
 use function count;
-use function in_array;
 use function intdiv;
 use function spl_object_id;
 use function str_starts_with;
@@ -303,7 +302,7 @@ final class MatchAnalyzer
         );
 
         // if the if has an || in the conditional, we cannot easily reason about it
-        if ($reconcilable_types) {
+        if ($reconcilable_types !== []) {
             $changed_var_ids = [];
 
             [$vars_in_scope_reconciled, $_] = Reconciler::reconcileKeyedTypes(
@@ -398,11 +397,11 @@ final class MatchAnalyzer
 
         if ($cond instanceof PhpParser\Node\Expr\FuncCall
             && $cond->name instanceof PhpParser\Node\Name
-            && in_array(
-                $cond->name->toLowerString(),
+            && $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                $cond->name,
+                $statements_analyzer,
                 ['get_class', 'gettype', 'get_debug_type', 'count', 'sizeof'],
-                true,
-            )
+            ) !== null
             && !$cond->isPartialFunctionApplication()
             && $cond->getArgs()
             && !array_any(

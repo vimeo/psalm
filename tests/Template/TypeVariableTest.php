@@ -319,6 +319,183 @@ final class TypeVariableTest extends TestCase
             ],
         ];
 
+        yield 'callbackAnalysedAgainForWhatItReturns' => [
+            'code' => '<?php
+                /**
+                 * @template U
+                 * @param U $u
+                 * @param callable(U): U $f
+                 * @return U
+                 */
+                function iterate(mixed $u, callable $f): mixed {
+                    return $f($u);
+                }
+
+                function f(): void {
+                    iterate(0, function (int $x): int {
+                        if ($x === 0) {
+                            return 1;
+                        }
+
+                        undefined_function();
+
+                        return $x + 1;
+                    });
+                }',
+            'expected_issues' => [
+                'UndefinedFunction 18:25: Function undefined_function does not exist, consider enabling the'
+                    . ' allFunctionsGlobal config option if scanning legacy codebases',
+            ],
+        ];
+
+        yield 'callbackAnalysedOnceForWhatItReturns' => [
+            'code' => '<?php
+                /**
+                 * @template U
+                 * @param U $u
+                 * @param callable(U): U $f
+                 * @return U
+                 */
+                function iterate(mixed $u, callable $f): mixed {
+                    return $f($u);
+                }
+
+                function f(): void {
+                    $empty = [];
+                    iterate("a", function (string $x) use ($empty): string {
+                        echo $empty["k"];
+
+                        return $x;
+                    });
+                }',
+            'expected_issues' => [
+                'EmptyArrayAccess 15:30: Cannot access value on empty array variable $empty',
+                'MixedArgument 15:30: Argument 1 of echo cannot be mixed, expecting string',
+            ],
+        ];
+
+        yield 'callbackReturningMixedItemsIsAnalysedOnce' => [
+            'code' => '<?php
+                /**
+                 * @template U
+                 * @param U $u
+                 * @param callable(U): U $f
+                 * @return U
+                 */
+                function iterate(mixed $u, callable $f): mixed {
+                    return $f($u);
+                }
+
+                /** @param array{n: int|null} $i */
+                function f(array $i): void {
+                    $last = 0;
+                    iterate($i, function (array $x) use (&$last): array {
+                        $last = $x["n"] === null ? 0 : $x["n"] + 1;
+
+                        return ["n" => $last];
+                    });
+                    echo $last;
+                }',
+            'expected_issues' => [
+                'MixedArgumentTypeCoercion 15:21: Type array<array-key, mixed> should be a subtype of'
+                    . ' array{n: int|null}',
+            ],
+        ];
+
+        yield 'variableWrittenByACallbackAnalysedAgain' => [
+            'code' => '<?php
+                /** @template T */
+                final class Box {
+                    /** @param T $value */
+                    public function __construct(public mixed $value) {}
+                }
+
+                /**
+                 * @template U
+                 * @param U $u
+                 * @param callable(U): U $f
+                 * @return U
+                 */
+                function iterate(mixed $u, callable $f): mixed {
+                    return $f($u);
+                }
+
+                /** @return Box<int> */
+                function boxOfAnyInt(int $value): Box {
+                    return new Box($value);
+                }
+
+                /**
+                 * @template V
+                 * @param V $value
+                 * @return Box<V>
+                 */
+                function box(mixed $value): Box {
+                    return new Box($value);
+                }
+
+                function f(): void {
+                    $box = boxOfAnyInt(1);
+                    iterate(0, function (int $x) use (&$box): int {
+                        $box = box($x);
+
+                        return $x + 1;
+                    });
+                    /** @psalm-trace $box */;
+                }',
+            'expected_issues' => [
+                'Trace 39:45: $box: Box<`_2:int>|Box<int>',
+            ],
+        ];
+
+        yield 'referenceToAVariableWrittenByACallbackAnalysedAgain' => [
+            'code' => '<?php
+                /** @template T */
+                final class Box {
+                    /** @param T $value */
+                    public function __construct(public mixed $value) {}
+                }
+
+                /**
+                 * @template U
+                 * @param U $u
+                 * @param callable(U): U $f
+                 * @return U
+                 */
+                function iterate(mixed $u, callable $f): mixed {
+                    return $f($u);
+                }
+
+                /** @return Box<int> */
+                function boxOfAnyInt(int $value): Box {
+                    return new Box($value);
+                }
+
+                /**
+                 * @template V
+                 * @param V $value
+                 * @return Box<V>
+                 */
+                function box(mixed $value): Box {
+                    return new Box($value);
+                }
+
+                function f(): void {
+                    $box = boxOfAnyInt(1);
+                    $alias = &$box;
+                    iterate(0, function (int $x) use (&$box): int {
+                        $box = box($x);
+
+                        return $x + 1;
+                    });
+                    /** @psalm-trace $box, $alias */;
+                }',
+            'expected_issues' => [
+                'Trace 40:53: $box: Box<`_2:int>|Box<int>',
+                'Trace 40:53: $alias: Box<`_2:int>|Box<int>',
+            ],
+        ];
+
         yield 'untypedCallbackOfAConstrainedTemplateBoundByAnArgument' => [
             'code' => '<?php
                 final class Response {}
@@ -2414,6 +2591,67 @@ final class TypeVariableTest extends TestCase
                         });
                     }',
             ],
+            'closureOfUnknownReturnTypeIsTheCallableNotAnItem' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param (callable(T): bool)|T $key */
+                        public function contains(mixed $key): bool { return $key === $this->items; }
+                    }
+
+                    /** @param list<DateTime> $models */
+                    function f(mixed $x, array $models): void {
+                        $collection = new Collection($models);
+                        $collection->contains(fn($model) => $x[$model->getTimestamp()]);
+                        $collection->contains(fn($model) => $x[$model->getTimestamp()]);
+                        /** @psalm-check-type-exact $collection = Collection<DateTime> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType', 'MixedArrayAccess'],
+                'php_version' => '8.1',
+            ],
+            'closureThatIsNotTheCallableIsAnItem' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param (callable(T): bool)|T $key */
+                        public function contains(mixed $key): bool { return $key === $this->items; }
+                    }
+
+                    $collection = new Collection([1]);
+                    $collection->contains(fn(): string => "a");
+                    /** @psalm-check-type-exact $collection = Collection<1|Closure[pure]():"a"> */;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureThatIsNotTheCallableIsAnItemWhateverItsParameterTakes' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param (callable(array<string, mixed>): bool)|T $key */
+                        public function contains(mixed $key): bool { return $key === $this->items; }
+                    }
+
+                    /** @param Closure(array<string, int>): string $closure */
+                    function f(Closure $closure): void {
+                        $collection = new Collection([1]);
+                        $collection->contains($closure);
+                        /** @psalm-check-type-exact $collection = Collection<1|Closure(array<string, int>):string> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'closureRet' => [
                 'code' => '<?php
 
@@ -3435,6 +3673,34 @@ final class TypeVariableTest extends TestCase
                             echo count($ids);
                         }
                     }',
+            ],
+            'closureThatIsAnItemOfTheCollectionItsParameterComesFrom' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param (callable(T): bool)|T $key */
+                        public function contains(mixed $key): bool { return $key === $this->items; }
+                    }
+
+                    /**
+                     * @param list<int> $groups
+                     * @param list<DateTime> $models
+                     */
+                    function f(array $groups, array $models): bool {
+                        $collection = new Collection($models);
+                        $found = false;
+                        foreach ($groups as $_) {
+                            $found = $collection->contains(fn($model) => [$model]);
+                        }
+
+                        return $found;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType'],
+                'php_version' => '8.1',
             ],
             'mixedConstructorArgumentKeepsPlainMixedParam' => [
                 'code' => '<?php
@@ -5394,6 +5660,239 @@ final class TypeVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'callResultOfAMethodReturningStaticIsWidenedToTheDeclaredType' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Items {
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return static<R>
+                         */
+                        abstract public function map(callable $callback): static;
+                    }
+
+                    /**
+                     * @param Items<int> $numbers
+                     * @return Items<string>
+                     */
+                    function names(Items $numbers): Items {
+                        return $numbers->map(fn(int $number): string => "item.$number");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callResultOfATraitMethodReturningStaticIsWidenedToTheDeclaredType' => [
+                'code' => '<?php
+                    trait Mapping {
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return static<R>
+                         */
+                        abstract public function with(mixed $value): static;
+                    }
+
+                    /** @template T */
+                    abstract class Items {
+                        use Mapping;
+                    }
+
+                    /**
+                     * @param Items<int> $numbers
+                     * @return Items<int|string>
+                     */
+                    function withName(Items $numbers, string $name): Items {
+                        return $numbers->with($name);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callResultOfInheritedMethodReturningStaticIsWidenedWhenSubclassConstrainsTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Items {
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return static<R>
+                         */
+                        abstract public function with(mixed $value): static;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Items<T>
+                     */
+                    abstract class MutableItems extends Items {
+                        /** @param T $value */
+                        abstract public function add(mixed $value): void;
+                    }
+
+                    /** @param MutableItems<int|string> $items */
+                    function addNumber(MutableItems $items): void {
+                        $items->add(5);
+                    }
+
+                    /** @param MutableItems<int> $items */
+                    function viaStatic(MutableItems $items, string $name): void {
+                        addNumber($items->with($name));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callResultOfInheritedMethodReturningStaticIsWidenedWhenCalledThroughParent' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Items {
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return static<R>
+                         */
+                        public function with(mixed $value): static {
+                            throw new Exception(get_debug_type($value));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Items<T>
+                     */
+                    abstract class MutableItems extends Items {
+                        /** @param T $value */
+                        abstract public function add(mixed $value): void;
+
+                        public function viaParent(string $name): void {
+                            addNumber(parent::with($name));
+                        }
+                    }
+
+                    /** @param MutableItems<int|string> $items */
+                    function addNumber(MutableItems $items): void {
+                        $items->add(5);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callResultOfInheritedMethodReturningStaticMapsReorderedSubclassTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    abstract class BasePair {
+                        /**
+                         * @template R1
+                         * @template R2
+                         * @param R1 $first
+                         * @param R2 $second
+                         * @return static<R1, R2>
+                         */
+                        abstract public function withPair(mixed $first, mixed $second): static;
+                    }
+
+                    /**
+                     * @template X
+                     * @template Y
+                     * @extends BasePair<Y, X>
+                     */
+                    abstract class MutablePair extends BasePair {
+                        /** @param X $value */
+                        abstract public function addX(mixed $value): void;
+                    }
+
+                    /** @param MutablePair<int|string, bool> $pair */
+                    function acceptPair(MutablePair $pair): void {
+                        $pair->addX(5);
+                    }
+
+                    /** @param MutablePair<int, bool> $pair */
+                    function widenReordered(MutablePair $pair, string $name): void {
+                        acceptPair($pair->withPair(true, $name));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callResultOfInheritedMethodReturningStaticFollowsMultiLevelInheritance' => [
+                'code' => '<?php
+                    /** @template U */
+                    abstract class BaseItems {
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return static<R>
+                         */
+                        abstract public function with(mixed $value): static;
+                    }
+
+                    /**
+                     * @template U
+                     * @extends BaseItems<U>
+                     */
+                    abstract class MiddleItems extends BaseItems {}
+
+                    /**
+                     * @template V
+                     * @extends MiddleItems<V>
+                     */
+                    abstract class LeafItems extends MiddleItems {
+                        /** @param V $value */
+                        abstract public function add(mixed $value): void;
+                    }
+
+                    /** @param LeafItems<int|string> $items */
+                    function addNumber(LeafItems $items): void {
+                        $items->add(5);
+                    }
+
+                    /** @param LeafItems<int> $items */
+                    function viaMultiLevel(LeafItems $items, string $name): void {
+                        addNumber($items->with($name));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callResultOfInheritedMethodReturningStaticWidensCovariantParentInInvariantSubclass' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    abstract class CovParent {
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return static<R>
+                         */
+                        abstract public function with(mixed $value): static;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends CovParent<T>
+                     */
+                    abstract class InvariantChild extends CovParent {
+                        /** @param T $value */
+                        abstract public function add(mixed $value): void;
+                    }
+
+                    /** @param InvariantChild<int|string> $items */
+                    function addNumber(InvariantChild $items): void {
+                        $items->add(5);
+                    }
+
+                    /** @param InvariantChild<int> $items */
+                    function viaCovariantParent(InvariantChild $items, string $name): void {
+                        addNumber($items->with($name));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'callResultTakesTheTypeOfPropertiesAndParameters' => [
                 'code' => '<?php
@@ -8887,6 +9386,63 @@ final class TypeVariableTest extends TestCase
                     . 'somefile.php:27:32 - The inferred type \'Collection<lowercase-string&non-falsy-string>\' does not match',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'callResultOfAMethodReturningStaticOfAnotherTypeThanTheDeclaredOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Items {
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return static<R>
+                         */
+                        abstract public function map(callable $callback): static;
+                    }
+
+                    /**
+                     * @param Items<int> $numbers
+                     * @return Items<int>
+                     */
+                    function names(Items $numbers): Items {
+                        return $numbers->map(fn(int $number): string => "item.$number");
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:32',
+                'error_levels' => ['InvalidReturnType'],
+                'php_version' => '8.0',
+            ],
+            'callResultOfInheritedMethodReturningStaticRejectsIncompatibleSubclassType' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Items {
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return static<R>
+                         */
+                        abstract public function with(mixed $value): static;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Items<T>
+                     */
+                    abstract class MutableItems extends Items {
+                        /** @param T $value */
+                        abstract public function add(mixed $value): void;
+                    }
+
+                    /** @param MutableItems<int> $items */
+                    function needInts(MutableItems $items): void {
+                        $items->add(5);
+                    }
+
+                    /** @param MutableItems<int> $items */
+                    function badCall(MutableItems $items, string $name): void {
+                        needInts($items->with($name));
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'callResultOfAnotherTypeThanTheParameter' => [
                 'code' => '<?php

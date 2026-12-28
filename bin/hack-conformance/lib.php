@@ -244,7 +244,7 @@ SH;
         $cmd = 'docker run --rm '
             . '-v ' . escapeshellarg("$root/fixtures") . ':/fixtures:ro '
             . escapeshellarg($image) . ' bash -c ' . escapeshellarg($inner) . ' hh_parse '
-            . implode(' ', array_map('escapeshellarg', $missing));
+            . implode(' ', array_map(escapeshellarg(...), $missing));
         $out = [];
         exec($cmd . ' 2>/dev/null', $out, $rc);
         if ($rc !== 0) {

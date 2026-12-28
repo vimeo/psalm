@@ -15,14 +15,18 @@ use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_any;
+use function array_filter;
 use function array_key_first;
 use function assert;
 use function count;
 use function is_int;
+use function reset;
 
 /**
  * @internal
@@ -131,18 +135,14 @@ final class ArrayTypeComparator
             // recursive types being unfolded are only compared by their ids, even with mixed
             $accepts_any_value = $container_value->isVanillaMixed() && !TypeExpander::isUnfoldingAny();
 
-            // each value fits on its own: combined, the values may merge shapes the container keeps apart
+            // each value fits on its own: combined, the values may merge shapes the container keeps apart, or make the
+            // null of one value look like a part of the mixed of another
             if (!$accepts_any_value
                 && count($input_type_part->properties) + ($input_type_part->fallback_params === null ? 0 : 1) > 1
-                && self::containsDisjointShapes($container_value)
+                && (self::containsDisjointShapes($container_value)
+                    || self::holdsAMixedNextToANullOrFalse($input_type_part))
             ) {
-                $input_values = [];
-                foreach ($input_type_part->properties as $property) {
-                    $input_values[] = $property->setPossiblyUndefined(false);
-                }
-                if ($input_type_part->fallback_params !== null) {
-                    $input_values[] = $input_type_part->fallback_params[1];
-                }
+                $input_values = self::getValues($input_type_part);
             }
 
             // combining the types of the items is costly: when the combined type is only checked for `never`, the
@@ -163,6 +163,74 @@ final class ArrayTypeComparator
             $atomic_comparison_result,
             $allow_float_int_equality,
         );
+    }
+
+    private static function canHaveTheRequiredKeysOf(Codebase $codebase, TArray $input, TKeyedArray $shape): bool
+    {
+        foreach ($shape->properties as $key => $property) {
+            if (!$property->possibly_undefined
+                && !KeyedArrayComparator::canFallbackHaveKey($codebase, $shape, $key, $input->type_params[0])
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The array is a coercion if it fits the shape once the types of key the shape never has are left out: it may
+     * hold no key of them
+     */
+    private static function coerceWhenTheKeysTheShapeHasFit(
+        Codebase $codebase,
+        TArray $input,
+        TKeyedArray $shape,
+        bool $allow_interface_equality,
+        TypeComparisonResult $atomic_comparison_result,
+        bool $allow_float_int_equality,
+    ): void {
+        $input_key_type = $input->type_params[0];
+        $input_key_atomic_types = $input_key_type->getAtomicTypes();
+
+        // a template key is compared through the types it stands for
+        while (count($input_key_atomic_types) === 1
+            && ($template_key_type = reset($input_key_atomic_types)) instanceof TTemplateParam
+        ) {
+            $input_key_type = $template_key_type->as;
+            $input_key_atomic_types = $input_key_type->getAtomicTypes();
+        }
+
+        $shape_key_type = $shape->getGenericKeyType();
+        $key_types = array_filter(
+            $input_key_atomic_types,
+            static fn(Atomic $key_type): bool => UnionTypeComparator::canExpressionTypesBeIdentical(
+                $codebase,
+                new Union([$key_type]),
+                $shape_key_type,
+            ),
+        );
+
+        if ($key_types === [] || count($key_types) === count($input_key_atomic_types)) {
+            return;
+        }
+
+        $comparison_result = new TypeComparisonResult();
+
+        if (self::isArrayContainedByArray(
+            $codebase,
+            new TArray([$input_key_type->setTypes($key_types), $input->type_params[1]]),
+            null,
+            $shape->getGenericArrayType(),
+            $allow_interface_equality,
+            $comparison_result,
+            $allow_float_int_equality,
+        )) {
+            $atomic_comparison_result->type_coerced = true;
+        } elseif ($comparison_result->type_coerced) {
+            $atomic_comparison_result->type_coerced = true;
+            $atomic_comparison_result->type_coerced_from_mixed = $comparison_result->type_coerced_from_mixed;
+        }
     }
 
     /**
@@ -220,6 +288,23 @@ final class ArrayTypeComparator
             $atomic_comparison_result,
             $allow_float_int_equality,
         )) {
+            if ($atomic_comparison_result && !$atomic_comparison_result->type_coerced) {
+                self::coerceWhenTheKeysTheShapeHasFit(
+                    $codebase,
+                    $input,
+                    $container,
+                    $allow_interface_equality,
+                    $atomic_comparison_result,
+                    $allow_float_int_equality,
+                );
+            }
+
+            if ($atomic_comparison_result?->type_coerced
+                && !self::canHaveTheRequiredKeysOf($codebase, $input, $container)
+            ) {
+                $atomic_comparison_result->type_coerced = false;
+            }
+
             return false;
         }
 
@@ -425,6 +510,52 @@ final class ArrayTypeComparator
         }
 
         return $is_contained;
+    }
+
+    /**
+     * Whether a value of the array is a mixed and another one may be null or false, which the combined value would take
+     * for a part of the mixed
+     *
+     * @psalm-pure
+     * @internal
+     */
+    public static function holdsAMixedNextToANullOrFalse(TKeyedArray $array): bool
+    {
+        $values = self::getValues($array);
+
+        foreach ($values as $i => $value) {
+            $types = $value->getAtomicTypes();
+
+            if (!isset($types['mixed']) || $types['mixed']::class !== TMixed::class) {
+                continue;
+            }
+
+            foreach ($values as $j => $other_value) {
+                if ($j !== $i && ($other_value->isNullable() || $other_value->isFalsable())) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return non-empty-list<Union>
+     * @psalm-pure
+     * @internal
+     */
+    public static function getValues(TKeyedArray $array): array
+    {
+        $values = [];
+        foreach ($array->properties as $property) {
+            $values[] = $property->setPossiblyUndefined(false);
+        }
+        if ($array->fallback_params !== null) {
+            $values[] = $array->fallback_params[1];
+        }
+
+        return $values;
     }
 
     /**

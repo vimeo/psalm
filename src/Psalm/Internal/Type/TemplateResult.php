@@ -38,9 +38,19 @@ use function str_starts_with;
 final class TemplateResult
 {
     /**
+     * What the call or comparison infers each template is at least, unrelated to the lower bound a template is declared
+     * with ({@see ClassLikeStorage::$type_template_lower_bounds}), which the inference adds to it
+     *
      * @var array<string, array<string, non-empty-list<TemplateBound>>>
      */
     public array $lower_bounds = [];
+
+    /**
+     * The lower bounds found again, which are not recorded twice, after the name and defining class of their template
+     *
+     * @var list<array{string, string, TemplateBound}>
+     */
+    public array $repeated_lower_bounds = [];
 
     /**
      * @var array<string, array<string, TemplateBound>>
