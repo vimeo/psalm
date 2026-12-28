@@ -567,6 +567,62 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testStubReplacesInheritedTemplateBindings(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm errorLevel="1">
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <stubs>
+                        <file name="tests/fixtures/stubs/template_bindings.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        $vendor = dirname(__DIR__) . '/vendor/interfaces.php';
+        $this->addFile(
+            $vendor,
+            '<?php
+                class Foo {}
+                class SubFoo extends Foo {}
+                /** @template O = string */
+                interface Pipe {
+                    /** @return O */
+                    public function out(): mixed;
+                }
+                /** @template T of Foo */
+                interface Reader {
+                    /** @return T */
+                    public function read(): mixed;
+                }',
+        );
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanner->addFileToShallowScan($vendor);
+        $codebase->scanFiles();
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class BarePipe implements Pipe {}
+                /** @psalm-suppress MissingTemplateParam */
+                abstract class BareReader implements Reader {}
+                /** @var BarePipe $pipe */
+                $out = $pipe->out();
+                /** @var BareReader $reader */
+                $read = $reader->read();',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+        $this->assertContextVars(['$out===' => 'int', '$read===' => 'SubFoo'], $context);
+    }
+
     private function analyzeStubPseudoMethodCode(string $code): Context
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
