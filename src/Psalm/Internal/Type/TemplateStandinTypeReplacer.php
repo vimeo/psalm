@@ -3614,13 +3614,10 @@ final class TemplateStandinTypeReplacer
      */
     private static function isConstraintFallbackOnly(array $lower_bounds): bool
     {
-        foreach ($lower_bounds as $lower_bound) {
-            if (!$lower_bound->from_constraint_fallback) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all(
+            $lower_bounds,
+            static fn(TemplateBound $lower_bound): bool => $lower_bound->from_constraint_fallback,
+        );
     }
 
     /**
@@ -3658,13 +3655,11 @@ final class TemplateStandinTypeReplacer
             return false;
         }
 
-        foreach ($extra_types as $extra_type) {
-            if (!$extra_type instanceof TNamedObject && !$extra_type instanceof TObjectWithProperties) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all(
+            $extra_types,
+            static fn(Atomic $extra_type): bool => $extra_type instanceof TNamedObject
+                || $extra_type instanceof TObjectWithProperties,
+        );
     }
 
     /**
@@ -3771,13 +3766,10 @@ final class TemplateStandinTypeReplacer
      */
     private static function areAllPurityBounds(array $lower_bounds): bool
     {
-        foreach ($lower_bounds as $template_bound) {
-            if (!Capabilities::isPurityArgument($template_bound->type)) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all(
+            $lower_bounds,
+            static fn(TemplateBound $template_bound): bool => Capabilities::isPurityArgument($template_bound->type),
+        );
     }
 
     /**

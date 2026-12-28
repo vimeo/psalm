@@ -46,6 +46,7 @@ use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionStorage;
 use ReflectionProperty;
 
+use function array_any;
 use function count;
 use function explode;
 use function implode;
@@ -569,17 +570,13 @@ final class StringStartScanner
                 continue;
             }
 
-            foreach ($stmts as $stmt) {
-                if ($stmt instanceof Expression
+            return array_any(
+                $stmts,
+                static fn(Stmt $stmt): bool => $stmt instanceof Expression
                     && $stmt->expr instanceof Assign
                     && $stmt->expr->var === $variable
-                    && $stmt->expr->expr instanceof Array_
-                ) {
-                    return true;
-                }
-            }
-
-            return false;
+                    && $stmt->expr->expr instanceof Array_,
+            );
         }
 
         return false;

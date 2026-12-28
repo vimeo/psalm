@@ -52,6 +52,7 @@ use RuntimeException;
 use UnexpectedValueException;
 use WeakMap;
 
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_keys;
@@ -1611,13 +1612,10 @@ final class IssueBuffer
      */
     public static function hasSarifReport(array $generated_report_options): bool
     {
-        foreach ($generated_report_options as $report_options) {
-            if ($report_options->format === Report::TYPE_SARIF) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $generated_report_options,
+            static fn(ReportOptions $report_options): bool => $report_options->format === Report::TYPE_SARIF,
+        );
     }
 
     /**
