@@ -133,6 +133,8 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
     /**
      * The array of a union, whose other members make the call throw a TypeError, or null if one of them may be an
      * array too
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getArray(Union $type, Codebase $codebase): TArray|TKeyedArray|null
     {
