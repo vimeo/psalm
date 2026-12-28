@@ -12,6 +12,7 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Union;
 
@@ -33,37 +34,42 @@ final class LdapSearchReturnTypeProvider implements FunctionReturnTypeProviderIn
     }
 
     #[Override]
-    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
+    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
     {
         $source = $event->getStatementsSource();
         $ldap_type = null;
 
         foreach ($event->getCallArgs() as $i => $call_arg) {
-            if ($call_arg->unpack) {
-                return null;
-            }
-
-            if ($call_arg->name === null ? $i === 0 : $call_arg->name->name === 'ldap') {
+            if (!$call_arg->unpack && ($call_arg->name === null ? $i === 0 : $call_arg->name->name === 'ldap')) {
                 $ldap_type = $source->getNodeTypeProvider()->getType($call_arg->value);
+                break;
             }
         }
 
-        if ($ldap_type === null) {
-            return null;
+        $one = false;
+        $several = false;
+
+        foreach ($ldap_type?->getAtomicTypes() ?? [] as $atomic_type) {
+            if ($atomic_type instanceof TArray || $atomic_type instanceof TKeyedArray) {
+                $several = true;
+            } elseif ($atomic_type instanceof TNamedObject || $atomic_type instanceof TResource) {
+                $one = true;
+            } elseif (!$atomic_type instanceof TFalse && !$atomic_type instanceof TNull) {
+                $one = $several = true;
+            }
         }
 
         $codebase = $source->getCodebase();
         $result = $codebase->analysis_php_version_id >= 8_01_00 ? new TNamedObject('LDAP\Result') : new TResource();
         $types = [new TFalse()];
 
-        foreach ($ldap_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TArray || $atomic_type instanceof TKeyedArray) {
-                $types[] = new TArray([Type::getArrayKey(), new Union([$result])]);
-            } elseif ($atomic_type instanceof TNamedObject || $atomic_type instanceof TResource) {
-                $types[] = $result;
-            } else {
-                return null;
-            }
+        if ($one || !$several) {
+            $types[] = $result;
+        }
+
+        if ($several || !$one) {
+            // false for each search that failed
+            $types[] = Type::getListAtomic(new Union([$result, new TFalse()]));
         }
 
         return new Union($types, [
