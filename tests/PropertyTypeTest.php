@@ -4200,6 +4200,9 @@ final class PropertyTypeTest extends TestCase
                             return array_sum($numbers);
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'staticPropertyAssignedByAClosurePassedToACallIsForgottenAfterTheCall' => [
                 'code' => '<?php
