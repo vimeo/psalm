@@ -152,9 +152,6 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
         return !isset($this->expected_type->getAtomicTypes()['true']);
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function nullIssue(): CodeIssue
     {
@@ -179,9 +176,6 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
         );
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function falseIssue(): CodeIssue
     {
