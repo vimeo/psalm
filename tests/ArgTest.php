@@ -3049,17 +3049,17 @@ final class ArgTest extends TestCase
                 'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:53 - Argument 1 of '
                     . 'takesKey expects array-key, but possibly different type numeric provided',
             ],
-            'numericPassedToAnIntOrStringParamIsPossiblyInvalid' => [
+            'numericPassedToAPositiveIntParamIsPossiblyInvalid' => [
                 'code' => '<?php
-                    /** @param int|string $id */
-                    function takes($id): void { echo $id; }
+                    /** @param positive-int $id */
+                    function takes(int $id): void { echo $id; }
 
                     /** @param numeric $value */
                     function f($value): void {
                         takes($value);
                     }',
                 'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31 - Argument 1 of '
-                    . 'takes expects int|string, but possibly different type numeric provided',
+                    . 'takes expects int<1, max>, but possibly different type numeric provided',
             ],
             'arrayKeyPassedToANumericParamIsPossiblyInvalid' => [
                 'code' => '<?php
@@ -3084,18 +3084,19 @@ final class ArgTest extends TestCase
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36 - Argument 1 of '
                     . 'takesArray expects array<array-key, mixed>, but numeric provided',
             ],
-            'numericAssignedToAnIntOrStringPropertyIsPossiblyInvalid' => [
+            'emptyNumericPassedToAnIntOrStringParamIsPossiblyInvalid' => [
                 'code' => '<?php
-                    final class Row {
-                        /** @var int|string */
-                        public $id = 0;
+                    /** @param int|string $id */
+                    function takes($id): void { echo $id; }
 
-                        /** @param numeric $value */
-                        public function set($value): void {
-                            $this->id = $value;
+                    /** @param numeric $value */
+                    function f($value): void {
+                        if (!$value) {
+                            takes($value);
                         }
                     }',
-                'error_message' => 'PossiblyInvalidPropertyAssignmentValue',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:35 - Argument 1 of '
+                    . 'takes expects int|string, but possibly different type empty-numeric provided',
             ],
             'numericReturnedAsAnArrayKeyIsInvalid' => [
                 'code' => '<?php
