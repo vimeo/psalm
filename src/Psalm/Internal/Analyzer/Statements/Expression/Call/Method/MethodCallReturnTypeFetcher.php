@@ -54,6 +54,7 @@ use RuntimeException;
 use Throwable;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_values;
 use function count;
 use function in_array;
@@ -76,16 +77,12 @@ final class MethodCallReturnTypeFetcher
             return false;
         }
 
-        foreach ([$static_type, ...$static_type->extra_types] as $receiver_part) {
-            if ($receiver_part instanceof TNamedObject
+        return array_any(
+            [$static_type, ...$static_type->extra_types],
+            static fn(Atomic $receiver_part): bool => $receiver_part instanceof TNamedObject
                 && $codebase->classlike_storage_provider->has($receiver_part->value)
-                && $codebase->classlike_storage_provider->get($receiver_part->value)->final
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                && $codebase->classlike_storage_provider->get($receiver_part->value)->final,
+        );
     }
 
     /**
@@ -509,17 +506,13 @@ final class MethodCallReturnTypeFetcher
             return false;
         }
 
-        foreach ([$static_type, ...$static_type->getIntersectionTypes()] as $part) {
-            if ($part instanceof TNamedObject
+        return array_any(
+            [$static_type, ...$static_type->getIntersectionTypes()],
+            static fn(Atomic $part): bool => $part instanceof TNamedObject
                 && (strtolower($part->value) === strtolower(PDOException::class)
                     || ($codebase->classlike_storage_provider->has($part->value)
-                        && $codebase->classExtends($part->value, PDOException::class)))
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                        && $codebase->classExtends($part->value, PDOException::class))),
+        );
     }
 
     /**
