@@ -89,6 +89,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_diff_key;
 use function array_find_key;
 use function array_key_first;
 use function array_keys;
@@ -2287,7 +2288,10 @@ final class NewAnalyzer extends CallAnalyzer
             foreach ($method_params as $params) {
                 foreach ($params as $param) {
                     if ($param->type) {
-                        self::removeConstrainableTemplates($unconstrainable, $param->type, $storage);
+                        $unconstrainable = array_diff_key(
+                            $unconstrainable,
+                            self::getMentionedClassTemplates($param->type, $storage),
+                        );
                     }
                 }
             }
@@ -2312,7 +2316,10 @@ final class NewAnalyzer extends CallAnalyzer
             }
 
             if ($property_storage->type) {
-                self::removeConstrainableTemplates($unconstrainable, $property_storage->type, $storage);
+                $unconstrainable = array_diff_key(
+                    $unconstrainable,
+                    self::getMentionedClassTemplates($property_storage->type, $storage),
+                );
             }
         }
 
@@ -2340,17 +2347,15 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
-     * Removes from $unconstrainable the templates of the class $type mentions, directly or through a template of a
-     * parent class, interface or trait the class passes them to (not a template of a method, whatever its name)
+     * The templates of the class $type mentions, directly or through a template of a parent class, interface or trait
+     * the class passes them to (not a template of a method, whatever its name)
      *
-     * @param array<string, true> $unconstrainable
-     * @psalm-capabilities read-props|write-refs
+     * @return array<string, true>
+     * @psalm-mutation-free
      */
-    private static function removeConstrainableTemplates(
-        array &$unconstrainable,
-        Union $type,
-        ClassLikeStorage $storage,
-    ): void {
+    public static function getMentionedClassTemplates(Union $type, ClassLikeStorage $storage): array
+    {
+        $mentioned = [];
         $class_lc = strtolower($storage->name);
         $seen = [];
         $pending = $type->getTemplateTypes();
@@ -2362,7 +2367,7 @@ final class NewAnalyzer extends CallAnalyzer
             $defining_class_lc = strtolower($template_type->defining_class);
 
             if ($defining_class_lc === $class_lc) {
-                unset($unconstrainable[$template_type->param_name]);
+                $mentioned[$template_type->param_name] = true;
 
                 continue;
             }
@@ -2382,6 +2387,8 @@ final class NewAnalyzer extends CallAnalyzer
                 array_push($pending, ...$extended_type->getTemplateTypes());
             }
         }
+
+        return $mentioned;
     }
 
     /**

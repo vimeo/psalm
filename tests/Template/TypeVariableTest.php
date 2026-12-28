@@ -5711,6 +5711,189 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callResultOfInheritedMethodReturningStaticIsWidenedWhenSubclassConstrainsTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Items {
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return static<R>
+                         */
+                        abstract public function with(mixed $value): static;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Items<T>
+                     */
+                    abstract class MutableItems extends Items {
+                        /** @param T $value */
+                        abstract public function add(mixed $value): void;
+                    }
+
+                    /** @param MutableItems<int|string> $items */
+                    function addNumber(MutableItems $items): void {
+                        $items->add(5);
+                    }
+
+                    /** @param MutableItems<int> $items */
+                    function viaStatic(MutableItems $items, string $name): void {
+                        addNumber($items->with($name));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callResultOfInheritedMethodReturningStaticIsWidenedWhenCalledThroughParent' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Items {
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return static<R>
+                         */
+                        public function with(mixed $value): static {
+                            throw new Exception(get_debug_type($value));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Items<T>
+                     */
+                    abstract class MutableItems extends Items {
+                        /** @param T $value */
+                        abstract public function add(mixed $value): void;
+
+                        public function viaParent(string $name): void {
+                            addNumber(parent::with($name));
+                        }
+                    }
+
+                    /** @param MutableItems<int|string> $items */
+                    function addNumber(MutableItems $items): void {
+                        $items->add(5);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callResultOfInheritedMethodReturningStaticMapsReorderedSubclassTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    abstract class BasePair {
+                        /**
+                         * @template R1
+                         * @template R2
+                         * @param R1 $first
+                         * @param R2 $second
+                         * @return static<R1, R2>
+                         */
+                        abstract public function withPair(mixed $first, mixed $second): static;
+                    }
+
+                    /**
+                     * @template X
+                     * @template Y
+                     * @extends BasePair<Y, X>
+                     */
+                    abstract class MutablePair extends BasePair {
+                        /** @param X $value */
+                        abstract public function addX(mixed $value): void;
+                    }
+
+                    /** @param MutablePair<int|string, bool> $pair */
+                    function acceptPair(MutablePair $pair): void {
+                        $pair->addX(5);
+                    }
+
+                    /** @param MutablePair<int, bool> $pair */
+                    function widenReordered(MutablePair $pair, string $name): void {
+                        acceptPair($pair->withPair(true, $name));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callResultOfInheritedMethodReturningStaticFollowsMultiLevelInheritance' => [
+                'code' => '<?php
+                    /** @template U */
+                    abstract class BaseItems {
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return static<R>
+                         */
+                        abstract public function with(mixed $value): static;
+                    }
+
+                    /**
+                     * @template U
+                     * @extends BaseItems<U>
+                     */
+                    abstract class MiddleItems extends BaseItems {}
+
+                    /**
+                     * @template V
+                     * @extends MiddleItems<V>
+                     */
+                    abstract class LeafItems extends MiddleItems {
+                        /** @param V $value */
+                        abstract public function add(mixed $value): void;
+                    }
+
+                    /** @param LeafItems<int|string> $items */
+                    function addNumber(LeafItems $items): void {
+                        $items->add(5);
+                    }
+
+                    /** @param LeafItems<int> $items */
+                    function viaMultiLevel(LeafItems $items, string $name): void {
+                        addNumber($items->with($name));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callResultOfInheritedMethodReturningStaticWidensCovariantParentInInvariantSubclass' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    abstract class CovParent {
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return static<R>
+                         */
+                        abstract public function with(mixed $value): static;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends CovParent<T>
+                     */
+                    abstract class InvariantChild extends CovParent {
+                        /** @param T $value */
+                        abstract public function add(mixed $value): void;
+                    }
+
+                    /** @param InvariantChild<int|string> $items */
+                    function addNumber(InvariantChild $items): void {
+                        $items->add(5);
+                    }
+
+                    /** @param InvariantChild<int> $items */
+                    function viaCovariantParent(InvariantChild $items, string $name): void {
+                        addNumber($items->with($name));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callResultTakesTheTypeOfPropertiesAndParameters' => [
                 'code' => '<?php
                     /** @template T */
@@ -9225,6 +9408,40 @@ final class TypeVariableTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:32',
                 'error_levels' => ['InvalidReturnType'],
+                'php_version' => '8.0',
+            ],
+            'callResultOfInheritedMethodReturningStaticRejectsIncompatibleSubclassType' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Items {
+                        /**
+                         * @template R
+                         * @param R $value
+                         * @return static<R>
+                         */
+                        abstract public function with(mixed $value): static;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Items<T>
+                     */
+                    abstract class MutableItems extends Items {
+                        /** @param T $value */
+                        abstract public function add(mixed $value): void;
+                    }
+
+                    /** @param MutableItems<int> $items */
+                    function needInts(MutableItems $items): void {
+                        $items->add(5);
+                    }
+
+                    /** @param MutableItems<int> $items */
+                    function badCall(MutableItems $items, string $name): void {
+                        needInts($items->with($name));
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'callResultOfAnotherTypeThanTheParameter' => [
