@@ -324,7 +324,8 @@ final class IssueBuffer
             return;
         }
 
-        $taint_analysis = $codebase->taint_flow_graph !== null;
+        $taint_analysis = $codebase->taint_flow_graph !== null
+            && $codebase->config->trackTaintsInPath($file_path);
 
         foreach ($suppressed_issues as $offset => $issue_type) {
             self::addUnusedSuppression($file_path, $offset, $issue_type, $taint_analysis);
