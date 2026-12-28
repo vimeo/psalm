@@ -681,7 +681,7 @@ final class ArgumentAnalyzer
      *
      * @param array<int, FunctionLikeParameter> $function_params
      */
-    private static function getUnpackedTemplateArgType(
+    public static function getUnpackedTemplateArgType(
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeParameter $function_param,
         Union $arg_value_type,
@@ -2000,6 +2000,7 @@ final class ArgumentAnalyzer
             $input_expr,
             $variable_input_type,
             $context,
+            $cased_method_id,
         );
 
         if ($input_expr instanceof PhpParser\Node\Scalar\String_
@@ -2222,6 +2223,7 @@ final class ArgumentAnalyzer
         PhpParser\Node\Expr $input_expr,
         Union $input_type,
         Context $context,
+        ?string $cased_method_id,
     ): void {
         $codebase = $statements_analyzer->codebase;
 
@@ -2398,6 +2400,13 @@ final class ArgumentAnalyzer
                             if (!$param_type->hasString()
                                 && !$param_type->hasArray()
                                 && $context->check_functions
+                                && !self::isXmlHandlerMethod(
+                                    $statements_analyzer,
+                                    $cased_method_id,
+                                    $function_id,
+                                    $arg_location,
+                                    $context,
+                                )
                                 && CallAnalyzer::checkFunctionExists(
                                     $statements_analyzer,
                                     $function_id,
@@ -2413,6 +2422,30 @@ final class ArgumentAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * Whether the name given as the handler of an XML parser is that of a method of the class of the code, which
+     * `xml_set_object($parser, $this)` makes the parser call. The method is then used.
+     * The object may be given to the parser in another method, so that call isn't looked for.
+     */
+    private static function isXmlHandlerMethod(
+        StatementsAnalyzer $statements_analyzer,
+        ?string $cased_method_id,
+        string $name,
+        CodeLocation $location,
+        Context $context,
+    ): bool {
+        return $cased_method_id !== null
+            && $context->self !== null
+            && str_starts_with(strtolower($cased_method_id), 'xml_set_')
+            && InternalCallMapHandler::inCallMap($cased_method_id)
+            && $statements_analyzer->codebase->methodExists(
+                new MethodIdentifier($context->self, strtolower($name)),
+                $context->calling_method_id,
+                $location,
+                $statements_analyzer,
+            );
     }
 
     /**
