@@ -19,7 +19,7 @@ final class NotNonEmptyCountable extends Assertion
      * @psalm-pure
      */
     #[Override]
-    public function getNegation(): Assertion
+    public function getNegation(): NonEmptyCountable
     {
         return new NonEmptyCountable(true);
     }
