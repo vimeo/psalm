@@ -283,8 +283,8 @@ final class Context
 
     /**
      * Whether this is the code of a class that only exists in command-line processes, or of a closure in it: an
-     * anonymous class declared in code that only runs from the command line, or a class of a file whose declarations a
-     * plugin marked (see CliOutput::isInCliOnlyCode())
+     * anonymous class declared in code that only runs from the command line, or a class only loaded from it (see
+     * CliOutput::isCliOnlyLoaded())
      *
      * @internal
      */

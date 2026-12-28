@@ -108,9 +108,6 @@ class FileAnalyzer extends SourceAnalyzer
     /** Whether the top-level code of the file, and the closures in it, only run from the command line */
     public bool $cli_only = false;
 
-    /** Whether the functions and classes the file declares only exist in command-line processes */
-    public bool $declarations_cli_only = false;
-
     public bool $analysis_stopped = false;
 
     /** Whether the top-level code of the file included a file that is not analysed, which may have defined any variable */
@@ -191,7 +188,6 @@ class FileAnalyzer extends SourceAnalyzer
         $event = new BeforeFileAnalysisEvent($this, $this->context, $file_storage, $codebase, $stmts, $this->cli_only);
         $codebase->config->eventDispatcher->dispatchBeforeFileAnalysis($event);
         $this->cli_only = $event->isFileCliOnly();
-        $this->declarations_cli_only = $event->areDeclarationsCliOnly();
 
         if ($codebase->alter_code) {
             foreach ($stmts as $stmt) {
