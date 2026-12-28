@@ -14738,7 +14738,7 @@ return array (
   ),
   'dba_open' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'path' => 'string',
     'mode' => 'string',
     'handler=' => 'string',
@@ -14752,7 +14752,7 @@ return array (
   ),
   'dba_popen' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'path' => 'string',
     'mode' => 'string',
     'handler=' => 'string',
@@ -57685,7 +57685,7 @@ return array (
   ),
   'odbc_do' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'odbc' => 'resource',
     'query' => 'string',
     -2 => 'none',
@@ -57702,7 +57702,7 @@ return array (
   ),
   'odbc_exec' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'odbc' => 'resource',
     'query' => 'string',
     -2 => 'none',
@@ -57793,7 +57793,7 @@ return array (
   ),
   'odbc_gettypeinfo' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'odbc' => 'resource',
     'data_type=' => 'int',
     -2 => 'none',
@@ -61782,7 +61782,7 @@ return array (
   ),
   'pdo::pgsqllobopen' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'oid' => 'string',
     'mode=' => 'string',
   ),
@@ -111531,7 +111531,7 @@ return array (
   ),
   'zip_read' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'zip' => 'resource',
     -2 => 'none',
   ),
