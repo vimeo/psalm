@@ -9,9 +9,6 @@ use Psalm\Tests\TestConfig;
 
 use function dirname;
 
-/**
- * @psalm-immutable
- */
 final class ParamTypeManipulationTest extends FileManipulationTestCase
 {
     /**

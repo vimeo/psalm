@@ -556,7 +556,7 @@ final class ExpressionScanner
      * others write no global and no property of their arguments.
      *
      * @return list<lowercase-string>
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|read-globals|write-globals
      */
     private static function getCalleeIds(
         Codebase $codebase,
@@ -733,7 +733,7 @@ final class ExpressionScanner
                     || self::isParamOrCapture($storage, $var->name))
             ) {
                 $var_name = $var->name;
-                $property = $path ? [implode('->', $path), $passes_property] : null;
+                $property = $path !== [] ? [implode('->', $path), $passes_property] : null;
             } else {
                 continue;
             }

@@ -13,6 +13,7 @@ use Psalm\Context;
 use Psalm\Exception\UnpreparedAnalysisException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\Reflection;
 use Psalm\Internal\Codebase\VariableUseGraph;
@@ -109,6 +110,9 @@ class FileAnalyzer extends SourceAnalyzer
 
     public bool $analysis_stopped = false;
 
+    /** Whether the top-level code of the file included a file that is not analysed, which may have defined any variable */
+    public bool $included_unanalyzed_file = false;
+
     /**
      * The variable-use graph of the code including this file, whose variables the included code reads and writes
      */
@@ -169,6 +173,7 @@ class FileAnalyzer extends SourceAnalyzer
         // an included file runs in the scope of the code including it, a function-like or the global scope
         if (!$this->parent_file_paths) {
             NamespaceAnalyzer::startFile();
+            IncludeAnalyzer::startFile();
             $this->context->is_global = true;
             $this->context->defineGlobals();
             $this->context->collect_exceptions = $codebase->config->check_for_throws_in_global_scope;
@@ -193,6 +198,9 @@ class FileAnalyzer extends SourceAnalyzer
             }
         }
 
+        $taint_flow_graph = $codebase->taint_flow_graph;
+        $outer_paths = $taint_flow_graph?->startFile($this->file_path);
+
         $this->node_data = new NodeDataProvider();
 
         $leftover_stmts = $this->populateCheckers($stmts);
@@ -212,14 +220,14 @@ class FileAnalyzer extends SourceAnalyzer
 
         // if there are any leftover statements, evaluate them,
         // in turn causing the classes/interfaces be evaluated
-        if ($leftover_stmts) {
+        if ($leftover_stmts !== []) {
             $this->analyzeTopLevelStatements($this, $leftover_stmts);
         }
 
         if ($this->parent_file_paths && !$this->analysis_stopped && $this->end_is_unreachable) {
             $returned_types = self::getReturnedTypes($stmts, $this->node_data);
 
-            if ($returned_types) {
+            if ($returned_types !== []) {
                 $this->return_type = Type::combineUnionTypeArray($returned_types, $codebase);
             }
         }
@@ -244,6 +252,8 @@ class FileAnalyzer extends SourceAnalyzer
 
         $event = new AfterFileAnalysisEvent($this, $this->context, $file_storage, $codebase, $stmts);
         $codebase->config->eventDispatcher->dispatchAfterFileAnalysis($event);
+
+        $taint_flow_graph?->endFile($outer_paths);
 
         $this->clearClassLikeAnalyzers();
     }
@@ -281,6 +291,10 @@ class FileAnalyzer extends SourceAnalyzer
 
         if ($statements_analyzer->analyze($stmts, $this->context, $this->global_context) === false) {
             $this->analysis_stopped = true;
+        }
+
+        if ($statements_analyzer->included_unanalyzed_file) {
+            $this->included_unanalyzed_file = true;
         }
 
         if ($this->context->has_returned) {
