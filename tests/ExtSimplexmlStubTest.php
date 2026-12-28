@@ -62,6 +62,124 @@ final class ExtSimplexmlStubTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'the elements a child class of SimpleXMLElement gives are of that class' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Feed extends SimpleXMLElement {
+                        public function title(): string {
+                            return (string) $this;
+                        }
+
+                        public function titles(): string {
+                            $titles = '';
+                            foreach ($this as $child) {
+                                $titles .= $child->title();
+                            }
+                            return $titles;
+                        }
+                    }
+
+                    function f(Feed $feed): void {
+                        $children = $feed->children();
+                        $attributes = $feed->attributes();
+                        $added = $feed->addChild('a');
+                        $found = $feed->xpath('//a');
+                        $property = $feed->entry;
+                        $attribute = $feed['id'];
+                        foreach ($feed as $child) {
+                            /** @psalm-check-type-exact $child = Feed */
+                        }
+                        /** @psalm-check-type-exact $children = Feed|null */
+                        /** @psalm-check-type-exact $attributes = Feed|null */
+                        /** @psalm-check-type-exact $added = Feed|null */
+                        /** @psalm-check-type-exact $found = array<array-key, Feed>|false|null */
+                        /** @psalm-check-type-exact $property = Feed|null */
+                        /** @psalm-check-type-exact $attribute = Feed|null */
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable', 'UnusedForeachValue'],
+                'php_version' => '8.0',
+            ],
+            'an attribute of static is static' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Feed extends SimpleXMLElement {
+                        public function id(): ?static {
+                            return $this['id'];
+                        }
+
+                        public function entry(): ?static {
+                            return $this->entry;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.0',
+            ],
+            'an object of a child class of SimpleXMLElement may be falsy' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Feed extends SimpleXMLElement {}
+                    final class Entries extends SimpleXMLIterator {}
+
+                    function f(Feed $feed, Entries $entries): void {
+                        if ($feed) {
+                            echo 'not empty';
+                        }
+                        if ($entries) {
+                            echo 'not empty';
+                        }
+                        foreach ($feed as $child) {
+                            if ($child) {
+                                echo 'not empty';
+                            }
+                        }
+                        $entry = $feed->entry;
+                        if (!$entry) {
+                            /** @psalm-check-type-exact $entry = Feed|null */
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
+            ],
+            'the class of the elements to load is that of the result' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Feed extends SimpleXMLElement {}
+
+                    $string = simplexml_load_string('<a/>', Feed::class);
+                    $file = simplexml_load_file('a.xml', Feed::class);
+                    $dom = simplexml_import_dom(new DOMDocument(), Feed::class);
+                    $default = simplexml_load_string('<a/>');
+                    $null = simplexml_load_string('<a/>', null);
+                    PHP,
+                'assertions' => [
+                    '$string===' => 'Feed|false',
+                    '$file===' => 'Feed|false',
+                    '$dom===' => 'Feed|null',
+                    '$default===' => 'SimpleXMLElement|false',
+                    '$null===' => 'SimpleXMLElement|false',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'the current element of a SimpleXMLIterator is of its class' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Entries extends SimpleXMLIterator {}
+
+                    function f(Entries $entries): Entries {
+                        foreach ($entries as $entry) {
+                            return $entry;
+                        }
+                        return $entries->current();
+                    }
+                    PHP,
+            ],
         ];
     }
 
