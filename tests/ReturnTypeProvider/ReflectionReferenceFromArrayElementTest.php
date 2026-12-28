@@ -80,6 +80,26 @@ final class ReflectionReferenceFromArrayElementTest extends TestCase
             'php_version' => '8.0',
         ];
 
+        yield 'byRefElementDefinesCatchVariableAsMixed' => [
+            'code' => '<?php
+                function f(): void {
+                    try {
+                        echo random_int(0, 5);
+                    } catch (Exception $e) {
+                        $a = 1;
+                    }
+                    /** @psalm-suppress PossiblyUndefinedVariable */
+                    ReflectionReference::fromArrayElement([&$a], 0);
+                    if ($a !== null) {
+                        echo "caught";
+                    }
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
         yield 'byRefElementAtStringKey' => [
             'code' => '<?php
                 $a = 1;
