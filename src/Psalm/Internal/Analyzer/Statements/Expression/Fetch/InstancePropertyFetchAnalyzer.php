@@ -760,7 +760,10 @@ final class InstancePropertyFetchAnalyzer
         $property_storage = $codebase->properties->findStorage($property_id);
 
         // the get hook gives the value
-        if ($property_storage?->is_virtual === true && !$context->inside_isset) {
+        if ($property_storage?->is_virtual === true
+            && $property_storage->hook_get !== null
+            && !$context->inside_isset
+        ) {
             return $stmt_type->setProperties(['initialized' => true]);
         }
 

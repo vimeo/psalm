@@ -18642,6 +18642,19 @@ final class PropertyTypeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'abstractPropertyWithoutGetHookReadInConstructor' => [
+                'code' => '<?php
+                    abstract class Counter {
+                        abstract public int $initial { set; }
+
+                        public function __construct() {
+                            echo $this->initial;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'backedPropertyWithAnAbstractHookReadInConstructor' => [
                 'code' => '<?php
                     abstract class Counter {
