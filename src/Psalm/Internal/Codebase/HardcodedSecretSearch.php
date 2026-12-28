@@ -18,6 +18,7 @@ use Psalm\Internal\DataFlow\Path;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type\TaintKind;
 
+use function array_any;
 use function array_fill_keys;
 use function array_filter;
 use function array_intersect_key;
@@ -1233,14 +1234,13 @@ final class HardcodedSecretSearch
 
     /**
      * Whether flows are followed from the code of a file, as TaintFlowResolution::isWalkedFrom() says: not in project
-     * files where tainted input isn't reported, and not in files the taint analysis ignores, whose functions and
-     * overrides the calls in other files still reach
+     * files where tainted input isn't reported. Files the taint analysis ignores are followed: only the strings written
+     * there aren't reported (see addFound()).
      */
     private function isFollowedFrom(string $file_path): bool
     {
-        return $this->followed_files[$file_path] ??= $this->codebase->config->trackTaintsInPath($file_path)
-            && (!$this->project_analyzer->canReportIssues($file_path)
-                || $this->codebase->config->reportIssueInFile('TaintedInput', $file_path));
+        return $this->followed_files[$file_path] ??= !$this->project_analyzer->canReportIssues($file_path)
+            || $this->codebase->config->reportIssueInFile('TaintedInput', $file_path);
     }
 
     /**
@@ -2042,11 +2042,16 @@ final class HardcodedSecretSearch
             . ($call->class === null ? '' : DataFlowNode::getLocationSuffix($this->states[$state][1]));
     }
 
+    /**
+     * Adds $value to what was found, unless all the strings it is computed from are in files the taint analysis ignores
+     */
     private function addFound(int $state, WrittenExpr $value, string $label): void
     {
         $this->read_literals++;
-        // e.g. a constant that a file the taint analysis ignores declares
-        if (!$this->codebase->config->trackTaintsInPath($value->file_path)) {
+
+        // a value computed from numbers only has no string
+        $file_paths = array_keys($this->code->getFilesOfStrings($value)) ?: [$value->file_path];
+        if (!array_any($file_paths, $this->codebase->config->trackTaintsInPath(...))) {
             return;
         }
 

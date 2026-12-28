@@ -345,7 +345,11 @@ final class IssueBuffer
     ): void {
         // Taint issues are only computed when running taint analysis, so outside
         // of it their suppressions can never be observed as used - don't report them.
-        if (!$taint_analysis && str_starts_with($issue_type, 'Tainted')) {
+        // One of an unsuppressible issue never is.
+        if (!$taint_analysis
+            && str_starts_with($issue_type, 'Tainted')
+            && Config::getInstance()->isSuppressible($issue_type)
+        ) {
             return;
         }
 

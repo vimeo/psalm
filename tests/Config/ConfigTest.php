@@ -3491,37 +3491,23 @@ final class ConfigTest extends DeferredAnalyzerTestCase
      */
     public static function providerStringsOfAFileTheTaintAnalysisIgnores(): iterable
     {
-        $store = '
-            class Salt {
-                public function get(): string { return (string) getenv("SALT"); }
-            }
-
-            class Store {
-                public function hash(Salt $salt, string $data): string {
-                    return hash_hmac("sha256", $data, $salt->get());
-                }
-            }
-        ';
-
         yield 'returned by an override' => [
             '<?php
                 class TestSalt extends Salt {
                     public function get(): string { return "the salt of a test"; }
                 }
             ',
-            '<?php' . $store,
-        ];
-        yield 'of another file, returned by an override' => [
             '<?php
-                class TestSalt extends Salt {
-                    public function get(): string { return Example::SALT; }
+                class Salt {
+                    public function get(): string { return (string) getenv("SALT"); }
+                }
+
+                class Store {
+                    public function hash(Salt $salt, string $data): string {
+                        return hash_hmac("sha256", $data, $salt->get());
+                    }
                 }
             ',
-            '<?php
-                class Example {
-                    public const string SALT = "the salt of an example";
-                }
-            ' . $store,
         ];
         yield 'returned by a method' => [
             '<?php
@@ -3543,14 +3529,51 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 function sign(string $data): string { return hash_hmac("sha256", $data, TestKeys::SALT); }
             ',
         ];
+        yield 'in an array of a constant' => [
+            '<?php
+                class TestKeys {
+                    public const array SALTS = ["the salt of a test"];
+                }
+            ',
+            '<?php
+                function sign(string $data): string { return hash_hmac("sha256", $data, TestKeys::SALTS[0]); }
+            ',
+        ];
+        yield 'joined from constants' => [
+            '<?php
+                class TestKeys {
+                    public const string SALT = "the salt of a test";
+                }
+            ',
+            '<?php
+                function sign(string $data): string {
+                    return hash_hmac("sha256", $data, TestKeys::SALT . TestKeys::SALT);
+                }
+            ',
+        ];
     }
 
-    public function testAStringOfATrackedFileIsAHardcodedSecretNextToAnIgnoredOverride(): void
-    {
+    #[DataProvider('providerStringsOfATrackedFile')]
+    public function testAStringOfATrackedFileIsAHardcodedSecretThroughAnIgnoredFile(
+        string $tests,
+        string $src,
+        int $line,
+    ): void {
         $this->expectException(CodeException::class);
-        $this->expectExceptionMessage('TaintedHardcodedSecret - src' . DIRECTORY_SEPARATOR . 'code.php:7:');
+        $this->expectExceptionMessage(
+            'TaintedHardcodedSecret - src' . DIRECTORY_SEPARATOR . 'code.php:' . $line . ':',
+        );
 
-        $this->analyzeIgnoredTestsAndSrc(
+        $this->analyzeIgnoredTestsAndSrc($tests, $src);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, int}>
+     * @psalm-pure
+     */
+    public static function providerStringsOfATrackedFile(): iterable
+    {
+        yield 'next to an override' => [
             '<?php
                 class TestSalt extends Salt {
                     public function get(): string { return "the salt of a test"; }
@@ -3565,7 +3588,88 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                     return hash_hmac("sha256", $data, $salt->get());
                 }
             ',
-        );
+            7,
+        ];
+        yield 'returned by an override' => [
+            '<?php
+                class DefaultSalt extends Salt {
+                    public function get(): string { return Example::SALT; }
+                }
+            ',
+            '<?php
+                class Example {
+                    public const string SALT = "the salt of an example";
+                }
+
+                class Salt {
+                    public function get(): string { return (string) getenv("SALT"); }
+                }
+
+                function sign(Salt $salt, string $data): string {
+                    return hash_hmac("sha256", $data, $salt->get());
+                }
+            ',
+            11,
+        ];
+        yield 'given to the parameter of an interface' => [
+            '<?php
+                interface Keys {
+                    public function load(string &$key): void;
+                }
+            ',
+            '<?php
+                final class LocalKeys implements Keys {
+                    public function load(string &$key): void { $key = "the key of the project"; }
+                }
+
+                function sign(Keys $keys, string $data): string {
+                    $key = "";
+                    $keys->load($key);
+                    return hash_hmac("sha256", $data, $key);
+                }
+            ',
+            9,
+        ];
+        yield 'given to the parameter of a function in a stub' => [
+            '<?php',
+            '<?php
+                function sign(string $data): string {
+                    $key = "the key of the project";
+                    return hash_hmac("sha256", $data, hash("sha256", $key, true));
+                }
+            ',
+            4,
+        ];
+        yield 'in an array of a constant' => [
+            '<?php
+                class DefaultKey {
+                    public const string KEY = Example::KEYS[0];
+                }
+            ',
+            '<?php
+                class Example {
+                    public const array KEYS = ["the key of an example"];
+                }
+
+                function sign(string $data): string { return hash_hmac("sha256", $data, DefaultKey::KEY); }
+            ',
+            6,
+        ];
+        yield 'joined with one of an ignored file' => [
+            '<?php
+                class DefaultKey {
+                    public const string KEY = "the key of a test" . Example::KEY;
+                }
+            ',
+            '<?php
+                class Example {
+                    public const string KEY = "the key of an example";
+                }
+
+                function sign(string $data): string { return hash_hmac("sha256", $data, DefaultKey::KEY); }
+            ',
+            6,
+        ];
     }
 
     public function testASuppressedTaintIssueOfAFileTheTaintAnalysisIgnoresIsNotUnused(): void
@@ -3582,13 +3686,33 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         );
     }
 
+    public function testASuppressedUnsuppressibleTaintIssueOfAFileTheTaintAnalysisIgnoresIsUnused(): void
+    {
+        $this->analyzeIgnoredTestsAndSrc(
+            '<?php
+                /** @psalm-suppress TaintedHtml */
+                echo "a";
+            ',
+            '<?php',
+            false,
+            '<unsuppressibleIssues><issue name="TaintedHtml" /></unsuppressibleIssues>',
+        );
+
+        self::assertSame(
+            [(string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'code.php'],
+            array_keys(IssueBuffer::getUnusedSuppressions()),
+        );
+    }
+
     /**
-     * Analyses a file of tests/, which the taint analysis ignores, and one of src/, both named code.php
+     * Analyses a file of tests/, which the taint analysis ignores along with the stubs of Psalm, and one of src/, both
+     * named code.php
      */
     private function analyzeIgnoredTestsAndSrc(
         string $tests_code,
         string $src_code,
         bool $track_unused_suppressions = true,
+        string $config = '',
     ): void {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
             TestConfig::loadFromXML(
@@ -3601,9 +3725,11 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                     </projectFiles>
                     <taintAnalysis>
                         <ignoreFiles>
+                            <directory name="stubs" />
                             <directory name="tests" />
                         </ignoreFiles>
                     </taintAnalysis>
+                    ' . $config . '
                 </psalm>',
             ),
         );
