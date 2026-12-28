@@ -1324,6 +1324,16 @@ final class LoopAnalyzer
             );
         }
 
+        // what the loop assigns, a foreach key or value included, is possibly assigned after it
+        $loop_parent_context->possibly_assigned_var_ids += $continue_context->possibly_assigned_var_ids;
+
+        // what is assigned before a `continue` isn't in the context of the end of the body
+        foreach ($assignment_map as $var_id => $_) {
+            if (isset($loop_parent_context->vars_in_scope[$var_id])) {
+                $loop_parent_context->possibly_assigned_var_ids[$var_id] = true;
+            }
+        }
+
         $loop_parent_context->releaseKeysReleasedOn(
             $continue_context->list_key_bound_lists,
             $loop_scope->getPathsOut($continue_context),
