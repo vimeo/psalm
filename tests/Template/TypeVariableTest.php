@@ -93,6 +93,240 @@ final class TypeVariableTest extends TestCase
         );
     }
 
+    public function testMixedArrayGivenToABoundedTypeVariableIsReportedAtTheCall(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template TKey of array-key */
+                final class Items {
+                    /** @var list<TKey> */
+                    public array $keys = [];
+
+                    /** @param TKey $key */
+                    public function __construct(string|int $key) { $this->keys[] = $key; }
+
+                    /** @param array<TKey> $keys */
+                    public function add(array $keys): void {
+                        foreach ($keys as $key) { $this->keys[] = $key; }
+                    }
+                }
+
+                function f(array $more): void {
+                    $items = new Items("a");
+                    $items->add($more);
+                    $keys = $items->keys;
+                    /** @psalm-check-type-exact $keys = list<"a"> */;
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            ['18:33 MixedArgumentTypeCoercion: Type mixed should be a subtype of array-key'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ':' . $issue->column_from
+                    . ' ' . $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    #[DataProvider('providerMixedArrayTypeVariableBoundaries')]
+    public function testMixedArrayTypeVariableBoundaries(string $code, array $expected): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            $expected,
+            array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ':' . $issue->column_from
+                    . ' ' . $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    /** @return iterable<string, array{string, list<string>}> */
+    public static function providerMixedArrayTypeVariableBoundaries(): iterable
+    {
+        yield 'unbounded' => [
+            '<?php
+                /** @template T */
+                final class Items {
+                    /** @var list<T> */
+                    public array $keys = [];
+
+                    /** @param T $key */
+                    public function __construct(mixed $key) { $this->keys[] = $key; }
+
+                    /** @param array<T> $keys */
+                    public function add(array $keys): void {
+                        foreach ($keys as $key) { $this->keys[] = $key; }
+                    }
+                }
+
+                function f(array $more): void {
+                    $items = new Items("a");
+                    $items->add($more);
+                    $keys = $items->keys;
+                    /** @psalm-check-type-exact $keys = list<"a"|mixed> */;
+                }',
+            [],
+        ];
+
+        yield 'validWidening' => [
+            '<?php
+                /** @template T of array-key */
+                final class Items {
+                    /** @var list<T> */
+                    public array $keys = [];
+
+                    /** @param T $key */
+                    public function __construct(string|int $key) { $this->keys[] = $key; }
+
+                    /** @param array<T> $keys */
+                    public function add(array $keys): void {
+                        foreach ($keys as $key) { $this->keys[] = $key; }
+                    }
+                }
+
+                /** @param array<int> $more */
+                function f(array $more): void {
+                    $items = new Items("a");
+                    $items->add($more);
+                    $keys = $items->keys;
+                    /** @psalm-check-type-exact $keys = list<"a"|int> */;
+                }',
+            [],
+        ];
+
+        yield 'constructorless' => [
+            '<?php
+                /** @template T of array-key */
+                final class Bag {
+                    /** @var list<T> */
+                    public array $values = [];
+
+                    /** @param array<T> $values */
+                    public function add(array $values): void {
+                        foreach ($values as $v) { $this->values[] = $v; }
+                    }
+                }
+
+                function f(array $more): void {
+                    $bag = new Bag();
+                    $bag->add(["a"]);
+                    $bag->add($more);
+                    $values = $bag->values;
+                    /** @psalm-check-type-exact $values = list<"a"> */;
+                    /** @psalm-trace $bag */;
+                }',
+            [
+                '19:45 Trace: $bag: Bag<`_0:\'a\'>',
+                '16:31 MixedArgumentTypeCoercion: Type mixed should be a subtype of array-key',
+            ],
+        ];
+
+        yield 'mixedLiteral' => [
+            '<?php
+                /** @template T of array-key */
+                final class Box {
+                    /** @var list<T> */
+                    public array $values = [];
+
+                    /** @param T $v */
+                    public function __construct(string|int $v) { $this->values[] = $v; }
+
+                    /** @param array<T> $values */
+                    public function add(array $values): void {
+                        foreach ($values as $v) { $this->values[] = $v; }
+                    }
+                }
+
+                function f(mixed $unknown): void {
+                    $box = new Box("a");
+                    $box->add([$unknown, 1]);
+                    $values = $box->values;
+                    /** @psalm-check-type-exact $values = list<"a"|1> */;
+                }',
+            ['18:31 MixedArgumentTypeCoercion: Type mixed should be a subtype of array-key'],
+        ];
+
+        yield 'functionBound' => [
+            '<?php
+                /** @template T */
+                final class Box {
+                    /** @var list<T> */
+                    public array $values = [];
+
+                    /** @param T $v */
+                    public function __construct(mixed $v) { $this->values[] = $v; }
+
+                    /** @param array<T> $values */
+                    public function add(array $values): void {
+                        foreach ($values as $v) { $this->values[] = $v; }
+                    }
+                }
+
+                /**
+                 * @template R of array-key
+                 * @param R $v
+                 * @return Box<R>
+                 */
+                function make(string|int $v): Box { return new Box($v); }
+
+                function f(array $unknown): void {
+                    $box = make("a");
+                    $box->add($unknown);
+                    $values = $box->values;
+                    /** @psalm-check-type-exact $values = list<"a"> */;
+                }',
+            ['25:31 MixedArgumentTypeCoercion: Type mixed should be a subtype of array-key'],
+        ];
+
+        yield 'factoryReturn' => [
+            '<?php
+                /**
+                 * @template TKey of array-key
+                 * @template TValue
+                 * @psalm-consistent-constructor
+                 * @psalm-consistent-templates
+                 */
+                class Coll {
+                    /** @param array<TKey, TValue> $items */
+                    public function __construct(public array $items = []) {}
+
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @param array<K, V> $items
+                     * @return static<K, V>
+                     */
+                    public function fill(array $items) { return new static($items); }
+
+                    /** @param array<TKey> $keys */
+                    public function only(array $keys): void {}
+                }
+
+                function f(array $more): void {
+                    $c = (new Coll())->fill(["a" => 1]);
+                    $c->only($more);
+                    $items = $c->items;
+                    /** @psalm-check-type-exact $items = array<"a", 1> */;
+                }',
+            ['26:30 MixedArgumentTypeCoercion: Type mixed should be a subtype of array-key'],
+        ];
+    }
+
     public function testAValueGivenToANestedVariableAfterItsHolderWasBuiltIsReportedOnce(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;

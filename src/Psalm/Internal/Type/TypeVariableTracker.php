@@ -620,6 +620,9 @@ final class TypeVariableTracker
             if (!$upper_bound->from_argument_requirement
                 && $upper_bound->property_requirement_id === null
                 && (!$upper_bound->from_return_requirement || $comparison_result->type_coerced_from_as_mixed)
+                && !($upper_bound->from_declared_constraint
+                    && $lower_bound_is_later
+                    && $lower_bound->from_argument_value)
             ) {
                 return false;
             }

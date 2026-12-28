@@ -6,13 +6,16 @@ namespace Psalm\Type\Atomic;
 
 use Override;
 use Psalm\Codebase;
+use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
+use function array_filter;
 use function array_slice;
+use function array_values;
 
 /**
  * Denotes a type variable: a placeholder (e.g. `` `_0 ``) minted for a class template
@@ -95,17 +98,7 @@ final class TTypeVariable extends Atomic
         $rendering[$this->name] = true;
 
         try {
-            if ($this->bounds->lower_bounds) {
-                $bound = self::widenMixedToConstraint(
-                    TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
-                        $this->bounds->lower_bounds,
-                        null,
-                    ),
-                    $this->bounds,
-                )->getId($exact);
-            } else {
-                $bound = $this->bounds->upper_bounds[0]->type->getId($exact);
-            }
+            $bound = $this->getResolvedType(null, false)?->getId($exact) ?? $this->name;
         } finally {
             unset($rendering[$this->name]);
         }
@@ -143,6 +136,18 @@ final class TTypeVariable extends Atomic
                 $this->bounds->initial_lower_bound_count,
             )
             : $this->bounds->lower_bounds;
+
+        // A later mixed argument that violates the declared constraint is
+        // reported during reconciliation, but does not widen the inferred type.
+        $constraint = $this->bounds->upper_bounds[0] ?? null;
+        if ($constraint !== null && $constraint->from_declared_constraint && !$constraint->type->isMixed()) {
+            $lower_bounds = array_values(array_filter(
+                $lower_bounds,
+                static fn(TemplateBound $bound): bool => !($bound->from_argument_value
+                    && $bound->recorded_order > $constraint->recorded_order
+                    && $bound->type->isMixed()),
+            ));
+        }
 
         if ($lower_bounds !== []) {
             return self::widenMixedToConstraint(

@@ -104,6 +104,9 @@ final class TemplateBound
      */
     public bool $from_constructor_argument = false;
 
+    /** True for the declared constraint of the template the variable stands for. */
+    public bool $from_declared_constraint = false;
+
     /**
      * True for an upper bound imposed by an argument position. Failures against
      * it are reported at the call site, not the construction site.
