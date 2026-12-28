@@ -4329,6 +4329,41 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'transitiveCallbackWritesThroughBothInheritedMethodIds' => [
+                'code' => '<?php
+                    abstract class Base {
+                        public static bool $ready = false;
+
+                        public static function mark(string $step): void {
+                            static::$ready = $step !== "";
+                        }
+                    }
+
+                    final class First extends Base {
+                        public static bool $ready = false;
+                    }
+
+                    final class Second extends Base {
+                        public static bool $ready = false;
+                    }
+
+                    function markBoth(string $step): string {
+                        First::mark($step);
+                        Second::mark($step);
+                        return $step;
+                    }
+
+                    /** @param list<string> $steps */
+                    function run(array $steps): void {
+                        First::$ready = false;
+                        Second::$ready = false;
+                        array_map(fn(string $step): string => markBoth($step), $steps);
+
+                        if (First::$ready && Second::$ready) {
+                            echo "ready";
+                        }
+                    }',
+            ],
             'staticPropertyAssignedByAnInvokedClosureIsForgottenAfterTheCall' => [
                 'code' => '<?php
                     final class Parser {
