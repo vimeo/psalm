@@ -792,6 +792,33 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyUndefinedIntArrayOffset'],
             ],
+            'arrayMapClosureParamsAfterAnArgumentThatIsNotAnArray' => [
+                'code' => '<?php
+                    /** @var mixed $m */
+                    $first = array_map(fn($a, $b) => $a, $m, [1]);
+                    $second = array_map(fn($a, $b) => $b, $m, [1]);
+                    $middle = array_map(fn($a, $b, $c) => $b, ["s"], $m, [1.5]);
+                    $last = array_map(fn($a, $b, $c) => $c, ["s"], $m, [1.5]);
+                    $trailing = array_map(fn($a, $b) => $a, ["s"], $m);',
+                'assertions' => [
+                    '$first===' => 'non-empty-list<mixed>',
+                    '$second===' => 'non-empty-list<1>',
+                    '$middle===' => 'non-empty-list<mixed>',
+                    '$last===' => 'non-empty-list<float(1.5)>',
+                    '$trailing===' => 'non-empty-list<\'s\'>',
+                ],
+                'ignored_issues' => ['MixedArgument', 'MissingClosureReturnType', 'MissingClosureParamType'],
+            ],
+            'arrayMapClosureParamAfterAnArgumentThatIsNotAnArrayTakesTheTypeOfItsArray' => [
+                'code' => '<?php
+                    /** @var mixed $m */
+                    $ints = array_map(fn(mixed $a, $b): int => $b, $m, [1]);',
+                'assertions' => [
+                    '$ints===' => 'non-empty-list<1>',
+                ],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.0',
+            ],
             'arrayMapOfSeveralArraysMayPassNullToANullableCallbackParam' => [
                 'code' => '<?php
                     final class Mode {}
@@ -5169,6 +5196,7 @@ final class ArrayFunctionCallTest extends TestCase
                     '$leftCount' => 'list<int>',
                     '$rightCount' => 'list<int>',
                 ],
+                'ignored_issues' => ['RedundantCondition'],
             ],
             'arrayNotNonEmptyArrayAfterCountGreaterThanMinusOne' => [
                 'code' => '<?php
@@ -5182,6 +5210,7 @@ final class ArrayFunctionCallTest extends TestCase
                     '$leftCount' => 'list<int>',
                     '$rightCount' => 'list<int>',
                 ],
+                'ignored_issues' => ['RedundantCondition'],
             ],
             'arrayNonEmptyArrayAfterCountGreaterThanEqualToOne' => [
                 'code' => '<?php
@@ -7805,6 +7834,24 @@ final class ArrayFunctionCallTest extends TestCase
                     '$g===' => 'list<mixed>',
                     '$h===' => 'array<string, int>',
                     '$i===' => 'array<\'a\'|\'b\', 1|2>',
+                ],
+            ],
+            'arraySpliceReturnRenumbersIntKeysNextToStringKeys' => [
+                'code' => '<?php
+                    /** @var array{5: int, name: int} $shape */
+                    $shape = [5 => 1, "name" => 2];
+                    /** @var non-empty-array<int|string, int> $nonEmpty */
+                    $nonEmpty = [1];
+                    /** @var array{0: int, name: int} $onlyZero */
+                    $onlyZero = [1, "name" => 2];
+
+                    $a = array_splice($shape, 0, 1);
+                    $b = array_splice($nonEmpty, 5);
+                    $c = array_splice($onlyZero, 0, 1);',
+                'assertions' => [
+                    '$a===' => 'array<\'name\'|int<0, max>, int>',
+                    '$b===' => 'array<int<0, max>|string, int>',
+                    '$c===' => 'array<\'name\'|0, int>',
                 ],
             ],
             'arraySpliceReturnKeepsTemplateKeys' => [

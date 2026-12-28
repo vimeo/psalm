@@ -48,6 +48,7 @@ use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
 use function array_merge;
 use function array_shift;
@@ -423,7 +424,7 @@ final class InstancePropertyFetchAnalyzer
             $statements_analyzer->node_data->setType($stmt, $stmt_type);
         }
 
-        if ($invalid_fetch_types) {
+        if ($invalid_fetch_types !== []) {
             $lhs_type_part = $invalid_fetch_types[0];
 
             if ($has_valid_fetch_type) {
@@ -549,13 +550,12 @@ final class InstancePropertyFetchAnalyzer
             }
         }
 
-        foreach ($class_storages as $class_storage) {
-            if ($class_storage->methods['__construct']->this_property_mutations[$property_name] ?? false) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all(
+            $class_storages,
+            static fn(ClassLikeStorage $class_storage): bool => !(
+                $class_storage->methods['__construct']->this_property_mutations[$property_name] ?? false
+            ),
+        );
     }
 
     private static function isUndeclaredInterfaceProperty(
@@ -854,7 +854,11 @@ final class InstancePropertyFetchAnalyzer
             )
         ) {
             $property_id = $context->self . '::$' . $prop_name;
-        } elseif (!$is_class || !$property_exists || $is_read_by_getter) {
+        } elseif (!$is_class
+            || !$property_exists
+            || $is_read_by_getter
+            || PropertyAccessAnalyzer::isInheritedFromInterface($codebase, $object_type->value, $prop_name)
+        ) {
             $intersection_types = $object_type->getIntersectionTypes();
             $receiver = null;
 
@@ -966,7 +970,7 @@ final class InstancePropertyFetchAnalyzer
                 $stmt,
                 $property_id,
                 $property_storage,
-                $declaring_class_storage,
+                $class_storage,
             );
 
             PropertyAccessAnalyzer::checkDeprecation(
