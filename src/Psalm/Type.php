@@ -234,13 +234,7 @@ abstract class Type
      */
     private static function isAnAlias(string $name, array $aliased_classes): bool
     {
-        foreach ($aliased_classes as $alias) {
-            if (strcasecmp($alias, $name) === 0) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($aliased_classes, static fn(string $alias): bool => strcasecmp($alias, $name) === 0);
     }
 
     /**
@@ -820,7 +814,10 @@ abstract class Type
             $combined_type->from_docblock = true;
         }
 
-        if ($type_1->kind_from_docblock || $type_2->kind_from_docblock) {
+        // that a docblock leaves no value to one type says nothing of the values of the other one
+        if (($type_1->kind_from_docblock && (!$type_1->isNever() || $type_2->isNever()))
+            || ($type_2->kind_from_docblock && (!$type_2->isNever() || $type_1->isNever()))
+        ) {
             $combined_type->kind_from_docblock = true;
         }
 
@@ -832,11 +829,18 @@ abstract class Type
             $combined_type->from_array_key = true;
         }
 
-        if ($type_1->ignore_nullable_issues || $type_2->ignore_nullable_issues) {
+        // a null or false that only one of the types ignores is still reported
+        if ($type_1->ignore_nullable_issues
+            ? $type_2->ignore_nullable_issues || !$type_2->isNullable()
+            : $type_2->ignore_nullable_issues && !$type_1->isNullable()
+        ) {
             $combined_type->ignore_nullable_issues = true;
         }
 
-        if ($type_1->ignore_falsable_issues || $type_2->ignore_falsable_issues) {
+        if ($type_1->ignore_falsable_issues
+            ? $type_2->ignore_falsable_issues || !$type_2->isFalsable()
+            : $type_2->ignore_falsable_issues && !$type_1->isFalsable()
+        ) {
             $combined_type->ignore_falsable_issues = true;
         }
 
@@ -1615,24 +1619,8 @@ abstract class Type
                 ? StringRefinement::intersectAsserted($type_2, $type_1)
                 : StringRefinement::intersectAsserted($type_1, $type_2))
             ?? StringRefinement::intersectDecimalIntString($type_1, $type_2)
-            ?? self::intersectSingleLetter($type_1, $type_2)
-            ?? self::intersectSingleLetter($type_2, $type_1);
-    }
-
-    /**
-     * e.g. a single letter and lowercase-string are non-empty-lowercase-string, as Psalm has no type for both
-     *
-     * @psalm-pure
-     */
-    private static function intersectSingleLetter(TString $letter, TString $type): ?TString
-    {
-        if (!$letter instanceof TSingleLetter || $type instanceof TLiteralString) {
-            return null;
-        }
-
-        $refinements = StringRefinement::get($type);
-
-        return $refinements === null ? null : StringRefinement::getType($refinements | StringRefinement::NON_EMPTY);
+            ?? StringRefinement::intersectSingleLetter($type_1, $type_2)
+            ?? StringRefinement::intersectSingleLetter($type_2, $type_1);
     }
 
     private static function intersectAtomicTypes(

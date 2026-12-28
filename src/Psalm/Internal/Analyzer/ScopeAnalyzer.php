@@ -8,7 +8,9 @@ use PhpParser;
 use PhpParser\NodeFinder;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\NodeTypeProvider;
+use Psalm\Type\Union;
 
+use function array_any;
 use function array_intersect_key;
 use function array_key_last;
 use function array_keys;
@@ -223,7 +225,7 @@ final class ScopeAnalyzer
 
         // a call of a function that always exits is an exit itself
         $exits = $stmt->expr instanceof PhpParser\Node\Expr\Throw_
-            || $nodes?->getType($stmt->expr)?->isNever();
+            || self::neverReturns($nodes?->getType($stmt->expr));
 
         return [$exits ? self::ACTION_END : self::ACTION_NONE => true];
     }
@@ -235,7 +237,7 @@ final class ScopeAnalyzer
     private static function getReturnActions(PhpParser\Node\Stmt\Return_ $stmt, ?NodeDataProvider $nodes): array
     {
         // don't consider a return if the expression never returns (e.g. a throw inside a short closure)
-        $exits = $stmt->expr && $nodes?->getType($stmt->expr)?->isNever();
+        $exits = $stmt->expr && self::neverReturns($nodes?->getType($stmt->expr));
 
         return [$exits ? self::ACTION_END : self::ACTION_RETURN => true];
     }
@@ -435,17 +437,23 @@ final class ScopeAnalyzer
      */
     public static function onlyThrowsOrExits(NodeTypeProvider $type_provider, array $stmts): bool
     {
-        foreach ($stmts as $stmt) {
-            if ($stmt instanceof PhpParser\Node\Stmt\Expression
+        return array_any(
+            $stmts,
+            static fn(PhpParser\Node $stmt): bool => $stmt instanceof PhpParser\Node\Stmt\Expression
                 && ($stmt->expr instanceof PhpParser\Node\Expr\Exit_
                     || $stmt->expr instanceof PhpParser\Node\Expr\Throw_
-                    || $type_provider->getType($stmt->expr)?->isNever())
-            ) {
-                return true;
-            }
-        }
+                    || self::neverReturns($type_provider->getType($stmt->expr))),
+        );
+    }
 
-        return false;
+    /**
+     * Whether an expression of the type never returns: PHP doesn't check what only a docblock says has no value
+     *
+     * @psalm-pure
+     */
+    public static function neverReturns(?Union $type): bool
+    {
+        return $type !== null && $type->isNever() && !$type->kind_from_docblock;
     }
 
     /**

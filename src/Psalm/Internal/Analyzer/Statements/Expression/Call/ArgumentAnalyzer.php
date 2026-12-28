@@ -25,6 +25,7 @@ use Psalm\Internal\Analyzer\Statements\TypeMismatch\ArgumentTypeMismatchReporter
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -48,11 +49,13 @@ use Psalm\Issue\InvalidLiteralArgument;
 use Psalm\Issue\MixedArgument;
 use Psalm\Issue\NamedArgumentNotAllowed;
 use Psalm\Issue\NoValue;
+use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\ParentNotFound;
 use Psalm\Issue\PositionalArgumentNotAllowed;
 use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Node\VirtualArg;
+use Psalm\Node\VirtualNode;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
@@ -68,7 +71,10 @@ use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -154,6 +160,7 @@ final class ArgumentAnalyzer
 
     /**
      * @param  array<string, array<string, Union>> $class_generic_params
+     * @param  array<int, FunctionLikeParameter> $function_params
      */
     public static function checkArgumentMatches(
         StatementsAnalyzer $statements_analyzer,
@@ -176,6 +183,7 @@ final class ArgumentAnalyzer
         bool $in_call_map,
         bool $static_is_called_class = false,
         bool $unpacked_position_known = true,
+        array $function_params = [],
     ): void {
         if (!$function_param || $arg->getAttribute(self::NOT_PASSED) === true) {
             return;
@@ -326,6 +334,7 @@ final class ArgumentAnalyzer
             $in_call_map,
             $static_is_called_class,
             $unpacked_position_known,
+            $function_params,
         );
     }
 
@@ -410,6 +419,7 @@ final class ArgumentAnalyzer
 
     /**
      * @param  array<string, array<string, Union>> $class_generic_params
+     * @param  array<int, FunctionLikeParameter> $function_params
      */
     private static function checkFunctionLikeTypeMatches(
         StatementsAnalyzer $statements_analyzer,
@@ -432,6 +442,7 @@ final class ArgumentAnalyzer
         bool $in_call_map,
         bool $static_is_called_class,
         bool $unpacked_position_known,
+        array $function_params,
     ): void {
         $codebase = $statements_analyzer->codebase;
 
@@ -500,6 +511,7 @@ final class ArgumentAnalyzer
                     $function_param,
                     $arg_value_type,
                     $unpacked_argument_offset,
+                    $function_params,
                     $unpacked_position_known,
                 );
             }
@@ -516,6 +528,7 @@ final class ArgumentAnalyzer
                     ? $context->self
                     : null,
                 $context->calling_method_id ?: $context->calling_function_id,
+                by_ref: $function_param->by_ref,
             );
 
             self::addConstraintFallbacks(
@@ -539,7 +552,7 @@ final class ArgumentAnalyzer
             );
         }
 
-        // only read for a mixed argument, so it is expanded on demand
+        // expanded on demand, as few arguments need it
         $signature_type = $function_param->signature_type;
         $fleshed_out_signature_type = $signature_type
             ? static fn(): Union => TypeExpander::expandUnion(
@@ -575,6 +588,8 @@ final class ArgumentAnalyzer
                     $function_param,
                     $unpacked_type,
                     $unpacked_argument_offset,
+                    $function_params,
+                    $unpacked_position_known,
                     $arg,
                     $allow_named_args,
                 );
@@ -599,10 +614,7 @@ final class ArgumentAnalyzer
                 $arg_value_type = self::getIterableValueType($codebase, $unpacked_type);
             }
 
-            // there is no value to check, or nothing is known of the values of an iterator
-            if ($unpacked_type->hasMixed()
-                || (!$unpacked_type->hasArray() && !self::hasKnownValues($arg_value_type))
-            ) {
+            if (!self::hasValueToCheck($unpacked_type, $arg_value_type, $function_param)) {
                 if ($cased_method_id) {
                     self::processTaintedness(
                         $statements_analyzer,
@@ -639,9 +651,9 @@ final class ArgumentAnalyzer
         }
 
         // bypass verifying argument types when collecting initialisations,
-        // because the argument locations are not reliable (file names normally differ)
+        // because the locations of the arguments Psalm makes up are not reliable (file names normally differ)
         // See https://github.com/vimeo/psalm/issues/5662
-        if ($arg instanceof VirtualArg
+        if ($arg->value instanceof VirtualNode
             && $context->collect_initializations
         ) {
             return;
@@ -671,12 +683,15 @@ final class ArgumentAnalyzer
 
     /**
      * What an unpacked argument gives the parameter, for binding its templates
+     *
+     * @param array<int, FunctionLikeParameter> $function_params
      */
-    private static function getUnpackedTemplateArgType(
+    public static function getUnpackedTemplateArgType(
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeParameter $function_param,
         Union $arg_value_type,
         int $unpacked_argument_offset,
+        array $function_params,
         bool $unpacked_position_known,
     ): Union {
         $codebase = $statements_analyzer->codebase;
@@ -701,6 +716,8 @@ final class ArgumentAnalyzer
                         $positional_shape,
                         $function_param,
                         $unpacked_argument_offset,
+                        $function_params,
+                        $unpacked_position_known,
                     )?->setPossiblyUndefined(false)
                     : null) ?? $arg_atomic_type->getGenericValueType();
             } elseif ($arg_atomic_type instanceof TArray) {
@@ -736,13 +753,18 @@ final class ArgumentAnalyzer
 
     /**
      * The type of the element of an unpacked array that a parameter takes, null if another unpacked argument can give
-     * the parameter its value
+     * the parameter its value. For a variadic parameter, the type of the elements the parameters before it leave, never
+     * if they leave none, or of all the elements where the position of the array is not known.
+     *
+     * @param array<int, FunctionLikeParameter> $function_params
      */
     private static function getUnpackedElementType(
         StatementsAnalyzer $statements_analyzer,
         TKeyedArray|TArray|TClassStringMap $array,
         FunctionLikeParameter $function_param,
         int $unpacked_argument_offset,
+        array $function_params = [],
+        bool $unpacked_position_known = false,
     ): ?Union {
         if ($array instanceof TArray) {
             return $array->type_params[1];
@@ -755,7 +777,17 @@ final class ArgumentAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         if ($function_param->is_variadic) {
-            return $array->getGenericValueType();
+            if (!$unpacked_position_known) {
+                return $array->getGenericValueType();
+            }
+
+            $element_type = null;
+
+            foreach (self::getVariadicElements($array, $unpacked_argument_offset, $function_params) as $element) {
+                $element_type = Type::combineUnionTypes($element_type, $element, $codebase);
+            }
+
+            return $element_type?->setPossiblyUndefined(false) ?? Type::getNever();
         }
 
         $property = $codebase->analysis_php_version_id >= 8_00_00 && isset($array->properties[$function_param->name])
@@ -784,7 +816,46 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * The elements of an unpacked shape that the parameters before the variadic one do not take, by position or by name
+     *
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @return list<Union>
+     * @psalm-capabilities read-props
+     */
+    private static function getVariadicElements(
+        TKeyedArray $array,
+        int $unpacked_argument_offset,
+        array $function_params,
+    ): array {
+        // the integer keys of other shapes are in no known order
+        $has_positions = $array->is_list || $array->fallback_params === null;
+        $position = 0;
+        $elements = [];
+
+        foreach ($array->properties as $key => $property) {
+            $is_taken = is_int($key)
+                ? $has_positions && $position++ < $unpacked_argument_offset
+                : array_any(
+                    $function_params,
+                    static fn(FunctionLikeParameter $param): bool => !$param->is_variadic && $param->name === $key,
+                );
+
+            if (!$is_taken) {
+                $elements[] = $property;
+            }
+        }
+
+        if ($array->fallback_params !== null) {
+            $elements[] = $array->fallback_params[1];
+        }
+
+        return $elements;
+    }
+
+    /**
      * The type of the element of an unpacked array that the parameter takes (see getUnpackedElementType())
+     *
+     * @param array<int, FunctionLikeParameter> $function_params
      */
     private static function analyzeUnpackedArrayArgument(
         StatementsAnalyzer $statements_analyzer,
@@ -792,6 +863,8 @@ final class ArgumentAnalyzer
         FunctionLikeParameter $function_param,
         Union $arg_value_type,
         int $unpacked_argument_offset,
+        array $function_params,
+        bool $unpacked_position_known,
         PhpParser\Node\Arg $arg,
         bool $allow_named_args,
     ): ?Union {
@@ -821,6 +894,8 @@ final class ArgumentAnalyzer
             $unpacked_atomic_array,
             $function_param,
             $unpacked_argument_offset,
+            $function_params,
+            $unpacked_position_known,
         );
 
         if ($element_type === null) {
@@ -859,6 +934,26 @@ final class ArgumentAnalyzer
         }
 
         return $element_type;
+    }
+
+    /**
+     * Whether an unpacked argument gives the parameter a value to check: something is known of the values of an
+     * iterator, and the parameters before a variadic one leave it some
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function hasValueToCheck(
+        Union $unpacked_type,
+        Union $element_type,
+        FunctionLikeParameter $function_param,
+    ): bool {
+        if ($unpacked_type->hasMixed()) {
+            return false;
+        }
+
+        return $unpacked_type->hasArray()
+            ? !$function_param->is_variadic || !$element_type->isNever()
+            : self::hasKnownValues($element_type);
     }
 
     /**
@@ -1193,8 +1288,8 @@ final class ArgumentAnalyzer
 
             $positional_array = $positional_type->getArray();
 
-            // a parameter that no shape of the union reaches has its default value
-            if ($function_param->is_optional) {
+            // a parameter that no shape of the union reaches has its default value, and a variadic one takes nothing
+            if ($function_param->is_optional || $function_param->is_variadic) {
                 return $positional_array;
             }
 
@@ -1484,10 +1579,15 @@ final class ArgumentAnalyzer
 
         if ($input_type->isNever()) {
             if (!IssueBuffer::accepts(
-                new NoValue(
-                    'All possible types for this argument were invalidated - This may be dead code',
-                    $arg_location,
-                ),
+                $input_type->kind_from_docblock
+                    ? new NoValueGivenDocblockType(
+                        'The docblock types leave no possible value for this argument',
+                        $arg_location,
+                    )
+                    : new NoValue(
+                        'All possible types for this argument were invalidated - This may be dead code',
+                        $arg_location,
+                    ),
                 $statements_analyzer->getSuppressedIssues(),
             )) {
                 // if the error is suppressed, do not treat it as exited anymore
@@ -1588,17 +1688,26 @@ final class ArgumentAnalyzer
                     $potential_method_id = null;
 
                     if ($atomic_type instanceof TKeyedArray) {
-                        $potential_method_id = CallableTypeComparator::getCallableMethodIdFromTKeyedArray(
-                            $atomic_type,
-                            $codebase,
-                            $context->calling_method_id,
-                            $statements_analyzer->getFilePath(),
-                        );
+                        $all_valid = true;
 
-                        // if we had an array callable, mark it as used now, since it's not possible later
-                        if ($potential_method_id instanceof MethodIdentifier) {
+                        $pairs = CallableTypeComparator::expandUnionBoundClassStringPair($atomic_type)
+                            ?? [$atomic_type];
+
+                        foreach ($pairs as $pair) {
+                            $pair_method_id = CallableTypeComparator::getCallableMethodIdFromTKeyedArray(
+                                $pair,
+                                $codebase,
+                                $context->calling_method_id,
+                                $statements_analyzer->getFilePath(),
+                            );
+
+                            // if we had an array callable, mark it as used now, since it's not possible later
+                            if (!$pair_method_id instanceof MethodIdentifier) {
+                                continue;
+                            }
+
                             $codebase->methodExists(
-                                $potential_method_id,
+                                $pair_method_id,
                                 $context->calling_method_id,
                                 $arg_location,
                                 $statements_analyzer,
@@ -1606,6 +1715,24 @@ final class ArgumentAnalyzer
                                 true,
                                 $context->insideUse(),
                             );
+
+                            if (!self::verifyCallableInContext(
+                                $pair_method_id,
+                                $cased_method_id,
+                                $method_id,
+                                $pair,
+                                $argument_offset,
+                                $arg_location,
+                                $context,
+                                $statements_analyzer,
+                            )) {
+                                $all_valid = false;
+                                break;
+                            }
+                        }
+
+                        if (!$all_valid) {
+                            continue;
                         }
                     } elseif ($atomic_type instanceof TLiteralString) {
                         $potential_method_id = CallableStringResolver::getId($codebase, $atomic_type->value);
@@ -1765,13 +1892,40 @@ final class ArgumentAnalyzer
 
             foreach ($callable_input_type->getAtomicTypes() as $input_type_part) {
                 if ($input_type_part instanceof TKeyedArray) {
-                    $potential_method_id = CallableTypeComparator::getCallableMethodIdFromTKeyedArray(
-                        $input_type_part,
-                        $codebase,
-                        $context->calling_method_id,
-                        $statements_analyzer->getFilePath(),
-                    );
-                    $is_relative = self::isRelativeCallableArray($input_type_part);
+                    $pairs = CallableTypeComparator::expandUnionBoundClassStringPair($input_type_part)
+                        ?? [$input_type_part];
+
+                    foreach ($pairs as $pair) {
+                        $potential_method_id = CallableTypeComparator::getCallableMethodIdFromTKeyedArray(
+                            $pair,
+                            $codebase,
+                            $context->calling_method_id,
+                            $statements_analyzer->getFilePath(),
+                        );
+
+                        if (!$fits_the_rest && self::isRelativeCallableArray($pair)) {
+                            self::reportRelativeCallable($statements_analyzer, $arg_location);
+                        }
+
+                        if ($potential_method_id instanceof MethodIdentifier) {
+                            if (!$fits_the_rest && !self::verifyCallableInContext(
+                                $potential_method_id,
+                                $cased_method_id,
+                                $method_id,
+                                $pair,
+                                $argument_offset,
+                                $arg_location,
+                                $context,
+                                $statements_analyzer,
+                            )) {
+                                break;
+                            }
+
+                            $potential_method_ids[] = $potential_method_id;
+                        }
+                    }
+
+                    continue;
                 } elseif ($input_type_part instanceof TLiteralString && !$fits_the_rest) {
                     $potential_method_id = CallableStringResolver::getId($codebase, $input_type_part->value);
                     $is_relative = $potential_method_id instanceof MethodIdentifier
@@ -1784,12 +1938,12 @@ final class ArgumentAnalyzer
                     continue;
                 }
 
-                if ($is_relative && !$fits_the_rest) {
+                if ($is_relative) {
                     self::reportRelativeCallable($statements_analyzer, $arg_location);
                 }
 
                 if ($potential_method_id instanceof MethodIdentifier
-                    && ($fits_the_rest || self::verifyCallableInContext(
+                    && self::verifyCallableInContext(
                         $potential_method_id,
                         $cased_method_id,
                         $method_id,
@@ -1798,7 +1952,7 @@ final class ArgumentAnalyzer
                         $arg_location,
                         $context,
                         $statements_analyzer,
-                    ))
+                    )
                 ) {
                     $potential_method_ids[] = $potential_method_id;
                 }
@@ -1830,6 +1984,14 @@ final class ArgumentAnalyzer
             );
         }
 
+        if (!$type_match_found
+            && !$context->strict_types
+            && $signature_param_type !== null
+            && self::castsToANumericString($input_type, $param_type, $signature_param_type())
+        ) {
+            $union_comparison_results->scalar_type_match_found = true;
+        }
+
         $mismatch_reporter = new ArgumentTypeMismatchReporter(
             $statements_analyzer,
             $input_type,
@@ -1851,6 +2013,7 @@ final class ArgumentAnalyzer
             $input_expr,
             $variable_input_type,
             $context,
+            $cased_method_id,
         );
 
         if ($input_expr instanceof PhpParser\Node\Scalar\String_
@@ -1881,6 +2044,44 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * Whether PHP casts the argument to a numeric string: an int or a float given to a native `string` parameter that
+     * the docblock narrows to `numeric-string`. It is then a scalar mismatch, as it is for `non-empty-string`, which
+     * TypeHintResolver::markNativeParts() marks as native
+     *
+     * @psalm-pure
+     */
+    private static function castsToANumericString(Union $input_type, Union $param_type, Union $signature_type): bool
+    {
+        if (!$signature_type->isSingleAndMaybeNullable() || !isset($signature_type->getAtomicTypes()['string'])) {
+            return false;
+        }
+
+        foreach ($param_type->getAtomicTypes() as $param_atomic_type) {
+            if (!$param_atomic_type instanceof TNumericString && !$param_atomic_type instanceof TNull) {
+                return false;
+            }
+        }
+
+        $has_number = false;
+
+        foreach ($input_type->getAtomicTypes() as $input_atomic_type) {
+            // a null or a false next to a number is reported on its own
+            if ($input_atomic_type instanceof TNull || $input_atomic_type instanceof TFalse) {
+                continue;
+            }
+
+            // a numeric string already fits, so a union with one only possibly mismatches
+            if (!$input_atomic_type instanceof TInt && !$input_atomic_type instanceof TFloat) {
+                return false;
+            }
+
+            $has_number = true;
+        }
+
+        return $has_number;
+    }
+
+    /**
      * Whether a native function or method calls the callback, which it does in the scope of its caller
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
@@ -1891,8 +2092,9 @@ final class ArgumentAnalyzer
         ?MethodIdentifier $method_id,
     ): bool {
         if ($method_id) {
-            return InternalCallMapHandler::inCallMap(
-                (string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id),
+            return Methods::isInCallMap(
+                $codebase->classlike_storage_provider,
+                $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id,
             );
         }
 
@@ -2073,6 +2275,7 @@ final class ArgumentAnalyzer
         PhpParser\Node\Expr $input_expr,
         Union $input_type,
         Context $context,
+        ?string $cased_method_id,
     ): void {
         $codebase = $statements_analyzer->codebase;
 
@@ -2222,6 +2425,7 @@ final class ArgumentAnalyzer
                                         $method_name,
                                         $context->self,
                                     )
+                                    && !isset($context->phantom_functions['::' . $function_id_part->method_name])
                                 ) {
                                     $non_existent_method_ids[] = $function_id_part;
                                 }
@@ -2232,9 +2436,7 @@ final class ArgumentAnalyzer
                                 && count($non_existent_method_ids) === count($function_id_parts)
                                 && !$param_type->hasString()
                                 && !$param_type->hasArray()
-                                // is_callable() and method_exists() may guard the callable a variable holds
-                                && ($context->check_methods
-                                    || CallAnalyzer::getFunctionIdsFromCallableArg($statements_analyzer, $input_expr))
+                                && $context->check_methods
                             ) {
                                 if (MethodAnalyzer::checkMethodExists(
                                     $codebase,
@@ -2250,6 +2452,13 @@ final class ArgumentAnalyzer
                             if (!$param_type->hasString()
                                 && !$param_type->hasArray()
                                 && $context->check_functions
+                                && !self::isXmlHandlerMethod(
+                                    $statements_analyzer,
+                                    $cased_method_id,
+                                    $function_id,
+                                    $arg_location,
+                                    $context,
+                                )
                                 && CallAnalyzer::checkFunctionExists(
                                     $statements_analyzer,
                                     $function_id,
@@ -2265,6 +2474,30 @@ final class ArgumentAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * Whether the name given as the handler of an XML parser is that of a method of the class of the code, which
+     * `xml_set_object($parser, $this)` makes the parser call. The method is then used.
+     * The object may be given to the parser in another method, so that call isn't looked for.
+     */
+    private static function isXmlHandlerMethod(
+        StatementsAnalyzer $statements_analyzer,
+        ?string $cased_method_id,
+        string $name,
+        CodeLocation $location,
+        Context $context,
+    ): bool {
+        return $cased_method_id !== null
+            && $context->self !== null
+            && str_starts_with(strtolower($cased_method_id), 'xml_set_')
+            && InternalCallMapHandler::inCallMap($cased_method_id)
+            && $statements_analyzer->codebase->methodExists(
+                new MethodIdentifier($context->self, strtolower($name)),
+                $context->calling_method_id,
+                $location,
+                $statements_analyzer,
+            );
     }
 
     /**
@@ -2332,7 +2565,7 @@ final class ArgumentAnalyzer
                                     $new_type_params[$i] = $param_atomic_type->type_params[$i];
                                 }
                             }
-                            if ($new_type_params) {
+                            if ($new_type_params !== []) {
                                 $input_atomic_type = (new TGenericObject(
                                     $input_atomic_type->value,
                                     [...$input_atomic_type->type_params, ...$new_type_params],
@@ -2668,6 +2901,11 @@ final class ArgumentAnalyzer
             if ($atomic_type instanceof TTemplateParam) {
                 $atomic_types = [...$atomic_types, ...$atomic_type->as->getAtomicTypes()];
             } elseif ($atomic_type instanceof TKeyedArray) {
+                // the parameters before a variadic one take all the elements
+                if ($element_type->isNever()) {
+                    continue;
+                }
+
                 $fetched_key = self::getFetchedUnpackedKey(
                     $statements_analyzer->codebase,
                     $atomic_type,

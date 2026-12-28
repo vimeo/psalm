@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\ReturnTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
@@ -36,8 +37,10 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\HiddenGeneratorReturn;
 use Psalm\Issue\InvalidReturnStatement;
+use Psalm\Issue\MagicReturnTypeMismatch;
 use Psalm\Issue\MixedReturnStatement;
 use Psalm\Issue\NoValue;
+use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\NonVariableReferenceReturn;
 use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionLikeStorage;
@@ -221,16 +224,21 @@ final class ReturnAnalyzer
 
         if ($type->isNever()) {
             IssueBuffer::maybeAdd(
-                new NoValue(
-                    'All possible types for this return were invalidated - This may be dead code',
-                    new CodeLocation($statements_analyzer, $stmt),
-                ),
+                $type->kind_from_docblock
+                    ? new NoValueGivenDocblockType(
+                        'The docblock types leave no possible value for this return',
+                        new CodeLocation($statements_analyzer, $stmt),
+                    )
+                    : new NoValue(
+                        'All possible types for this return were invalidated - This may be dead code',
+                        new CodeLocation($statements_analyzer, $stmt),
+                    ),
                 $statements_analyzer->getSuppressedIssues(),
             );
 
             return $type->isFromTypeVariable()
                 ? Type::getNever()->setParentNodes($type->parent_nodes)->setFromTypeVariable(true)
-                : Type::getNever();
+                : CastAnalyzer::getNeverFrom($type);
         }
 
         return $type->isVoid() ? Type::getNull() : $type;
@@ -311,6 +319,17 @@ final class ReturnAnalyzer
         }
 
         self::checkReturnsFresh($statements_analyzer, $expr, $storage, $cased_method_id, $context);
+
+        if ($storage instanceof MethodStorage) {
+            self::checkMagicGetReturn(
+                $statements_analyzer,
+                $expr,
+                $inferred_type,
+                $storage,
+                $cased_method_id,
+                $context,
+            );
+        }
 
         if ($storage instanceof MethodStorage && $source->getMethodName() === '__construct') {
             self::reportNoReturnValueExpected($statements_analyzer, $expr, $cased_method_id);
@@ -402,6 +421,75 @@ final class ReturnAnalyzer
             $cased_method_id,
             $context,
         );
+    }
+
+    /**
+     * Reports a value `__get()` returns for the name of a property declared with `@property`, where its first
+     * parameter is that name, that is not of the type of the property
+     */
+    private static function checkMagicGetReturn(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Union $inferred_type,
+        MethodStorage $storage,
+        string $cased_method_id,
+        Context $context,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+        $source = $statements_analyzer->getSource();
+        $name_param = $storage->params[0] ?? null;
+
+        if ($context->self === null
+            || $name_param === null
+            || $inferred_type->hasMixed()
+            || strtolower($storage->cased_name ?? '') !== '__get'
+            // a name assigned to anywhere in the body may not be the one the property is fetched by
+            || !$source instanceof FunctionLikeAnalyzer
+            || $source->isParamReassigned($name_param->name)
+            || !($name_type = $context->vars_in_scope['$' . $name_param->name] ?? null)?->isSingleStringLiteral()
+        ) {
+            return;
+        }
+
+        $property_name = $name_type->getSingleStringLiteral()->value;
+        $property_type = $codebase->classlike_storage_provider->get($context->self)
+            ->pseudo_property_get_types['$' . $property_name] ?? null;
+
+        if ($property_type === null) {
+            return;
+        }
+
+        $property_type = TypeExpander::expandUnion(
+            $codebase,
+            $property_type,
+            $context->self,
+            $context->self,
+            $statements_analyzer->getParentFQCLN(),
+        );
+
+        $comparison_result = new TypeComparisonResult();
+
+        if (!UnionTypeComparator::isContainedBy(
+            $codebase,
+            $inferred_type,
+            $property_type,
+            $inferred_type->ignore_nullable_issues,
+            $inferred_type->ignore_falsable_issues,
+            $comparison_result,
+        )
+            // like a return type, a value that only mismatches because of a nested `mixed` is not reported
+            && !$comparison_result->type_coerced_from_mixed
+        ) {
+            IssueBuffer::maybeAdd(
+                new MagicReturnTypeMismatch(
+                    'The type \'' . $inferred_type->getId() . '\' returned by ' . $cased_method_id
+                        . ' for $' . $property_name . ' does not match the type \'' . $property_type->getId()
+                        . '\' its @property declares',
+                    new CodeLocation($statements_analyzer->getSource(), $expr),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
     }
 
     private static function reportNoReturnValueExpected(
@@ -1134,7 +1222,7 @@ final class ReturnAnalyzer
                 }
             }
 
-            if ($generator_types) {
+            if ($generator_types !== []) {
                 $has_generator = true;
                 $return_types = [...$return_types, ...$generator_types];
             } else {
@@ -1689,11 +1777,12 @@ final class ReturnAnalyzer
     }
 
     /**
-     * PHP can't take a reference of a nullsafe chain
+     * Whether an expression is a link of a chain with a nullsafe access, which PHP skips with the rest of the chain
+     * when the object is null, and can't take a reference of
      *
      * @psalm-capabilities read-props
      */
-    private static function isNullsafeChain(PhpParser\Node\Expr $expr): bool
+    public static function isNullsafeChain(PhpParser\Node\Expr $expr): bool
     {
         while (true) {
             if ($expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch

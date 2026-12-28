@@ -11,6 +11,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\ConditionIssueFactory;
 use Psalm\Internal\Analyzer\ExtensionRequirementAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
@@ -45,8 +46,6 @@ use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\DocblockTypeContradiction;
 use Psalm\Issue\PsalmInternalError;
-use Psalm\Issue\RedundantCondition;
-use Psalm\Issue\RedundantConditionGivenDocblockType;
 use Psalm\Issue\RedundantPropertyInitializationCheck;
 use Psalm\Issue\TypeDoesNotContainNull;
 use Psalm\Issue\TypeDoesNotContainType;
@@ -117,6 +116,7 @@ use Psalm\Type\Atomic\TTrue;
 use ReflectionProperty;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
@@ -195,7 +195,7 @@ class Reconciler
         ?CodeLocation $code_location = null,
         bool $negated = false,
     ): array {
-        if (!$new_types) {
+        if ($new_types === []) {
             return [$existing_types, $existing_references];
         }
 
@@ -699,14 +699,6 @@ class Reconciler
                             $negated,
                         );
 
-                    if ($result_type
-                        && !$result_type_candidate->kind_from_docblock
-                        && self::narrowsOnlyValue($new_type_part_part)
-                        && self::isKindFromDocblock($result_type)
-                    ) {
-                        $result_type_candidate = $result_type_candidate->setProperties(['kind_from_docblock' => true]);
-                    }
-
                     $all_alternatives_empty = $all_alternatives_empty
                         && $failed_alternative === self::RECONCILIATION_EMPTY;
                     $any_alternative_failed = $any_alternative_failed
@@ -734,6 +726,22 @@ class Reconciler
 
                     if ($result_type_candidate->isUnionEmpty()) {
                         $result_type_candidate = $result_type_candidate->getBuilder()->addType(new TNever)->freeze();
+                    }
+
+                    if ($result_type) {
+                        if ($result_type_candidate->isNever()) {
+                            $result_type_candidate = $result_type_candidate->setProperties([
+                                'kind_from_docblock' => self::isGivenByDocblock($result_type, $new_type_part_part)
+                                    || self::isCheckOfDocblockList($result_type, $new_type_part_part),
+                            ]);
+                        } elseif (!$result_type_candidate->kind_from_docblock
+                            && self::narrowsOnlyValue($new_type_part_part)
+                            && self::isKindFromDocblock($result_type)
+                        ) {
+                            $result_type_candidate = $result_type_candidate->setProperties([
+                                'kind_from_docblock' => true,
+                            ]);
+                        }
                     }
 
                     // one of several alternatives is the property not being set: it has no value there, and the
@@ -1253,6 +1261,13 @@ class Reconciler
                 }
             }
 
+            if (str_ends_with($key, ']')
+                && $statements_analyzer->taint_flow_graph
+                && self::isAssertedNotNull($old_new_types[$key] ?? [])
+            ) {
+                $existing_types = self::narrowKeysOfConstants($statements_analyzer, $key_parts, $existing_types);
+            }
+
             if (!$did_type_exist && isset($existing_types[$key]) && isset($reference_graph[$key_parts[0]])) {
                 // If key is new, create references for other variables that reference the root variable.
                 $reference_key_parts = $key_parts;
@@ -1326,7 +1341,7 @@ class Reconciler
             }
         }
 
-        if (!$empty_string_exclusions_after_it) {
+        if ($empty_string_exclusions_after_it === []) {
             return $new_type_parts;
         }
 
@@ -1486,6 +1501,86 @@ class Reconciler
     }
 
     /**
+     * @param array<array<int, Assertion>> $assertions
+     * @psalm-pure
+     */
+    private static function isAssertedNotNull(array $assertions): bool
+    {
+        return array_any(
+            $assertions,
+            static fn(array $alternatives): bool => array_all(
+                $alternatives,
+                static fn(Assertion $assertion): bool => $assertion instanceof IsIsset
+                    || $assertion instanceof ArrayKeyExists
+                    || $assertion instanceof Truthy
+                    || $assertion instanceof NonEmpty,
+            ),
+        );
+    }
+
+    /**
+     * Where `isset(A::MAP[$k])` holds, `$k` is one of the keys of the constant: the code wrote them, no taint is
+     * left in it
+     *
+     * @param non-empty-list<string> $key_parts
+     * @param array<string, Union> $existing_types
+     * @return array<string, Union>
+     */
+    private static function narrowKeysOfConstants(
+        StatementsAnalyzer $statements_analyzer,
+        array $key_parts,
+        array $existing_types,
+    ): array {
+        $graph = $statements_analyzer->data_flow_graph;
+
+        foreach ($key_parts as $i => $key_part) {
+            $index = $key_parts[$i + 1] ?? '';
+            $array_key = implode('', array_slice($key_parts, 0, $i));
+
+            if ($graph === null
+                || $key_part !== '['
+                || preg_match('/^\$\w+$/D', $index) !== 1
+                || !isset($existing_types[$index])
+                || !str_contains($array_key, '::')
+                || str_contains($array_key, '$')
+            ) {
+                continue;
+            }
+
+            $array_type = $existing_types[$array_key]
+                ?? self::getClassConstantTypeOfKey($statements_analyzer->codebase, $array_key, $statements_analyzer);
+
+            if ($array_type === null
+                || $array_type->isFromTypeVariable()
+                || !array_all(
+                    $array_type->getAtomicTypes(),
+                    static fn(Atomic $atomic): bool => $atomic instanceof TNull
+                        || ($atomic instanceof TKeyedArray && $atomic->fallback_params === null),
+                )
+            ) {
+                continue;
+            }
+
+            $narrowed_nodes = [];
+
+            foreach ($existing_types[$index]->parent_nodes as $node) {
+                $narrowed_node = DataFlowNode::getForNarrowingToScalar($node);
+
+                if ($narrowed_node->id !== $node->id) {
+                    $graph->addNode($narrowed_node);
+                    $graph->addPath($node, $narrowed_node, '=', 0, TaintKind::ALL);
+                }
+
+                $narrowed_nodes[$narrowed_node->id] = $narrowed_node;
+            }
+
+            $existing_types[$index] = $existing_types[$index]->setParentNodes($narrowed_nodes);
+        }
+
+        return $existing_types;
+    }
+
+    /**
      * With `$type = gettype($a)`, `$type === 'string'` also says that `$a` is a string
      *
      * @param array<string, array<array<int, Assertion>>> $new_types
@@ -1613,7 +1708,7 @@ class Reconciler
             }
 
             // after the array's own assertions: the offsets of the active ones stay where they are
-            if ($array_assertions) {
+            if ($array_assertions !== []) {
                 $new_types[$array_key] = array_merge($new_types[$array_key] ?? [], $array_assertions);
             }
         }
@@ -1696,16 +1791,14 @@ class Reconciler
                             $property_name = array_shift($key_parts);
                             $new_base_key = $base_key . '->' . $property_name;
 
-                            if (!isset($new_types[$base_key])) {
-                                $new_types[$base_key] = [[new IsEqualIsset()]];
-                            }
+                            $new_types[$base_key] ??= [[new IsEqualIsset()]];
 
                             $base_key = $new_base_key;
                         } else {
                             break;
                         }
 
-                        if (!$key_parts) {
+                        if ($key_parts === []) {
                             break;
                         }
 
@@ -2089,7 +2182,7 @@ class Reconciler
             }
         }
 
-        return $value_types ? Type::combineUnionTypeArray($value_types, null) : Type::getNever();
+        return $value_types !== [] ? Type::combineUnionTypeArray($value_types, null) : Type::getNever();
     }
 
     /**
@@ -2325,9 +2418,7 @@ class Reconciler
 
                 case '\'':
                 case '"':
-                    if (!isset($parts[$parts_offset])) {
-                        $parts[$parts_offset] = '';
-                    }
+                    $parts[$parts_offset] ??= '';
                     $parts[$parts_offset] .= $char;
                     $string_char = $char;
 
@@ -2365,9 +2456,7 @@ class Reconciler
 
                     // no break
                 default:
-                    if (!isset($parts[$parts_offset])) {
-                        $parts[$parts_offset] = '';
-                    }
+                    $parts[$parts_offset] ??= '';
                     $parts[$parts_offset] .= $char;
             }
         }
@@ -2565,7 +2654,7 @@ class Reconciler
                 return $existing_keys[$key] ?? Type::getString();
             }
 
-            if (str_starts_with($key, Context::PHP_EXTENSION_VAR_ID_PREFIX)) {
+            if (Context::isSymbolCheckVarId($key)) {
                 return $existing_keys[$key] ?? Type::getBool();
             }
 
@@ -2662,7 +2751,7 @@ class Reconciler
                             }
                         }
 
-                        if ($literal_keys) {
+                        if ($literal_keys !== []) {
                             $lookup_keys = $literal_keys;
                         }
                     }
@@ -3285,17 +3374,16 @@ class Reconciler
             . $array_type->getId() . ' for ' . $array_key . ' has no key ' . $offset;
         $dupe_key = $array_type->getId() . ' ' . $offset;
 
-        if ($redundant !== $negated) {
-            $issue = $array_type->from_docblock
-                ? new RedundantConditionGivenDocblockType($message, $code_location, $dupe_key)
-                : new RedundantCondition($message, $code_location, $dupe_key);
-        } else {
-            $issue = $array_type->from_docblock
-                ? new DocblockTypeContradiction($message, $code_location, $dupe_key)
-                : new TypeDoesNotContainType($message, $code_location, $dupe_key);
-        }
-
-        IssueBuffer::maybeAdd($issue, $suppressed_issues);
+        IssueBuffer::maybeAdd(
+            ConditionIssueFactory::create(
+                $redundant !== $negated,
+                $array_type->from_docblock,
+                $message,
+                $code_location,
+                $dupe_key,
+            ),
+            $suppressed_issues,
+        );
     }
 
     private static function getStaticPropertyType(
@@ -3614,7 +3702,22 @@ class Reconciler
      */
     protected static function isGivenByDocblock(Union|MutableUnion $type, Assertion $assertion): bool
     {
-        return $type->from_docblock || ($type->kind_from_docblock && self::isCheckOfKind($assertion));
+        return $type->from_docblock
+            || ($type->kind_from_docblock && ($type->isNever() || self::isCheckOfKind($assertion)));
+    }
+
+    /**
+     * Whether an assertion checks that an array is a list where only its docblock says so: a guard of the docblock
+     *
+     * @psalm-pure
+     */
+    private static function isCheckOfDocblockList(Union|MutableUnion $type, Assertion $assertion): bool
+    {
+        return ($asserted_list = $assertion->getAtomicType()) instanceof TKeyedArray
+            && $asserted_list->is_list
+            && ($array_type = $type->getAtomicTypes()['array'] ?? null) instanceof TKeyedArray
+            && $array_type->is_list
+            && $array_type->refines_native_array;
     }
 
     /**
@@ -3693,104 +3796,55 @@ class Reconciler
 
         $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
 
-        $existing_array_type = $existing_var_atomic_types['array'] ?? null;
-
         $from_docblock = self::isGivenByDocblock($existing_var_type, $assertion)
+            || self::isCheckOfDocblockList($existing_var_type, $assertion)
             || (isset($existing_var_atomic_types[$assertion_string])
-                && $existing_var_atomic_types[$assertion_string]->from_docblock)
-            // that the array is a list is only the docblock's: a check of it is a guard of the docblock
-            || (($asserted_list = $assertion->getAtomicType()) instanceof TKeyedArray
-                && $asserted_list->is_list
-                && $existing_array_type instanceof TKeyedArray
-                && $existing_array_type->is_list
-                && $existing_array_type->refines_native_array);
+                && $existing_var_atomic_types[$assertion_string]->from_docblock);
 
-        if ($redundant) {
-            if ($existing_var_type->from_property
-                && ($assertion instanceof IsIsset || $assertion instanceof IsNotIsset)
-            ) {
-                if ($existing_var_type->from_static_property) {
-                    IssueBuffer::maybeAdd(
-                        new RedundantPropertyInitializationCheck(
-                            'Static property ' . $key . ' with type '
-                                . $old_var_type_string
-                                . ' has unexpected isset check — should it be nullable?',
-                            $code_location,
-                        ),
-                        $suppressed_issues,
-                    );
-                } else {
-                    IssueBuffer::maybeAdd(
-                        new RedundantPropertyInitializationCheck(
-                            'Property ' . $key . ' with type '
-                                . $old_var_type_string . ' should already be set in the constructor',
-                            $code_location,
-                        ),
-                        $suppressed_issues,
-                    );
-                }
-            } elseif ($from_docblock) {
+        if ($redundant
+            && $existing_var_type->from_property
+            && ($assertion instanceof IsIsset || $assertion instanceof IsNotIsset)
+        ) {
+            if ($existing_var_type->from_static_property) {
                 IssueBuffer::maybeAdd(
-                    new RedundantConditionGivenDocblockType(
-                        'Docblock-defined type ' . $old_var_type_string
-                        . ' for ' . $key
-                        . ' is ' . ($not ? 'never ' : 'always ') . $described_assertion,
+                    new RedundantPropertyInitializationCheck(
+                        'Static property ' . $key . ' with type '
+                            . $old_var_type_string
+                            . ' has unexpected isset check — should it be nullable?',
                         $code_location,
-                        $old_var_type_string . ' ' . $assertion_string,
                     ),
                     $suppressed_issues,
                 );
             } else {
                 IssueBuffer::maybeAdd(
-                    new RedundantCondition(
-                        'Type ' . $old_var_type_string
-                        . ' for ' . $key
-                        . ' is ' . ($not ? 'never ' : 'always ') . $described_assertion,
+                    new RedundantPropertyInitializationCheck(
+                        'Property ' . $key . ' with type '
+                            . $old_var_type_string . ' should already be set in the constructor',
                         $code_location,
-                        $old_var_type_string . ' ' . $assertion_string,
                     ),
                     $suppressed_issues,
                 );
             }
-        } else {
-            if ($from_docblock) {
-                IssueBuffer::maybeAdd(
-                    new DocblockTypeContradiction(
-                        'Docblock-defined type ' . $old_var_type_string
-                            . ' for ' . $key
-                            . ' is ' . ($not ? 'always ' : 'never ') . $described_assertion,
-                        $code_location,
-                        $old_var_type_string . ' ' . $assertion_string,
-                    ),
-                    $suppressed_issues,
-                );
-            } else {
-                if ($assertion_string === 'null' && !$not) {
-                    $issue = new TypeDoesNotContainNull(
-                        'Type ' . $old_var_type_string
-                            . ' for ' . $key
-                            . ' is never ' . $assertion_string,
-                        $code_location,
-                        $old_var_type_string . ' ' . $assertion_string,
-                    );
-                } else {
-                    $issue = new TypeDoesNotContainType(
-                        'Type ' . $old_var_type_string
-                            . ' for ' . $key
-                            . ' is ' . ($not
-                                ? 'always ' . $described_assertion . ', so its negation can never be true'
-                                : 'never ' . $described_assertion),
-                        $code_location,
-                        $old_var_type_string . ' ' . $assertion_string,
-                    );
-                }
 
-                IssueBuffer::maybeAdd(
-                    $issue,
-                    $suppressed_issues,
-                );
-            }
+            return;
         }
+
+        $message = ($from_docblock ? 'Docblock-defined type ' : 'Type ') . $old_var_type_string
+            . ' for ' . $key
+            . ' is ' . ($redundant === $not ? 'never ' : 'always ') . $described_assertion;
+        $dupe_key = $old_var_type_string . ' ' . $assertion_string;
+
+        $is_native_contradiction = !$redundant && !$from_docblock;
+
+        if ($is_native_contradiction && $not) {
+            $message .= ', so its negation can never be true';
+        }
+
+        $issue = $is_native_contradiction && !$not && $assertion_string === 'null'
+            ? new TypeDoesNotContainNull($message, $code_location, $dupe_key)
+            : ConditionIssueFactory::create($redundant, $from_docblock, $message, $code_location, $dupe_key);
+
+        IssueBuffer::maybeAdd($issue, $suppressed_issues);
     }
 
     /**
@@ -3930,7 +3984,7 @@ class Reconciler
                 $properties = $atomic_type->properties;
                 unset($properties[$offset->value]);
 
-                if ($properties) {
+                if ($properties !== []) {
                     $atomic_type = $atomic_type->setProperties($properties);
                 } else {
                     $atomic_type = new TArray([new Union([new TNever()]), new Union([new TNever()])]);
@@ -4275,7 +4329,7 @@ class Reconciler
                 } elseif ($property->possibly_undefined) {
                     $properties = $shape->properties;
                     unset($properties[$offset]);
-                    $shapes[] = $properties ? $shape->setProperties($properties) : Type::getEmptyArrayAtomic();
+                    $shapes[] = $properties !== [] ? $shape->setProperties($properties) : Type::getEmptyArrayAtomic();
                 }
                 continue;
             }
@@ -4301,7 +4355,7 @@ class Reconciler
         $new_base_type = $base_type->getBuilder();
         $new_base_type->removeType('array');
 
-        if ($shapes) {
+        if ($shapes !== []) {
             foreach (TypeCombiner::combine($shapes, $codebase)->getAtomicTypes() as $atomic_type) {
                 $new_base_type->addType($atomic_type);
             }
@@ -4734,7 +4788,7 @@ class Reconciler
 
         $non_null_types = self::withoutNull($result_type);
 
-        if ($non_null_types) {
+        if ($non_null_types !== []) {
             return $result_type->setTypes($non_null_types)->setPossiblyUndefined($offset_type->possibly_undefined);
         }
 
@@ -4859,7 +4913,7 @@ class Reconciler
             if ($result_type->isNullable() && !self::mayHoldNull($base_atomic_type->properties[$property_name])) {
                 $non_null_types = self::withoutNull($result_type);
 
-                if (!$non_null_types) {
+                if ($non_null_types === []) {
                     $new_atomic_types[] = $base_atomic_type;
 
                     continue;

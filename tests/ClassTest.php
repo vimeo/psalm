@@ -284,15 +284,15 @@ final class ClassTest extends TestCase
             ],
             'constantOfAClass' => [
                 'code' => '<?php
-                    class A extends B { const int X = 1; }
-                    class B extends A { const int Y = self::X; }
+                    class A extends B { const X = 1; }
+                    class B extends A { const Y = self::X; }
                     echo A::X, B::X, B::Y;',
                 'expected_issues' => ['2 CircularReference'],
             ],
             'constantOfAnInterface' => [
                 'code' => '<?php
-                    interface A extends B { const int X = 1; }
-                    interface B extends A { const int Y = self::X; }
+                    interface A extends B { const X = 1; }
+                    interface B extends A { const Y = self::X; }
                     final class C implements A {}
                     echo A::X, B::X, B::Y, C::X;',
                 'expected_issues' => ['2 CircularReference'],
@@ -1869,6 +1869,148 @@ final class ClassTest extends TestCase
                     class OldAChild extends OldA {}
                     action(new OldA());
                     action(new OldAChild());',
+            ],
+            'classAliasInIsAOnMixed' => [
+                'code' => '<?php
+                    class Category {
+                        /** @var list<int> */
+                        public array $children = [];
+                        public function id(): int { return 1; }
+                    }
+                    class_alias(Category::class, "OldCategory");
+
+                    function byString(mixed $c): int {
+                        return is_a($c, "OldCategory") ? count($c->children) : 0;
+                    }
+                    function byConstant(mixed $c): int {
+                        return is_a($c, OldCategory::class) ? $c->id() : 0;
+                    }
+                    function bySubclass(mixed $c): int {
+                        return is_subclass_of($c, OldCategory::class, false) ? $c->id() : 0;
+                    }
+                    function write(mixed $c): void {
+                        if (is_a($c, OldCategory::class)) {
+                            $c->children = [1];
+                        }
+                    }
+                    /** @return Category|class-string<Category>|null */
+                    function orClassString(mixed $c): Category|string|null {
+                        return is_a($c, OldCategory::class, true) ? $c : null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ArgumentTypeCoercion', 'MixedArgument'],
+                'php_version' => '8.0',
+            ],
+            'classAliasComparedWithTheClassOfMixed' => [
+                'code' => '<?php
+                    class Category {
+                        public function id(): int { return 1; }
+                    }
+                    class_alias(Category::class, "OldCategory");
+
+                    function byGetClass(mixed $c): int {
+                        return get_class($c) === OldCategory::class ? $c->id() : 0;
+                    }
+                    function byGetDebugType(mixed $c): int {
+                        return get_debug_type($c) === OldCategory::class ? $c->id() : 0;
+                    }
+                    function bySwitch(mixed $c): int {
+                        switch (get_class($c)) {
+                            case OldCategory::class:
+                                return $c->id();
+                            default:
+                                return 0;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.0',
+            ],
+            'classAliasInIsAOnUndefinedProperty' => [
+                'code' => '<?php
+                    class Category {
+                        public function id(): int { return 1; }
+                    }
+                    class_alias(Category::class, "OldCategory");
+                    class Registry {}
+
+                    function f(): int {
+                        return is_a(Registry::$category, OldCategory::class) ? Registry::$category->id() : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedPropertyFetch'],
+            ],
+            'classAliasInNewOfAString' => [
+                'code' => '<?php
+                    class Category {
+                        public function id(): int { return 1; }
+                    }
+                    class_alias(Category::class, "OldCategory");
+
+                    function f(): int {
+                        $name = "OldCategory";
+                        $category = new $name;
+
+                        return $category->id();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidStringClass'],
+            ],
+            'classAliasOfAnInterfaceOnAnObject' => [
+                'code' => '<?php
+                    class Category {}
+                    interface HasId { public function id(): int; }
+                    class_alias(HasId::class, "OldHasId");
+
+                    function byIsA(Category $c): int {
+                        return is_a($c, OldHasId::class) ? $c->id() : 0;
+                    }
+                    function byInstanceofString(Category $c): int {
+                        $name = OldHasId::class;
+
+                        return $c instanceof $name ? $c->id() : 0;
+                    }',
+            ],
+            'classAliasOfAnInterfaceOnAClassString' => [
+                'code' => '<?php
+                    interface HasId { public function id(): int; }
+                    class_alias(HasId::class, "OldHasId");
+
+                    /** @param class-string $s */
+                    function f(string $s): int {
+                        return is_subclass_of($s, OldHasId::class) ? (new $s)->id() : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsafeInstantiation'],
+            ],
+            'classAliasOnAClassStringOfATemplate' => [
+                'code' => '<?php
+                    class Category {}
+                    class_alias(Category::class, "OldCategory");
+
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $s
+                     */
+                    function f(string $s): void {
+                        if (is_a($s, OldCategory::class, true)) {
+                            new $s();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsafeInstantiation'],
+            ],
+            'classAliasOfAnInterfaceOnThisInATrait' => [
+                'code' => '<?php
+                    interface HasId { public function id(): int; }
+                    class_alias(HasId::class, "OldHasId");
+
+                    trait Identified {
+                        public function get(): int {
+                            return is_a($this, OldHasId::class) ? $this->id() : 0;
+                        }
+                    }
+                    final class WithoutId { use Identified; }',
             ],
             'classAliasStaticProperty' => [
                 'code' => '<?php
@@ -3599,6 +3741,167 @@ final class ClassTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticMethodUsingNewStaticCalledSoThatStaticIsAConcreteClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function create(): static {
+                            return new static();
+                        }
+
+                        public function copy(): static {
+                            return new static();
+                        }
+
+                        public static function viaSelf(): static {
+                            return self::create();
+                        }
+
+                        public static function viaStatic(): static {
+                            return static::create();
+                        }
+                    }
+
+                    final class Sub extends Foo {
+                        public static function viaParent(): static {
+                            return parent::create();
+                        }
+
+                        public function viaNameFromAnInstance(): Foo {
+                            return Foo::copy();
+                        }
+                    }
+
+                    Sub::create();
+                    Sub::viaSelf();
+                    Sub::viaStatic();
+                    Sub::viaParent();
+                    (new Sub())->viaNameFromAnInstance();
+                    $f = Foo::create(...);
+
+                    /** @param class-string<Sub> $c */
+                    function make(string $c): Foo {
+                        return $c::create();
+                    }
+                    make(Sub::class);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticMethodUsingNewStaticOnlyForSubclassesCalledOnTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function create(): self {
+                            if (static::class === self::class) {
+                                return new DefaultFoo();
+                            }
+
+                            return new static();
+                        }
+                    }
+
+                    final class DefaultFoo extends Foo {}
+
+                    Foo::create();',
+            ],
+            'staticMethodUsingNewStaticInABranchOrAGeneratorCalledOnTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function ternary(): self {
+                            return self::class === static::class ? new DefaultFoo() : new static();
+                        }
+
+                        public static function param(string $type): self {
+                            if ($type === "default") {
+                                return new DefaultFoo();
+                            }
+
+                            return new static();
+                        }
+
+                        public static function reflection(): ?self {
+                            if ((new ReflectionClass(static::class))->isAbstract()) {
+                                return null;
+                            }
+
+                            return new static();
+                        }
+
+                        public static function coalesce(?self $s): self {
+                            return $s ?? new static();
+                        }
+
+                        public static function nullsafe(?Foo $s): ?self {
+                            return $s?->with(new static());
+                        }
+
+                        public function with(self $o): self {
+                            return $o;
+                        }
+
+                        /** @return Generator<int, static> */
+                        public static function generate(): Generator {
+                            yield new static();
+                        }
+                    }
+
+                    final class DefaultFoo extends Foo {}
+
+                    Foo::ternary();
+                    Foo::param("x");
+                    Foo::reflection();
+                    Foo::coalesce(null);
+                    Foo::nullsafe(null);
+                    Foo::generate();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'privateStaticMethodUsingNewStaticCalledOnAConcreteSubclassFromTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        private static function create(): static {
+                            return new static();
+                        }
+
+                        public static function make(): Foo {
+                            return Sub::create();
+                        }
+                    }
+
+                    final class Sub extends Foo {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodPassingNewStaticToAStaticCallOnANullsafeChainCalledOnTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public ?Foo $next = null;
+
+                        public static function nullsafe(?Foo $s): ?Foo {
+                            return $s?->next::of(new static());
+                        }
+
+                        public static function of(Foo $o): Foo {
+                            return $o;
+                        }
+                    }
+
+                    Foo::nullsafe(null);',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass'],
+                'php_version' => '8.0',
+            ],
             'staticOfAMethodOverriddenWithSelfIsBoundToTheCalledClass' => [
                 'code' => '<?php
                     abstract class Factory {
@@ -5051,6 +5354,75 @@ final class ClassTest extends TestCase
                     new A();',
                 'error_message' => 'AbstractInstantiation',
             ],
+            'staticMethodUsingNewStaticCalledOnTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function create(): static {
+                            return new static();
+                        }
+                    }
+
+                    Foo::create();',
+                'error_message' => 'AbstractInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:21 - Unable to instantiate an abstract class Foo: Foo::create() uses new static',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodPassingNewStaticToACallAfterOtherStatementsCalledOnTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function name(): string {
+                            $prefix = "a";
+                            echo $prefix;
+
+                            return get_class(new static());
+                        }
+                    }
+
+                    Foo::name();',
+                'error_message' => 'AbstractInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21 - Unable to instantiate an abstract class Foo: Foo::name() uses new static',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodUsingNewStaticCalledOnAnAbstractSubclass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function create(): static {
+                            return new static();
+                        }
+                    }
+
+                    abstract class Bar extends Foo {}
+
+                    Bar::create();',
+                'error_message' => 'AbstractInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:21 - Unable to instantiate an abstract class Bar: Bar::create() uses new static',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodUsingNewStaticCalledOnTheAbstractClassFromASubclass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function create(): static {
+                            return new static();
+                        }
+                    }
+
+                    final class Sub extends Foo {
+                        public static function make(): Foo {
+                            return Foo::create();
+                        }
+                    }',
+                'error_message' => 'AbstractInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36 - Unable to instantiate an abstract class Foo',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'abstractClassMethod' => [
                 'code' => '<?php
                     abstract class A {
@@ -5300,6 +5672,17 @@ final class ClassTest extends TestCase
                     interface NewI {}
                     class_alias("NewI", "OldI");
                     class A implements OldI {}',
+                'error_message' => 'DeprecatedInterface',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'interfaceAliasDeprecatedByTheDeclarationThatNeverRunsWithExtends' => [
+                'code' => '<?php
+                    if (false) {
+                        /** @deprecated */ interface OldI {}
+                    }
+                    interface NewI {}
+                    class_alias("NewI", "OldI");
+                    interface Child extends OldI {}',
                 'error_message' => 'DeprecatedInterface',
                 'error_levels' => ['TypeDoesNotContainType'],
             ],

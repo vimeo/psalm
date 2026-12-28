@@ -122,7 +122,7 @@ final class UnanalyzedCodeReferences
 
         $dynamic_references = (new PhpParser\NodeFinder())->find($nodes, self::isDynamicReference(...));
 
-        if (!$dynamic_references) {
+        if ($dynamic_references === []) {
             return;
         }
 

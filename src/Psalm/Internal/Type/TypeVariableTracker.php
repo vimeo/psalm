@@ -227,9 +227,7 @@ final class TypeVariableTracker
 
     private static function hasTypeVariable(TemplateBound $bound): bool
     {
-        if ($bound->has_type_variable === null) {
-            $bound->has_type_variable = (new ContainsTypeVariableVisitor())->isIn($bound->type);
-        }
+        $bound->has_type_variable ??= (new ContainsTypeVariableVisitor())->isIn($bound->type);
 
         return $bound->has_type_variable;
     }
@@ -395,7 +393,9 @@ final class TypeVariableTracker
             }
         }
 
-        return TypeCombiner::combine($resolved_types, $codebase);
+        return IntMask::forgetUnfitBits(
+            $type->setTypes(TypeCombiner::combine($resolved_types, $codebase)->getAtomicTypes()),
+        );
     }
 
     /**
@@ -543,7 +543,7 @@ final class TypeVariableTracker
                 static fn(TemplateBound $bound): bool => $bound->equality_bound_classlike !== null,
             );
 
-            if (!$bounds_with_equality) {
+            if ($bounds_with_equality === []) {
                 return $nested_bounds;
             }
 
