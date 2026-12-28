@@ -4278,14 +4278,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
-            if ($interface_storage->experimental
-                && ExperimentalCodeUse::isReported($this, $fq_class_name, $interface_storage->name)
-            ) {
-                IssueBuffer::maybeAdd(
-                    ExperimentalCodeUse::getClassIssue($interface_storage, $code_location),
-                    $suppressed_issues,
-                );
-            }
+            ExperimentalCodeUse::checkClass(
+                $this,
+                $fq_class_name,
+                $interface_storage,
+                $code_location,
+                $suppressed_issues,
+            );
 
             if ($fq_interface_name_lc === 'serializable'
                 && (!$codebase->methodExists($fq_class_name . '::__serialize')
@@ -4516,14 +4515,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
-            if ($parent_class_storage->experimental
-                && ExperimentalCodeUse::isReported($this, $fq_class_name, $parent_class_storage->name)
-            ) {
-                IssueBuffer::maybeAdd(
-                    ExperimentalCodeUse::getClassIssue($parent_class_storage, $code_location),
-                    $suppressed_issues,
-                );
-            }
+            ExperimentalCodeUse::checkClass(
+                $this,
+                $fq_class_name,
+                $parent_class_storage,
+                $code_location,
+                $suppressed_issues,
+            );
 
             self::checkInternalInheritance(
                 $parent_class_storage,

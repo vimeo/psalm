@@ -151,14 +151,13 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
-            if ($extended_interface_storage->experimental
-                && ExperimentalCodeUse::isReported($this, $fq_interface_name, $extended_interface_storage->name)
-            ) {
-                IssueBuffer::maybeAdd(
-                    ExperimentalCodeUse::getClassIssue($extended_interface_storage, $code_location),
-                    $suppressed_issues,
-                );
-            }
+            ExperimentalCodeUse::checkClass(
+                $this,
+                $fq_interface_name,
+                $extended_interface_storage,
+                $code_location,
+                $suppressed_issues,
+            );
 
             self::checkInternalInheritance(
                 $extended_interface_storage,

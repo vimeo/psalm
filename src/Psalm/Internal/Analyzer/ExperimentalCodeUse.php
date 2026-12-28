@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer;
 
 use Psalm\CodeLocation;
 use Psalm\Issue\ExperimentalClass;
+use Psalm\IssueBuffer;
 use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
 
@@ -48,7 +49,7 @@ final class ExperimentalCodeUse
 
             if ($class_storage->experimental
                 || ($declaring_class !== null
-                    && self::usesTrait($source, $class_storage, strtolower($declaring_class), []))
+                    && MethodComparator::usesTrait($codebase, $class_storage, $declaring_class))
             ) {
                 return false;
             }
@@ -76,38 +77,20 @@ final class ExperimentalCodeUse
     }
 
     /**
-     * Whether the class-like uses the trait, directly or through the traits it uses
+     * Reports the use of an experimental class-like, if it is one and the use is reported
      *
-     * @param lowercase-string $trait_lc
-     * @param array<lowercase-string, true> $visited
+     * @param array<string> $suppressed_issues
      */
-    private static function usesTrait(
+    public static function checkClass(
         StatementsSource $source,
+        ?string $context_self,
         ClassLikeStorage $storage,
-        string $trait_lc,
-        array $visited,
-    ): bool {
-        if (isset($storage->used_traits[$trait_lc])) {
-            return true;
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        if ($storage->experimental && self::isReported($source, $context_self, $storage->name)) {
+            IssueBuffer::maybeAdd(self::getClassIssue($storage, $code_location), $suppressed_issues);
         }
-
-        $storage_provider = $source->getCodebase()->classlike_storage_provider;
-
-        foreach ($storage->used_traits as $used_trait_lc => $_) {
-            if (!isset($visited[$used_trait_lc])
-                && $storage_provider->has($used_trait_lc)
-                && self::usesTrait(
-                    $source,
-                    $storage_provider->get($used_trait_lc),
-                    $trait_lc,
-                    $visited + [$used_trait_lc => true],
-                )
-            ) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

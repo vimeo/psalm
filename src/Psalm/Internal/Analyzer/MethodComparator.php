@@ -2073,7 +2073,7 @@ final class MethodComparator
      *
      * @psalm-capabilities read-props
      */
-    private static function usesTrait(Codebase $codebase, ClassLikeStorage $storage, string $trait_name): bool
+    public static function usesTrait(Codebase $codebase, ClassLikeStorage $storage, string $trait_name): bool
     {
         $trait_name_lc = strtolower($trait_name);
         $used_traits = $storage->used_traits;

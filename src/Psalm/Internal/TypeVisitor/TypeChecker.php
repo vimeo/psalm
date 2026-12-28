@@ -524,14 +524,13 @@ final class TypeChecker extends TypeVisitor
                 }
             }
 
-            if ($class_storage->experimental
-                && ExperimentalCodeUse::isReported($this->source, $this->context?->self, $class_storage->name)
-            ) {
-                IssueBuffer::maybeAdd(
-                    ExperimentalCodeUse::getClassIssue($class_storage, $this->code_location),
-                    $this->getSuppressedIssues(),
-                );
-            }
+            ExperimentalCodeUse::checkClass(
+                $this->source,
+                $this->context?->self,
+                $class_storage,
+                $this->code_location,
+                $this->getSuppressedIssues(),
+            );
         }
 
         if ($atomic instanceof TGenericObject) {
