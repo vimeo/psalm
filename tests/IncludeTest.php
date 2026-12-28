@@ -4,16 +4,21 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
+use Closure;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Name;
+use Psalm\CodeLocation;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
+use Psalm\Internal\Analyzer\IncludedBodies;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
+use Psalm\Issue\InvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
 use Psalm\Plugin\EventHandler\BeforeFileAnalysisInterface;
@@ -31,6 +36,8 @@ use function basename;
 use function define;
 use function dirname;
 use function getcwd;
+use function implode;
+use function ksort;
 use function preg_quote;
 use function set_include_path;
 use function set_time_limit;
@@ -2430,6 +2437,292 @@ final class IncludeTest extends TestCase
         }
 
         $this->assertSame(1, $hook::$count);
+    }
+
+    /**
+     * The body of a function of an included file is analysed with its file, and at most once for all the files
+     * including it when it reads the same from each of them
+     *
+     * @param list<string> $file_names
+     * @param array<string, int> $counts
+     */
+    #[DataProvider('providerIncludersInFileOrders')]
+    public function testBodiesOfAnIncludedFileAreAnalysedOnceForTheFilesIncludingIt(
+        array $file_names,
+        array $counts,
+        bool $taint,
+        string $include = 'require_once __DIR__ . "/library.php";',
+    ): void {
+        if ($taint) {
+            $this->project_analyzer->trackTaintedInputs();
+        }
+
+        $hook = new class implements AfterExpressionAnalysisInterface {
+            /** @var array<string, int> */
+            public static array $counts = [];
+
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+
+                if ($expr instanceof FuncCall && $expr->name instanceof Name) {
+                    self::$counts[$expr->name->toString()] = (self::$counts[$expr->name->toString()] ?? 0) + 1;
+                }
+
+                return null;
+            }
+        };
+
+        $hook::$counts = [];
+        $this->project_analyzer->getCodebase()->config->eventDispatcher->after_expression_checks[] = $hook::class;
+        // it analyses again the bodies that are not
+        IncludedBodies::$check = null;
+
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($directory . 'library.php', '<?php
+            const LIMIT = 5 * 2;
+
+            function shorten(string $s): string {
+                global $prefix;
+
+                return $prefix . substr($s, 0, LIMIT) . SUFFIX;
+            }
+
+            final class Text {
+                public function getLength(string $s): int {
+                    return strlen(shorten($s));
+                }
+            }
+        ');
+
+        foreach (['first', 'second', 'third'] as $name) {
+            $this->addFile($directory . $name . '.php', '<?php
+                const SUFFIX = "...";
+                $prefix = "' . $name . '";
+                ' . $include . '
+                echo (new Text())->getLength($prefix);
+            ');
+        }
+
+        $this->analyzeFilesInOrder($file_names);
+
+        ksort($hook::$counts);
+        $this->assertSame($counts, $hook::$counts);
+    }
+
+    /**
+     * @return iterable<string, array{0: list<string>, 1: array<string, int>, 2: bool, 3?: string}>
+     * @psalm-pure
+     */
+    public static function providerIncludersInFileOrders(): iterable
+    {
+        // only shorten() reads a variable of the files including it
+        foreach (['' => false, ', with taints' => true] as $suffix => $taint) {
+            yield 'included file first' . $suffix => [
+                ['library.php', 'first.php', 'second.php', 'third.php'],
+                ['shorten' => 1, 'strlen' => 1, 'substr' => 2],
+                $taint,
+            ];
+            yield 'included file last' . $suffix => [
+                ['first.php', 'second.php', 'third.php', 'library.php'],
+                ['shorten' => 2, 'strlen' => 2, 'substr' => 2],
+                $taint,
+            ];
+        }
+
+        // the scan doesn't know that the library is included: its own analysis is not kept
+        yield 'path only the analysis knows' => [
+            ['library.php', 'first.php', 'second.php', 'third.php'],
+            ['shorten' => 2, 'strlen' => 2, 'substr' => 2],
+            false,
+            '$library = "library.php"; require_once $library;',
+        ];
+    }
+
+    /**
+     * @param list<string> $file_names
+     */
+    #[DataProvider('providerIncludersGivingOtherThingsToAFunction')]
+    public function testBodyOfAnIncludedFunctionIsAnalysedAgainWhenItReadsSomethingElse(
+        string $body,
+        string $includer,
+        string $other_includer,
+        string $expected_issue,
+        array $file_names,
+    ): void {
+        $this->project_analyzer->getCodebase()->config->respect_include_once = true;
+
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($directory . 'title.php', '<?php $title = TITLE;');
+        $this->addFile($directory . 'constant.php', '<?php define("TITLE", $title);');
+        $this->addFile($directory . 'library.php', '<?php
+            function read(): void {
+                ' . $body . '
+            }
+        ');
+        $this->addFile($directory . 'includer.php', '<?php ' . $includer);
+        $this->addFile($directory . 'other_includer.php', '<?php ' . $other_includer);
+
+        $this->analyzeFilesInOrder($file_names);
+
+        $this->assertContains($expected_issue, array_map(
+            static fn(IssueData $issue): string => $issue->message,
+            IssueBuffer::getIssuesDataForFile($directory . 'library.php'),
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string, string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerIncludersGivingOtherThingsToAFunction(): iterable
+    {
+        $cases = [
+            'function' => [
+                'echo strlen(getTitle());',
+                'require_once __DIR__ . "/library.php"; function getTitle(): string { return "a"; }',
+                'require_once __DIR__ . "/library.php"; /** @return list<int> */ function getTitle(): array { return []; }',
+                'Argument 1 of strlen expects string, but list<int> provided',
+            ],
+            'constant' => [
+                'echo strlen(TITLE);',
+                'const TITLE = "a"; require_once __DIR__ . "/library.php";',
+                'const TITLE = ["a"]; require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'constant declared after the include' => [
+                'echo strlen(TITLE);',
+                'require_once __DIR__ . "/library.php"; const TITLE = "a";',
+                'require_once __DIR__ . "/library.php"; const TITLE = ["a"];',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'constant defined with a variable' => [
+                'echo strlen(TITLE);',
+                '$title = "a"; require_once __DIR__ . "/constant.php"; require_once __DIR__ . "/library.php";',
+                '$title = ["a"]; require_once __DIR__ . "/constant.php"; require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'global' => [
+                'global $title; echo strlen($title);',
+                '$title = "a"; require_once __DIR__ . "/library.php";',
+                '$title = new stdClass(); require_once __DIR__ . "/library.php";',
+                'Argument 1 of strlen expects string, but stdClass provided',
+            ],
+            'class whose method includes the file' => [
+                'echo (new Exception("a"))->message;',
+                'final class Problem extends Exception {
+                    public function load(): void { require_once __DIR__ . "/library.php"; }
+                }',
+                'final class Reader {
+                    public function load(): void { require_once __DIR__ . "/library.php"; }
+                }',
+                'Cannot access protected property Exception::$message from context Reader',
+            ],
+            'file included before' => [
+                'require_once __DIR__ . "/title.php"; echo strlen($title);',
+                'const TITLE = ["a"]; require_once __DIR__ . "/title.php"; require_once __DIR__ . "/library.php";',
+                'const TITLE = ["a"]; require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+        ];
+
+        foreach ($cases as $name => $case) {
+            yield $name => [...$case, ['library.php', 'includer.php', 'other_includer.php']];
+            yield $name . ', other includer first' => [...$case, ['library.php', 'other_includer.php', 'includer.php']];
+        }
+    }
+
+    /**
+     * What reads the file including the code without IncludedBodies knowing it, as a plugin may, has the body analysed
+     * for each file
+     *
+     * @param Closure(StatementsAnalyzer): string $read
+     */
+    #[DataProvider('providerReadsOfTheIncluder')]
+    public function testBodyReadingItsIncluderDirectlyIsAnalysedForEachIncluder(Closure $read): void
+    {
+        $hook = new class implements AfterExpressionAnalysisInterface {
+            /** @var ?Closure(StatementsAnalyzer): string */
+            public static ?Closure $read = null;
+
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $source = $event->getStatementsSource();
+
+                if (self::$read !== null
+                    && $source instanceof StatementsAnalyzer
+                    && $event->getExpr() instanceof FuncCall
+                ) {
+                    IssueBuffer::maybeAdd(
+                        new InvalidArgument((self::$read)($source), new CodeLocation($source, $event->getExpr())),
+                    );
+                }
+
+                return null;
+            }
+        };
+
+        $hook::$read = $read;
+        $this->project_analyzer->getCodebase()->config->eventDispatcher->after_expression_checks[] = $hook::class;
+
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($directory . 'library.php', '<?php
+            function read(): int {
+                return time();
+            }
+        ');
+
+        foreach (['first', 'second', 'third'] as $name) {
+            $this->addFile($directory . $name . '.php', '<?php
+                $' . $name . ' = 1;
+                require_once __DIR__ . "/library.php";
+            ');
+        }
+
+        $this->analyzeFilesInOrder(['library.php', 'first.php', 'second.php', 'third.php']);
+
+        $messages = array_map(
+            static fn(IssueData $issue): string => $issue->message,
+            IssueBuffer::getIssuesDataForFile($directory . 'library.php'),
+        );
+        $this->assertCount(4, $messages);
+        $this->assertStringContainsString('first', $messages[1]);
+        $this->assertStringContainsString('second', $messages[2]);
+        $this->assertStringContainsString('third', $messages[3]);
+    }
+
+    /**
+     * @return iterable<string, array{Closure(StatementsAnalyzer): string}>
+     * @psalm-pure
+     */
+    public static function providerReadsOfTheIncluder(): iterable
+    {
+        yield 'path' => [static fn(StatementsAnalyzer $source): string => $source->getRootFilePath()];
+
+        yield 'variables' => [
+            static fn(StatementsAnalyzer $source): string => implode(
+                ' ',
+                array_keys($source->getFileAnalyzer()->context->vars_in_scope ?? []),
+            ),
+        ];
+
+        yield 'variables of a copy of the scope' => [
+            static function (StatementsAnalyzer $source): string {
+                $context = $source->getFileAnalyzer()->context;
+
+                return $context === null ? '' : implode(' ', array_keys((clone $context)->vars_in_scope));
+            },
+        ];
+
+        yield 'path, while answering a question' => [
+            static fn(StatementsAnalyzer $source): string => IncludedBodies::ask(
+                'path',
+                $source->getFileAnalyzer(),
+                static fn(FileAnalyzer $_): string => $source->getRootFilePath(),
+            ),
+        ];
     }
 
     /**
