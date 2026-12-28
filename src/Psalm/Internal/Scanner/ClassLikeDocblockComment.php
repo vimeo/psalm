@@ -166,6 +166,9 @@ final class ClassLikeDocblockComment
      */
     public array $implementation_requirements = [];
 
+    /**
+     * @var non-falsy-string|null
+     */
     public ?string $description = null;
 
     public bool $public_api = false;

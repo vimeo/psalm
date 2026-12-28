@@ -282,12 +282,13 @@ final class Context
     public bool $inside_isset = false;
 
     /**
-     * Whether this is the code of an anonymous class declared in code that only runs from the command line, or of a
-     * closure in it: its methods run in the process of that code (see CliOutput::isInCliOnlyCode())
+     * Whether this is the code of a class that only exists in command-line processes, or of a closure in it: an
+     * anonymous class declared in code that only runs from the command line, or a class only loaded from it (see
+     * CliOutput::isCliOnlyLoaded())
      *
      * @internal
      */
-    public bool $in_cli_only_anonymous_class = false;
+    public bool $in_cli_only_class = false;
 
     /**
      * The object id of the expression a plain `isset()` is checking (0 outside one): unlike
@@ -405,6 +406,15 @@ final class Context
      * @var array<string,bool>
      */
     public array $negated_phantom_files = [];
+
+    /**
+     * The files the code before this point included in this scope and in the same block: the variables they set are
+     * still there, while a branch, a loop or a try may forget them
+     *
+     * @internal
+     * @var array<string, true>
+     */
+    public array $included_files = [];
 
     /**
      * A list of clauses in Conjunctive Normal Form
@@ -675,6 +685,8 @@ final class Context
     public function __clone()
     {
         Perf\Collector::work('context.clones');
+
+        $this->included_files = [];
 
         if ($this->references_in_scope) {
             $this->vars_in_scope = self::copyVarsInScope($this->vars_in_scope);
@@ -1384,7 +1396,7 @@ final class Context
             }
 
             $rebinding = self::findReferenceRebinding(
-                array_map(static fn(string $name): mixed => $node->$name, $node->getSubNodeNames()),
+                array_map(static fn(string $name): mixed => $node->{$name}, $node->getSubNodeNames()),
                 $var_id,
             );
 

@@ -1835,7 +1835,9 @@ abstract class CallAnalyzer
             return InternalCallMapHandler::inCallMap($name);
         }
 
+        // a method of the project (with a location, not stubbed) declares its own signature, even named like a builtin
         return $storage->defining_fqcln !== null
+            && ($storage->location === null || $storage->stubbed)
             && InternalCallMapHandler::inCallMap($storage->defining_fqcln . '::' . $name);
     }
 
