@@ -1751,6 +1751,9 @@ final class Populator
         $this->populateClassLikeStorage($trait_storage, $dependent_classlikes);
         $this->inheritStaleness($storage, $used_trait_lc);
 
+        // a stub that replaces the trait later repopulates the classes that use it
+        $trait_storage->dependent_classlikes[strtolower($storage->name)] = true;
+
         // a constructor of a trait wins over the one of the parent, which the empty one would hide
         if (isset($trait_storage->methods['__construct'])) {
             self::removeEmptyConstructor($storage);
