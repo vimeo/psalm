@@ -1406,21 +1406,29 @@ final class TemplateStandinTypeReplacer
                     $codebase,
                 );
             } elseif (isset($template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class])) {
-                // no argument binds the template: it is its bound, of what the templates there are bound to
-                $template_type = self::replace(
-                    $template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class],
-                    $template_result,
-                    $codebase,
-                    $statements_analyzer,
-                    null,
-                    $input_arg_offset,
-                    $calling_class,
-                    $calling_function,
-                    true,
-                    false,
-                    null,
-                    $depth + 1,
-                );
+                // no argument binds the template: it is its bound, of what the templates there are bound to. A bound
+                // naming the template (`T of array{b: value-of<T>}`), or one naming it back, leaves it as it is there
+                $template_types = $template_result->template_types;
+                unset($template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class]);
+
+                try {
+                    $template_type = self::replace(
+                        $template_types[$atomic_type->param_name][$atomic_type->defining_class],
+                        $template_result,
+                        $codebase,
+                        $statements_analyzer,
+                        null,
+                        $input_arg_offset,
+                        $calling_class,
+                        $calling_function,
+                        true,
+                        false,
+                        null,
+                        $depth + 1,
+                    );
+                } finally {
+                    $template_result->template_types = $template_types;
+                }
             }
 
             if ($template_type) {
