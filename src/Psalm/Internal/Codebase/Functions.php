@@ -694,7 +694,7 @@ final class Functions
             return Capabilities::IO;
         }
 
-        if (($function_id === 'var_export' || $function_id === 'print_r' || $function_id === 'highlight_string')
+        if (in_array($function_id, ['var_export', 'print_r', 'highlight_string'], true)
             // they print, unless they are told to return what they print
             && !(isset($args[1])
                 && (AssertionFinder::isBoolLiteral($args[1]->value, true)

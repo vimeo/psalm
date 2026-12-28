@@ -2748,7 +2748,7 @@ final class Config
         [$vendor, $name] = explode('/', $package_name, 2) + [1 => ''];
         $name = (string) preg_replace('/^(?:(?:plugin|psalm)-)+|(?:-(?:plugin|psalm))+$/', '', $name);
 
-        return $name === '' || $name === 'plugin' || $name === 'psalm' ? $package_name : $vendor . '/' . $name;
+        return in_array($name, ['', 'plugin', 'psalm'], true) ? $package_name : $vendor . '/' . $name;
     }
 
     public function processPluginFileExtensions(ProjectAnalyzer $projectAnalyzer): void
