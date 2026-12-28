@@ -7456,17 +7456,28 @@ final class FunctionCallTest extends TestCase
             'replaceFunctionsTakeTheScalarsAndNullsPhpConvertsToStrings' => [
                 'code' => '<?php
                     function replaceItems(?string $a, bool $b, string $text): string {
-                        return str_replace(["a", "b"], [$a, $b], $text);
+                        return str_replace([$a, $b], [$a, $b], $text);
                     }
 
-                    function countMatches(string $text): ?string {
-                        return preg_replace_callback("/a+/", static fn(array $match): int => count($match), $text);
+                    /** @return array<string> */
+                    function replaceInItems(?string $a): array {
+                        return str_replace("a", "b", [$a, true]);
                     }
 
-                    function countEachMatch(string $text): ?string {
+                    /** @return array<string>|null */
+                    function countMatches(string $text): ?array {
+                        return preg_replace_callback("/a+/", static fn(array $match): int => count($match), [$text, null]);
+                    }
+
+                    function describeMatches(string $text): ?string {
+                        return preg_replace_callback("/a+/", static fn(array $match): Stringable => new Exception(), $text);
+                    }
+
+                    /** @return array<string>|null */
+                    function countEachMatch(string $text): ?array {
                         return preg_replace_callback_array(
                             ["/a+/" => static fn(array $match): ?int => count($match) ?: null],
-                            $text,
+                            [$text, false],
                         );
                     }
 
@@ -7474,22 +7485,23 @@ final class FunctionCallTest extends TestCase
                      * @param array<string, ?int> $subjects
                      * @return array<string, string>
                      */
-                    function replaceInEach(array $subjects): array {
-                        return str_ireplace("a", "b", $subjects);
+                    function replaceInEach(array $subjects, ?string $a): array {
+                        return str_ireplace([$a, false], [$a, 1.5], $subjects);
                     }
 
-                    function replaceByPattern(?float $a, string $text): ?string {
-                        return preg_replace(["/a/"], [$a], $text);
+                    /** @return array<string>|null */
+                    function replaceByPattern(?float $a, string $text): ?array {
+                        return preg_replace(["/a/"], [$a], [$text, null]);
                     }
 
                     /** @return array<string> */
                     function replaceMatching(bool $a): array {
-                        return preg_filter("/a/", "b", [$a, null, 1]);
+                        return preg_filter(["/a/"], [$a], [$a, null, 1]);
                     }
 
                     /** @return array<string> */
                     function replaceParts(): array {
-                        return substr_replace([1, null, true], ["x", 2.5], 0);
+                        return substr_replace([1, null, true], ["x", 2.5, null], 0);
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
