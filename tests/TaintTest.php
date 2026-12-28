@@ -36837,6 +36837,30 @@ final class TaintTest extends TestCase
                 'error_message' => 'TaintedHtml',
                 'php_version' => '8.4',
             ],
+            'arrayAssignedUnderAVariableNameIsAPropertyWhoseHookInASubclassConvertsIt' => [
+                'code' => '<?php
+                    class Page {
+                        public string $title = "";
+                    }
+
+                    final class ListPage extends Page {
+                        public string $title = "" {
+                            set(string|array $value) {
+                                $this->title = is_array($value) ? implode("", $value) : $value;
+                            }
+                        }
+                    }
+
+                    function save(Page $page, string $name): void {
+                        $page->$name = [(string) $_GET["x"]];
+                    }
+
+                    function show(Page $page): void {
+                        echo $page->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.4',
+            ],
             'elementAssignedUnderAVariableNameIsThatOfAnObject' => [
                 'code' => '<?php
                     final class Page {

@@ -1697,10 +1697,16 @@ final class ReceiverPropertyTaints
 
         foreach ($prop_names as $prop_name) {
             $path_type = $keyed ? 'arrayvalue-fetch-\'' . $prop_name . '\'' : 'property-assignment';
+            // the object may be of any of the classes, and a set hook of its class may convert the array
+            $may_reject = $is_array && !array_any(
+                [$class_storage, ...$ancestors, ...$subclasses],
+                static fn(ClassLikeStorage $storage): bool
+                    => self::getDeclaredProperty($codebase, $storage, $prop_name)?->hook_set !== null,
+            );
 
             foreach ([$class_storage, ...$ancestors, ...$subclasses_holding[$prop_name] ?? []] as $storage) {
                 if ($of_bag && self::isHeldOutsideBag($codebase, $storage, $prop_name)
-                    || $is_array && self::rejectsArrays($codebase, $storage, $prop_name)
+                    || $may_reject && self::rejectsArrays($codebase, $storage, $prop_name)
                 ) {
                     continue;
                 }
@@ -1713,7 +1719,7 @@ final class ReceiverPropertyTaints
             // what the subclasses read of a property they inherit (see InstancePropertyAssignmentAnalyzer)
             if (!$class_storage->final
                 && !($of_bag && self::isHeldOutsideBag($codebase, $class_storage, $prop_name))
-                && !($is_array && self::rejectsArrays($codebase, $class_storage, $prop_name))
+                && !($may_reject && self::rejectsArrays($codebase, $class_storage, $prop_name))
             ) {
                 $inherited_property_node = DataFlowNode::getForInheritedProperty(
                     $class_storage->name . '::$' . $prop_name,
@@ -1725,8 +1731,8 @@ final class ReceiverPropertyTaints
     }
 
     /**
-     * Whether PHP throws when an array is set to the property: its type, declared in the code, has none, and it has no
-     * hook that converts the value
+     * Whether PHP throws when an array is set to the property: its type, declared in the code, has none. A set hook
+     * may still accept one: the caller checks for those
      *
      * @psalm-capabilities read-props
      */
@@ -1735,14 +1741,10 @@ final class ReceiverPropertyTaints
         ClassLikeStorage $class_storage,
         string $prop_name,
     ): bool {
-        $property = self::getDeclaredProperty($codebase, $class_storage, $prop_name);
-        if ($property === null || $property->signature_type === null || $property->hook_set !== null) {
-            return false;
-        }
+        $type = self::getDeclaredProperty($codebase, $class_storage, $prop_name)?->signature_type;
 
-        $type = $property->signature_type;
-
-        return !$type->hasArray()
+        return $type !== null
+            && !$type->hasArray()
             && !$type->hasIterable()
             && !$type->hasMixed()
             && self::isHeldOutsideBag($codebase, $class_storage, $prop_name);
