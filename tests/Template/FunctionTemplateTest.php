@@ -4032,6 +4032,29 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateBoundedByNumericGivenAnArrayKeyIsItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of numeric
+                     * @param T $x
+                     * @return T
+                     */
+                    function ofNumeric($x) {
+                        return $x;
+                    }
+
+                    /**
+                     * @param array-key $key
+                     * @return numeric
+                     */
+                    function f($key) {
+                        $r = ofNumeric($key);
+                        /** @psalm-check-type-exact $r = numeric */
+                        return $r;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidScalarArgument'],
+            ],
             'isStringOfATemplateBoundedByNumericNarrowsItToANumericString' => [
                 'code' => '<?php
                     /**
