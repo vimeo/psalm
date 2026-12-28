@@ -1375,6 +1375,74 @@ final class ConditionalReturnTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'conditionNamingATemplateNoParamNamesBindsItFromAClassStringOfATemplateOfTheCaller' => [
+                'code' => '<?php
+                    interface Container {
+                        /**
+                         * @template T
+                         * @param string $id
+                         * @return ($id is class-string<T> ? T : mixed)
+                         */
+                        public function get($id);
+                    }
+
+                    final class Locator {
+                        public function __construct(private Container $c) {}
+
+                        /**
+                         * @template U of object
+                         * @param class-string<U> $id
+                         * @return U
+                         */
+                        public function get(string $id): object {
+                            $service = $this->c->get($id);
+                            return $service;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionNamingABoundedTemplateNoParamNamesGivesItsBoundForAnyClassName' => [
+                'code' => '<?php
+                    class Foo {}
+                    final class Bar extends Foo {}
+
+                    interface Container {
+                        /**
+                         * @template T of Foo
+                         * @param string $id
+                         * @return ($id is class-string<T> ? T : null)
+                         */
+                        public function get($id);
+                    }
+
+                    function f(Container $container, string $id): void {
+                        $any = $container->get($id);
+                        /** @psalm-check-type-exact $any = Foo|null */;
+
+                        $bar = $container->get(Bar::class);
+                        /** @psalm-check-type-exact $bar = Bar */;
+                    }',
+            ],
+            'negatedConditionNamingATemplateNoParamNamesBindsItFromTheArgument' => [
+                'code' => '<?php
+                    final class Mailer {}
+
+                    interface Container {
+                        /**
+                         * @template T
+                         * @param string $id
+                         * @return ($id is not class-string<T> ? null : T)
+                         */
+                        public function get($id);
+                    }
+
+                    function f(Container $container): void {
+                        $mailer = $container->get(Mailer::class);
+                        /** @psalm-check-type-exact $mailer = Mailer */;
+                    }',
+            ],
             'negatedConditionalReturnType' => [
                 'code' => '<?php
                     /**

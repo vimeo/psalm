@@ -1764,17 +1764,39 @@ final class TemplateInferredTypeReplacer
         );
 
         foreach ($unbound_template_types as $template_name => $templates_by_class) {
-            foreach ($templates_by_class as $defining_class => $_) {
+            foreach ($templates_by_class as $defining_class => $as) {
                 $bounds = $condition_result->lower_bounds[$template_name][$defining_class] ?? [];
 
-                // a string that may be any class name leaves the template unbound
-                if ($bounds !== []
-                    && !array_any($bounds, static fn(TemplateBound $bound): bool => $bound->type->hasTemplate())
-                ) {
-                    $template_result->lower_bounds[$template_name][$defining_class] = $bounds;
+                if ($bounds === []) {
+                    continue;
                 }
+
+                // a string that may be any class name matches the template with its own bound
+                $template_result->lower_bounds[$template_name][$defining_class] = array_map(
+                    static fn(TemplateBound $bound): TemplateBound
+                        => self::namesATemplate($bound->type, $unbound_template_types)
+                            ? new TemplateBound($as)
+                            : $bound,
+                    $bounds,
+                );
             }
         }
+    }
+
+    /**
+     * @param array<string, array<string, Union>> $template_types
+     * @psalm-pure
+     */
+    private static function namesATemplate(Union $type, array $template_types): bool
+    {
+        $template_collector = new TemplateTypeCollector();
+        $template_collector->traverse($type);
+
+        return array_any(
+            $template_collector->getTemplateTypes(),
+            static fn(TTemplateParam $template): bool
+                => isset($template_types[$template->param_name][$template->defining_class]),
+        );
     }
 
     /**
