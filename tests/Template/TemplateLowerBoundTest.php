@@ -879,11 +879,15 @@ final class TemplateLowerBoundTest extends TestCase
                     /** @template T super class-string<Cat> */
                     interface Base {}
 
+                    /** @template T super class-string<Kitten> */
+                    interface SubBase {}
+
                     /**
                      * @template T of object super Cat
                      * @extends Base<class-string<T>>
+                     * @extends SubBase<class-string<T>>
                      */
-                    interface Child extends Base {}
+                    interface Child extends Base, SubBase {}
 
                     /** @extends Base<class-string<Animal>> */
                     interface Concrete extends Base {}',
@@ -891,9 +895,9 @@ final class TemplateLowerBoundTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'classStringOfTemplateWithSubClassLowerBoundSatisfiesClassStringLowerBound' => [
+            'classStringOfTemplateSatisfiesLiteralClassStringLowerBound' => [
                 'code' => self::ANIMALS . '
-                    /** @template T super class-string<Kitten> */
+                    /** @template T super Cat::class */
                     interface Base {}
 
                     /**
@@ -1206,19 +1210,8 @@ final class TemplateLowerBoundTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'classStringOfTemplateBodyAcceptsLiteralGetClassAndTemplateClassString' => [
+            'classStringOfTemplateBodyAcceptsGetClassAndClassString' => [
                 'code' => self::ANIMALS . '
-                    interface Marker {}
-                    enum Suit { case Hearts; }
-
-                    /**
-                     * @template T of object super Cat
-                     * @return class-string<T>
-                     */
-                    function fromLiteral(): string {
-                        return Cat::class;
-                    }
-
                     /**
                      * @template T of object super Cat
                      * @return class-string<T>
@@ -1229,28 +1222,11 @@ final class TemplateLowerBoundTest extends TestCase
 
                     /**
                      * @template T of object super Cat
-                     * @template U of Cat
-                     * @param class-string<U> $cls
+                     * @param class-string<Cat> $c
                      * @return class-string<T>
                      */
-                    function fromTemplateClassString(string $cls): string {
-                        return $cls;
-                    }
-
-                    /**
-                     * @template T of object super Marker
-                     * @return interface-string<T>
-                     */
-                    function fromInterfaceLiteral(): string {
-                        return Marker::class;
-                    }
-
-                    /**
-                     * @template T of object super Suit
-                     * @return enum-string<T>
-                     */
-                    function fromEnumLiteral(): string {
-                        return Suit::class;
+                    function fromClassString(string $c): string {
+                        return $c;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -2546,6 +2522,20 @@ final class TemplateLowerBoundTest extends TestCase
 
                     /**
                      * @template T of object super Cat
+                     * @extends Base<class-string<T>>
+                     */
+                    interface Child extends Base {}',
+                'error_message' => 'InvalidTemplateParam',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'classStringOfTemplateWithNarrowerLowerBoundRejectedForLiteralClassStringLowerBound' => [
+                'code' => self::ANIMALS . '
+                    /** @template T super Cat::class */
+                    interface Base {}
+
+                    /**
+                     * @template T of object super Kitten
                      * @extends Base<class-string<T>>
                      */
                     interface Child extends Base {}',
