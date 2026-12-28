@@ -1585,7 +1585,7 @@ final class AssertionFinder
             }
         }
 
-        $config = $codebase !== null ? $codebase->config : Config::getInstance();
+        $config = $codebase->config ?? Config::getInstance();
         $lowest_php_version_id = $config->getLowestComposerPhpVersionIdOf($source->getFilePath());
         $checked_extensions = self::getCheckedExtensions($args, $function_id, $lowest_php_version_id);
         foreach ($checked_extensions as $checked_extension) {
