@@ -3,14 +3,14 @@
 /**
  * @template T of SimpleXMLElement = SimpleXMLElement
  * @param class-string<T>|null $class_name
- * @return T|false
+ * @return ($class_name is null ? SimpleXMLElement : T)|false
  */
 function simplexml_load_file(string $filename, ?string $class_name = SimpleXMLElement::class, int $options = 0, string $namespace_or_prefix = '', bool $is_prefix = false) {}
 
 /**
  * @template T of SimpleXMLElement = SimpleXMLElement
  * @param class-string<T>|null $class_name
- * @return T|false
+ * @return ($class_name is null ? SimpleXMLElement : T)|false
  * @psalm-flow ($data) -> return
  */
 function simplexml_load_string(string $data, ?string $class_name = 'SimpleXMLElement', int $options = 0, string $namespace_or_prefix = '', bool $is_prefix = false) {}
@@ -18,7 +18,7 @@ function simplexml_load_string(string $data, ?string $class_name = 'SimpleXMLEle
 /**
  * @template T of SimpleXMLElement = SimpleXMLElement
  * @param class-string<T>|null $class_name
- * @return T|null
+ * @return ($class_name is null ? SimpleXMLElement : T)|null
  * @psalm-flow ($node) -> return
  * @psalm-taint-specialize
  */
@@ -27,7 +27,7 @@ function simplexml_import_dom(SimpleXMLElement|DOMNode $node, ?string $class_nam
 /**
  * @template T of SimpleXMLElement = SimpleXMLElement
  * @param class-string<T>|null $class_name
- * @return T|null
+ * @return ($class_name is null ? SimpleXMLElement : T)|null
  * @psalm-flow ($node) -> return
  * @psalm-taint-specialize
  * @since 8.4

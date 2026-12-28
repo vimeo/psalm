@@ -156,6 +156,16 @@ final class ExtSimplexmlStubTest extends TestCase
                     $dom = simplexml_import_dom(new DOMDocument(), Feed::class);
                     $default = simplexml_load_string('<a/>');
                     $null = simplexml_load_string('<a/>', null);
+
+                    /** @param class-string<Feed>|null $class */
+                    function f(?string $class): void {
+                        $string = simplexml_load_string('<a/>', $class);
+                        $file = simplexml_load_file('a.xml', $class);
+                        $dom = simplexml_import_dom(new DOMDocument(), $class);
+                        /** @psalm-check-type-exact $string = SimpleXMLElement|false */
+                        /** @psalm-check-type-exact $file = SimpleXMLElement|false */
+                        /** @psalm-check-type-exact $dom = SimpleXMLElement|null */
+                    }
                     PHP,
                 'assertions' => [
                     '$string===' => 'Feed|false',
@@ -167,6 +177,54 @@ final class ExtSimplexmlStubTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'the class of the elements to import from the Dom namespace is that of the result' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Feed extends SimpleXMLElement {}
+
+                    $feed = simplexml_import_dom(Dom\XMLDocument::createFromString('<a/>'), Feed::class);
+                    PHP,
+                'assertions' => ['$feed===' => 'Feed|null'],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'an attribute of an intersection is of the intersection' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface Tagged {}
+                    class Feed extends SimpleXMLElement {}
+
+                    /** @param Feed&Tagged $feed */
+                    function f($feed): void {
+                        $attribute = $feed['id'];
+                        /** @psalm-check-type-exact $attribute = (Feed&Tagged)|null */
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal', 'UnusedVariable'],
+                'php_version' => '8.0',
+            ],
+            'the current element and the children of an iterator are of its class since PHP 8.0' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Feed extends SimpleXMLElement {}
+                    final class Entries extends SimpleXMLIterator {}
+
+                    function f(Feed $feed, Entries $entries): void {
+                        $a = $feed->current();
+                        $b = $feed->getChildren();
+                        $c = $entries->current();
+                        $d = $entries->getChildren();
+                        /** @psalm-check-type-exact $a = Feed */
+                        /** @psalm-check-type-exact $b = Feed|null */
+                        /** @psalm-check-type-exact $c = Entries */
+                        /** @psalm-check-type-exact $d = Entries|null */
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+                'php_version' => '8.0',
+            ],
             'the current element of a SimpleXMLIterator is of its class' => [
                 'code' => <<<'PHP'
                     <?php
@@ -176,7 +234,7 @@ final class ExtSimplexmlStubTest extends TestCase
                         foreach ($entries as $entry) {
                             return $entry;
                         }
-                        return $entries->current();
+                        return rand(0, 1) ? $entries->current() : $entries->getChildren();
                     }
                     PHP,
             ],
