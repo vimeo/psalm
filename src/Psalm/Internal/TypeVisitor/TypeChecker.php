@@ -668,7 +668,7 @@ final class TypeChecker extends TypeVisitor
                             $codebase,
                             $expected_type_param,
                             $defining_class,
-                            null,
+                            $defining_class,
                             null,
                         ),
                         $bound_result,
