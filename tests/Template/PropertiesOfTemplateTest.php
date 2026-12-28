@@ -249,6 +249,71 @@ final class PropertiesOfTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'valueOfPropertiesOfTemplateParamNarrowedToAStringOrAnIntIsAnArrayKey' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param value-of<properties-of<T>> $value
+                     * @param array<string, int> $map
+                     */
+                    function f(object $object, mixed $value, array $map): void {
+                        if (is_string($value)) {
+                            echo $map[$value] ?? 0;
+                            $out = [$value => 1];
+                            $out[$value] = 2;
+                        }
+
+                        if (is_int($value) || is_string($value)) {
+                            $any = [];
+                            $any[$value] = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'valueOfPropertiesOfTemplateParamIsAnArrayKeyAsItMayBeOne' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param value-of<properties-of<T>> $value
+                     * @param array<array-key, int> $map
+                     */
+                    function f(object $object, mixed $value, array $map): void {
+                        echo $map[$value] ?? 0;
+                        $out = [$value => 1];
+                        $out[$value] = 2;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'valueOfPropertiesOfTemplateParamMayBeNullInANullsafeComparison' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?string $s = null;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param value-of<properties-of<T>> $value
+                     */
+                    function f(object $object, mixed $value, ?Box $box): void {
+                        if ($box?->s === $value) {
+                            /** @psalm-check-type-exact $box = Box|null */;
+                        }
+
+                        if (is_string($value) && $box?->s === $value) {
+                            /** @psalm-check-type-exact $box = Box */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'valueOfPropertiesOfTemplateParamReturnedByAGenericCallIsNarrowed' => [
                 'code' => '<?php
                     /**
@@ -804,6 +869,23 @@ final class PropertiesOfTemplateTest extends TestCase
                         onlyId($x);
                     }',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'valueOfPropertiesOfTemplateParamNarrowedToAnObjectIsNoArrayKey' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param value-of<properties-of<T>> $value
+                     * @param array<string, int> $map
+                     */
+                    function f(object $object, mixed $value, array $map): void {
+                        if ($value instanceof stdClass) {
+                            echo $map[$value] ?? 0;
+                        }
+                    }',
+                'error_message' => 'InvalidArrayOffset',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
