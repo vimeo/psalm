@@ -50,6 +50,7 @@ use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Scanner\VarDocblockComment;
 use Psalm\Internal\Type\AtomicParts;
@@ -74,6 +75,7 @@ use Psalm\Issue\MixedArrayAccess;
 use Psalm\Issue\MixedAssignment;
 use Psalm\Issue\NoValue;
 use Psalm\Issue\NoValueGivenDocblockType;
+use Psalm\Issue\NullArgument;
 use Psalm\Issue\NullReference;
 use Psalm\Issue\ParseError;
 use Psalm\Issue\PossiblyInvalidArrayAccess;
@@ -564,7 +566,10 @@ final class AssignmentAnalyzer
      */
     public static function checkConstantObjectWrite(StatementsAnalyzer $statements_analyzer, Expr $assign_var): void
     {
-        if ($statements_analyzer->codebase->analysis_php_version_id >= 8_06_00) {
+        if (StatementsProvider::getPhpVersionIdOfFile(
+            $statements_analyzer->codebase,
+            $statements_analyzer->getFilePath(),
+        ) >= 8_06_00) {
             return;
         }
 
@@ -2391,14 +2396,16 @@ final class AssignmentAnalyzer
         }
 
         if ($lhs_var_id === null || $rhs_var_id === null) {
+            if ($stmt->expr instanceof ArrayDimFetch) {
+                ArrayAssignmentAnalyzer::taintReferencedArrayKeys($statements_analyzer, $stmt->expr, $context);
+            }
+
             return false;
         }
 
-        if (!isset($context->vars_in_scope[$rhs_var_id])) {
-            // Sometimes the $rhs_var_id isn't set in $vars_in_scope, for example if it's an unknown array offset.
-            $context->vars_in_scope[$rhs_var_id] = $statements_analyzer->node_data->getType($stmt->expr)
-                ?? Type::getMixed();
-        }
+        // Sometimes the $rhs_var_id isn't set in $vars_in_scope, for example if it's an unknown array offset.
+        $context->vars_in_scope[$rhs_var_id] ??= $statements_analyzer->node_data->getType($stmt->expr)
+            ?? Type::getMixed();
 
         $rhs_offset_is_set = $stmt->expr instanceof ArrayDimFetch
             ? self::getOffsetSetState($statements_analyzer, $stmt->expr)
@@ -2433,6 +2440,32 @@ final class AssignmentAnalyzer
 
         if ($stmt->expr instanceof ArrayDimFetch && $rhs_offset_is_set === false) {
             self::createBoundOffsetInShape($statements_analyzer, $stmt->expr, $context, $rhs_var_id);
+        }
+
+        // the binding may have created it: what was known of it not being set holds no more
+        if ($rhs_possibly_undefined
+            || ($stmt->expr instanceof ArrayDimFetch && !$rhs_was_set && $rhs_offset_is_set !== true)
+        ) {
+            $context->removeVarFromConflictingClauses($rhs_var_id);
+        }
+
+        // bound to itself, it stays bound to what it was: the binding only creates it when it is not set
+        if ($lhs_var_id === $rhs_var_id) {
+            self::constrainReferenceToProperty(
+                $statements_analyzer,
+                $stmt,
+                $lhs_var_id,
+                $rhs_var_id,
+                $rhs_was_set,
+                $rhs_possibly_undefined,
+                $context,
+            );
+
+            if ($from_stmt === null) {
+                $statements_analyzer->node_data->setType($stmt, $context->vars_in_scope[$rhs_var_id]->setByRef(false));
+            }
+
+            return true;
         }
 
         FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->codebase, $context, $lhs_var_id);
@@ -3047,6 +3080,9 @@ final class AssignmentAnalyzer
         bool $prevent_null = false,
         bool $out_type_holds_value = false,
         bool $may_keep_reference = false,
+        bool $null_is_a_type_error = true,
+        ?int $argument_offset = null,
+        ?string $cased_method_id = null,
     ): void {
         // a condition holding the call is then known to assign the argument (see FormulaGenerator::getAssignedVarIds())
         $statements_analyzer->node_data->markWrittenByReference($stmt);
@@ -3210,10 +3246,17 @@ final class AssignmentAnalyzer
                         && !strpos($var_id, '::')
                     ) {
                         IssueBuffer::maybeAdd(
-                            new NullReference(
-                                'Not expecting null argument passed by reference',
-                                $location,
-                            ),
+                            $null_is_a_type_error
+                                ? new NullReference('Not expecting null argument passed by reference', $location)
+                                : new NullArgument(
+                                    $argument_offset !== null && $cased_method_id !== null
+                                        ? 'Argument ' . ($argument_offset + 1) . ' of ' . $cased_method_id
+                                            . ' cannot be null, undefined variable passed by reference to parameter'
+                                            . ' with type ' . $by_ref_type->getId()
+                                        : 'Not expecting null argument passed by reference',
+                                    $location,
+                                    $cased_method_id,
+                                ),
                             $statements_analyzer->getSuppressedIssues(),
                         );
                     }

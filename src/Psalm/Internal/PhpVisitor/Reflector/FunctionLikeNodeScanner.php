@@ -35,6 +35,7 @@ use Psalm\Internal\PhpVisitor\FuncGetArgsVisitor;
 use Psalm\Internal\PhpVisitor\KeptReferenceVisitor;
 use Psalm\Internal\PhpVisitor\ThisReturnVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\FunctionDocblockComment;
 use Psalm\Internal\Scanner\ParsedDocblock;
@@ -607,7 +608,7 @@ final class FunctionLikeNodeScanner
                 );
             }
 
-            $hints_php_version_id = TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path);
+            $hints_php_version_id = StatementsProvider::getPhpVersionIdOfFile($this->codebase, $this->file_path);
 
             if ($hints_php_version_id < 8_00_00) {
                 $classlike_storage->docblock_issues[] = new ParseError(
@@ -635,6 +636,7 @@ final class FunctionLikeNodeScanner
                 $this->file_storage,
                 $this->aliases,
                 $param_location,
+                $property_id,
             );
 
             if ($property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
@@ -732,7 +734,7 @@ final class FunctionLikeNodeScanner
             $this->file_storage,
             $this->classlike_storage,
             $this->aliases,
-            TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
+            StatementsProvider::getPhpVersionIdOfFile($this->codebase, $this->file_path),
             $stmt instanceof PhpParser\Node\Expr\Closure || $stmt instanceof PhpParser\Node\Expr\ArrowFunction,
         );
     }
@@ -1295,7 +1297,7 @@ final class FunctionLikeNodeScanner
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_node a sub node, a list of them or a scalar */
-            $sub_node = $node->$name;
+            $sub_node = $node->{$name};
 
             /** @var mixed $item */
             foreach (is_array($sub_node) ? $sub_node : [$sub_node] as $item) {
@@ -1329,7 +1331,7 @@ final class FunctionLikeNodeScanner
 
             foreach ($node->getSubNodeNames() as $name) {
                 /** @var mixed $sub_node a sub node, a list of them or a scalar */
-                $sub_node = $node->$name;
+                $sub_node = $node->{$name};
                 $sub_nodes = [];
 
                 /** @var mixed $item */
