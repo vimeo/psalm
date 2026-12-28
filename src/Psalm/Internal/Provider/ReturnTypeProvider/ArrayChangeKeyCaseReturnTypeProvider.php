@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\StringRefinement;
 use Psalm\Internal\Type\TypeCombiner;
@@ -13,13 +15,19 @@ use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function count;
 use function in_array;
 use function is_int;
 use function preg_match;
@@ -61,7 +69,13 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
         $case_arg = ArgumentsAnalyzer::getArgByPositionOrName($call_args, 1, 'case');
 
         $array_type = $array_arg ? $statements_source->node_data->getType($array_arg->value) : null;
-        if (!$array_type || !$array_type->isArray()) {
+        if (!$array_type) {
+            return null;
+        }
+
+        $codebase = $statements_source->getCodebase();
+        $array = self::getArray($array_type, $codebase);
+        if ($array === null) {
             return null;
         }
 
@@ -74,13 +88,6 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
         ) {
             $cases = [$case_type->getSingleIntLiteral()->value === CASE_LOWER];
         }
-
-        $array = $array_type->getArray();
-        if (!$array instanceof TArray && !$array instanceof TKeyedArray) {
-            return null;
-        }
-
-        $codebase = $statements_source->getCodebase();
 
         // before PHP 8.2 the case of a byte outside ASCII depends on the locale
         if ($codebase->analysis_php_version_id < 8_02_00 && self::hasNonAsciiKey($array)) {
@@ -118,6 +125,41 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
         return new Union([
             $array instanceof TNonEmptyArray ? new TNonEmptyArray($type_params) : new TArray($type_params),
         ]);
+    }
+
+    /**
+     * The array of a union, whose other members make the call throw a TypeError, or null if one of them may be an
+     * array too
+     */
+    private static function getArray(Union $type, Codebase $codebase): TArray|TKeyedArray|null
+    {
+        $arrays = [];
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            $parts = $atomic_type instanceof TTemplateParam
+                ? CastAnalyzer::getTemplateBoundAtomics($atomic_type)
+                : [$atomic_type];
+
+            foreach ($parts as $part) {
+                if ($part instanceof TArray || $part instanceof TKeyedArray) {
+                    $arrays[] = $part;
+                } elseif ($part instanceof TClassStringMap
+                    || $part instanceof TIterable
+                    || $part instanceof TCallable
+                    || $part instanceof TMixed
+                    || $part instanceof TTemplateParam
+                ) {
+                    return null;
+                }
+            }
+        }
+
+        if (count($arrays) < 2) {
+            return $arrays[0] ?? null;
+        }
+
+        $array = TypeCombiner::combine($arrays, $codebase)->getArray();
+
+        return $array instanceof TClassStringMap ? null : $array;
     }
 
     private static function changeKeysOfShape(TKeyedArray $shape, bool $lower_case): TKeyedArray|TArray

@@ -9436,6 +9436,45 @@ final class ArrayFunctionCallTest extends TestCase
                         return $elements;
                     }',
             ],
+            'arrayChangeKeyCaseOfAUnionChangesTheKeysOfItsArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array{Load: int, Total: int}|null $a
+                     * @param array{Load: int}|false $b
+                     * @param array<"A"|"B", int>|string $c
+                     */
+                    function f($a, $b, $c): int {
+                        $a = array_change_key_case($a);
+                        $b = array_change_key_case($b, CASE_UPPER);
+                        $c = array_change_key_case($c);
+                        /** @psalm-check-type-exact $a = array{load: int, total: int} */
+                        /** @psalm-check-type-exact $b = array{LOAD: int} */
+                        /** @psalm-check-type-exact $c = array<"a"|"b", int> */
+
+                        return $a["total"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArgument', 'PossiblyFalseArgument', 'PossiblyInvalidArgument'],
+            ],
+            'arrayChangeKeyCaseOfATemplateChangesTheKeysOfItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{Load: int}
+                     * @param T $a
+                     * @param T|array{Total: int} $b
+                     * @param T|null $c
+                     */
+                    function f($a, $b, $c): void {
+                        $a = array_change_key_case($a);
+                        $b = array_change_key_case($b);
+                        $c = array_change_key_case($c);
+                        /** @psalm-check-type-exact $a = array{load: int} */
+                        /** @psalm-check-type-exact $b = array{load: int}|array{total: int} */
+                        /** @psalm-check-type-exact $c = array{load: int} */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArgument', 'UnusedVariable'],
+            ],
             'arrayChangeKeyCaseWithNonStringKeys' => [
                 'code' => '<?php
 
