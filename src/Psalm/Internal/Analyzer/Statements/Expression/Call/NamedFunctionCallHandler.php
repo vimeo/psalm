@@ -232,10 +232,7 @@ final class NamedFunctionCallHandler
         self::checkForbiddenFunction($statements_analyzer, $stmt, $function_id);
         self::checkDeprecatedArguments($statements_analyzer, $stmt, $function_id);
 
-        if ($function_id === 'get_class'
-            || $function_id === 'gettype'
-            || $function_id === 'get_debug_type'
-        ) {
+        if (in_array($function_id, ['get_class', 'gettype', 'get_debug_type'], true)) {
             self::handleDependentTypeFunction(
                 $statements_analyzer,
                 $stmt,
@@ -252,7 +249,7 @@ final class NamedFunctionCallHandler
         $args = ArgumentsAnalyzer::getCallMapArgs($function_id, $stmt->getArgs());
         $first_arg = $args[0] ?? null;
 
-        if ($function_id === 'function_exists' || $function_id === 'method_exists' || $function_id === 'is_callable') {
+        if (in_array($function_id, ['function_exists', 'method_exists', 'is_callable'], true)) {
             $context->phantom_functions += GuardedClasses::getCheckedFunctions(
                 $statements_analyzer,
                 $function_id,
@@ -279,11 +276,7 @@ final class NamedFunctionCallHandler
             }
         }
 
-        if ($function_id === 'class_alias'
-            || $function_id === 'class_exists'
-            || $function_id === 'interface_exists'
-            || $function_id === 'enum_exists'
-        ) {
+        if (in_array($function_id, ['class_alias', 'class_exists', 'interface_exists', 'enum_exists'], true)) {
             self::handleClassLikeDeclarationCheck($codebase, $args, $function_id, $context);
 
             return;

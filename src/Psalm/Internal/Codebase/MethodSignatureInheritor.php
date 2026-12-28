@@ -633,7 +633,7 @@ final class MethodSignatureInheritor
             }
         }
 
-        return $widened_types
+        return $widened_types !== []
             ? Type::combineUnionTypes($inherited_type, new Union($widened_types), $this->codebase, false, false)
             : $inherited_type;
     }
