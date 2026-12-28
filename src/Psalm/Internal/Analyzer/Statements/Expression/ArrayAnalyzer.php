@@ -679,7 +679,9 @@ final class ArrayAnalyzer
         $type = $context->vars_in_scope[$var_id] ?? null;
 
         if ($type === null) {
-            $context->vars_in_scope[$var_id] = Type::getNull();
+            $context->vars_in_scope[$var_id] = isset($context->vars_possibly_in_scope[$var_id])
+                ? Type::getMixed()
+                : Type::getNull();
         } elseif ($type->possibly_undefined || $type->possibly_undefined_from_try) {
             $context->vars_in_scope[$var_id] = $context->check_variables
                 ? Type::combineUnionTypes($type->setPossiblyUndefined(false, false), Type::getNull())
