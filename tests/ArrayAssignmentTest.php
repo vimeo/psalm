@@ -3062,20 +3062,20 @@ final class ArrayAssignmentTest extends TestCase
             ],
             'itemOfAWeakMapIsNotNull' => [
                 'code' => '<?php
-                    /**
-                     * @param WeakMap<object, array{a: string, b: string}> $map
-                     * @return array{a: string, b: string}
-                     */
-                    function f(WeakMap $map, object $key): array {
-                        $row = $map[$key] ?? null;
-                        if ($row === null) {
-                            return ["a" => "", "b" => ""];
-                        }
+                    /** @param WeakMap<object, string> $map */
+                    function getName(WeakMap $map, object $key): string {
+                        $name = $map[$key];
+                        /** @psalm-check-type-exact $name = string */;
 
-                        $row = $map[$key];
-                        $row["a"] = "z";
+                        return $name;
+                    }
 
-                        return $row;
+                    /** @param WeakMap<object, string> $map */
+                    function getNameOrNull(WeakMap $map, object $key): ?string {
+                        $name = $map[$key] ?? null;
+                        /** @psalm-check-type-exact $name = string|null */;
+
+                        return $name;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
