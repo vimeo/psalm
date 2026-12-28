@@ -124,8 +124,8 @@ final class AtomicMethodCallAnalysisResult
     public array $property_writer_counts = [];
 
     /**
-     * The properties the call writes for a type of the receiver that hides them from the calling code, and that are to
-     * be read again after it, by var id
+     * The properties the call writes for a type of the receiver that hides them from the calling code, or that runs the
+     * method of a mixin, and that are to be read again after it, by var id
      *
      * @var array<string, true>
      */
