@@ -468,6 +468,43 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '8.0',
         ];
 
+        yield 'constantPolyfilledInTheFunctionUsingItBelowItsVersion' => [
+            'code' => '<?php
+                namespace Images;
+
+                function or_define(): int {
+                    defined("IMAGETYPE_AVIF") or define("IMAGETYPE_AVIF", 19);
+
+                    return IMAGETYPE_AVIF;
+                }
+
+                function define_in_if(): int {
+                    if (!defined("IMAGETYPE_AVIF")) {
+                        define("IMAGETYPE_AVIF", 19);
+                    }
+
+                    return \IMAGETYPE_AVIF;
+                }
+
+                /** @return \Closure(): int */
+                function in_closure(): \Closure {
+                    define("IMAGETYPE_AVIF", 19);
+
+                    return static fn(): int => IMAGETYPE_AVIF;
+                }
+
+                final class Image {
+                    public function type(): int {
+                        define("IMAGETYPE_AVIF", 19);
+
+                        return IMAGETYPE_AVIF;
+                    }
+                }',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
         yield 'constantPolyfilledBelowItsVersion' => [
             'code' => '<?php
                 if (!defined("IMAGETYPE_SVG")) {
@@ -1278,6 +1315,20 @@ final class NativeSymbolAvailabilityTest extends TestCase
                 . ' the analysed PHP version',
             'error_levels' => [],
             'php_version' => '8.1',
+        ];
+
+        yield 'constantReadBelowItsVersionBeforeTheFunctionDefinesIt' => [
+            'code' => '<?php
+                function type(): int {
+                    $type = IMAGETYPE_SVG;
+                    define("IMAGETYPE_SVG", 21);
+
+                    return $type;
+                }',
+            'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - Constant'
+                . ' IMAGETYPE_SVG is not defined for the analysed PHP version 8.3',
+            'error_levels' => [],
+            'php_version' => '8.3',
         ];
 
         yield 'windowsOnlyConstantBelowItsVersion' => [
