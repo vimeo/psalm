@@ -295,6 +295,49 @@ final class ReferenceTest extends TestCase
                     '$globalBound===' => 'array{k: null}',
                 ],
             ],
+            'itemOfAPartlyDefinedVariableGivenByReferenceCreatesTheArray' => [
+                'code' => '<?php
+                    function set(?string &$e): void {
+                        $e = "x";
+                    }
+
+                    function branch(bool $c): array {
+                        if ($c) {
+                            $m = ["z" => 1];
+                        }
+                        set($m["x"]);
+                        /** @psalm-check-type-exact $m = array{x: null|string, z?: 1} */;
+
+                        return $m;
+                    }
+
+                    function bound(bool $c): array {
+                        if ($c) {
+                            $m = [];
+                        }
+                        $r = &$m["x"];
+                        $r = 1;
+
+                        return $m;
+                    }
+
+                    /** @param list<int> $list */
+                    function loop(array $list): void {
+                        foreach ($list as $_) {
+                            set($errors["a"]["b"]);
+                        }
+                    }
+
+                    function caught(): array {
+                        try {
+                            $m = [random_int(0, 1)];
+                        } catch (Exception $_) {
+                        }
+                        set($m["x"]);
+
+                        return $m;
+                    }',
+            ],
             'arrayCreatedByAnItemPassedByReferenceInAnIfIsReadInACoalesce' => [
                 'code' => '<?php
                     function f(string $s): string {

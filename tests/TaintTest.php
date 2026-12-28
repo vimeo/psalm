@@ -32037,6 +32037,18 @@ final class TaintTest extends TestCase
                     remember((string) $_GET["role"]);',
                 'error_message' => 'TaintedShell',
             ],
+            'taintedSessionItemReadBackByReference' => [
+                'code' => '<?php
+                    function remember(): void {
+                        $_SESSION["user"] = (string) $_GET["user"];
+                    }
+
+                    function show(): void {
+                        $user = &$_SESSION["user"];
+                        echo (string) $user;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'sessionItemEscapedForAnotherReader' => [
                 'code' => '<?php
                     function remember(): void {
