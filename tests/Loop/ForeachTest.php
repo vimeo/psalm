@@ -5976,6 +5976,25 @@ final class ForeachTest extends TestCase
                         return isset($rows["c"]);
                     }',
             ],
+            'foreachPassingAVariableTheConditionTestsToACallDoesNotWriteIt' => [
+                'code' => '<?php
+                    /** @param array{a?: int, b?: string}|list<int> $x */
+                    function f(array $x): int {
+                        if (array_is_list($x)) {
+                            foreach ([1, 2] as $i) {
+                                if ($i === 1) {
+                                    continue;
+                                }
+                                echo json_encode($x);
+                            }
+                        }
+
+                        return $x[0] ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'foreachKeepsItsValueInAVariableTheConditionTests' => [
                 'code' => '<?php
                     function f(bool $show, ?int $x): void {
