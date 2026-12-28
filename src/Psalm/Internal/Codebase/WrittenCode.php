@@ -26,6 +26,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_key_exists;
 use function array_key_first;
 use function array_pop;
@@ -73,6 +74,21 @@ final class WrittenCode
     /** @var array<string, list<Stmt>> those of the files read last, the last one read at the end */
     private array $statements = [];
 
+    /**
+     * Path of a file of $statements => offsets, packed => the nodes around them (see getNodesAround()): each search
+     * goes back through many of the nodes of the others
+     *
+     * @var array<string, array<int, list<Node>>>
+     */
+    private array $nodes_around = [];
+
+    /**
+     * Path of a file of $statements => start of a function-like => what it returns (see getReturned())
+     *
+     * @var array<string, array<int, list<Expr>>>
+     */
+    private array $returned = [];
+
     /** @var array<lowercase-string, string>|null the paths of the files, by the names specialization keys have */
     private ?array $file_paths = null;
 
@@ -100,15 +116,21 @@ final class WrittenCode
      */
     public function getNodesAround(string $file_path, int $start, int $end): array
     {
-        $around = [];
         $nodes = $this->getStatements($file_path);
+        $key = ($start << 32) | $end;
+
+        if (isset($this->nodes_around[$file_path][$key])) {
+            return $this->nodes_around[$file_path][$key];
+        }
+
+        $around = [];
 
         while (($node = self::getChildAround($nodes, $start, $end)) !== null) {
             $around[] = $node;
             $nodes = self::getChildren($node);
         }
 
-        return $around;
+        return $this->nodes_around[$file_path][$key] = $around;
     }
 
     /** @return list<Node> */
@@ -118,7 +140,7 @@ final class WrittenCode
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $value */
-            $value = $node->$name;
+            $value = $node->{$name};
 
             /** @var mixed $child */
             foreach (is_array($value) ? $value : [$value] as $child) {
@@ -132,13 +154,13 @@ final class WrittenCode
     }
 
     /**
-     * What the innermost function-like of $around returns, nothing for a generator: what it returns isn't what its
-     * calls give back
+     * What the innermost function-like of $around, in the file $file_path, returns, nothing for a generator: what it
+     * returns isn't what its calls give back
      *
      * @param list<Node> $around
      * @return list<Expr>
      */
-    public static function getReturned(array $around): array
+    public function getReturned(string $file_path, array $around): array
     {
         foreach (array_reverse($around) as $function) {
             if ($function instanceof Expr\ArrowFunction) {
@@ -146,7 +168,8 @@ final class WrittenCode
             }
 
             if ($function instanceof FunctionLike) {
-                return self::getReturnedBy($function->getStmts() ?? []);
+                return $this->returned[$file_path][$function->getStartFilePos()]
+                    ??= self::getReturnedBy($function->getStmts() ?? []);
             }
         }
 
@@ -198,7 +221,8 @@ final class WrittenCode
         $this->statements[$file_path] = $statements;
 
         if (count($this->statements) > self::KEPT_FILES) {
-            unset($this->statements[array_key_first($this->statements)]);
+            $evicted = array_key_first($this->statements);
+            unset($this->statements[$evicted], $this->nodes_around[$evicted], $this->returned[$evicted]);
         }
 
         return $statements;
@@ -735,13 +759,7 @@ final class WrittenCode
         $expr = $value->expr;
 
         if ($expr instanceof Scalar\InterpolatedString || $expr instanceof Expr\BinaryOp\Concat) {
-            foreach (self::getJoinedParts($value) as $part) {
-                if (!$this->isWritten($part)) {
-                    return false;
-                }
-            }
-
-            return true;
+            return array_all(self::getJoinedParts($value), fn(WrittenExpr $part): bool => $this->isWritten($part));
         }
 
         if ($expr instanceof Scalar) {

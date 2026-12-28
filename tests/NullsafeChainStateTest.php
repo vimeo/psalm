@@ -17,7 +17,6 @@ use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
 use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 
 use function array_filter;
-use function get_class;
 
 final class NullsafeChainStateTest extends TestCase
 {
@@ -74,7 +73,7 @@ final class NullsafeChainStateTest extends TestCase
         $this->project_analyzer->setPhpVersion('8.0', 'tests');
 
         $hook::$marked = [];
-        $this->project_analyzer->getCodebase()->config->eventDispatcher->after_expression_checks[] = get_class($hook);
+        $this->project_analyzer->getCodebase()->config->eventDispatcher->after_expression_checks[] = $hook::class;
 
         $file_path = self::$src_dir_path . 'somefile.php';
 

@@ -13,7 +13,6 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_keys;
-use function assert;
 use function file_put_contents;
 use function implode;
 use function mkdir;
@@ -128,7 +127,7 @@ final class ClassLikeStringTest extends TestCase
         }
 
         $config = Config::getInstance();
-        assert($config instanceof TestConfig);
+        $this->assertInstanceOf(TestConfig::class, $config);
         $config->composer_files = $class_map;
 
         try {
@@ -201,7 +200,7 @@ final class ClassLikeStringTest extends TestCase
         }
 
         $config = Config::getInstance();
-        assert($config instanceof TestConfig);
+        $this->assertInstanceOf(TestConfig::class, $config);
         $config->composer_files = $class_map;
 
         try {
@@ -255,7 +254,7 @@ final class ClassLikeStringTest extends TestCase
         );
 
         $config = Config::getInstance();
-        assert($config instanceof TestConfig);
+        $this->assertInstanceOf(TestConfig::class, $config);
         $config->composer_files = ['Mapped\\DeclaredInOneBranch' => $file];
 
         $this->expectExceptionMessage('DuplicateClass');
@@ -287,7 +286,7 @@ final class ClassLikeStringTest extends TestCase
     public function testDefinedGuardOfAClassConstantOfTheScannedFileReadsTheDeclarationAboveIt(): void
     {
         $config = Config::getInstance();
-        assert($config instanceof TestConfig);
+        $this->assertInstanceOf(TestConfig::class, $config);
         $config->composer_files = ['App\\Foo' => 'somefile.php', 'App\\Guarded' => 'somefile.php'];
 
         $this->addFile(
@@ -349,7 +348,7 @@ final class ClassLikeStringTest extends TestCase
         file_put_contents($file, $code);
 
         $config = Config::getInstance();
-        assert($config instanceof TestConfig);
+        $this->assertInstanceOf(TestConfig::class, $config);
         $config->composer_files = [
             'Mapped\\SelfGuarded' => $dir . DIRECTORY_SEPARATOR . 'sub' . DIRECTORY_SEPARATOR . '..'
                 . DIRECTORY_SEPARATOR . 'SelfGuarded.php',
