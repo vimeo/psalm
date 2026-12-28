@@ -8078,6 +8078,91 @@ final class CallableTest extends TestCase
                         use Visits;
                     }',
             ],
+            'closureParamWithSelfOfATraitMethodIsTheClassUsingIt' => [
+                'code' => '<?php
+                    trait Checks {
+                        /** @param callable(self): void $callback */
+                        public function each(callable $callback): void {}
+
+                        /** @param list<callable(self): void> $callbacks */
+                        public function all(array $callbacks): void {}
+                    }
+
+                    final class Item {
+                        use Checks;
+
+                        public function use(): void {}
+                    }
+
+                    class Box {
+                        use Checks;
+                    }
+
+                    final class SmallBox extends Box {}
+
+                    final class Controller {
+                        public function run(Item $item, SmallBox $box): void {
+                            $item->each(function ($checked): void {
+                                $checked->use();
+                            });
+                            $item->all([function ($checked): void {
+                                $checked->use();
+                            }]);
+                            $box->each(function ($checked): void {
+                                /** @psalm-check-type-exact $checked = Box */;
+                            });
+                        }
+                    }',
+            ],
+            'closureParamWithParentOrTemplateOfSelfOfATraitMethod' => [
+                'code' => '<?php
+                    trait Checks {
+                        /** @param callable(parent): void $callback */
+                        public function withParent(callable $callback): void {}
+
+                        /**
+                         * @template T of self
+                         * @param callable(T): void $callback
+                         */
+                        public function withTemplate(callable $callback): void {}
+                    }
+
+                    class Base {
+                        public function ofBase(): void {}
+                    }
+
+                    final class Item extends Base {
+                        use Checks;
+
+                        public function use(): void {}
+                    }
+
+                    function run(Item $item): void {
+                        $item->withParent(function ($checked): void {
+                            $checked->ofBase();
+                        });
+                        $item->withTemplate(function ($checked): void {
+                            $checked->use();
+                        });
+                    }',
+            ],
+            'closureParamWithSelfOfATraitMethodOutsideOfAClass' => [
+                'code' => '<?php
+                    trait Checks {
+                        /** @param callable(self): void $callback */
+                        public static function each(callable $callback): void {}
+                    }
+
+                    final class Item {
+                        use Checks;
+
+                        public function use(): void {}
+                    }
+
+                    Item::each(function ($checked): void {
+                        $checked->use();
+                    });',
+            ],
             'finalGenericClassForwardsItsClosureOfStaticParamFromATrait' => [
                 'code' => '<?php
                     trait HasConditions {
