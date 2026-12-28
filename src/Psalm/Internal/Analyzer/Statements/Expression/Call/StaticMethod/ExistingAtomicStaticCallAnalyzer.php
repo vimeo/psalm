@@ -303,6 +303,17 @@ final class ExistingAtomicStaticCallAnalyzer
             );
         }
 
+        // `$object::cases()`
+        if ($return_type_candidate
+            && $stmt->class instanceof PhpParser\Node\Expr
+            && ($lhs_type_part instanceof TNamedObject || $lhs_type_part instanceof TTemplateParam)
+        ) {
+            $return_type_candidate = MethodCallReturnTypeFetcher::getCasesOfAnInstance(
+                $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id,
+                $return_type_candidate,
+            );
+        }
+
         if ($method_storage) {
             self::checkAbstractCall($statements_analyzer, $stmt, $method_id, $code_location);
             self::checkStaticInstantiation(
@@ -1259,23 +1270,13 @@ final class ExistingAtomicStaticCallAnalyzer
         ) {
             foreach ($self_class_storage->template_extended_params as $template_fq_class_name => $extended_types) {
                 foreach ($extended_types as $type_key => $extended_type) {
-                    if (isset($found_generic_params[$type_key][$template_fq_class_name])) {
-                        $found_generic_params[$type_key][$template_fq_class_name] = $extended_type;
-                        continue;
-                    }
-
-                    foreach ($extended_type->getAtomicTypes() as $t) {
-                        if ($t instanceof TTemplateParam
-                            && isset($found_generic_params[$t->param_name][$t->defining_class])
-                        ) {
-                            $found_generic_params[$type_key][$template_fq_class_name]
-                                = $found_generic_params[$t->param_name][$t->defining_class];
-                        } else {
-                            $found_generic_params[$type_key][$template_fq_class_name]
-                                = $extended_type;
-                            break;
-                        }
-                    }
+                    // through the classes and traits in between, whose templates are not those of the calling class
+                    $found_generic_params[$type_key][$template_fq_class_name]
+                        = ClassTemplateParamCollector::getExtendedType(
+                            $self_class_storage,
+                            $template_fq_class_name,
+                            $type_key,
+                        ) ?? $extended_type;
                 }
             }
 

@@ -455,15 +455,19 @@ final class ArrayFetchAnalyzer
 
             // an item of a value that cannot be is not there to be missing either
             if ($context->inside_isset && !$stmt_type->hasMixed() && !$stmt_var_type->isNever()) {
-                // a key of a sealed shape is there, unlike one of an array of unknown keys, if the shape is
+                // a required key of a shape is there, unlike one of an array of unknown keys, if the shape is
                 $dim_type = $stmt->dim ? $statements_analyzer->node_data->getType($stmt->dim) : null;
                 $key_is_declared = !$stmt_type->possibly_undefined
                     && !$stmt_var_type->possibly_undefined
                     && $dim_type !== null
-                    && ($dim_type->isSingleStringLiteral() || $dim_type->isSingleIntLiteral())
                     && $stmt_var_type->isSingleAtomic()
                     && ($var_atomic = $stmt_var_type->getSingleAtomic()) instanceof TKeyedArray
-                    && $var_atomic->fallback_params === null;
+                    && (($dim_type->isSingleStringLiteral()
+                            && ($var_atomic->properties[$dim_type->getSingleStringLiteral()->value] ?? null)
+                                ?->possibly_undefined === false)
+                        || ($dim_type->isSingleIntLiteral()
+                            && ($var_atomic->properties[$dim_type->getSingleIntLiteral()->value] ?? null)
+                                ?->possibly_undefined === false));
 
                 if (!$key_is_declared) {
                     $stmt_type = Type::combineUnionTypes($stmt_type, Type::getNull());
@@ -546,7 +550,7 @@ final class ArrayFetchAnalyzer
                     || $context->inside_by_ref_offset
                     || !$stmt_var_type
                     || $stmt_var_type->hasMixed()
-                    || IssueBuffer::accepts(
+                    || IssueBuffer::acceptsOrRecords(
                         new PossiblyUndefinedArrayOffset(
                             'Possibly undefined array key '
                                 . ExpressionIdentifier::getNameForMessage($keyed_array_var_id, $stmt)
@@ -582,6 +586,7 @@ final class ArrayFetchAnalyzer
                 ? self::getKeyPrefixPathSuffix($statements_analyzer, $stmt->dim)
                 : null,
             may_fetch_character: true,
+            taint_key: false,
         );
 
         // an item of an ArrayAccess object is what the method called for it returns, not a part of the object
@@ -639,18 +644,22 @@ final class ArrayFetchAnalyzer
         $key = $offset_type->isSingleStringLiteral() && !$offset_type->isFromTypeVariable()
             ? $offset_type->getSingleStringLiteral()->value
             : null;
+        $whole_removed_taints = 0;
+
         if ($var instanceof PhpParser\Node\Expr\Variable && $var->name === '_SERVER') {
             if ($key !== null && !ServerVariableTaints::isUserControlled($key)) {
                 return;
             }
 
             $label = $key === null ? '$_SERVER[]' : '$_SERVER[\'' . $key . '\']';
+            $whole_removed_taints = $key === null ? 0 : ServerVariableTaints::getTaintsRemovedWhileWhole($key);
         } elseif (ServerVariableTaints::isServerParamsCall($statements_analyzer, $var)) {
             if ($key !== null && !ServerVariableTaints::isUserControlled($key)) {
                 return;
             }
 
             $label = 'getServerParams()' . ($key === null ? '[]' : '[\'' . $key . '\']');
+            $whole_removed_taints = $key === null ? 0 : ServerVariableTaints::getTaintsRemovedWhileWhole($key);
         } elseif ($var instanceof PhpParser\Node\Expr\ArrayDimFetch
             && $var->var instanceof PhpParser\Node\Expr\Variable
             && $var->var->name === '_FILES'
@@ -667,7 +676,8 @@ final class ArrayFetchAnalyzer
         $taint_source = DataFlowNode::getForTaint(
             $label,
             new CodeLocation($statements_analyzer, $var),
-            $statements_analyzer->codebase->getInputTaints(),
+            $statements_analyzer->codebase->getInputTaints() & ~$whole_removed_taints
+                | TaintShadows::of($whole_removed_taints),
         );
         $graph->addSource($taint_source);
 
@@ -730,6 +740,7 @@ final class ArrayFetchAnalyzer
         ?string $key_prefix_path_suffix = null,
         ?string $foreach_marker = null,
         bool $may_fetch_character = false,
+        bool $taint_key = true,
     ): void {
         if ($statements_analyzer->data_flow_graph
             && ($stmt_var_type = $var_type ?? $statements_analyzer->node_data->getType($var))
@@ -773,7 +784,7 @@ final class ArrayFetchAnalyzer
                     ? $offset_type->getSingleIntLiteral()->value
                     : null);
 
-            if ($keyed_array_var_id === null && $dim_value === null) {
+            if ($taint_key && $keyed_array_var_id === null && $dim_value === null) {
                 $array_key_node = DataFlowNode::getForAssignment(
                     'arraykey-fetch',
                     $var_location,
@@ -898,8 +909,8 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * Gives the key of a fetch the type it was used with. A key evaluated before the fetch keeps its own: the write of
-     * `$a[f()] ??= 1` needs the data flow of `f()`, not the one of the keys `$a` had.
+     * Gives the key of a fetch the type it was used with. A key evaluated before the fetch (`??=`, `++`,
+     * by-reference writes) keeps its own type.
      */
     private static function setKeyType(
         StatementsAnalyzer $statements_analyzer,
@@ -1556,7 +1567,7 @@ final class ArrayFetchAnalyzer
         } else {
             $statements_analyzer->countMixed($context, false);
 
-            if ($expected_offset_types) {
+            if ($expected_offset_types !== []) {
                 $invalid_offset_type = $expected_offset_types[0];
 
                 $offset_name = self::describeOffset($statements_analyzer, $stmt);
@@ -3367,20 +3378,16 @@ final class ArrayFetchAnalyzer
      */
     public static function isIndexableObject(Codebase $codebase, TNamedObject $type, bool $is_read): bool
     {
-        foreach ([$type, ...$type->extra_types] as $part) {
-            if (!$part instanceof TNamedObject
+        return array_any(
+            [$type, ...$type->extra_types],
+            static fn(Atomic $part): bool => !$part instanceof TNamedObject
                 || !$codebase->classOrInterfaceOrEnumExists($part->value)
                 || in_array(strtolower($part->value), ['arrayaccess', 'simplexmlelement'], true)
                 || ($is_read && self::getDomCollectionOffsetMethod(strtolower($part->value), null) !== null)
                 || $codebase->classExtendsOrImplements($part->value, 'ArrayAccess')
                 || $codebase->classExtendsOrImplements($part->value, 'SimpleXMLElement')
-                || $codebase->interfaceExtends($part->value, 'ArrayAccess')
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                || $codebase->interfaceExtends($part->value, 'ArrayAccess'),
+        );
     }
 
     /**

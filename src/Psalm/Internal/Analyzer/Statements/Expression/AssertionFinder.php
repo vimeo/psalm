@@ -58,6 +58,7 @@ use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
 use Psalm\Node\Expr\BinaryOp\VirtualNotIdentical;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualPropertyFetch;
+use Psalm\Node\VirtualNode;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Any;
 use Psalm\Storage\Assertion\ArrayKeyExists;
@@ -531,10 +532,7 @@ final class AssertionFinder
                     : [];
             }
 
-            return [
-                ...self::getOrderComparisonAssertions($conditional, $source, $this_class_name),
-                ...self::getNonEmptyCountAssertions($conditional, $this_class_name, $source),
-            ];
+            return self::getOrderAssertions($conditional, $source, $this_class_name);
         }
 
         if ($conditional instanceof PhpParser\Node\Expr\FuncCall && !$conditional->isFirstClassCallable()) {
@@ -1340,7 +1338,7 @@ final class AssertionFinder
             $expr,
             $negate,
             $first_arg !== null
-                ? self::getNullCoalescedVarId($first_arg->value, $this_class_name, $source)
+                ? self::getNullCoalescedOrNullsafeVarId($first_arg->value, $this_class_name, $source)
                 : null,
             $first_arg?->value,
             $this_class_name,
@@ -2501,6 +2499,7 @@ final class AssertionFinder
      * value is known to be it, unless the comparison has a literal bool on its other side
      *
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @return self::ASSIGNMENT_TO_RIGHT|self::ASSIGNMENT_TO_LEFT|null
      * @psalm-capabilities read-props
      */
     private static function getBoolPosition(
@@ -2533,6 +2532,7 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @return self::ASSIGNMENT_TO_RIGHT|self::ASSIGNMENT_TO_LEFT|null
      * @psalm-capabilities read-props
      */
     public static function hasFalseVariable(
@@ -2544,6 +2544,7 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @return self::ASSIGNMENT_TO_RIGHT|self::ASSIGNMENT_TO_LEFT|null
      * @psalm-capabilities read-props
      */
     public static function hasTrueVariable(
@@ -2641,6 +2642,7 @@ final class AssertionFinder
      *
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
      * @param lowercase-string $function_id
+     * @return self::ASSIGNMENT_TO_RIGHT|self::ASSIGNMENT_TO_LEFT|null
      */
     private static function getPositionOfCallComparedWithName(
         PhpParser\Node\Expr\BinaryOp $conditional,
@@ -2712,6 +2714,7 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @return self::ASSIGNMENT_TO_RIGHT|self::ASSIGNMENT_TO_LEFT|null
      */
     private static function hasGetClassCheck(
         PhpParser\Node\Expr\BinaryOp $conditional,
@@ -3036,6 +3039,7 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @return self::ASSIGNMENT_TO_RIGHT|self::ASSIGNMENT_TO_LEFT|false
      * @psalm-capabilities read-props
      */
     private static function hasTypedValueComparison(
@@ -3204,6 +3208,23 @@ final class AssertionFinder
                 $if_types[$coalesced_var_name] = $function_id === 'is_null'
                     ? [[new IsNotIsset()]]
                     : $coalesced_assertions;
+
+                // negated, the assertions are an `or` the reconciler doesn't find impossible
+                if ($negate
+                    && $function_id !== 'is_null'
+                    && $first_var_type
+                    && $codebase
+                    && $assertion_type instanceof IsType
+                ) {
+                    self::processIrreconcilableTypeCheck(
+                        $first_var_type,
+                        $assertion_type,
+                        $expr,
+                        $source,
+                        $codebase,
+                        $negate,
+                    );
+                }
             } elseif ($first_arg_expr !== null
                 && ($coalesced_with_default = self::getCoalescedWithDefaultAssertions(
                     $first_arg_expr,
@@ -3262,6 +3283,27 @@ final class AssertionFinder
         }
 
         return ExpressionIdentifier::getExtendedVarId($expr->left, $this_class_name, $source);
+    }
+
+    /**
+     * The id of `$a` for `$a ?? null`, and of `$a->b` for `$a?->b`, which is null where `$a->b ?? null` is. Not when
+     * the class an `instanceof` compares with is given by an expression, which may write the receiver after the fetch
+     */
+    private static function getNullCoalescedOrNullsafeVarId(
+        PhpParser\Node\Expr $expr,
+        ?string $this_class_name,
+        FileSource $source,
+        PhpParser\Node\Expr|PhpParser\Node\Name|null $instanceof_class = null,
+    ): ?string {
+        if (!$expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch) {
+            return self::getNullCoalescedVarId($expr, $this_class_name, $source);
+        }
+
+        return $instanceof_class === null
+            || $instanceof_class instanceof PhpParser\Node\Name
+            || $instanceof_class instanceof PhpParser\Node\Expr\Variable
+            ? self::getNullsafeChainVarId($expr, $this_class_name, $source)
+            : null;
     }
 
     /**
@@ -5447,6 +5489,24 @@ final class AssertionFinder
             return $non_empty_haystack;
         }
 
+        // the labels of a group of `switch ($a ?? D)` that doesn't hold `D`, see SwitchCaseAnalyzer
+        if ($first_arg instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+            && $expr->getAttribute('switchCaseCondition')
+        ) {
+            $first_arg = $first_arg->left;
+            $var_id = ExpressionIdentifier::getExtendedVarId($first_arg, $this_class_name, $source);
+            $assertions = self::getInArrayNeedleAssertions(
+                $source->node_data->getType($first_arg),
+                $second_arg_type,
+                null,
+                $source->getCodebase(),
+            );
+
+            return $var_id !== null && $assertions !== []
+                ? [[$var_id => [[new IsEqualIsset()], $assertions]]]
+                : [];
+        }
+
         $if_types = [];
 
         if ($first_var_name !== null
@@ -5932,6 +5992,29 @@ final class AssertionFinder
     }
 
     /**
+     * The assertions of an order comparison, which is reported when its operands decide it and it asserts nothing
+     *
+     * @param Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
+     */
+    private static function getOrderAssertions(
+        PhpParser\Node\Expr\BinaryOp $conditional,
+        FileSource $source,
+        ?string $this_class_name,
+    ): array {
+        $order_assertions = [
+            ...self::getOrderComparisonAssertions($conditional, $source, $this_class_name),
+            ...self::getNonEmptyCountAssertions($conditional, $this_class_name, $source),
+        ];
+
+        if ($order_assertions === [] && $source instanceof StatementsAnalyzer) {
+            self::processIrreconcilableOrderComparison($conditional, $source, $this_class_name);
+        }
+
+        return $order_assertions;
+    }
+
+    /**
      * @param Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
      */
@@ -5979,6 +6062,91 @@ final class AssertionFinder
         }
 
         return self::getIntBoundComparisonAssertions($conditional, $source, $this_class_name);
+    }
+
+    /**
+     * Reports a comparison that the int types of its operands decide, where it says nothing of a variable for the
+     * reconciler to report, as for `strlen($s) < 0`. Like an identity check, it is judged without the negations
+     * around it, which may analyse the condition once each way.
+     *
+     * @param Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
+     */
+    private static function processIrreconcilableOrderComparison(
+        PhpParser\Node\Expr\BinaryOp $conditional,
+        StatementsAnalyzer $source,
+        ?string $this_class_name,
+    ): void {
+        $left_type = $source->node_data->getType($conditional->left);
+        $right_type = $source->node_data->getType($conditional->right);
+
+        // the negation of a condition builds the opposite comparison, and an operand that writes a variable may change
+        // what the other one is
+        if ($left_type === null
+            || $right_type === null
+            || $conditional instanceof VirtualNode
+            || FormulaGenerator::getAssignedVarIds($conditional, $this_class_name, $source->node_data) !== []
+        ) {
+            return;
+        }
+
+        if ($conditional instanceof Greater || $conditional instanceof GreaterOrEqual) {
+            $greater_expr = $conditional->left;
+            $lesser_expr = $conditional->right;
+        } else {
+            $greater_expr = $conditional->right;
+            $lesser_expr = $conditional->left;
+        }
+
+        $strict = $conditional instanceof Greater || $conditional instanceof Smaller;
+        $greater_min = self::getIntBound($source, $greater_expr, true);
+        $greater_max = self::getIntBound($source, $greater_expr, false);
+        $lesser_min = self::getIntBound($source, $lesser_expr, true);
+        $lesser_max = self::getIntBound($source, $lesser_expr, false);
+
+        if ($greater_min !== null
+            && $lesser_max !== null
+            && ($strict ? $greater_min > $lesser_max : $greater_min >= $lesser_max)
+        ) {
+            $always_holds = true;
+        } elseif ($greater_max !== null
+            && $lesser_min !== null
+            && ($strict ? $greater_max <= $lesser_min : $greater_max < $lesser_min)
+        ) {
+            $always_holds = false;
+        } else {
+            return;
+        }
+
+        $operator = match (true) {
+            $conditional instanceof Greater => '>',
+            $conditional instanceof GreaterOrEqual => '>=',
+            $conditional instanceof Smaller => '<',
+            default => '<=',
+        };
+
+        // a literal is named after what it is compared with: `int<0, max> is never < 0`
+        if (self::getIntLiteralValue($source, $conditional->left) !== null
+            && self::getIntLiteralValue($source, $conditional->right) === null
+        ) {
+            [$left_type, $right_type] = [$right_type, $left_type];
+            $operator = ['>' => '<', '>=' => '<=', '<' => '>', '<=' => '>='][$operator];
+        }
+
+        $message = $left_type->getId() . ($always_holds ? ' is always ' : ' is never ') . $operator . ' '
+            . $right_type->getId();
+        $from_docblock = self::isComparisonGivenByDocblock($left_type, $right_type)
+            || self::isComparisonGivenByDocblock($right_type, $left_type);
+
+        IssueBuffer::maybeAdd(
+            ConditionIssueFactory::create(
+                $always_holds,
+                $from_docblock,
+                ($from_docblock ? 'Docblock type ' : '') . $message,
+                new CodeLocation($source, $conditional),
+                $message,
+            ),
+            $source->getSuppressedIssues(),
+        );
     }
 
     /**
@@ -6308,10 +6476,11 @@ final class AssertionFinder
                         }
                     }
                 }
-            } elseif (($coalesced_var_name = self::getNullCoalescedVarId(
+            } elseif (($coalesced_var_name = self::getNullCoalescedOrNullsafeVarId(
                 $conditional->expr,
                 $this_class_name,
                 $source,
+                $conditional->class,
             )) !== null
                 && ($coalesced_assertions = self::getNullCoalescedAssertions(
                     $source instanceof StatementsAnalyzer ? $source->node_data->getType($conditional->expr) : null,
@@ -6320,6 +6489,25 @@ final class AssertionFinder
                 )) !== null
             ) {
                 $if_types[$coalesced_var_name] = $coalesced_assertions;
+
+                // negated, the assertions are an `or` the reconciler doesn't find impossible
+                if ($inside_negation
+                    && $codebase
+                    && $source instanceof StatementsAnalyzer
+                    && $conditional->class instanceof PhpParser\Node\Name
+                    && !in_array(strtolower($conditional->class->toString()), ['self', 'static', 'parent'], true)
+                    && $instanceof_assertions[0] instanceof IsType
+                    && ($var_type = $source->node_data->getType($conditional->expr))
+                ) {
+                    self::processIrreconcilableTypeCheck(
+                        $var_type,
+                        $instanceof_assertions[0],
+                        $conditional,
+                        $source,
+                        $codebase,
+                        $inside_negation,
+                    );
+                }
             } elseif (count($instanceof_assertions) === 1
                 && ($coalesced_with_default = self::getCoalescedWithDefaultAssertions(
                     $conditional->expr,

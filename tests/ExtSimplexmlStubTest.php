@@ -31,6 +31,26 @@ final class ExtSimplexmlStubTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'simplexml_import_dom accepts a node of the Dom namespace on PHP 8.4' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $xml = simplexml_import_dom(Dom\XMLDocument::createFromString('<root/>'));
+                    PHP,
+                'assertions' => [
+                    '$xml' => 'SimpleXMLElement|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'simplexml_import_dom accepts SimpleXMLElement on PHP 7.4' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $xml = simplexml_import_dom(new SimpleXMLElement('<root/>'));
+                    PHP,
+                'assertions' => ['$xml===' => 'SimpleXMLElement|null'],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'SimpleXMLElement implements RecursiveIterator on PHP 8.0' => [
                 'code' => <<<'PHP'
                     <?php
@@ -52,16 +72,6 @@ final class ExtSimplexmlStubTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'simplexml_import_dom rejects SimpleXMLElement on PHP 8.0' => [
-                'code' => <<<'PHP'
-                    <?php
-                    simplexml_import_dom(new SimpleXMLElement('<root/>'));
-                    PHP,
-                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:2:22 - Argument 1 of simplexml_import_dom expects DOMNode',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
             'SimpleXMLElement exists without RecursiveIterator on PHP 7.4' => [
                 'code' => <<<'PHP'
                     <?php
