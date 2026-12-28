@@ -12098,6 +12098,53 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'hookedPropertyReadInConstructor' => [
+                'code' => '<?php
+                    abstract class Counter {
+                        abstract public int $initial { get; }
+
+                        /** @var positive-int */
+                        public int $step { get => 5; }
+
+                        public int $value;
+
+                        public function __construct() {
+                            $this->value = $this->initial + $this->step;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'hookedPropertyOfAParentTraitOrInterfaceReadInConstructor' => [
+                'code' => '<?php
+                    abstract class Base {
+                        abstract public int $a { get; }
+                    }
+
+                    trait Computed {
+                        abstract public int $b { get; }
+
+                        public int $c { get => 3; }
+                    }
+
+                    interface HasD {
+                        public int $d { get; }
+                    }
+
+                    abstract class Counter extends Base implements HasD {
+                        use Computed;
+
+                        public int $value;
+
+                        public function __construct() {
+                            $this->value = $this->a + $this->b + $this->c + $this->d;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'virtualPropertyWithGetAndSetHooksIsNotSetInConstructor' => [
                 'code' => '<?php
                     final class MyLocale {
@@ -18549,6 +18596,22 @@ final class PropertyTypeTest extends TestCase
                         public function __construct() {}
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'backedPropertyWithGetHookReadInConstructor' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $initial { get => $this->initial * 2; }
+
+                        public int $value;
+
+                        public function __construct() {
+                            $this->value = $this->initial;
+                            $this->initial = 1;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
