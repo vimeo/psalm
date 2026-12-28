@@ -3483,6 +3483,34 @@ final class ArgTest extends TestCase
                 'error_message' => 'PossiblyInvalidArgument',
                 'error_levels' => ['MixedArgument'],
             ],
+            'nonEmptyMixedOrIntIsInvalidForANullParameter' => [
+                'code' => '<?php
+                    /** @param null $unused */
+                    function takes($unused): void {}
+
+                    /** @param mixed $value */
+                    function f($value, bool $b): void {
+                        if ($value) {
+                            takes($b ? 1 : $value);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'nonEmptyMixedOrIntIsInvalidForAFalseParameter' => [
+                'code' => '<?php
+                    /** @param false $flag */
+                    function takes($flag): void {}
+
+                    /** @param mixed $value */
+                    function f($value, bool $b): void {
+                        if ($value) {
+                            takes($b ? 1 : $value);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => ['MixedArgument'],
+            ],
             'scalarIsCoercedToAFalseParameter' => [
                 'code' => '<?php
                     /** @param false $flag */
@@ -3493,6 +3521,43 @@ final class ArgTest extends TestCase
                         takes($value);
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'emptyScalarIsCoercedToAFalseParameter' => [
+                'code' => '<?php
+                    /** @param false $flag */
+                    function takes($flag): void {}
+
+                    /** @param scalar $value */
+                    function f($value): void {
+                        if (!$value) {
+                            takes($value);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'nonEmptyScalarIsInvalidForAFalseParameter' => [
+                'code' => '<?php
+                    /** @param false $flag */
+                    function takes($flag): void {}
+
+                    /** @param scalar $value */
+                    function f($value): void {
+                        if ($value) {
+                            takes($value);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'boolOrIntMayBeValidForAFalseParameter' => [
+                'code' => '<?php
+                    /** @param false $flag */
+                    function takes($flag): void {}
+
+                    /** @param bool|int $value */
+                    function f($value): void {
+                        takes($value);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
             ],
             'nullOfAValueDoesNotMakeItPossiblyValidForANullParameter' => [
                 'code' => '<?php
