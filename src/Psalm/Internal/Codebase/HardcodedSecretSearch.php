@@ -1233,12 +1233,14 @@ final class HardcodedSecretSearch
 
     /**
      * Whether flows are followed from the code of a file, as TaintFlowResolution::isWalkedFrom() says: not in project
-     * files where tainted input isn't reported
+     * files where tainted input isn't reported, and not in files the taint analysis ignores, whose functions and
+     * overrides the calls in other files still reach
      */
     private function isFollowedFrom(string $file_path): bool
     {
-        return $this->followed_files[$file_path] ??= !$this->project_analyzer->canReportIssues($file_path)
-            || $this->codebase->config->reportIssueInFile('TaintedInput', $file_path);
+        return $this->followed_files[$file_path] ??= $this->codebase->config->trackTaintsInPath($file_path)
+            && (!$this->project_analyzer->canReportIssues($file_path)
+                || $this->codebase->config->reportIssueInFile('TaintedInput', $file_path));
     }
 
     /**
@@ -1310,7 +1312,7 @@ final class HardcodedSecretSearch
                 }
             }
 
-            foreach (WrittenCode::getReturned($around) as $returned) {
+            foreach ($this->code->getReturned($file_path, $around) as $returned) {
                 $this->read($state, new WrittenExpr($returned, $file_path, $class), $keys);
             }
 
@@ -2043,6 +2045,11 @@ final class HardcodedSecretSearch
     private function addFound(int $state, WrittenExpr $value, string $label): void
     {
         $this->read_literals++;
+        // e.g. a constant that a file the taint analysis ignores declares
+        if (!$this->codebase->config->trackTaintsInPath($value->file_path)) {
+            return;
+        }
+
         $id = $value->file_path . ':' . $value->expr->getStartFilePos() . '-' . $value->expr->getEndFilePos();
         $this->found[$id] ??= [$label, $this->code->getLocation($value), $state];
     }

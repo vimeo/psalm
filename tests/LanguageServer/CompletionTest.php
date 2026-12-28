@@ -31,7 +31,7 @@ use function substr;
 
 final class CompletionTest extends TestCase
 {
-    protected Codebase $codebase;
+    private Codebase $codebase;
 
     #[Override]
     public function setUp(): void

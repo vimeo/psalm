@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -23,6 +24,7 @@ use Psalm\Internal\Scope\TryScope;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\InvalidCatch;
 use Psalm\Issue\InvalidScope;
+use Psalm\Issue\UnreachableCatch;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
@@ -34,7 +36,9 @@ use function array_any;
 use function array_diff;
 use function array_diff_assoc;
 use function array_diff_key;
+use function array_fill_keys;
 use function array_intersect_key;
+use function array_keys;
 use function array_map;
 use function array_merge;
 use function array_merge_recursive;
@@ -46,6 +50,7 @@ use function in_array;
 use function is_string;
 use function preg_match;
 use function str_contains;
+use function str_ends_with;
 use function strtolower;
 
 use const PHP_INT_MAX;
@@ -55,6 +60,14 @@ use const PHP_INT_MAX;
  */
 final class TryAnalyzer
 {
+    /**
+     * Native classes added after some of their subclasses: on an older PHP, a catch of one takes nothing
+     */
+    private const NATIVE_PARENTS_NEWER_THAN_SUBCLASSES = [
+        'throwable' => 7_00_00,
+        'compileerror' => 7_03_00,
+    ];
+
     private const ISSUES_SUPPRESSED_IN_CATCHES = [
         'RedundantCondition',
         'RedundantConditionGivenDocblockType',
@@ -119,6 +132,7 @@ final class TryAnalyzer
         $context->try_scope = $outer_try_scope;
 
         $context->has_returned = false;
+        $context->included_files = [];
 
         // the contexts of the catches are cloned from the one before the try: the references the try body rebinds
         // stay bound there
@@ -580,9 +594,10 @@ final class TryAnalyzer
                     $checks_of_try[$var_id] = true;
                 }
 
-                // a property that was fetched in the try is not a variable that may have not been defined
-                $context->vars_in_scope[$var_id] = self::isProperty($var_id)
-                    && !$is_check
+                // a property that was fetched in the try is not a variable that may have not been defined, and neither
+                // is a remembered call: a catch that lacks it drops it where the code after the try is merged
+                $context->vars_in_scope[$var_id] = self::isRememberedCallId($var_id)
+                    || (self::isProperty($var_id) && !$is_check)
                     ? $type
                     : $type->setPossiblyUndefined(true, true);
             } else {
@@ -632,7 +647,12 @@ final class TryAnalyzer
             $catch_context,
         );
 
-        self::addVarsBeforeTryToCatch($catch_context, $old_context, $newly_assigned_var_ids);
+        // a variable the body assigns in a branch that returns or throws is not in the assigned ids at the end of
+        // the body, but a remembered call on it may still be stale in the catch
+        $reassigned_var_ids = $try_scope->var_ids_changed_before_catch
+            + array_fill_keys(array_keys($try_scope->thrown_types), true);
+
+        self::addVarsBeforeTryToCatch($catch_context, $old_context, $newly_assigned_var_ids, $reassigned_var_ids);
         self::enterCatch(
             $statements_analyzer,
             $stmt,
@@ -706,14 +726,23 @@ final class TryAnalyzer
      * A catch is entered from anywhere in the body: the variables may also hold what they held before the try
      *
      * @param array<string, int> $newly_assigned_var_ids
+     * @param array<string, mixed> $reassigned_var_ids
      */
     private static function addVarsBeforeTryToCatch(
         Context $catch_context,
         Context $old_context,
         array $newly_assigned_var_ids,
+        array $reassigned_var_ids,
     ): void {
         foreach ($catch_context->vars_in_scope as $var_id => $type) {
-            if (!isset($old_context->vars_in_scope[$var_id])
+            // a call the body made may not have run where the exception was thrown, and a call whose argument the
+            // body reassigned may hold the value from before the reassignment: the catch does not know either
+            if (self::isRememberedCallId($var_id)
+                && (!isset($old_context->vars_in_scope[$var_id])
+                    || self::dependsOnAnyVarId($var_id, $reassigned_var_ids))
+            ) {
+                unset($catch_context->vars_in_scope[$var_id]);
+            } elseif (!isset($old_context->vars_in_scope[$var_id])
                 && ($var_id[0] ?? '') !== '#'
                 && (str_contains($var_id, '->') || str_contains($var_id, '::$'))
                 && !str_contains($var_id, '[')
@@ -770,13 +799,23 @@ final class TryAnalyzer
             }
         }
 
+        // a remembered call this catch does not have is not known after the try either
+        foreach ($context->vars_in_scope as $var_id => $_) {
+            if (self::isRememberedCallId($var_id) && !isset($catch_context->vars_in_scope[$var_id])) {
+                unset($context->vars_in_scope[$var_id]);
+            }
+        }
+
         foreach ($catch_context->vars_in_scope as $var_id => $type) {
             if ($gives_the_variables) {
                 $context->vars_in_scope[$var_id] = $type;
             } elseif ($try_block_never_completes) {
-                $context->vars_in_scope[$var_id] = isset($context->vars_in_scope[$var_id])
-                    ? Type::combineUnionTypes($context->vars_in_scope[$var_id], $type)
-                    : $type->setPossiblyUndefined(true, true);
+                if (isset($context->vars_in_scope[$var_id])) {
+                    $context->vars_in_scope[$var_id] = Type::combineUnionTypes($context->vars_in_scope[$var_id], $type);
+                } elseif (!self::isRememberedCallId($var_id)) {
+                    // a remembered call that only this catch knows is not added: the catches before it do not
+                    $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true, true);
+                }
             } elseif (isset($context->vars_in_scope[$var_id])) {
                 $context->vars_in_scope[$var_id] = Type::combineUnionTypes(
                     $context->vars_in_scope[$var_id],
@@ -919,10 +958,61 @@ final class TryAnalyzer
                 );
             }
 
+            if ($check_classes) {
+                self::checkCaughtBefore($statements_analyzer, $stmt, $catch, $catch_type, $fq_catch_class, $context);
+            }
+
             $fq_catch_classes[] = $fq_catch_class;
         }
 
         return $fq_catch_classes;
+    }
+
+    /**
+     * A class an earlier catch of the try takes, itself or as a parent, never reaches this catch
+     */
+    private static function checkCaughtBefore(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\TryCatch $stmt,
+        PhpParser\Node\Stmt\Catch_ $catch,
+        PhpParser\Node\Name $catch_type,
+        string $fq_catch_class,
+        Context $context,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+
+        if (!$codebase->classOrInterfaceExists($fq_catch_class, null, $context)) {
+            return;
+        }
+
+        foreach ($stmt->catches as $earlier_catch) {
+            if ($earlier_catch === $catch) {
+                return;
+            }
+
+            foreach ($earlier_catch->types as $earlier_catch_type) {
+                $earlier_catch_class = $codebase->classlikes->getUnAliasedName(
+                    ClassLikeAnalyzer::getFQCLNFromNameObject($earlier_catch_type, $statements_analyzer->getAliases()),
+                );
+
+                if ($codebase->classOrInterfaceExists($earlier_catch_class, null, $context)
+                    && $codebase->analysis_php_version_id
+                        >= (self::NATIVE_PARENTS_NEWER_THAN_SUBCLASSES[strtolower($earlier_catch_class)] ?? 0)
+                    && TypeExpander::isOrExtends($codebase, $fq_catch_class, $earlier_catch_class)
+                ) {
+                    IssueBuffer::maybeAdd(
+                        new UnreachableCatch(
+                            $fq_catch_class . ' is already caught by the earlier catch of ' . $earlier_catch_class,
+                            new CodeLocation($statements_analyzer, $catch_type, $context->include_location),
+                            $fq_catch_class,
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+
+                    return;
+                }
+            }
+        }
     }
 
     /**
@@ -1401,13 +1491,7 @@ final class TryAnalyzer
             return true;
         }
 
-        foreach ($exprs as $expr) {
-            if (!self::cannotThrow($expr)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($exprs, static fn(?PhpParser\Node\Expr $expr): bool => !self::cannotThrow($expr));
     }
 
     /**
@@ -1579,6 +1663,32 @@ final class TryAnalyzer
         (new PhpParser\NodeTraverser($visitor))->traverse($stmts);
 
         return $visitor->leaves;
+    }
+
+    /**
+     * A function call, or a method call without arguments, whose result the analysis remembers
+     *
+     * @psalm-pure
+     */
+    private static function isRememberedCallId(string $var_id): bool
+    {
+        return ExpressionIdentifier::isFunctionCallId($var_id)
+            || (str_contains($var_id, '->') && str_ends_with($var_id, '()'));
+    }
+
+    /**
+     * @param array<string, mixed> $var_ids
+     * @psalm-pure
+     */
+    private static function dependsOnAnyVarId(string $key, array $var_ids): bool
+    {
+        foreach ($var_ids as $var_id => $_) {
+            if (ExpressionIdentifier::dependsOnVar($key, $var_id)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
