@@ -407,6 +407,8 @@ final class GenericTypeComparator
         bool $allow_interface_equality,
         bool $allow_float_int_equality,
     ): bool {
+        // the types a class extends or implements with are as written: `value-of<Suit>` stands for literals
+        $input_param = TypeExpander::expandUnion($codebase, $input_param, null, null, null);
         $is_literal = self::isKnownByLiterals($codebase, $input_param, $container_param);
 
         if (!$is_literal && $container_param->had_template) {
@@ -807,9 +809,6 @@ final class GenericTypeComparator
         if ($container_param->isSingleAtomic() && $container_param->getSingleAtomic() instanceof TTemplateParam) {
             return false;
         }
-
-        // the types a class extends or implements with are as written: `value-of<Suit>` stands for literals
-        $input_param = TypeExpander::expandUnion($codebase, $input_param, null, null, null);
 
         $enum_names = [];
         foreach ($container_param->getAtomicTypes() as $container_atomic) {
