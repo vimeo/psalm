@@ -1907,7 +1907,13 @@ abstract class CallAnalyzer
         }
 
         if (!$has_named_arg && !$has_unpacked_arg) {
-            return self::getAssertionsWithArguments(array_values($assertions), $args, $context, $codebase);
+            return self::getAssertionsWithArguments(
+                array_values($assertions),
+                $args,
+                $arg_offsets,
+                $context,
+                $codebase,
+            );
         }
 
         $assertions_on_args = [];
@@ -1932,7 +1938,7 @@ abstract class CallAnalyzer
             }
         }
 
-        return self::getAssertionsWithArguments($assertions_on_args, $args, $context, $codebase);
+        return self::getAssertionsWithArguments($assertions_on_args, $args, $arg_offsets, $context, $codebase);
     }
 
     /**
@@ -2850,19 +2856,21 @@ abstract class CallAnalyzer
     /**
      * @param list<Possibilities> $assertions
      * @param list<PhpParser\Node\Arg> $args
+     * @param array<int, int> $arg_offsets the offset of the argument given for each parameter
      * @return list<Possibilities>
      * @psalm-capabilities read-props
      */
     private static function getAssertionsWithArguments(
         array $assertions,
         array $args,
+        array $arg_offsets,
         Context $context,
         Codebase $codebase,
     ): array {
         $assertions_with_arguments = [];
 
         foreach ($assertions as $assertion) {
-            $assertion = self::getAssertionWithArguments($assertion, $args, $context, $codebase);
+            $assertion = self::getAssertionWithArguments($assertion, $args, $arg_offsets, $context, $codebase);
 
             if ($assertion !== null) {
                 $assertions_with_arguments[] = $assertion;
@@ -2878,11 +2886,13 @@ abstract class CallAnalyzer
      * parameters, or null when one of them can't stand in the id of the call
      *
      * @param list<PhpParser\Node\Arg> $args
+     * @param array<int, int> $arg_offsets the offset of the argument given for each parameter
      * @psalm-capabilities read-props
      */
     private static function getAssertionWithArguments(
         Possibilities $assertion,
         array $args,
+        array $arg_offsets,
         Context $context,
         Codebase $codebase,
     ): ?Possibilities {
@@ -2898,8 +2908,8 @@ abstract class CallAnalyzer
         // the arguments of the call are literals without a comma or parameter offsets
         foreach (explode(', ', substr($var_id, $call_start + 1, -1)) as $argument) {
             if (str_starts_with($argument, '#')) {
-                $arg = $args[(int) substr($argument, 1)] ?? null;
-                $argument = $arg === null || $arg->unpack || $arg->name !== null
+                $arg = $args[$arg_offsets[(int) substr($argument, 1)] ?? -1] ?? null;
+                $argument = $arg === null || $arg->unpack
                     ? null
                     : ExpressionIdentifier::getRememberedMethodCallArgumentId($arg->value, $context, $codebase);
 
