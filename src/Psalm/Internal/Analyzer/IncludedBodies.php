@@ -9,6 +9,7 @@ use Psalm\Context;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\IssueBuffer;
 use Psalm\Type\TypeNode;
+use Psalm\Type\Union;
 
 use function array_diff_key;
 use function array_keys;
@@ -38,9 +39,10 @@ final class IncludedBodies
     ];
 
     /**
-     * What each analysis of each body started with, and the answers it got, in the order of the questions
+     * What each analysis of each body started with, the answers it got, in the order of the questions, and the types
+     * the class then had for its properties without one
      *
-     * @var array<string, list<array{array, array<string, array{Closure, bool, mixed}>}>>
+     * @var array<string, list<array{array, array<string, array{Closure, bool, mixed}>, array<string, Union>}>>
      */
     private static array $analyses = [];
 
@@ -86,7 +88,9 @@ final class IncludedBodies
         }
 
         $file_analyzer = $source->getFileAnalyzer();
+        $class_analyzer = $source instanceof ClassAnalyzer ? $source : null;
         $start = [
+            $class_analyzer?->inferred_property_types,
             $global_context === null,
             DataFlowNode::$body_suffix,
             DataFlowNode::$location_suffix,
@@ -96,9 +100,15 @@ final class IncludedBodies
         ];
 
         // the analysis of the file itself counts the types it knows
-        if ($file_analyzer->getRootFilePath() !== $file_analyzer->getFilePath()
-            && self::isAnswered($body_id, $start, $file_analyzer, $global_context)
-        ) {
+        $inferred_property_types = $file_analyzer->getRootFilePath() !== $file_analyzer->getFilePath()
+            ? self::findTypesInferredWithSameAnswers($body_id, $start, $file_analyzer, $global_context)
+            : null;
+
+        if ($inferred_property_types !== null) {
+            if ($class_analyzer !== null) {
+                $class_analyzer->inferred_property_types = $inferred_property_types;
+            }
+
             if (self::$check !== null) {
                 (self::$check)($body_id, $analyze);
             }
@@ -125,7 +135,11 @@ final class IncludedBodies
             $analyze();
 
             if (self::$answers !== null) {
-                self::$analyses[$body_id][] = [$start, self::$answers];
+                self::$analyses[$body_id][] = [
+                    $start,
+                    self::$answers,
+                    $class_analyzer->inferred_property_types ?? [],
+                ];
 
                 if (count(self::$analyses[$body_id]) > self::MAX_ANALYSES) {
                     array_shift(self::$analyses[$body_id]);
@@ -213,6 +227,8 @@ final class IncludedBodies
         return !$codebase->alter_code
             && !$codebase->store_node_types
             && !$context->collect_initializations
+            // analysed as if no file included the one of the trait
+            && !$source instanceof TraitAnalyzer
             // plugins may keep something of each file for the code or the files analysed after it
             && $dispatcher->before_file_checks === []
             && $dispatcher->after_file_checks === []
@@ -221,13 +237,16 @@ final class IncludedBodies
                 || $codebase->file_storage_provider->get($file_path)->required_by_file_paths);
     }
 
-    private static function isAnswered(
+    /**
+     * @return ?array<string, Union> null if no analysis of the body started the same and got the same answers
+     */
+    private static function findTypesInferredWithSameAnswers(
         string $body_id,
         array $start,
         FileAnalyzer $file_analyzer,
         ?Context $global_context,
-    ): bool {
-        foreach (self::$analyses[$body_id] ?? [] as [$earlier_start, $answers]) {
+    ): ?array {
+        foreach (self::$analyses[$body_id] ?? [] as [$earlier_start, $answers, $inferred_property_types]) {
             if (!self::isSame($earlier_start, $start)) {
                 continue;
             }
@@ -239,10 +258,10 @@ final class IncludedBodies
                 }
             }
 
-            return true;
+            return $inferred_property_types;
         }
 
-        return false;
+        return null;
     }
 
     /**

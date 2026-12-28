@@ -2634,6 +2634,63 @@ final class IncludeTest extends TestCase
     }
 
     /**
+     * The issues of a file are the same whether or not the bodies it has are analysed again for the files including it
+     *
+     * @param list<string> $file_names
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerLibrariesOfOtherFiles')]
+    public function testIssuesOfAnIncludedFile(string $library, array $file_names, array $expected_issues): void
+    {
+        // it analyses again the bodies that are not
+        IncludedBodies::$check = null;
+
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($directory . 'library.php', '<?php ' . $library);
+        foreach (['first', 'second'] as $name) {
+            $file_path = $directory . $name . '.php';
+            $this->addFile($file_path, '<?php require_once __DIR__ . "/library.php";');
+            $this->project_analyzer->getCodebase()->scanner->addFilesToDeepScan([$file_path => $file_path]);
+        }
+
+        $this->assertSame($expected_issues, $this->analyzeFilesInOrder($file_names));
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerLibrariesOfOtherFiles(): iterable
+    {
+        yield 'type suggested by the methods for a property' => [
+            'final class A {
+                /** @var int */
+                private $id = 0;
+                public $x;
+                public $y;
+                public function setX(int $x): void { $this->x = $x; }
+                public function setY(string $y): void { $this->y = $y; }
+                public function getId(): int { return $this->id; }
+            }',
+            ['library.php', 'first.php', 'second.php'],
+            [
+                'library.php: MissingPropertyType@4',
+                'library.php: MissingPropertyType@5',
+            ],
+        ];
+
+        yield 'function of a later PHP version that a called function calls' => [
+            'function a(): string { b(); return preg_last_error_msg(); }
+            function b(): void { echo preg_last_error_msg(); }',
+            ['library.php'],
+            [
+                'library.php: UndefinedFunction@1',
+                'library.php: UndefinedFunction@2',
+            ],
+        ];
+    }
+
+    /**
      * What reads the file including the code without IncludedBodies knowing it, as a plugin may, has the body analysed
      * for each file
      *
