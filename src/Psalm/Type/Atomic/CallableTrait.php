@@ -380,6 +380,14 @@ trait CallableTrait
     #[Override]
     public function getId(bool $exact = true): string
     {
+        return $this->getSignatureId($exact);
+    }
+
+    /**
+     * The id of the keyword with its purity, the templates, parameters and return type
+     */
+    protected function getSignatureId(bool $exact = true): string
+    {
         return $this->getPurityString() . $this->getTemplatesId($exact) . $this->getParamString()
             . $this->formatReturnType($this->return_type ? $this->return_type->getId($exact) : '');
     }

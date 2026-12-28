@@ -855,7 +855,8 @@ final class ArrayAnalyzer
             $graph->addPath($parent_node, $item_node, $path_type, $added_taints, $removed_taints);
         }
 
-        $array_creation_info->parent_taint_nodes += [$item_node->id => $item_node];
+        // `+=` would copy the nodes of all the items before this one
+        $array_creation_info->parent_taint_nodes[$item_node->id] ??= $item_node;
     }
 
     /**
