@@ -4000,7 +4000,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'path' => 'string',
         'mode' => 'string',
         'handlername=' => 'string',
@@ -4008,7 +4008,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'path' => 'string',
         'mode' => 'string',
         'handler=' => 'string',
@@ -4032,7 +4032,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'path' => 'string',
         'mode' => 'string',
         'handlername=' => 'string',
@@ -4040,7 +4040,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'path' => 'string',
         'mode' => 'string',
         'handler=' => 'string',
@@ -23502,14 +23502,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'connection_id' => 'resource',
         'query' => 'string',
         'flags=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'odbc' => 'resource',
         'query' => 'string',
       ),
@@ -23544,14 +23544,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'connection_id' => 'resource',
         'query' => 'string',
         'flags=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'odbc' => 'resource',
         'query' => 'string',
       ),
@@ -23765,13 +23765,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'connection_id' => 'resource',
         'data_type=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'odbc' => 'resource',
         'data_type=' => 'int',
       ),
@@ -33615,7 +33615,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'null|resource',
+        0 => 'false|resource',
         'addr' => 'resource',
       ),
       'new' => 
@@ -33628,7 +33628,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'addr' => 'resource',
       ),
       'new' => 
