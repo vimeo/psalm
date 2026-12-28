@@ -858,6 +858,8 @@ final class ClassTemplateTest extends TestCase
                     '$first_class_result' => 'string',
                     '$from_callable_result' => 'string',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'closureOfAMethodOfAnObjectThatIsNotGeneric' => [
                 'code' => '<?php
@@ -876,6 +878,8 @@ final class ClassTemplateTest extends TestCase
                     '$first_class' => 'Closure[impure](int):string',
                     '$from_callable' => 'Closure[impure](int):string',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'iteratorWrappersTakeTheKeyAndTheValueTypeOnly' => [
                 'code' => '<?php
@@ -1092,6 +1096,54 @@ final class ClassTemplateTest extends TestCase
                             $this->keys()->chain(1, function ($one, $key): void {
                                 /** @psalm-check-type-exact $key = TKey */
                             });
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureReturningTheCallerOwnTemplateKeepsItOnAnotherInstanceOfTheClass' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     */
+                    final class Monad {
+                        /** @param A $value */
+                        public function __construct(private mixed $value) {}
+
+                        /**
+                         * @template B
+                         * @param callable(A): Monad<B> $f
+                         * @return Monad<B>
+                         */
+                        public function chain(callable $f): Monad {
+                            return $f($this->value);
+                        }
+
+                        /**
+                         * @template B
+                         * @param callable(A): Monad<B> $f
+                         * @return Monad<A>
+                         */
+                        public function chainFirst(callable $f): Monad {
+                            return $this->chain($f)->chain(fn () => $this);
+                        }
+
+                        /**
+                         * @template B
+                         * @param callable(A): Monad<B> $f
+                         * @return (B is never ? never : Monad<B>)
+                         */
+                        public function chainOrNever(callable $f): Monad {
+                            return $f($this->value);
+                        }
+
+                        /** @param Monad<int> $ints */
+                        public function onInts(Monad $ints): void {
+                            $kept = $ints->chain(fn () => $this);
+                            /** @psalm-check-type-exact $kept = Monad<A> */
+                            $keptByABranch = $ints->chainOrNever(fn () => $this);
+                            /** @psalm-check-type-exact $keptByABranch = Monad<A> */
                         }
                     }',
                 'assertions' => [],
@@ -3763,6 +3815,118 @@ final class ClassTemplateTest extends TestCase
 
                     echo A::collectStatic("a");',
             ],
+            'ignoredNullOfATemplateOfAnObjectBuiltInTheFunction' => [
+                'code' => '<?php
+                    class Foo {
+                        public int $id = 0;
+                        public function go(): void {}
+                    }
+
+                    /** @template T */
+                    class Box {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @param T $value */
+                        public function set(mixed $value): void {
+                            $this->value = $value;
+                        }
+
+                        /**
+                         * @return T|null
+                         * @psalm-ignore-nullable-return
+                         */
+                        public function get() {
+                            return $this->value;
+                        }
+
+                        /**
+                         * @template U
+                         * @param Box<U> $box
+                         * @return U|null
+                         * @psalm-ignore-nullable-return
+                         */
+                        public static function open(Box $box) {
+                            return $box->value;
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @param Box<U> $box
+                     * @return U|null
+                     * @psalm-ignore-nullable-return
+                     */
+                    function unbox(Box $box) {
+                        return $box->get();
+                    }
+
+                    function f(): void {
+                        $box = new Box(new Foo());
+                        $box->get()->go();
+                        echo $box->get()->id;
+                        Box::open($box)->go();
+                        unbox($box)->go();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'ignoredFalseOfATemplateOfAnObjectBuiltInTheFunction' => [
+                'code' => '<?php
+                    class Foo {
+                        public function go(): void {}
+                    }
+
+                    /** @template T */
+                    class Box {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @param T $value */
+                        public function set(mixed $value): void {
+                            $this->value = $value;
+                        }
+
+                        /**
+                         * @return T|false
+                         * @psalm-ignore-falsable-return
+                         */
+                        public function get() {
+                            return $this->value;
+                        }
+
+                        /**
+                         * @template U
+                         * @param Box<U> $box
+                         * @return U|false
+                         * @psalm-ignore-falsable-return
+                         */
+                        public static function open(Box $box) {
+                            return $box->value;
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @param Box<U> $box
+                     * @return U|false
+                     * @psalm-ignore-falsable-return
+                     */
+                    function unbox(Box $box) {
+                        return $box->get();
+                    }
+
+                    function f(): void {
+                        $box = new Box(new Foo());
+                        $box->get()->go();
+                        Box::open($box)->go();
+                        unbox($box)->go();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'traversableToIterable' => [
                 'code' => '<?php
                     /**
@@ -3915,6 +4079,89 @@ final class ClassTemplateTest extends TestCase
                     '$mapped===' => 'Box<`_2:non-empty-string>',
                 ],
                 'ignored_issues' => ['InvalidClass'],
+                'php_version' => '8.0',
+            ],
+            'staticCallNamingTheClassInfersItsTemplateFromUnpackedAndByReferenceArguments' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+
+                        /**
+                         * @param T $first
+                         * @param T ...$rest
+                         * @return self<T>
+                         */
+                        public static function of(mixed $first, mixed ...$rest): self {
+                            return new self([$first, ...array_values($rest)]);
+                        }
+
+                        /**
+                         * @param T $first
+                         * @param list<T> $rest
+                         * @return self<T>
+                         */
+                        public static function wrap(mixed $first, array &$rest): self {
+                            return new self([$first, ...$rest]);
+                        }
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    $unpacked = Collection::of(0, ...$ints);
+                    $by_ref = Collection::wrap("a", $ints);',
+                'assertions' => [
+                    '$unpacked===' => 'Collection<int>',
+                    '$by_ref===' => "Collection<'a'|int>",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'constructorTemplateIsBoundByUnpackedAndByReferenceArguments' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /**
+                         * @param list<T> $list
+                         * @param T $first
+                         * @param T ...$rest
+                         */
+                        public function __construct(array &$list, public mixed $first, mixed ...$rest) {
+                            $list = [$first, ...array_values($rest)];
+                        }
+                    }
+
+                    /** @var list<string> $strings */
+                    $strings = [];
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    $c = new Collection($strings, 1.5, ...$ints);',
+                'assertions' => [
+                    '$c' => 'Collection<float|int|string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAConstructorTakesWhatAnUnpackedArgumentBindsTheTemplateTo' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Each {
+                        /**
+                         * @param callable(T): void $callback
+                         * @param T $first
+                         * @param T ...$rest
+                         */
+                        public function __construct(callable $callback, mixed $first, mixed ...$rest) {
+                            array_map($callback, [$first, ...array_values($rest)]);
+                        }
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    new Each(function ($i): void { echo $i > 0 ? "positive" : ""; }, 0, ...$ints);',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType', 'UnusedNewInstance'],
                 'php_version' => '8.0',
             ],
             'staticPropertyNamingAClassTemplateTakesTheBoundOfTheTemplate' => [
@@ -9384,6 +9631,132 @@ final class ClassTemplateTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'nullOfATemplateOfAnObjectBuiltInTheFunction' => [
+                'code' => '<?php
+                    class Foo {
+                        public function go(): void {}
+                    }
+
+                    /** @template T */
+                    class Box {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @param T $value */
+                        public function set(mixed $value): void {
+                            $this->value = $value;
+                        }
+
+                        /**
+                         * @return T|null
+                         */
+                        public function get() {
+                            return $this->value;
+                        }
+                    }
+
+                    function f(): void {
+                        (new Box(new Foo()))->get()->go();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'falseOfATemplateOfAnObjectBuiltInTheFunction' => [
+                'code' => '<?php
+                    class Foo {
+                        public function go(): void {}
+                    }
+
+                    /** @template T */
+                    class Box {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @param T $value */
+                        public function set(mixed $value): void {
+                            $this->value = $value;
+                        }
+
+                        /**
+                         * @return T|false
+                         */
+                        public function get() {
+                            return $this->value;
+                        }
+                    }
+
+                    function f(): void {
+                        (new Box(new Foo()))->get()->go();
+                    }',
+                'error_message' => 'PossiblyFalseReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'falseBesideAnIgnoredNullOfATemplate' => [
+                'code' => '<?php
+                    class Foo {
+                        public function go(): void {}
+                    }
+
+                    /** @template T */
+                    class Box {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @param T $value */
+                        public function set(mixed $value): void {
+                            $this->value = $value;
+                        }
+
+                        /**
+                         * @return T|false|null
+                         * @psalm-ignore-nullable-return
+                         */
+                        public function get() {
+                            return $this->value;
+                        }
+                    }
+
+                    function f(): void {
+                        (new Box(new Foo()))->get()->go();
+                    }',
+                'error_message' => 'PossiblyFalseReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullBesideAnIgnoredFalseOfATemplate' => [
+                'code' => '<?php
+                    class Foo {
+                        public function go(): void {}
+                    }
+
+                    /** @template T */
+                    class Box {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @param T $value */
+                        public function set(mixed $value): void {
+                            $this->value = $value;
+                        }
+
+                        /**
+                         * @return T|null|false
+                         * @psalm-ignore-falsable-return
+                         */
+                        public function get() {
+                            return $this->value;
+                        }
+                    }
+
+                    function f(): void {
+                        (new Box(new Foo()))->get()->go();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'closureOfAMethodOfAnObjectWithTheTemplatesOfTheCaller' => [
                 'code' => '<?php
                     /**
@@ -9454,6 +9827,8 @@ final class ClassTemplateTest extends TestCase
                     $first_class = $iso->to(...);
                     $first_class("not an int");',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:30:34 - Argument 1 expects int, but \'not an int\' provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'anotherInstanceOfTheClassWithAKnownTypeInsideItsMethodStillChecksTheArgument' => [
                 'code' => '<?php

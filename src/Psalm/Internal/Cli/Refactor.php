@@ -144,7 +144,8 @@ final class Refactor
                     Use PHP-provided ini defaults for memory and error display
 
                 --memory-limit=LIMIT
-                    Use a specific memory limit. Cannot be combined with --use-ini-defaults
+                    Use a specific memory limit for each process. Cannot be combined with --use-ini-defaults.
+                    Without it, the PSALM_MEMORY_LIMIT environment variable sets the limit, else there is none
 
                 --move "[Identifier]" --into "[Class]"
                     Moves the specified item into the class. More than one item can be moved into a class
@@ -332,7 +333,7 @@ final class Refactor
             exit(1);
         }
 
-        if (!$to_refactor) {
+        if ($to_refactor === []) {
             fwrite(STDERR, 'No --move or --rename arguments supplied' . PHP_EOL);
             exit(1);
         }

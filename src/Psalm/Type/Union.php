@@ -136,7 +136,7 @@ class Union implements TypeNode
      */
     protected static function readProperty(self $union, string $name): mixed
     {
-        return $union->$name;
+        return $union->{$name};
     }
 
     /**
@@ -339,9 +339,7 @@ class Union implements TypeNode
         $obj = null;
         foreach ($properties as $key => $value) {
             if ($this->{$key} !== $value) {
-                if ($obj === null) {
-                    $obj = clone $this;
-                }
+                $obj ??= clone $this;
                 $obj->{$key} = $value;
             }
         }
@@ -397,7 +395,7 @@ class Union implements TypeNode
      */
     public function addParentNodes(array $parent_nodes): self
     {
-        if (!$parent_nodes) {
+        if ($parent_nodes === []) {
             return $this;
         }
         $parent_nodes = DataFlowNode::combineParentNodes($this->parent_nodes, self::keyParentNodes($parent_nodes));
@@ -448,7 +446,6 @@ class Union implements TypeNode
         return $cloned;
     }
 
-    /** @return static */
     public function setByRef(bool $by_ref): static
     {
         if ($by_ref === $this->by_ref) {
