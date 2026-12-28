@@ -2894,14 +2894,11 @@ final class Config
         foreach ($this->plugin_paths as $path) {
             try {
                 $perf_start = Perf\Collector::$enabled ? Perf\Collector::nowNs() : 0;
-                $plugin = new FileBasedPluginAdapter($path, $codebase);
+                $plugin = new FileBasedPluginAdapter($path, $this, $codebase);
                 $plugin($socket);
 
                 if ($perf_start !== 0) {
-                    Perf\Collector::pluginInit(
-                        FileBasedPluginAdapter::getDeclaredClass($codebase, $path) ?? $path,
-                        $perf_start,
-                    );
+                    Perf\Collector::pluginInit($this->file_plugin_classes[$path] ?? $path, $perf_start);
                 }
             } catch (Throwable $e) {
                 throw new ConfigException('Failed to load plugin ' . $path, 0, $e);
