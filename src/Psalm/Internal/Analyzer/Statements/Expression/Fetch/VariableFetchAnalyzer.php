@@ -119,7 +119,11 @@ final class VariableFetchAnalyzer
             }
         } elseif ($array_assignment || $assigned_to_reference) {
             self::createVariable($statements_analyzer, $stmt, $var_name, $context, $assigned_to_reference);
-        } elseif (!$context->inside_isset || $statements_analyzer->getSource() instanceof FunctionLikeAnalyzer) {
+        } elseif (!$context->inside_isset
+            || ($statements_analyzer->getSource() instanceof FunctionLikeAnalyzer
+                // what `isset()` checks may be a variable the included file defined
+                && !$statements_analyzer->included_unanalyzed_file)
+        ) {
             self::analyzeUndefinedVariable($statements_analyzer, $stmt, $var_name, $context);
         }
 
