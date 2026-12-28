@@ -24,6 +24,7 @@ use Psalm\IssueBuffer;
 use Psalm\Plugin\DynamicFunctionStorage;
 use Psalm\Plugin\EventHandler\AfterClassLikeAnalysisInterface;
 use Psalm\Plugin\EventHandler\AfterClassLikeExistenceCheckInterface;
+use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
 use Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface;
 use Psalm\Plugin\EventHandler\AfterEveryFunctionCallAnalysisInterface;
 use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
@@ -36,6 +37,7 @@ use Psalm\Plugin\EventHandler\BeforeFileAnalysisInterface;
 use Psalm\Plugin\EventHandler\BeforeStatementAnalysisInterface;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeExistenceCheckEvent;
+use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
 use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
 use Psalm\Plugin\EventHandler\Event\AfterEveryFunctionCallAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
@@ -702,6 +704,114 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ],
             $issues,
         );
+    }
+
+    public function testAfterClassLikeVisitHookMarksClassesOnlyLoadedFromTheCommandLine(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $hook = new class implements AfterClassLikeVisitInterface {
+            /**
+             * @return void
+             * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
+             */
+            #[Override]
+            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event)
+            {
+                $storage = $event->getStorage();
+                $storage->cli_only_loaded = str_starts_with($storage->name, 'Tests\\');
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($hook::class);
+        $codebase->config->throw_exception = false;
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace App {
+                    interface Subscriber {
+                        public static function events(): string;
+                        public function handle(): void;
+                    }
+
+                    trait Imports {
+                        public function import(): void {
+                            \Tests\KernelTest::dir(); // reported for App\Importer only
+                        }
+                    }
+
+                    final class Importer {
+                        use Imports;
+
+                        public function kernel(): string {
+                            return (new \Tests\Kernel())->dir(); // Tests\Kernel is not @psalm-cli-only
+                        }
+                    }
+
+                    /** @psalm-cli-only */
+                    final class Worker implements Subscriber {
+                        public static function events(): string { return ""; } // reported
+                        public function handle(): void {} // reported
+                    }
+                }
+
+                namespace Tests {
+                    /** @psalm-cli-only */
+                    final class KernelTest implements \App\Subscriber {
+                        public static function dir(): string { return "/tmp"; }
+                        public static function events(): string { return ""; }
+                        public function handle(): void {}
+                    }
+
+                    final class Kernel implements \App\Subscriber {
+                        use \App\Imports;
+
+                        private string $dir;
+
+                        public function __construct() {
+                            $this->dir = KernelTest::dir();
+                        }
+
+                        public static function events(): string { return KernelTest::dir(); }
+                        public function handle(): void { self::show(); }
+
+                        public function dir(): string {
+                            return (fn(): string => KernelTest::dir())() . $this->dir;
+                        }
+
+                        private static function show(): void { echo (string) $_GET["name"]; }
+                    }
+
+                    function dir(): string { return KernelTest::dir(); } // reported
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false, true);
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'CliOnlyCall' || $issue->type === 'TaintedHtml') {
+                $issues[] = $issue->line_from . ' ' . $issue->type;
+            }
+        }
+        sort($issues);
+
+        self::assertSame(['10 CliOnlyCall', '24 CliOnlyCall', '25 CliOnlyCall', '56 CliOnlyCall'], $issues);
     }
 
     public function testFloatCheckerPlugin(): void
