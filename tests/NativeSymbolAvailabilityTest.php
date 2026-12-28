@@ -1355,6 +1355,38 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '8.0',
         ];
 
+        yield 'constantReadBelowItsVersionInALoopBeforeItsDefine' => [
+            'code' => '<?php
+                function f(): void {
+                    while (rand(0, 1)) {
+                        echo IMAGETYPE_AVIF;
+                        define("IMAGETYPE_AVIF", 19);
+                    }
+                }',
+            'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30 - Constant'
+                . ' IMAGETYPE_AVIF is not defined for the analysed PHP version 8.0',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'constantReadBelowItsVersionInTheCatchOfItsDefine' => [
+            'code' => '<?php
+                function f(callable $g): int {
+                    try {
+                        $g();
+                        define("IMAGETYPE_AVIF", 19);
+                    } catch (Exception) {
+                        return IMAGETYPE_AVIF;
+                    }
+
+                    return 1;
+                }',
+            'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Constant'
+                . ' IMAGETYPE_AVIF is not defined for the analysed PHP version 8.0',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+
         yield 'constantReadBelowItsVersionWhereItIsNotDefined' => [
             'code' => '<?php
                 function auto(): mixed {
