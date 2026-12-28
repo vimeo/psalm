@@ -273,18 +273,6 @@ final class ArgumentsAnalyzer
         $union_receiver_assertions = UnionReceiverAssertions::forArguments($args, $context);
         $union_receiver_assertions?->startArguments($statements_analyzer);
 
-        $read_only_ref_array = null;
-        if ($method_id !== null && strtolower($method_id) === 'reflectionreference::fromarrayelement') {
-            $array_arg = self::getArgByPositionOrName($args, 0, 'array');
-            if ($array_arg !== null
-                && $array_arg->value instanceof PhpParser\Node\Expr\Array_
-                && !$array_arg->value->hasAttribute(ArrayAnalyzer::READ_ONLY_REF_ARRAY_ATTRIBUTE)
-            ) {
-                $read_only_ref_array = $array_arg->value;
-                $read_only_ref_array->setAttribute(ArrayAnalyzer::READ_ONLY_REF_ARRAY_ATTRIBUTE, true);
-            }
-        }
-
         try {
             $result = self::analyzeArguments(
                 $statements_analyzer,
@@ -298,12 +286,6 @@ final class ArgumentsAnalyzer
             $context->inside_negation = $was_inside_negation;
             $context->inside_assert = $was_inside_assert;
             $union_receiver_assertions?->endArguments($statements_analyzer);
-
-            if ($read_only_ref_array !== null) {
-                $attributes = $read_only_ref_array->getAttributes();
-                unset($attributes[ArrayAnalyzer::READ_ONLY_REF_ARRAY_ATTRIBUTE]);
-                $read_only_ref_array->setAttributes($attributes);
-            }
         }
 
         // the callee may call a callable it is given, which may write properties of its object or of what a closure
@@ -319,7 +301,10 @@ final class ArgumentsAnalyzer
                 ? self::getParamOfArg($function_params, $arg, $argument_offset)
                 : null;
 
-            if (!$in_call_map && !($param && $param->by_ref)) {
+            if (!$in_call_map
+                && !($param && $param->by_ref)
+                && !self::isReflectionReferenceArray($method_id, $arg, $argument_offset)
+            ) {
                 CallAnalyzer::forgetVarsBoundByReferenceInto($statements_analyzer, $context, $arg->value);
             }
 
@@ -375,6 +360,19 @@ final class ArgumentsAnalyzer
         ) !== false;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isReflectionReferenceArray(
+        ?string $method_id,
+        PhpParser\Node\Arg $arg,
+        int $argument_offset,
+    ): bool {
+        return $method_id !== null
+            && strtolower($method_id) === 'reflectionreference::fromarrayelement'
+            && ($arg->name ? $arg->name->name === 'array' : $argument_offset === 0);
+    }
+
     private static function markArgumentExpression(
         StatementsAnalyzer $statements_analyzer,
         ?string $method_id,
@@ -421,6 +419,12 @@ final class ArgumentsAnalyzer
             && ($arg->name ? $arg->name->name === 'command' : $argument_offset === 0)
         ) {
             $arg->value->setAttribute(ShellCommandTaints::COMMAND_ATTRIBUTE, true);
+        }
+
+        if ($arg->value instanceof PhpParser\Node\Expr\Array_
+            && self::isReflectionReferenceArray($method_id, $arg, $argument_offset)
+        ) {
+            $arg->value->setAttribute(ArrayAnalyzer::READ_ONLY_REF_ARRAY_ATTRIBUTE, true);
         }
     }
 

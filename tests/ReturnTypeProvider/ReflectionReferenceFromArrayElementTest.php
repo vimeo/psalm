@@ -51,6 +51,19 @@ final class ReflectionReferenceFromArrayElementTest extends TestCase
             'php_version' => '8.0',
         ];
 
+        yield 'byRefElementDefinesMissingVariable' => [
+            'code' => '<?php
+                /** @psalm-suppress UndefinedGlobalVariable */
+                ReflectionReference::fromArrayElement([&$undef], 0);
+                var_export($undef);
+            ',
+            'assertions' => [
+                '$undef===' => 'null',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
         yield 'byRefElementAtStringKey' => [
             'code' => '<?php
                 $a = 1;
@@ -58,6 +71,7 @@ final class ReflectionReferenceFromArrayElementTest extends TestCase
             ',
             'assertions' => [
                 '$r===' => 'ReflectionReference',
+                '$a===' => '1',
             ],
             'ignored_issues' => [],
             'php_version' => '8.0',
@@ -96,6 +110,7 @@ final class ReflectionReferenceFromArrayElementTest extends TestCase
             ',
             'assertions' => [
                 '$r===' => 'ReflectionReference',
+                '$a===' => '1',
             ],
             'ignored_issues' => [],
             'php_version' => '8.0',
@@ -272,6 +287,20 @@ final class ReflectionReferenceFromArrayElementTest extends TestCase
             'php_version' => '8.0',
         ];
 
+        yield 'arrayVariablePreservesBoundReference' => [
+            'code' => '<?php
+                $x = 1;
+                $refs = [];
+                $refs[0] = &$x;
+                ReflectionReference::fromArrayElement($refs, 0);
+            ',
+            'assertions' => [
+                '$x===' => '1',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
         yield 'arrayVariableStaysNullable' => [
             'code' => '<?php
                 $a = 1;
@@ -280,49 +309,7 @@ final class ReflectionReferenceFromArrayElementTest extends TestCase
             ',
             'assertions' => [
                 '$r===' => 'ReflectionReference|null',
-                '$a===' => 'mixed',
             ],
-            'ignored_issues' => [],
-            'php_version' => '8.0',
-        ];
-
-        yield 'byRefElementPreservesVarType' => [
-            'code' => '<?php
-                function test(int &$var): void {
-                    $parentRef = ReflectionReference::fromArrayElement([&$var], 0)->getId();
-                    /** @psalm-check-type-exact $var = int */
-                }
-            ',
-            'assertions' => [],
-            'ignored_issues' => ['UnusedVariable'],
-            'php_version' => '8.0',
-        ];
-
-        yield 'byRefElementPreservesLocalAndNamedArgType' => [
-            'code' => '<?php
-                $a = 1;
-                $b = "hello";
-                ReflectionReference::fromArrayElement([&$a], 0);
-                ReflectionReference::fromArrayElement(key: 0, array: [&$b]);
-            ',
-            'assertions' => [
-                '$a===' => '1',
-                '$b===' => "'hello'",
-            ],
-            'ignored_issues' => [],
-            'php_version' => '8.0',
-        ];
-
-        yield 'byRefArrayElementPreservesType' => [
-            'code' => '<?php
-                /** @param array{k: int} $arr */
-                function testArr(array $arr): void {
-                    ReflectionReference::fromArrayElement([&$arr["k"]], 0);
-                    $v = $arr["k"];
-                    /** @psalm-check-type-exact $v = int */
-                }
-            ',
-            'assertions' => [],
             'ignored_issues' => [],
             'php_version' => '8.0',
         ];

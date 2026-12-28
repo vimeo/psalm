@@ -770,14 +770,18 @@ final class ArrayAnalyzer
                 ArgumentsAnalyzer::handleByRefPropertyFetch($statements_analyzer, $context, $item->value);
             }
 
-            if (!$array_creation_info->is_read_only_ref_array) {
-                $var_id = ExpressionIdentifier::getExtendedVarId(
-                    $item->value,
-                    $statements_analyzer->getFQCLN(),
-                    $statements_analyzer,
-                );
+            $var_id = ExpressionIdentifier::getExtendedVarId(
+                $item->value,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
 
-                if ($var_id) {
+            if ($var_id) {
+                if ($array_creation_info->is_read_only_ref_array) {
+                    if ($item->value instanceof PhpParser\Node\Expr\Variable) {
+                        $context->vars_in_scope[$var_id] ??= Type::getNull();
+                    }
+                } else {
                     if (isset($context->vars_in_scope[$var_id])) {
                         $context->removeDescendents(
                             $var_id,
