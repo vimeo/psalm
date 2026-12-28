@@ -217,6 +217,39 @@ final class TraitTemplateTest extends TestCase
                         use Builds;
                     }',
             ],
+            'templatedFunctionCalledInAClosureOfATraitMethodTakesTheTemplateOfTheUsingClass' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @param A $value
+                     * @param callable(A): mixed $callback
+                     */
+                    function apply($value, callable $callback): void {
+                        $callback($value);
+                    }
+
+                    /** @template TValue */
+                    trait Builds {
+                        /**
+                         * @param TValue $value
+                         * @param callable(TValue): mixed $callback
+                         */
+                        public function build($value, callable $callback): void {
+                            $run = function () use ($value, $callback): void {
+                                apply($value, function ($item) use ($callback): void {
+                                    $callback($item);
+                                });
+                            };
+                            $run();
+                        }
+                    }
+
+                    /** @template TModel of stdClass */
+                    class Builder {
+                        /** @use Builds<TModel> */
+                        use Builds;
+                    }',
+            ],
             'arrowFunctionsNestedInATraitMethodTakeTheTemplateOfTheUsingClass' => [
                 'code' => '<?php
                     /** @template V */
