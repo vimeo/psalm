@@ -13,7 +13,6 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_keys;
-use function assert;
 use function file_put_contents;
 use function implode;
 use function mkdir;
@@ -128,7 +127,7 @@ final class ClassLikeStringTest extends TestCase
         }
 
         $config = Config::getInstance();
-        assert($config instanceof TestConfig);
+        $this->assertInstanceOf(TestConfig::class, $config);
         $config->composer_files = $class_map;
 
         try {
@@ -201,7 +200,7 @@ final class ClassLikeStringTest extends TestCase
         }
 
         $config = Config::getInstance();
-        assert($config instanceof TestConfig);
+        $this->assertInstanceOf(TestConfig::class, $config);
         $config->composer_files = $class_map;
 
         try {
@@ -255,7 +254,7 @@ final class ClassLikeStringTest extends TestCase
         );
 
         $config = Config::getInstance();
-        assert($config instanceof TestConfig);
+        $this->assertInstanceOf(TestConfig::class, $config);
         $config->composer_files = ['Mapped\\DeclaredInOneBranch' => $file];
 
         $this->expectExceptionMessage('DuplicateClass');
@@ -287,7 +286,7 @@ final class ClassLikeStringTest extends TestCase
     public function testDefinedGuardOfAClassConstantOfTheScannedFileReadsTheDeclarationAboveIt(): void
     {
         $config = Config::getInstance();
-        assert($config instanceof TestConfig);
+        $this->assertInstanceOf(TestConfig::class, $config);
         $config->composer_files = ['App\\Foo' => 'somefile.php', 'App\\Guarded' => 'somefile.php'];
 
         $this->addFile(
@@ -349,7 +348,7 @@ final class ClassLikeStringTest extends TestCase
         file_put_contents($file, $code);
 
         $config = Config::getInstance();
-        assert($config instanceof TestConfig);
+        $this->assertInstanceOf(TestConfig::class, $config);
         $config->composer_files = [
             'Mapped\\SelfGuarded' => $dir . DIRECTORY_SEPARATOR . 'sub' . DIRECTORY_SEPARATOR . '..'
                 . DIRECTORY_SEPARATOR . 'SelfGuarded.php',
@@ -2646,6 +2645,32 @@ final class ClassLikeStringTest extends TestCase
                     '$name===' => 'interface-string',
                 ],
             ],
+            'nameOfAnUnknownInterfaceOrEnumThatExistsIsOneOfItsKind' => [
+                'code' => '<?php
+                    /** @param interface-string $interface */
+                    function takesInterface(string $interface): void {}
+
+                    /** @param enum-string $enum */
+                    function takesEnum(string $enum): void {}
+
+                    /** @param class-string $class */
+                    function f(string $class): bool {
+                        if (interface_exists(\Vendor\Proxy::class)) {
+                            takesInterface(\Vendor\Proxy::class);
+
+                            return (new ReflectionClass($class))->implementsInterface(\Vendor\Proxy::class);
+                        }
+
+                        if (enum_exists(\Vendor\Suit::class)) {
+                            takesEnum(\Vendor\Suit::class);
+                        }
+
+                        return false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'literalNameOfAnExistingClassPassesClassExists' => [
                 'code' => '<?php
                     namespace Foo;
@@ -3785,6 +3810,36 @@ final class ClassLikeStringTest extends TestCase
                     $name = "C";
                     if (interface_exists($name)) {}',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'traitNameIsNotAnInterfaceString' => [
+                'code' => '<?php
+                    trait Payable {}
+
+                    /** @param interface-string $name */
+                    function takes(string $name): void {}
+
+                    takes(Payable::class);',
+                'error_message' => 'Argument 1 of takes expects interface-string, but Payable::class provided',
+            ],
+            'traitNameIsNotAnEnumString' => [
+                'code' => '<?php
+                    trait Suit {}
+
+                    /** @param enum-string $name */
+                    function takes(string $name): void {}
+
+                    takes(Suit::class);',
+                'error_message' => 'Argument 1 of takes expects enum-string, but Suit::class provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nameOfAnUnguardedUnknownInterfaceIsReported' => [
+                'code' => '<?php
+                    /** @param interface-string $name */
+                    function takes(string $name): void {}
+
+                    takes(\Vendor\Proxy::class);',
+                'error_message' => 'UndefinedClass',
             ],
             'classLiteralForInterfaceString' => [
                 'code' => <<<'PHP'

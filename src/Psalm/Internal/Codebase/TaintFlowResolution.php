@@ -3347,10 +3347,8 @@ final class TaintFlowResolution
             return true;
         }
 
-        if (!isset($this->unwalked_files[$file_path])) {
-            $this->unwalked_files[$file_path] = $this->project_analyzer->canReportIssues($file_path)
-                && !$this->config->reportIssueInFile('TaintedInput', $file_path);
-        }
+        $this->unwalked_files[$file_path] ??= $this->project_analyzer->canReportIssues($file_path)
+            && !$this->config->reportIssueInFile('TaintedInput', $file_path);
 
         return !$this->unwalked_files[$file_path];
     }

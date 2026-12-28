@@ -411,6 +411,13 @@ final class TypeParseTest extends TestCase
             'A<int>&B&(callable-object(int):string)',
             'A&B&callable-object',
         ];
+        yield 'intersection of a closure' => [
+            '(Closure(int): string)&A<int>',
+            '(Closure[impure](int):string)&A<int>',
+            'Closure&A',
+        ];
+        yield 'intersection with a closure' => ['A&(Closure(): B)', 'A&(Closure[impure]():B)', 'A&Closure'];
+        yield 'intersection of a closure without a signature' => ['Closure&A', 'Closure[impure]&A', 'Closure&A'];
         yield 'intersection of static and an iterable' => [
             'static&iterable<int, string>',
             'static&iterable<int, string>',
