@@ -320,7 +320,7 @@ final class ArrayFetchAnalyzer
                 && $stmt->var instanceof PhpParser\Node\Expr\Variable
                 && is_string($stmt->var->name)
                 && !VariableFetchAnalyzer::isSuperGlobal('$' . $stmt->var->name)
-                && (!$context->is_global || $context->hasVariable('$' . $stmt->var->name)),
+                && !$context->is_global,
         );
 
         $context->inside_by_ref_offset = $was_inside_by_ref_offset;
