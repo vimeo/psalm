@@ -1950,9 +1950,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $property_type = $property_storage->type ?? Type::getMixed();
 
             if (!$property_storage->has_default
-                // its hook gives the value
-                && !$property_storage->is_virtual
-                && !$property_storage->is_abstract
                 && (!$property_storage->is_promoted
                     || self::isPromotedByAReplacedConstructor(
                         $storage,
