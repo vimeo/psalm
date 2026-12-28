@@ -5134,6 +5134,8 @@ final class ArgumentsAnalyzer
                 $function_param->signature_type !== null
                     && !$function_param->signature_type->isNullable()
                     && !$function_param->signature_type->isMixed(),
+                $argument_offset,
+                $cased_method_id,
             );
         }
 
