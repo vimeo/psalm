@@ -275,9 +275,10 @@ final class MethodCallProhibitionAnalyzer
                 => ['The mode argument of mysqli::store_result()', 8_04_00, null],
             $method_id === 'finfo::buffer' && $count > 2
                 => ['The context argument of finfo::buffer()', 8_05_00, null],
-            ($method_id === 'arrayobject::__construct'
-                || $method_id === 'arrayiterator::__construct'
-                || $method_id === 'arrayobject::exchangearray'
+            in_array(
+                $method_id,
+                ['arrayobject::__construct', 'arrayiterator::__construct', 'arrayobject::exchangearray'],
+                true,
             ) && ($types[0] ?? null)?->hasObjectType() === true
                 => ['Wrapping an object in ArrayObject or ArrayIterator', 8_05_00, 'get_object_vars()'],
             $method_id === 'mysqli_stmt::__construct' && $count === 1

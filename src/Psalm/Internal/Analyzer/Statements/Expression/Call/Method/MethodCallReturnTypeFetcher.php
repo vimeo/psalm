@@ -272,7 +272,7 @@ final class MethodCallReturnTypeFetcher
 
             // Enum factories and cases() need value-dependent resolution, not the interface's generic static type.
             if (InternalCallMapHandler::inCallMap($call_map_id)
-                && !(($method_name === 'cases' || $method_name === 'from' || $method_name === 'tryfrom')
+                && !(in_array($method_name, ['cases', 'from', 'tryfrom'], true)
                     && $codebase->classlike_storage_provider->get($method_id->fq_class_name)->is_enum)
             ) {
                 $return_type = self::getReturnTypeOfBuiltin(
