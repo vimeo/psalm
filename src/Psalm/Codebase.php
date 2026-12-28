@@ -54,6 +54,7 @@ use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Codebase\TaintedCall;
+use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Deadline;
 use Psalm\Internal\LanguageServer\PHPMarkdownContent;
@@ -258,6 +259,9 @@ final class Codebase
 
     public CodeUseGraph $code_use_graph;
 
+    /** @internal */
+    public TypeTemplateLowerBounds $type_template_lower_bounds;
+
     public ?TaintFlowGraph $taint_flow_graph = null;
 
     /**
@@ -451,9 +455,7 @@ final class Codebase
         Providers $providers,
         ?Progress $progress = null,
     ) {
-        if ($progress === null) {
-            $progress = new VoidProgress();
-        }
+        $progress ??= new VoidProgress();
         $this->file_storage_provider = $providers->file_storage_provider;
         $this->classlike_storage_provider = $providers->classlike_storage_provider;
         $this->project_cache_provider = $providers->project_cache_provider;
@@ -502,12 +504,15 @@ final class Codebase
             $this->classlikes,
         );
 
+        $this->type_template_lower_bounds = new TypeTemplateLowerBounds($this);
+
         $this->populator = new Populator(
             $providers->classlike_storage_provider,
             $providers->file_storage_provider,
             $this->classlikes,
             $providers->file_reference_provider,
             $progress,
+            $this->type_template_lower_bounds,
         );
 
         $this->loadAnalyzer();
@@ -1624,6 +1629,7 @@ final class Codebase
             $this->diff_methods || $this->diff_run || $this->language_server,
             $progress ?? $this->progress,
             $this->scanner->isStubFile($file_path),
+            $this->scanner->isLibraryFile($file_path),
         );
     }
 
@@ -1695,7 +1701,7 @@ final class Codebase
 
     /**
      * @return array<string, CodeLocation>
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props
      */
     public function findReferencesToSymbol(string $symbol): array
     {
@@ -1769,7 +1775,7 @@ final class Codebase
 
     /**
      * @return array<string, CodeLocation>
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props
      */
     public function findReferencesToClassConstant(string $const_id): array
     {
@@ -2918,13 +2924,11 @@ final class Codebase
         ?array $allow_visibilities = null,
         array $ignore_fq_class_names = [],
     ): array {
-        if ($allow_visibilities === null) {
-            $allow_visibilities = [
-                ClassLikeAnalyzer::VISIBILITY_PUBLIC,
-                ClassLikeAnalyzer::VISIBILITY_PROTECTED,
-                ClassLikeAnalyzer::VISIBILITY_PRIVATE,
-            ];
-        }
+        $allow_visibilities ??= [
+            ClassLikeAnalyzer::VISIBILITY_PUBLIC,
+            ClassLikeAnalyzer::VISIBILITY_PROTECTED,
+            ClassLikeAnalyzer::VISIBILITY_PRIVATE,
+        ];
         $allow_visibilities[] = null;
 
         $completion_items = [];

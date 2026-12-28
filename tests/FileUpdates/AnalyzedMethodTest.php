@@ -22,8 +22,8 @@ use Psalm\Tests\TestConfig;
 use function array_key_first;
 use function array_keys;
 use function getcwd;
+use function str_contains;
 use function str_replace;
-use function strpos;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -68,7 +68,7 @@ final class AnalyzedMethodTest extends TestCase
         array $ignored_issues = [],
     ): void {
         $test_name = $this->getTestName();
-        if (strpos($test_name, 'SKIPPED-') !== false) {
+        if (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 

@@ -359,6 +359,93 @@ final class ThrowsAnnotationTest extends TestCase
         );
     }
 
+    public function testHttpCodeAsThrowsIsReported(): void
+    {
+        $this->assertSame(
+            ['InvalidDocblock 3: @throws expects a class, 404 given, in docblock for show'],
+            $this->analyzeThrows('<?php
+                /**
+                 * @throws 404 Not Found
+                 */
+                function show(): void {}'),
+        );
+    }
+
+    public function testHttpCodeAsThrowsInANamespaceIsReported(): void
+    {
+        $this->assertSame(
+            ['InvalidDocblock 6: @throws expects a class, 404 given, in docblock for Foo\A::show'],
+            $this->analyzeThrows('<?php
+                namespace Foo;
+
+                final class A {
+                    /**
+                     * @throws 404 Not Found
+                     */
+                    public function show(): void {}
+                }'),
+        );
+    }
+
+    public function testNumbersAsThrowsAreReported(): void
+    {
+        $this->assertSame(
+            [
+                'InvalidDocblock 2: @throws expects a class, 500 given, in docblock for union',
+                'InvalidDocblock 5: @throws expects a class, 500 given, in docblock for intersection',
+                'InvalidDocblock 8: @throws expects a class, -1 given, in docblock for negative',
+                'InvalidDocblock 11: @throws expects a class, 404 given, in docblock for fullyQualified',
+            ],
+            $this->analyzeThrows('<?php
+                /** @throws RuntimeException|500 */
+                function union(): void {}
+
+                /** @throws RuntimeException&500 */
+                function intersection(): void {}
+
+                /** @throws -1 */
+                function negative(): void {}
+
+                /** @throws \404 */
+                function fullyQualified(): void {}'),
+        );
+    }
+
+    public function testHttpCodeAsThrowsKeepsTheOtherTags(): void
+    {
+        $this->assertSame(
+            [
+                'InvalidDocblock 3: @throws expects a class, 404 given, in docblock for foo',
+                'MissingThrowsDocblock 11: LogicException is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                /**
+                 * @throws 404 Not Found
+                 * @throws LogicException
+                 */
+                function foo(): void {
+                    throw new LogicException();
+                }
+
+                function bar(): void {
+                    foo();
+                }'),
+        );
+    }
+
+    public function testNumberInTheDescriptionOfThrowsIsNotReported(): void
+    {
+        $this->assertSame(
+            [],
+            $this->analyzeThrows('<?php
+                /** @throws RuntimeException 404 Not Found */
+                function foo(): void {
+                    throw new RuntimeException();
+                }'),
+        );
+    }
+
     public function testNullableAsThrowsIsTheClass(): void
     {
         $this->assertSame(
@@ -2764,6 +2851,8 @@ final class ThrowsAnnotationTest extends TestCase
      */
     public function testPseudoMethodThrowsNotPropagatedForFirstClassCallable(): void
     {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
         Config::getInstance()->check_for_throws_docblock = true;
 
         $this->addFile(
@@ -2794,6 +2883,8 @@ final class ThrowsAnnotationTest extends TestCase
      */
     public function testPseudoMethodThrowsNotPropagatedForFirstClassCallableWithoutMagicCall(): void
     {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
         Config::getInstance()->check_for_throws_docblock = true;
         Config::getInstance()->use_phpdoc_method_without_magic_or_parent = true;
 
@@ -2917,6 +3008,8 @@ final class ThrowsAnnotationTest extends TestCase
      */
     public function testPseudoStaticMethodThrowsNotPropagatedForFirstClassCallable(): void
     {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
         Config::getInstance()->check_for_throws_docblock = true;
 
         $this->addFile(

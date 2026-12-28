@@ -46,6 +46,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\TaintKind;
@@ -54,8 +55,10 @@ use RuntimeException;
 use Throwable;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_values;
 use function count;
+use function in_array;
 use function strtolower;
 
 /**
@@ -75,16 +78,12 @@ final class MethodCallReturnTypeFetcher
             return false;
         }
 
-        foreach ([$static_type, ...$static_type->extra_types] as $receiver_part) {
-            if ($receiver_part instanceof TNamedObject
+        return array_any(
+            [$static_type, ...$static_type->extra_types],
+            static fn(Atomic $receiver_part): bool => $receiver_part instanceof TNamedObject
                 && $codebase->classlike_storage_provider->has($receiver_part->value)
-                && $codebase->classlike_storage_provider->get($receiver_part->value)->final
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                && $codebase->classlike_storage_provider->get($receiver_part->value)->final,
+        );
     }
 
     /**
@@ -271,7 +270,7 @@ final class MethodCallReturnTypeFetcher
 
             // Enum factories and cases() need value-dependent resolution, not the interface's generic static type.
             if (Methods::isInCallMap($codebase->classlike_storage_provider, $declaring_method_id ?? $method_id)
-                && !(($method_name === 'cases' || $method_name === 'from' || $method_name === 'tryfrom')
+                && !(in_array($method_name, ['cases', 'from', 'tryfrom'], true)
                     && $codebase->classlike_storage_provider->get($method_id->fq_class_name)->is_enum)
             ) {
                 $return_type = self::getReturnTypeOfBuiltin(
@@ -328,6 +327,8 @@ final class MethodCallReturnTypeFetcher
             $return_type = TypeVariableTracker::resolveTypeVariables($return_type, $codebase);
         }
 
+        $return_type = self::getCasesOfAnInstance($declaring_method_id ?? $method_id, $return_type);
+
         return self::taintReturnType(
             $statements_analyzer,
             $stmt,
@@ -339,6 +340,28 @@ final class MethodCallReturnTypeFetcher
             $template_result,
             $return_type,
         );
+    }
+
+    /**
+     * The return type of a `cases()` called on an instance: an enum with an instance has a case, so it isn't empty
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getCasesOfAnInstance(MethodIdentifier $declaring_method_id, Union $return_type): Union
+    {
+        if ($declaring_method_id->method_name !== 'cases'
+            || !in_array(strtolower($declaring_method_id->fq_class_name), ['unitenum', 'backedenum'], true)
+        ) {
+            return $return_type;
+        }
+
+        $types = [];
+
+        foreach ($return_type->getAtomicTypes() as $atomic) {
+            $types[] = $atomic instanceof TKeyedArray && $atomic->is_list ? $atomic->setNonEmpty() : $atomic;
+        }
+
+        return $return_type->setTypes($types);
     }
 
     /**
@@ -484,17 +507,13 @@ final class MethodCallReturnTypeFetcher
             return false;
         }
 
-        foreach ([$static_type, ...$static_type->getIntersectionTypes()] as $part) {
-            if ($part instanceof TNamedObject
+        return array_any(
+            [$static_type, ...$static_type->getIntersectionTypes()],
+            static fn(Atomic $part): bool => $part instanceof TNamedObject
                 && (strtolower($part->value) === strtolower(PDOException::class)
                     || ($codebase->classlike_storage_provider->has($part->value)
-                        && $codebase->classExtends($part->value, PDOException::class)))
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                        && $codebase->classExtends($part->value, PDOException::class))),
+        );
     }
 
     /**
@@ -1655,8 +1674,10 @@ final class MethodCallReturnTypeFetcher
                     $bound = TemplateInferredTypeReplacer::replace($bound, $bounds_result, $codebase);
                 }
 
+                // array_map() binds a template it keeps without its lower bound: one that has one stands for its bound
                 $bounds_result->lower_bounds[$template_name][$defining_class] = [new TemplateBound(
                     $keep_method_templates
+                        && $codebase->type_template_lower_bounds->get($defining_class, $template_name) === null
                         ? new Union([new TTemplateParam($template_name, $bound, $defining_class)])
                         : $bound,
                 )];

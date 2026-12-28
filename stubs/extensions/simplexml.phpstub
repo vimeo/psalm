@@ -18,15 +18,15 @@ function simplexml_load_string(string $data, ?string $class_name = 'SimpleXMLEle
  * @psalm-flow ($node) -> return
  * @psalm-taint-specialize
  */
-function simplexml_import_dom(DOMNode $node, ?string $class_name = 'SimpleXMLElement'): ?SimpleXMLElement {}
+function simplexml_import_dom(SimpleXMLElement|DOMNode $node, ?string $class_name = 'SimpleXMLElement'): ?SimpleXMLElement {}
 
 /**
  * @param class-string<SimpleXMLElement> $class_name
  * @psalm-flow ($node) -> return
  * @psalm-taint-specialize
- * @since 8.1
+ * @since 8.4
  */
-function simplexml_import_dom(SimpleXMLElement|DOMNode $node, ?string $class_name = 'SimpleXMLElement'): ?SimpleXMLElement {}
+function simplexml_import_dom(SimpleXMLElement|DOMNode|Dom\Node $node, ?string $class_name = 'SimpleXMLElement'): ?SimpleXMLElement {}
 
 /**
  * @implements Traversable<string, SimpleXMLElement>

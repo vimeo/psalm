@@ -12,14 +12,14 @@ use Psalm\Internal\LanguageServer\LanguageServer;
  *
  * @internal
  */
-final class Workspace
+final readonly class Workspace
 {
     /**
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly ClientHandler $handler,
-        private readonly LanguageServer $server,
+        private ClientHandler $handler,
+        private LanguageServer $server,
     ) {
     }
 
