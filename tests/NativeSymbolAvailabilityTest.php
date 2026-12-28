@@ -486,6 +486,17 @@ final class NativeSymbolAvailabilityTest extends TestCase
                     return \IMAGETYPE_AVIF;
                 }
 
+                function in_try(callable $check): int {
+                    try {
+                        $check();
+                        define("IMAGETYPE_AVIF", 19);
+                    } catch (\Exception) {
+                        return 1;
+                    }
+
+                    return IMAGETYPE_AVIF;
+                }
+
                 // a constant PHP 8.5 does not know
                 function unknown_to_php(): mixed {
                     if (!defined("OPENSSL_RSA_PSS_SALTLEN_AUTO")) {
