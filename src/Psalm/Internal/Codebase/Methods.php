@@ -28,6 +28,7 @@ use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\StatementsSource;
@@ -472,7 +473,7 @@ final class Methods
     /**
      * @param array<string, array<string, Union>> $extends
      * @return non-empty-list<Atomic>
-     * @psalm-pure
+     * @psalm-external-mutation-free
      */
     public static function getExtendedTemplatedTypes(
         TTemplateParam $atomic_type,
@@ -486,13 +487,22 @@ final class Methods
             unset($extends[$atomic_type->defining_class][$atomic_type->param_name]);
 
             foreach ($extended_param->getAtomicTypes() as $extended_atomic_type) {
-                $types = $extended_atomic_type instanceof TTemplateParam
-                    ? self::getExtendedTemplatedTypes($extended_atomic_type, $extends)
-                    : [$extended_atomic_type];
+                $extra_added_types = [
+                    ...$extra_added_types,
+                    ...$extended_atomic_type instanceof TTemplateParam
+                        ? self::getExtendedTemplatedTypes($extended_atomic_type, $extends)
+                        : [$extended_atomic_type],
+                ];
+            }
 
-                foreach ($types as $type) {
-                    $extra_added_types[] = self::intersectWithMembersOf($atomic_type, $type, $extends);
-                }
+            if ($atomic_type->extra_types !== []) {
+                $replacement = TypeCombiner::combine($extra_added_types);
+
+                $extra_added_types = array_map(
+                    static fn(Atomic $type): Atomic
+                        => self::intersectWithMembersOf($atomic_type, $type, $replacement, $extends),
+                    $extra_added_types,
+                );
             }
         } else {
             $extra_added_types[] = $atomic_type;
@@ -502,13 +512,18 @@ final class Methods
     }
 
     /**
-     * $type, which replaces $template, with what the template is intersected with: `A&M` for `U&M`, with U as A
+     * $type, one of the types of the $replacement of $template, with what the template is intersected with: `A&M<A>`
+     * for `U&M<U>`, with U as A
      *
      * @param array<string, array<string, Union>> $extends
-     * @psalm-pure
+     * @psalm-external-mutation-free
      */
-    public static function intersectWithMembersOf(TTemplateParam $template, Atomic $type, array $extends): Atomic
-    {
+    public static function intersectWithMembersOf(
+        TTemplateParam $template,
+        Atomic $type,
+        Union $replacement,
+        array $extends,
+    ): Atomic {
         if ($template->extra_types === [] || !Type::isIntersectionType($type)) {
             return $type;
         }
@@ -524,9 +539,18 @@ final class Methods
                 }
 
                 $member = $member_types[0];
-            } elseif ((new Union([$member]))->getTemplateTypes() !== []) {
-                // the templates of `U&Box<U>` are those of the class in between
-                continue;
+            } else {
+                $bindings = [$template->param_name => [$template->defining_class => $replacement]];
+
+                foreach ((new Union([$member]))->getTemplateTypes() as $nested) {
+                    $bindings[$nested->param_name][$nested->defining_class]
+                        ??= TypeCombiner::combine(self::getExtendedTemplatedTypes(
+                            new TTemplateParam($nested->param_name, $nested->as, $nested->defining_class),
+                            $extends,
+                        ));
+                }
+
+                $member = $member->replaceTemplateTypesWithArgTypes(new TemplateResult([], $bindings), null);
             }
 
             $members[$member->getKey()] = $member;

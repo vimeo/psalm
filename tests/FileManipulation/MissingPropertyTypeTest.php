@@ -11,9 +11,6 @@ use function array_map;
 use function implode;
 use function range;
 
-/**
- * @psalm-immutable
- */
 final class MissingPropertyTypeTest extends FileManipulationTestCase
 {
     /**

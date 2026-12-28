@@ -23,6 +23,7 @@ use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\PartialApplicationVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Issue\InvalidAttribute;
 use Psalm\Issue\ParseError;
@@ -203,11 +204,10 @@ final class AttributesAnalyzer
      * still check it at compile time, even with a polyfilled DelayedTargetValidation.
      *
      * @param array<array-key, AttributeGroup> $attribute_groups
-     * @psalm-capabilities read-props
      */
     private static function hasDelayedTargetValidation(SourceAnalyzer $source, array $attribute_groups): bool
     {
-        if ($source->getCodebase()->analysis_php_version_id < 8_05_00) {
+        if (StatementsProvider::getPhpVersionIdOfFile($source->getCodebase(), $source->getFilePath()) < 8_05_00) {
             return false;
         }
 
@@ -401,7 +401,8 @@ final class AttributesAnalyzer
                 // (RFC override_constants)
                 if ($lc_attribute_name === 'override'
                     && $attribute_class_storage->user_defined === false
-                    && $source->getCodebase()->analysis_php_version_id < 8_06_00
+                    && StatementsProvider::getPhpVersionIdOfFile($source->getCodebase(), $source->getFilePath())
+                        < 8_06_00
                 ) {
                     $flags &= ~GlobalAttribute::TARGET_CLASS_CONSTANT;
                 }

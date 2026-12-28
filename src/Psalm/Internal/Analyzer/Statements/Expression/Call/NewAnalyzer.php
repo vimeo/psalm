@@ -26,6 +26,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
@@ -836,6 +837,27 @@ final class NewAnalyzer extends CallAnalyzer
         );
     }
 
+    /**
+     * Marks as used the constructors that `new static()` or `new $class()` may run for the children of the class,
+     * see ClassLikes::rebuildStructuralEdges()
+     */
+    private static function addReferenceToChildConstructors(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\New_ $stmt,
+        string $fq_class_name,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+
+        $codebase->code_use_graph->addReference(
+            CodeUseGraph::childConstructorNode($codebase->classlikes->getUnAliasedNameLc($fq_class_name)),
+            $context,
+            $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null,
+            CodeUseGraph::EDGE_USE,
+            $statements_analyzer->getFilePath(),
+        );
+    }
+
     private static function analyzeNamedConstructor(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -850,6 +872,7 @@ final class NewAnalyzer extends CallAnalyzer
 
         if ($from_static) {
             self::checkNewStatic($statements_analyzer, $codebase, $stmt, $storage, $fq_class_name, false);
+            self::addReferenceToChildConstructors($statements_analyzer, $context, $stmt, $fq_class_name);
         }
 
         // if we're not calling this constructor via new static()
@@ -1909,6 +1932,7 @@ final class NewAnalyzer extends CallAnalyzer
                     );
 
                     if ($can_extend) {
+                        self::addReferenceToChildConstructors($statements_analyzer, $context, $stmt, $fq_class_name);
                         self::checkDynamicInstantiationIsSafe(
                             $statements_analyzer,
                             $context,
