@@ -14,19 +14,22 @@ use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
-use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TInt;
-use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_shift;
 use function count;
 use function in_array;
 use function is_int;
@@ -134,22 +137,21 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
     private static function getArray(Union $type, Codebase $codebase): TArray|TKeyedArray|null
     {
         $arrays = [];
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            $parts = $atomic_type instanceof TTemplateParam
-                ? CastAnalyzer::getTemplateBoundAtomics($atomic_type)
-                : [$atomic_type];
+        $atomic_types = $type->getAtomicTypes();
+        while ($atomic_types) {
+            $atomic_type = array_shift($atomic_types);
 
-            foreach ($parts as $part) {
-                if ($part instanceof TArray || $part instanceof TKeyedArray) {
-                    $arrays[] = $part;
-                } elseif ($part instanceof TClassStringMap
-                    || $part instanceof TIterable
-                    || $part instanceof TCallable
-                    || $part instanceof TMixed
-                    || $part instanceof TTemplateParam
-                ) {
-                    return null;
-                }
+            if ($atomic_type instanceof TTemplateParam) {
+                $atomic_types = [...$atomic_types, ...CastAnalyzer::getTemplateBoundAtomics($atomic_type)];
+            } elseif ($atomic_type instanceof TArray || $atomic_type instanceof TKeyedArray) {
+                $arrays[] = $atomic_type;
+            } elseif (!$atomic_type instanceof TNull
+                && !$atomic_type instanceof Scalar
+                && !$atomic_type instanceof TNamedObject
+                && !$atomic_type instanceof TObject
+                && !$atomic_type instanceof TResource
+            ) {
+                return null;
             }
         }
 

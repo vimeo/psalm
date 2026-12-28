@@ -9460,17 +9460,25 @@ final class ArrayFunctionCallTest extends TestCase
                 'code' => '<?php
                     /**
                      * @template T of array{Load: int}
+                     * @template U of T
+                     * @template V of array{A: array{X: int}}
                      * @param T $a
                      * @param T|array{Total: int} $b
                      * @param T|null $c
+                     * @param U $d
+                     * @param value-of<V>|array{load: int} $e
                      */
-                    function f($a, $b, $c): void {
+                    function f($a, $b, $c, $d, $e): void {
                         $a = array_change_key_case($a);
                         $b = array_change_key_case($b);
                         $c = array_change_key_case($c);
+                        $d = array_change_key_case($d);
+                        $e = array_change_key_case($e);
                         /** @psalm-check-type-exact $a = array{load: int} */
                         /** @psalm-check-type-exact $b = array{load: int}|array{total: int} */
                         /** @psalm-check-type-exact $c = array{load: int} */
+                        /** @psalm-check-type-exact $d = array{load: int} */
+                        /** @psalm-check-type-exact $e = non-empty-array<"load", int> */
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyNullArgument', 'UnusedVariable'],
