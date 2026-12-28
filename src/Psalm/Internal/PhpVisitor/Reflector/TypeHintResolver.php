@@ -14,7 +14,7 @@ use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
-use Psalm\Internal\Provider\StatementsProvider;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\ParseError;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
@@ -74,13 +74,6 @@ final class TypeHintResolver
         }
 
         return $keys;
-    }
-
-    public static function getPhpVersionIdOfHints(Codebase $codebase, string $file_path): int
-    {
-        return $codebase->register_stub_files && $codebase->scanner->isStubFile($file_path)
-            ? StatementsProvider::getPhpVersionIdOfStubs($codebase->analysis_php_version_id)
-            : $codebase->analysis_php_version_id;
     }
 
     /**
@@ -199,7 +192,7 @@ final class TypeHintResolver
                 }
             }
 
-            if ($extra_types) {
+            if ($extra_types !== []) {
                 $first_type = $first_type->setIntersectionTypes([...$first_type->extra_types, ...$extra_types]);
             }
 
@@ -275,7 +268,7 @@ final class TypeHintResolver
     {
         $docblock_type = self::markNativeParts($signature_type, $docblock_type);
 
-        if ($signature_type->isNullable() && !$docblock_type->isNullable()) {
+        if ($signature_type->isNullable() && !UnionTypeComparator::allowsNull($docblock_type)) {
             return $docblock_type->getBuilder()->addType(new TNull())->freeze();
         }
 

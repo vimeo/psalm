@@ -26,14 +26,14 @@ use function substr;
  * @template TResult
  * @implements Task<int, void, string>
  */
-final class ChunkedResultTask implements Task
+final readonly class ChunkedResultTask implements Task
 {
     private const CHUNK_SIZE = 1 << 20;
 
     /**
      * @param Task<TResult, void, void> $task
      */
-    public function __construct(private readonly Task $task)
+    public function __construct(private Task $task)
     {
     }
 

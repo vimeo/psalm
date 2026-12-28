@@ -27,6 +27,7 @@ use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\UndefinedTrait;
@@ -48,6 +49,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Union;
 use UnitEnum;
@@ -122,6 +124,7 @@ final class Populator
         private readonly ClassLikes $classlikes,
         private readonly FileReferenceProvider $file_reference_provider,
         private readonly Progress $progress,
+        private readonly TypeTemplateLowerBounds $type_template_lower_bounds,
     ) {
     }
 
@@ -195,6 +198,8 @@ final class Populator
         foreach ($all_file_storage as $file_storage) {
             $this->populateFileStorage($file_storage);
         }
+
+        $this->type_template_lower_bounds->rebuild();
 
         Perf\Collector::step('populate.dependents');
 
@@ -1144,9 +1149,13 @@ final class Populator
 
         $dependent_classlikes[$fq_classlike_name_lc] = true;
 
-        // a storage populated again still holds the `@method`s it inherited the last time
+        // a storage populated again still holds the `@method`s, method ids and template bindings it inherited the
+        // last time
         self::removeInheritedPseudoMethods($storage);
+        self::removeInheritedMethodIds($storage);
+        $storage->template_extended_params = null;
         MethodSignatureInheritor::reset($storage);
+        self::removePseudoMethodsShadowedByStub($storage);
         $this->resolveAliasesOfTemplatedParents($storage);
         $this->populated_storages[$fq_classlike_name_lc] = $storage;
 
@@ -1226,14 +1235,15 @@ final class Populator
             }
         }
 
-        // once every parent is in, so that a method the interface declares or gets from one of them wins over the
-        // `@method` of another, which doesn't have that method
+        // once every parent is in: a method the interface declares wins over the `@method` of any of them, one it
+        // inherits only over the `@method` of a parent that doesn't have that method
         foreach ($parent_interface_storages as $parent_interface_storage) {
             self::inheritPseudoMethods(
                 $storage,
                 $parent_interface_storage,
-                static fn(string $method_name): bool => isset($storage->declaring_method_ids[$method_name])
-                    && !isset($parent_interface_storage->declaring_method_ids[$method_name]),
+                static fn(string $method_name): bool => isset($storage->methods[$method_name])
+                    || (isset($storage->declaring_method_ids[$method_name])
+                        && !isset($parent_interface_storage->declaring_method_ids[$method_name])),
             );
         }
 
@@ -1721,6 +1731,17 @@ final class Populator
         $this->inheritMethodsFromParent($storage, $trait_storage);
         $this->inheritPropertiesFromParent($storage, $trait_storage);
 
+        $constructor_id = $storage->declaring_method_ids['__construct'] ?? null;
+
+        // the class has the final constructor of the trait as if it declared it
+        if ($constructor_id !== null
+            && !isset($storage->methods['__construct'])
+            && $storage_provider->get($constructor_id->fq_class_name)
+                ->methods[$constructor_id->method_name]->final
+        ) {
+            $storage->preserve_constructor_signature = true;
+        }
+
         // the visibility a trait gives to the methods it uses from another one, unless the class changes it again,
         // declares the method itself or uses the one of another trait for it
         $trait_name_lc = strtolower($trait_storage->name);
@@ -1767,7 +1788,7 @@ final class Populator
      * @param array<string, array<string, Union>> $parent_extended_params
      * @psalm-external-mutation-free
      */
-    private static function extendType(
+    private function extendType(
         Union $type,
         ClassLikeStorage $storage,
         array $parent_extended_params = [],
@@ -1775,7 +1796,7 @@ final class Populator
         $extended_types = [];
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateParam) {
+            if ($atomic_type instanceof TTemplateParam || $atomic_type instanceof TTemplateParamClass) {
                 $referenced_type
                     = $storage->template_extended_params[$atomic_type->defining_class][$atomic_type->param_name]
                         ?? null;
@@ -1785,14 +1806,30 @@ final class Populator
                 if ($referenced_type === null
                     && isset($parent_extended_params[$atomic_type->defining_class][$atomic_type->param_name])
                 ) {
-                    $referenced_type = self::extendType(
+                    $referenced_type = $this->extendType(
                         $parent_extended_params[$atomic_type->defining_class][$atomic_type->param_name],
                         $storage,
                         $parent_extended_params,
                     );
                 }
 
-                if ($referenced_type) {
+                if ($referenced_type === null) {
+                    $extended_types[] = $atomic_type;
+                } elseif ($atomic_type instanceof TTemplateParamClass) {
+                    if ($referenced_type->hasTypeAlias()) {
+                        $referenced_type = $this->resolveTypeAliases($referenced_type) ?? $referenced_type;
+                    }
+
+                    $types = $referenced_type->getAtomicTypes();
+                    $class_strings = TypeLocalizer::getClassStringsOf($types, $atomic_type);
+
+                    // A deferred type such as a conditional must not silently drop out of a union.
+                    if (count($class_strings) === count($types)) {
+                        $extended_types = [...$extended_types, ...$class_strings];
+                    } else {
+                        $extended_types[] = $atomic_type;
+                    }
+                } else {
                     // what the template is intersected with may name templates of another parent too
                     $extends = $atomic_type->extra_types === []
                         ? []
@@ -1803,14 +1840,13 @@ final class Populator
                             $extended_types[] = Methods::intersectWithMembersOf(
                                 $atomic_type,
                                 $atomic_referenced_type,
+                                $referenced_type,
                                 $extends,
                             );
                         } else {
                             $extended_types[] = $atomic_type;
                         }
                     }
-                } else {
-                    $extended_types[] = $atomic_type;
                 }
             } else {
                 // a template of a class in between nested in a composed argument (`@extends Base<Box<TModel>>`)
@@ -2035,6 +2071,24 @@ final class Populator
         return $visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC;
     }
 
+    /**
+     * A stub may since have declared the method in a nearer ancestor than the one it was inherited from
+     */
+    private static function removeInheritedMethodIds(ClassLikeStorage $storage): void
+    {
+        foreach ($storage->inherited_method_sources as $method_name => $_) {
+            if (!isset($storage->methods[$method_name])) {
+                unset(
+                    $storage->declaring_method_ids[$method_name],
+                    $storage->appearing_method_ids[$method_name],
+                    $storage->inheritable_method_ids[$method_name],
+                );
+            }
+        }
+
+        $storage->inherited_method_sources = [];
+    }
+
     private static function removeInheritedPseudoMethods(ClassLikeStorage $storage): void
     {
         $fq_class_name_lc = strtolower($storage->name);
@@ -2053,6 +2107,48 @@ final class Populator
                 );
             }
         }
+    }
+
+    /**
+     * A stub refines the class it declares: a public method the stub declares replaces the `@method` of the same name
+     * that another declaration of the class has, like a method of the stub replaces the method of that declaration.
+     * The `@method` of the stub itself keeps winning over the method it declares alongside, as in any other class.
+     */
+    private static function removePseudoMethodsShadowedByStub(ClassLikeStorage $storage): void
+    {
+        foreach ($storage->pseudo_methods as $method_name => $pseudo_method) {
+            if (self::isShadowedByStubMethod($storage, $method_name, $pseudo_method)) {
+                unset($storage->pseudo_methods[$method_name], $storage->declaring_pseudo_method_ids[$method_name]);
+            }
+        }
+
+        foreach ($storage->pseudo_static_methods as $method_name => $pseudo_method) {
+            if (self::isShadowedByStubMethod($storage, $method_name, $pseudo_method)) {
+                unset(
+                    $storage->pseudo_static_methods[$method_name],
+                    $storage->declaring_pseudo_static_method_ids[$method_name],
+                );
+            }
+        }
+    }
+
+    /**
+     * Static and instance methods are not told apart: a public method of the class can't be reached through `__call`
+     * or `__callStatic`, whichever of them the `@method` says.
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isShadowedByStubMethod(
+        ClassLikeStorage $storage,
+        string $method_name,
+        MethodStorage $pseudo_method,
+    ): bool {
+        $method = $storage->methods[$method_name] ?? null;
+
+        return $method !== null
+            && $method->stubbed
+            && !$pseudo_method->stubbed
+            && $method->visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC;
     }
 
     /**
@@ -2242,11 +2338,11 @@ final class Populator
             $storage->declaring_yield_fqcn = $parent_storage->declaring_yield_fqcn ?? $parent_storage->name;
         }
         if ($parent_storage->template_types) {
-            $storage->template_extended_params[$parent_storage->name] = [];
-
             $parent_name_lc = strtolower($parent_storage->name);
 
             if (isset($storage->template_extended_offsets[$parent_name_lc])) {
+                $storage->template_extended_params[$parent_storage->name] = [];
+
                 // the generic types written in the arguments get the defaults they leave out, as in any other use
                 $written_params = [];
 
@@ -2292,7 +2388,7 @@ final class Populator
                 if ($parent_storage->template_extended_params) {
                     foreach ($parent_storage->template_extended_params as $t_storage_class => $type_map) {
                         foreach ($type_map as $i => $type) {
-                            $storage->template_extended_params[$t_storage_class][$i] = self::extendType(
+                            $storage->template_extended_params[$t_storage_class][$i] = $this->extendType(
                                 $type,
                                 $storage,
                                 $parent_storage->template_extended_params,
@@ -2301,18 +2397,53 @@ final class Populator
                     }
                 }
             } else {
+                $storage->template_extended_params ??= [];
+
                 // templates with a default are bound to it, others to their bound
                 foreach (TemplateDefaults::bindOmitted($parent_storage, [], true) as $template_name => $type) {
                     $storage->template_extended_params[$parent_storage->name][$template_name]
-                        = $type->setProperties(['from_docblock' => false]);
+                        ??= $type->setProperties(['from_docblock' => false]);
                 }
 
-                if ($from_direct_parent) {
-                    if ($parent_storage->template_extended_params) {
-                        $storage->template_extended_params = array_merge(
-                            $storage->template_extended_params,
-                            $parent_storage->template_extended_params,
-                        );
+                $parent_extended_params = $parent_storage->template_extended_params ?? [];
+
+                foreach ($parent_extended_params as $t_storage_class => $type_map) {
+                    $needs_omitted_argument = false;
+                    $named_templates = [];
+
+                    foreach ($type_map as $template_name => $type) {
+                        $template_collector = new TemplateTypeCollector(with_derived: true);
+                        $template_collector->traverse($type);
+                        $named_templates[$template_name] = $template_collector->getTemplateTypes();
+
+                        foreach ($named_templates[$template_name] as $template) {
+                            if ($template->defining_class !== $parent_storage->name
+                                || !isset($parent_storage->template_defaults[$template->param_name])
+                            ) {
+                                $needs_omitted_argument = true;
+                            }
+                        }
+                    }
+
+                    // nothing is known of these templates, but the methods a class inherits name those of its parent
+                    if ($needs_omitted_argument && !$from_direct_parent) {
+                        continue;
+                    }
+
+                    foreach ($type_map as $template_name => $type) {
+                        $bound_type = $storage->template_extended_params[$t_storage_class][$template_name] ?? null;
+
+                        // what the class or another ancestor wrote wins
+                        if ($bound_type !== null && $bound_type->from_docblock) {
+                            continue;
+                        }
+
+                        $storage->template_extended_params[$t_storage_class][$template_name] = ($needs_omitted_argument
+                            ? $type
+                            : self::extendType($type, $storage, $parent_extended_params)
+                        )->setProperties([
+                            'from_docblock' => $type->from_docblock && $named_templates[$template_name] === [],
+                        ]);
                     }
                 }
             }
@@ -2402,10 +2533,67 @@ final class Populator
             $dependent_classlikes,
         );
 
+        if ($storage->abstract) {
+            $this->inheritPropertiesFromInterface($storage, $implemented_interface_storage);
+        }
+
         $storage->class_implements = [
             ...$storage->class_implements,
             ...$implemented_interface_storage->parent_interfaces,
         ];
+    }
+
+    /**
+     * An abstract class has the properties of its interfaces that it doesn't declare or inherit. An interface wins
+     * over those it extends, and otherwise the first one with a get hook does. They don't count as overridden:
+     * ClassAnalyzer checks a property against the interfaces of the class.
+     */
+    private function inheritPropertiesFromInterface(
+        ClassLikeStorage $storage,
+        ClassLikeStorage $interface_storage,
+    ): void {
+        foreach ($interface_storage->declaring_property_ids as $property_name => $declaring_interface) {
+            $known_declaring_class = $storage->declaring_property_ids[$property_name] ?? null;
+
+            if ($known_declaring_class !== null
+                && !isset($interface_storage->parent_interfaces[strtolower($known_declaring_class)])
+                && !$this->addsGetHook($property_name, $declaring_interface, $known_declaring_class)
+            ) {
+                continue;
+            }
+
+            $storage->declaring_property_ids[$property_name] = $declaring_interface;
+            $storage->appearing_property_ids[$property_name] = $declaring_interface . '::$' . $property_name;
+        }
+    }
+
+    /**
+     * Whether the interface has a get hook for the property, which the other interface doesn't have
+     *
+     * @psalm-capabilities read-props
+     */
+    private function addsGetHook(string $property_name, string $interface, string $other_class): bool
+    {
+        return $this->classlike_storage_provider->has($other_class)
+            && $this->classlike_storage_provider->get($other_class)->is_interface
+            && !$this->hasGetHook($property_name, $other_class)
+            && $this->hasGetHook($property_name, $interface);
+    }
+
+    /**
+     * Whether the interface declares a get hook for the property or inherits one
+     *
+     * @psalm-capabilities read-props
+     */
+    private function hasGetHook(string $property_name, string $interface): bool
+    {
+        foreach ([$interface, ...$this->classlike_storage_provider->get($interface)->parent_interfaces] as $name) {
+            if (($this->classlikes->getStorageFor($name)->properties[$property_name] ?? null)?->hook_get !== null) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -2781,7 +2969,11 @@ final class Populator
                         ?? $declaring_method_storage?->visibility;
 
                     if (($declaring_method_storage === null
-                            || $declaring_visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE)
+                            || $declaring_visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                            // a final constructor cannot be overridden even when it is private, unlike other methods
+                            || ($method_name_lc === '__construct'
+                                && $declaring_method_storage->final
+                                && !$declaring_method_storage->final_from_docblock))
                         && !(isset($storage->methods[$method_name_lc])
                             && self::isNativeMethodOfLaterVersion($declaring_class_storage, $declaring_method_id))
                     ) {
@@ -2851,6 +3043,28 @@ final class Populator
             && $declaring_storage->properties[$property_name]->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
     }
 
+    /**
+     * Whether the class would only get the property of an interface from its abstract parent: a concrete class has to
+     * declare it
+     *
+     * @psalm-capabilities read-props
+     */
+    private function isUnimplementedInterfaceProperty(
+        ClassLikeStorage $storage,
+        ClassLikeStorage $parent_storage,
+        string $property_name,
+    ): bool {
+        if ($storage->abstract || !$parent_storage->abstract) {
+            return false;
+        }
+
+        $declaring_class = $parent_storage->declaring_property_ids[$property_name] ?? null;
+
+        return $declaring_class !== null
+            && $this->classlike_storage_provider->has($declaring_class)
+            && $this->classlike_storage_provider->get($declaring_class)->is_interface;
+    }
+
     private function inheritPropertiesFromParent(
         ClassLikeStorage $storage,
         ClassLikeStorage $parent_storage,
@@ -2861,7 +3075,9 @@ final class Populator
 
         // register where they appear (can never be in a trait)
         foreach ($parent_storage->appearing_property_ids as $property_name => $appearing_property_id) {
-            if (isset($storage->appearing_property_ids[$property_name])) {
+            if (isset($storage->appearing_property_ids[$property_name])
+                || $this->isUnimplementedInterfaceProperty($storage, $parent_storage, $property_name)
+            ) {
                 continue;
             }
 
@@ -2877,7 +3093,9 @@ final class Populator
 
         // register where they're declared
         foreach ($parent_storage->declaring_property_ids as $property_name => $declaring_property_class) {
-            if (isset($storage->declaring_property_ids[$property_name])) {
+            if (isset($storage->declaring_property_ids[$property_name])
+                || $this->isUnimplementedInterfaceProperty($storage, $parent_storage, $property_name)
+            ) {
                 continue;
             }
 

@@ -23,7 +23,7 @@ use function getcwd;
 use function ksort;
 use function preg_quote;
 use function sort;
-use function strpos;
+use function str_contains;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -44,10 +44,10 @@ final class UnusedCodeTest extends TestCase
      * @param array<string> $ignored_issues
      */
     #[DataProvider('providerValidCodeParse')]
-    public function testValidCode(string $code, array $ignored_issues = []): void
+    public function testValidCode(string $code, array $ignored_issues = [], string $php_version = '8.0'): void
     {
         $test_name = $this->getTestName();
-        if (strpos($test_name, 'SKIPPED-') !== false) {
+        if (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
@@ -58,7 +58,7 @@ final class UnusedCodeTest extends TestCase
             $code,
         );
 
-        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
 
         foreach ($ignored_issues as $error_level) {
             $this->project_analyzer->getCodebase()->config->setCustomErrorLevel($error_level, Config::REPORT_SUPPRESS);
@@ -81,7 +81,7 @@ final class UnusedCodeTest extends TestCase
         array $error_levels = [],
         ?string $php_version = null,
     ): void {
-        if (strpos($this->getTestName(), 'SKIPPED-') !== false) {
+        if (str_contains($this->getTestName(), 'SKIPPED-')) {
             $this->markTestSkipped();
         }
 
@@ -282,6 +282,108 @@ final class UnusedCodeTest extends TestCase
         }
 
         $this->assertSame(['3:15-17 $b', '7:16-18 $c', '11:15-17 $d'], $issues);
+    }
+
+    public function testExpressionsWithoutEffectAreReportedUnused(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Text {
+                    public string $value = "";
+
+                    public function __toString(): string {
+                        return $this->value;
+                    }
+                }
+
+                /**
+                 * @param ArrayAccess<string, int> $access
+                 * @param array<string, int> $map
+                 * @param list<Text> $texts
+                 */
+                function f(
+                    Text $text,
+                    array $texts,
+                    ?Text $maybe_text,
+                    ArrayAccess $access,
+                    array $map,
+                    string $s,
+                    int $i,
+                    bool $b,
+                    mixed $m,
+                ): void {
+                    $text . "!";
+                    $text == "a";
+                    $texts == ["a"];
+                    "{$text}";
+                    $access["k"];
+                    isset($access["k"]);
+                    $m + 1;
+                    @$s;
+                    $b or die();
+                    $b || throw new Exception();
+                    $text->value;
+                    $i++;
+                    (int) $s;
+                    fn(): int => 1;
+                    $b && $i + 1;
+
+                    $s;
+                    $map["k"];
+                    $s[0];
+                    $i + 1;
+                    -$i;
+                    $s === "a";
+                    $maybe_text ?? $text;
+                    $b ? $text : null;
+                    $text instanceof Text;
+                    [$i, "k" => $s];
+                    isset($map["k"]);
+                    empty($s);
+                    !$text;
+                    Text::class;
+                    PHP_EOL;
+                }
+
+                $x = 1;
+                $x;',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'UnusedExpression') {
+                $issues[] = $issue->selected_text;
+            }
+        }
+
+        $this->assertSame(
+            [
+                '$b && $i + 1',
+                '$s',
+                '$map["k"]',
+                '$s[0]',
+                '$i + 1',
+                '-$i',
+                '$s === "a"',
+                '$maybe_text ?? $text',
+                '$b ? $text : null',
+                '$text instanceof Text',
+                '[$i, "k" => $s]',
+                'isset($map["k"])',
+                'empty($s)',
+                '!$text',
+                'Text::class',
+                'PHP_EOL',
+                '$x',
+            ],
+            $issues,
+        );
     }
 
     public function testSeesClassesUsedAfterUnevaluatedCodeIssue(): void
@@ -1765,7 +1867,7 @@ final class UnusedCodeTest extends TestCase
     }
 
     /**
-     * @return array<string, array{code:string, ignored_issues?: list<string>}>
+     * @return array<string, array{code:string, ignored_issues?: list<string>, php_version?: string}>
      * @psalm-pure
      */
     public static function providerValidCodeParse(): array
@@ -2018,6 +2120,7 @@ final class UnusedCodeTest extends TestCase
                         echo $callable !== null ? "set" : "unset";
                     }',
                 'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.1',
             ],
             'classExistsGuardedStaticCallUsesItsArguments' => [
                 'code' => '<?php
@@ -2904,6 +3007,65 @@ final class UnusedCodeTest extends TestCase
 
                     takesUnion([C::class, "foo"]);',
             ],
+            'returnValueOfAMethodNamedByACallableIsUsed' => [
+                'code' => '<?php
+                    final class A {
+                        public static function toMixed(): string { return "a"; }
+                        public static function echoed(): string { return "b"; }
+                        public function onObject(): string { return "c"; }
+                        public static function asString(): string { return "d"; }
+                        public static function stored(): string { return "e"; }
+
+                        public function register(): void {
+                            route([$this, "hidden"]);
+                        }
+
+                        private function hidden(): string { return "f"; }
+                    }
+
+                    interface Worker {
+                        public function work(): string;
+                    }
+
+                    final class Job implements Worker {
+                        public function work(): string { return "g"; }
+                    }
+
+                    /** @param mixed $action */
+                    function route($action): void { echo gettype($action); }
+
+                    /** @param callable(): string $action */
+                    function run(callable $action): void { echo $action(); }
+
+                    function dispatch(Worker $worker): void { route([$worker, "work"]); }
+
+                    route([A::class, "toMixed"]);
+                    run([A::class, "echoed"]);
+                    route([new A, "onObject"]);
+                    route("A::asString");
+                    $callable = [A::class, "stored"];
+                    route($callable);
+                    (new A)->register();
+                    dispatch(new Job);',
+            ],
+            'methodNamedAsTheHandlerOfAnXmlParserIsUsed' => [
+                'code' => '<?php
+                    final class Reader {
+                        public function parse(string $xml): void {
+                            $parser = xml_parser_create();
+                            xml_set_object($parser, $this);
+                            xml_set_element_handler($parser, "onStart", "onEnd");
+                            xml_parse($parser, $xml);
+                        }
+
+                        public function onStart(XMLParser $_parser, string $name): void { echo $name; }
+                        private function onEnd(XMLParser $_parser, string $name): void { echo $name; }
+                    }
+
+                    (new Reader())->parse("<a/>");',
+                'ignored_issues' => ['DeprecatedFunction'],
+                'php_version' => '8.3',
+            ],
             'plainArrayForArrayOrCallableParam' => [
                 'code' => '<?php
                     /** @param array|callable $c */
@@ -3534,6 +3696,129 @@ final class UnusedCodeTest extends TestCase
                     }
 
                     echo make(Impl::class);',
+            ],
+            'usedConstructorsInstantiatedFromTheClassStringOfAParentWithoutOne' => [
+                'code' => '<?php
+                    interface Task {
+                        public function run(): string;
+                    }
+
+                    abstract class Shape {
+                        abstract public function area(): float;
+                    }
+
+                    final class Name {
+                        public function __construct(public string $name) {}
+                    }
+
+                    final class Greet implements Task {
+                        private Name $name;
+
+                        public function __construct(string $name) {
+                            $this->name = new Name($name);
+                        }
+
+                        public function run(): string {
+                            return "hello " . $this->name->name;
+                        }
+                    }
+
+                    final class Square extends Shape {
+                        public function __construct(private float $side) {}
+
+                        public function area(): float {
+                            return $this->side ** 2;
+                        }
+                    }
+
+                    /** @param class-string<Task> $task */
+                    function run(string $task): string {
+                        return (new $task("you"))->run();
+                    }
+
+                    /** @param class-string<Shape> $shape */
+                    function area(string $shape): float {
+                        return (new $shape(2.0))->area();
+                    }
+
+                    echo run(Greet::class), area(Square::class);',
+                'ignored_issues' => ['UnsafeInstantiation'],
+            ],
+            'usedConstructorInstantiatedFromTheClassStringOfAParentWithAConstructor' => [
+                'code' => '<?php
+                    abstract class Shape {
+                        public function __construct(protected float $size) {}
+
+                        abstract public function area(): float;
+                    }
+
+                    final class Square extends Shape {
+                        public function __construct(private float $side) {
+                            parent::__construct($side);
+                        }
+
+                        public function area(): float {
+                            return $this->side ** 2 + $this->size;
+                        }
+                    }
+
+                    /** @param class-string<Shape> $shape */
+                    function area(string $shape): float {
+                        return (new $shape(2.0))->area();
+                    }
+
+                    echo area(Square::class);',
+                'ignored_issues' => ['UnsafeInstantiation'],
+            ],
+            'usedConstructorInstantiatedByNewStaticInAParentWithAConstructor' => [
+                'code' => '<?php
+                    abstract class Shape {
+                        public function __construct(protected float $size) {}
+
+                        public static function make(): static {
+                            return new static(2.0);
+                        }
+
+                        abstract public function area(): float;
+                    }
+
+                    final class Square extends Shape {
+                        public function __construct(private float $side) {
+                            parent::__construct($side);
+                        }
+
+                        public function area(): float {
+                            return $this->side ** 2 + $this->size;
+                        }
+                    }
+
+                    echo Square::make()->area();',
+                'ignored_issues' => ['UnsafeInstantiation'],
+            ],
+            'usedConstructorInstantiatedByNewStaticInAParentWithoutOne' => [
+                'code' => '<?php
+                    trait Makes {
+                        public static function make(): static {
+                            return new static();
+                        }
+                    }
+
+                    abstract class Shape {
+                        use Makes;
+
+                        abstract public function area(): float;
+                    }
+
+                    final class Square extends Shape {
+                        public function __construct(private float $side = 2.0) {}
+
+                        public function area(): float {
+                            return $this->side ** 2;
+                        }
+                    }
+
+                    echo Square::make()->area();',
+                'ignored_issues' => ['UnsafeInstantiation'],
             ],
             'usedConstructorInstantiatedFromUnionOfClassStrings' => [
                 'code' => '<?php
@@ -4501,6 +4786,8 @@ final class UnusedCodeTest extends TestCase
 
                     $make = Factory::make(...);
                     echo $make("x");',
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'callStaticReachedByPseudoStaticFirstClassCallableIsUsed' => [
                 'code' => '<?php
@@ -4516,6 +4803,8 @@ final class UnusedCodeTest extends TestCase
 
                     $make = Factory::make(...);
                     echo $make("x");',
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'callStaticReachedByLiteralNameFirstClassCallableIsUsed' => [
                 'code' => '<?php
@@ -4530,6 +4819,8 @@ final class UnusedCodeTest extends TestCase
                     $name = "make";
                     $make = Factory::$name(...);
                     $make("x");',
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'callStaticReachedByPrivateAndProtectedMethodCallsFromOutsideIsUsed' => [
                 'code' => '<?php
@@ -4636,6 +4927,8 @@ final class UnusedCodeTest extends TestCase
 
                     Factory::run();
                     (new Factory())->other();',
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'callStaticReachedFromParentInstanceMethodWherePossiblyNotInstanceIsUsed' => [
                 'code' => '<?php
@@ -4944,6 +5237,8 @@ final class UnusedCodeTest extends TestCase
 
                     $foo = new Foo(" foo ");
                     echo $foo->foo;',
+                'ignored_issues' => [],
+                'php_version' => '8.4',
             ],
             'privateMethodOnlyCalledFromPropertyHook' => [
                 'code' => '<?php
@@ -4954,6 +5249,8 @@ final class UnusedCodeTest extends TestCase
                         private function compute(): string { return "a"; }
                     }
                     echo (new Foo())->name;',
+                'ignored_issues' => [],
+                'php_version' => '8.4',
             ],
             'returnValueOfAnInheritedMethodIsUsedThroughTheChild' => [
                 'code' => '<?php
@@ -5019,6 +5316,118 @@ final class UnusedCodeTest extends TestCase
 
                     read();',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+            ],
+            'unusedConstructorOfAClassWhoseParentIsInstantiatedByName' => [
+                'code' => '<?php
+                    class Shape {}
+
+                    final class Square extends Shape {
+                        public function __construct(public float $side) {}
+                    }
+
+                    interface Task {}
+
+                    /** @param class-string<Task> $task */
+                    function run(string $task): string {
+                        return (new $task())::class;
+                    }
+
+                    function area(Square $square): float {
+                        return $square->side;
+                    }
+
+                    /** @var class-string<Task> $task */
+                    $task = $_ENV["task"];
+                    /** @var Square $square */
+                    $square = unserialize("");
+
+                    echo (new Shape())::class, run($task), area($square);',
+                'error_message' => 'Cannot find any calls to method Square::__construct',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'unusedConstructorOfAClassWhoseParentWithAConstructorIsInstantiatedByName' => [
+                'code' => '<?php
+                    class Shape {
+                        public function __construct(public float $size) {}
+
+                        public static function unit(): self {
+                            return new self(1.0);
+                        }
+                    }
+
+                    final class Square extends Shape {
+                        public function __construct(public float $side) {
+                            parent::__construct($side);
+                        }
+                    }
+
+                    function area(Square $square): float {
+                        return $square->side;
+                    }
+
+                    /** @var Square $square */
+                    $square = unserialize("");
+
+                    echo (new Shape(2.0))->size, Shape::unit()->size, area($square);',
+                'error_message' => 'Cannot find any calls to method Square::__construct',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'unusedConstructorOfAClassWhoseSiblingIsInstantiatedByNewStatic' => [
+                'code' => '<?php
+                    abstract class Shape {}
+
+                    /** @api */
+                    class Circle extends Shape {
+                        public function __construct(public float $radius) {}
+
+                        public static function make(): static {
+                            return new static(2.0);
+                        }
+                    }
+
+                    final class Square extends Shape {
+                        public function __construct(public float $side) {}
+                    }
+
+                    /** @var Square $square */
+                    $square = unserialize("");
+
+                    echo Circle::make()->radius, $square->side;',
+                'error_message' => 'Cannot find any calls to method Square::__construct',
+                'error_levels' => ['UnsafeInstantiation'],
+                'php_version' => '8.0',
+            ],
+            'unusedConstructorWhenOnlyThatOfASiblingIsCalled' => [
+                'code' => '<?php
+                    interface Task {}
+
+                    final class Greet implements Task {
+                        public function __construct() {
+                            echo "hello";
+                        }
+                    }
+
+                    final class Leave implements Task {
+                        public function __construct() {
+                            echo "bye";
+                        }
+                    }
+
+                    echo (new Greet())::class, Leave::class;',
+                'error_message' => 'Cannot find any calls to method Leave::__construct',
+            ],
+            'unusedConstructorOfAChildOfAnInternalClass' => [
+                'code' => '<?php
+                    final class Leave extends stdClass {
+                        public function __construct() {
+                            echo "bye";
+                        }
+                    }
+
+                    echo Leave::class;',
+                'error_message' => 'Cannot find any calls to method Leave::__construct',
             ],
             'unusedPrivateConstructorWithABody' => [ // #10075
                 'code' => '<?php
@@ -5226,6 +5635,8 @@ final class UnusedCodeTest extends TestCase
                 'code' => '<?php
                     $callable = Nope::stat(...);',
                 'error_message' => 'UndefinedClass',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'classExistsGuardedStaticCallAnalysesItsArguments' => [
                 'code' => '<?php
@@ -5892,6 +6303,14 @@ final class UnusedCodeTest extends TestCase
                     strlen("goodbye");',
                 'error_message' => 'UnusedFunctionCall',
             ],
+            'unusedExpression' => [
+                'code' => '<?php
+                    function f(int $a, int $b): bool {
+                        $a + $b;
+                        return $a > $b;
+                    }',
+                'error_message' => 'UnusedExpression - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - The expression has no effect, its result is not used',
+            ],
             'unusedFunctionCallWithAClosureCapturingByValue' => [
                 'code' => '<?php
                     $min = rand(0, 5);
@@ -6219,6 +6638,38 @@ final class UnusedCodeTest extends TestCase
                     $query->active();',
                 'error_message' => 'PossiblyUnusedReturnValue',
             ],
+            'returnValueDiscardedNextToAMethodNamedByACallableIsUnused' => [
+                'code' => '<?php
+                    final class A {
+                        public function passed(): string { return "a"; }
+                        public function discarded(): string { return "b"; }
+                    }
+
+                    /** @param mixed $action */
+                    function route($action): void { echo gettype($action); }
+
+                    route([new A, "passed"]);
+                    (new A)->discarded();',
+                'error_message' => 'PossiblyUnusedReturnValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:',
+            ],
+            'returnValueOfAPrivateMethodDiscardedNextToAMethodNamedByACallableIsUnused' => [
+                'code' => '<?php
+                    final class A {
+                        public function register(): void {
+                            route([$this, "passed"]);
+                            $this->discarded();
+                        }
+
+                        private function passed(): string { return "a"; }
+                        private function discarded(): string { return "b"; }
+                    }
+
+                    /** @param mixed $action */
+                    function route($action): void { echo gettype($action); }
+
+                    (new A)->register();',
+                'error_message' => 'UnusedReturnValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:',
+            ],
             'unusedInterfaceReturnValue' => [
                 'code' => '<?php
                     interface I {
@@ -6531,6 +6982,8 @@ final class UnusedCodeTest extends TestCase
                     $make = (new Child())->run();
                     $make("x");',
                 'error_message' => 'Cannot find any calls to method Base::__callStatic',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'callStaticNotReachedByNarrowedThisInParentInstanceMethodWithCall' => [
                 'code' => '<?php
@@ -6583,6 +7036,8 @@ final class UnusedCodeTest extends TestCase
 
                     (new Factory())->run();',
                 'error_message' => 'Cannot find any calls to method Factory::__callStatic',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'suppressOnTheConstructorDoesNotCoverADeclaredProperty' => [
                 'code' => '<?php

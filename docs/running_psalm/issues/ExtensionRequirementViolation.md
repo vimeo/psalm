@@ -1,6 +1,6 @@
 # ExtensionRequirementViolation
 
-Emitted when a using class of a trait does not extend the class specified using `@psalm-require-extends`.
+Emitted when a class using a trait, or implementing an interface, does not extend the class its `@psalm-require-extends` names.
 
 ```php
 <?php
@@ -12,9 +12,16 @@ class A { }
  */
 trait T { }
 
+/**
+ * @psalm-require-extends A
+ */
+interface I { }
+
 class B {
-  // ExtensionRequirementViolation is emitted, as T requires
-  // the using class B to extend A, which is not the case
-  use T; 
+    use T; // ExtensionRequirementViolation
 }
+
+class C implements I { } // ExtensionRequirementViolation
+
+class D extends A implements I { } // no issue
 ```

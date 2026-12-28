@@ -112,6 +112,7 @@ These issues have very low false-positive rates and indicate definite problems. 
  - [UnresolvableConstant](issues/UnresolvableConstant.md)
  - [UnsupportedPropertyReferenceUsage](issues/UnsupportedPropertyReferenceUsage.md)
  - [UnusedBaselineEntry](issues/UnusedBaselineEntry.md)
+ - [UnusedExpression](issues/UnusedExpression.md)
  - [UnusedFunctionCall](issues/UnusedFunctionCall.md)
  - [UnusedIssueHandlerSuppression](issues/UnusedIssueHandlerSuppression.md)
  - [UnusedMethodCall](issues/UnusedMethodCall.md)
@@ -181,6 +182,7 @@ These issues become info (non-blocking) at level 3 and higher.
  - [MissingPropertyType](issues/MissingPropertyType.md)
  - [MissingReturnType](issues/MissingReturnType.md)
  - [MissingTypeArguments](issues/MissingTypeArguments.md)
+ - [NoValueGivenDocblockType](issues/NoValueGivenDocblockType.md)
  - [NullOperand](issues/NullOperand.md)
  - [PrivateFinalMethod](issues/PrivateFinalMethod.md)
  - [PropertyNotSetInConstructor](issues/PropertyNotSetInConstructor.md)
@@ -284,6 +286,7 @@ These issues become info (non-blocking) at level 5 and higher.
  - [UndefinedMagicMethod](issues/UndefinedMagicMethod.md)
  - [UndefinedMagicPropertyAssignment](issues/UndefinedMagicPropertyAssignment.md)
  - [UndefinedMagicPropertyFetch](issues/UndefinedMagicPropertyFetch.md)
+ - [UnreachableCatch](issues/UnreachableCatch.md)
 
 ## Errors at level 5 and below
 
@@ -324,6 +327,7 @@ These issues become info (non-blocking) at level 7 and higher.
  - [InvalidReturnStatement](issues/InvalidReturnStatement.md)
  - [InvalidReturnType](issues/InvalidReturnType.md)
  - [InvalidTemplateParam](issues/InvalidTemplateParam.md)
+ - [MagicReturnTypeMismatch](issues/MagicReturnTypeMismatch.md)
  - [NullArgument](issues/NullArgument.md)
  - [NullArrayOffset](issues/NullArrayOffset.md)
  - [OverriddenFinalConstant](issues/OverriddenFinalConstant.md)
@@ -363,6 +367,8 @@ These issues become info (non-blocking) at level 8.
 
 These issues are only reported when their corresponding feature is enabled (e.g., `--taint-analysis` for Tainted* issues, `--find-unused-code` for Unused* issues). When enabled, they are always treated as errors.
 
+ - [AssertTypeMismatch](issues/AssertTypeMismatch.md)
+ - [ErrorCommentMismatch](issues/ErrorCommentMismatch.md)
  - [LiteralKeyUnshapedArray](issues/LiteralKeyUnshapedArray.md)
  - [MissingAbstractPureAnnotation](issues/MissingAbstractPureAnnotation.md)
  - [MissingImmutableAnnotation](issues/MissingImmutableAnnotation.md)
@@ -409,6 +415,7 @@ These issues are only reported when their corresponding feature is enabled (e.g.
  - [TaintedUserSecret](issues/TaintedUserSecret.md)
  - [TaintedXpath](issues/TaintedXpath.md)
  - [UncaughtThrowInGlobalScope](issues/UncaughtThrowInGlobalScope.md)
+ - [UncheckedTest](issues/UncheckedTest.md)
  - [UnevaluatedCode](issues/UnevaluatedCode.md)
  - [UnnecessaryVarAnnotation](issues/UnnecessaryVarAnnotation.md)
  - [UnusedClass](issues/UnusedClass.md)

@@ -153,6 +153,10 @@ trait UnionTrait
             $properties['from_docblock'] = true;
         }
 
+        if ($this->kind_from_docblock) {
+            $properties['kind_from_docblock'] = true;
+        }
+
         if ($this->from_calculation) {
             $properties['from_calculation'] = true;
         }
@@ -1837,7 +1841,9 @@ trait UnionTrait
 
         if ($ensure_source_equality
             && ($this->reference_free !== $other_type->reference_free
-                || $this->closure_state !== $other_type->closure_state)
+                || $this->closure_state !== $other_type->closure_state
+                || $this->ignore_nullable_issues !== $other_type->ignore_nullable_issues
+                || $this->ignore_falsable_issues !== $other_type->ignore_falsable_issues)
         ) {
             return false;
         }

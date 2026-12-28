@@ -162,6 +162,14 @@ final class NodeDataProvider implements NodeTypeProvider
     /**
      * @psalm-mutation-free
      */
+    public function isTrialInProgress(): bool
+    {
+        return $this->trial_starts !== [];
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
     public function keepsMixedAssignments(): bool
     {
         return in_array(true, $this->trials_keep_mixed_assignments, true);
@@ -498,7 +506,7 @@ final class NodeDataProvider implements NodeTypeProvider
             $this->logWrite($this->vars_written_by_call, $expr);
         }
 
-        if ($var_ids) {
+        if ($var_ids !== []) {
             $this->vars_written_by_call[$expr] = $var_ids;
         } else {
             unset($this->vars_written_by_call[$expr]);

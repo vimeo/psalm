@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
+use Psalm\Internal\Analyzer\Statements\Expression\SyntaxVersionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CodeUseGraph;
@@ -192,6 +193,7 @@ final class ConstFetchAnalyzer
      * namespace has none of that name. The imports of classes only apply to the first part of a qualified name.
      *
      * @return array{string, ?string}
+     * @psalm-capabilities read-props
      */
     public static function resolveName(PhpParser\Node\Name $name, Aliases $aliases): array
     {
@@ -1240,6 +1242,12 @@ final class ConstFetchAnalyzer
                 $statements_analyzer,
                 $const->name->name,
                 new CodeLocation($statements_analyzer, $const->name),
+            );
+
+            SyntaxVersionAnalyzer::analyzeInitializer(
+                $statements_analyzer,
+                [$const->value],
+                $statements_analyzer->getSuppressedIssues(),
             );
 
             ExpressionAnalyzer::analyze($statements_analyzer, $const->value, $context);

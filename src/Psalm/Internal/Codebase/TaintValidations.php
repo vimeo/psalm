@@ -115,7 +115,6 @@ final class TaintValidations
      * validation passed
      *
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
-     * @psalm-capabilities read-props
      */
     public static function getAssertions(StatementsAnalyzer $statements_analyzer, Expr $conditional): array
     {
@@ -125,7 +124,7 @@ final class TaintValidations
             return [];
         }
 
-        $check = self::getCheck($conditional);
+        $check = self::getCheck($statements_analyzer, $conditional);
 
         if ($check === null) {
             return [];
@@ -182,9 +181,8 @@ final class TaintValidations
      * The result a condition checks, of which kind, and whether the condition is that the validation passed
      *
      * @return ?array{Expr, 'validator'|'violations', bool}
-     * @psalm-capabilities read-props
      */
-    private static function getCheck(Expr $conditional): ?array
+    private static function getCheck(StatementsAnalyzer $statements_analyzer, Expr $conditional): ?array
     {
         if ($conditional instanceof Expr\MethodCall && $conditional->name instanceof Identifier) {
             $name = strtolower($conditional->name->name);
@@ -200,7 +198,7 @@ final class TaintValidations
             return null;
         }
 
-        $count = self::getCountedResult($conditional);
+        $count = self::getCountedResult($statements_analyzer, $conditional);
         if ($count !== null) {
             return [$count, 'violations', false];
         }
@@ -211,7 +209,7 @@ final class TaintValidations
 
         $sides = [[$conditional->left, $conditional->right, false], [$conditional->right, $conditional->left, true]];
         foreach ($sides as [$counted, $number, $flipped]) {
-            $result = self::getCountedResult($counted);
+            $result = self::getCountedResult($statements_analyzer, $counted);
 
             if ($result === null || !$number instanceof Int_) {
                 continue;
@@ -246,14 +244,16 @@ final class TaintValidations
 
     /**
      * The list of violations `count($list)` and `$list->count()` count
-     *
-     * @psalm-capabilities read-props
      */
-    private static function getCountedResult(Expr $expr): ?Expr
+    private static function getCountedResult(StatementsAnalyzer $statements_analyzer, Expr $expr): ?Expr
     {
         if ($expr instanceof Expr\FuncCall
             && $expr->name instanceof Name
-            && strtolower($expr->name->toString()) === 'count'
+            && $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                $expr->name,
+                $statements_analyzer,
+                ['count'],
+            ) !== null
             && !$expr->isFirstClassCallable()
             && isset($expr->getArgs()[0])
             && !$expr->getArgs()[0]->unpack
