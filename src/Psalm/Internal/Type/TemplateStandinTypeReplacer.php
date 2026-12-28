@@ -2844,7 +2844,10 @@ final class TemplateStandinTypeReplacer
                 }
 
                 $generic_param->possibly_undefined = false;
-                $generic_param = $generic_param->setFromDocblock()->freeze();
+                $is_never_from_docblock = $generic_param->isNever() && $generic_param->kind_from_docblock;
+                $generic_param = $generic_param->setFromDocblock();
+                $generic_param->kind_from_docblock = $is_never_from_docblock;
+                $generic_param = $generic_param->freeze();
 
                 // read back by the template name, and also under `T&Foo`, where the upper bound is compared
                 $lower_bound_keys = [$atomic_type->param_name];
