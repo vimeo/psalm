@@ -157,6 +157,28 @@ final class InfiniteRecursionTest extends TestCase
                             }
                         }
 
+                        /** @param iterable<int> $items */
+                        public function goesThroughAnIterable(iterable $items): void {
+                            try {
+                                foreach ($items as $item) {
+                                    echo $item;
+                                }
+                            } finally {
+                                $this->goesThroughAnIterable($items);
+                            }
+                        }
+
+                        /** @param list<int> $items */
+                        public function appendsToTheArrayItGoesThroughByReference(array $items): void {
+                            try {
+                                foreach ($items as &$item) {
+                                    $items[] = $item;
+                                }
+                            } finally {
+                                $this->appendsToTheArrayItGoesThroughByReference($items);
+                            }
+                        }
+
                         public function callsCodeThatNeverReturns(): void {
                             try {
                                 echo 1;
@@ -304,6 +326,22 @@ final class InfiniteRecursionTest extends TestCase
                             } finally {
                                 $this->close();
                             }
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InfiniteRecursion',
+            ],
+            'callInAFinallyAfterAForeachOverAnArrayInTheTry' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<int> $items */
+                    function flushItems(array $items): void {
+                        try {
+                            foreach ($items as $item) {
+                                echo $item;
+                            }
+                        } finally {
+                            flushItems($items);
                         }
                     }
                     PHP,

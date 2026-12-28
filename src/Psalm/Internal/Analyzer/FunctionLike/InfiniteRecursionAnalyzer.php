@@ -113,7 +113,7 @@ final class InfiniteRecursionAnalyzer
 
     /**
      * Whether the try or a catch may end without running the finally: by exiting, looping forever or calling code
-     * that never returns
+     * that never returns. A foreach over an array ends: it goes through a copy, unless it takes the items by reference
      */
     private static function mayStopBeforeFinally(StatementsAnalyzer $statements_analyzer, Stmt\TryCatch $stmt): bool
     {
@@ -129,7 +129,9 @@ final class InfiniteRecursionAnalyzer
                 || $node instanceof Stmt\While_
                 || $node instanceof Stmt\Do_
                 || $node instanceof Stmt\For_
-                || $node instanceof Stmt\Foreach_
+                || ($node instanceof Stmt\Foreach_
+                    && ($node->byRef
+                        || $statements_analyzer->node_data->getType($node->expr)?->isArray() !== true))
                 || $node instanceof Stmt\Goto_
                 || ($node instanceof Expr\CallLike
                     && $statements_analyzer->node_data->getType($node)?->isNever() === true),
