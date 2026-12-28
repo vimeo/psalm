@@ -10,6 +10,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TGenericObject;
@@ -806,6 +807,9 @@ final class GenericTypeComparator
         if ($container_param->isSingleAtomic() && $container_param->getSingleAtomic() instanceof TTemplateParam) {
             return false;
         }
+
+        // the types a class extends or implements with are as written: `value-of<Suit>` stands for literals
+        $input_param = TypeExpander::expandUnion($codebase, $input_param, null, null, null);
 
         $enum_names = [];
         foreach ($container_param->getAtomicTypes() as $container_atomic) {
