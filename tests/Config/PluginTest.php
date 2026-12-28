@@ -704,6 +704,151 @@ final class PluginTest extends DeferredAnalyzerTestCase
         );
     }
 
+    public function testAfterCodebasePopulatedHookMarksClassesAndFunctionsCliOnlyLoaded(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $hook = new class implements AfterCodebasePopulatedInterface {
+            #[Override]
+            public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void
+            {
+                $codebase = $event->getCodebase();
+                foreach ($codebase->classlike_storage_provider->getAll() as $storage) {
+                    if (basename($storage->location->file_path ?? '') === 'tests.php') {
+                        $storage->cli_only_loaded = true;
+                    }
+                }
+                foreach ($codebase->file_storage_provider->getAll() as $file_storage) {
+                    if (basename($file_storage->file_path) === 'tests.php') {
+                        foreach ($file_storage->functions as $function_storage) {
+                            $function_storage->cli_only_loaded = true;
+                        }
+                    }
+                }
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($hook::class);
+        $codebase->config->throw_exception = false;
+
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $files = [
+            'app.php' => '<?php
+                namespace App;
+
+                interface Subscriber {
+                    public static function events(): string;
+                }
+
+                trait UsedByTests {
+                    public function cacheDir(): string { return \Tests\KernelTest::dir(); }
+                }
+
+                final class Importer {
+                    use \Tests\UsedByApp;
+
+                    public function run(): string { return (new \Tests\Kernel())->dir() . \Tests\dir(); }
+                }
+
+                require __DIR__ . "/tests.php";',
+            'tests.php' => '<?php
+                namespace Tests;
+
+                /** @psalm-cli-only */
+                final class KernelTest implements \App\Subscriber {
+                    public static function dir(): string { return "/tmp"; }
+                    public static function events(): string { return ""; }
+                }
+
+                /** @psalm-cli-only */
+                interface Contract extends \App\Subscriber {
+                    public static function events(): string;
+                }
+
+                final class Kernel implements \App\Subscriber {
+                    use \App\UsedByTests;
+
+                    public static function events(): string { return KernelTest::dir(); }
+                    public function dir(): string { return (fn(): string => KernelTest::dir())(); }
+                    public function show(): void { echo (string) $_GET["name"]; }
+                }
+
+                abstract class TestCase {}
+
+                trait UsedByApp {
+                    public function logDir(): string { return KernelTest::dir(); }
+                }
+
+                function dir(): string { return KernelTest::dir(); }
+
+                KernelTest::dir();
+                require __DIR__ . "/helpers.php";',
+            'helpers.php' => '<?php
+                namespace Helpers;
+
+                function dir(): string { return \Tests\KernelTest::dir(); }
+
+                /** @psalm-cli-only */
+                final class ChildTest extends \Tests\TestCase implements \App\Subscriber {
+                    public static function events(): string { return \Tests\KernelTest::dir(); }
+                }
+
+                /** @psalm-cli-only */
+                final class ContractImpl implements \Tests\Contract {
+                    public static function events(): string { return (string) $_GET["name"]; }
+                    public function show(): void { echo self::events(); }
+                }
+
+                final class NotATest implements \App\Subscriber {
+                    public static function events(): string { return (string) $_GET["name"]; }
+                    public function show(): void { echo self::events(); }
+                }',
+        ];
+        foreach ($files as $name => $code) {
+            $this->addFile($dir . $name, $code);
+            $codebase->addFilesToAnalyze([$dir . $name => $dir . $name]);
+        }
+
+        $codebase->scanFiles();
+        $codebase->config->eventDispatcher->dispatchAfterCodebasePopulated(new AfterCodebasePopulatedEvent($codebase));
+        $this->analyzeFile($dir . 'app.php', new Context(), false, true);
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesData() as $file_issues) {
+            foreach ($file_issues as $issue) {
+                if ($issue->type === 'CliOnlyCall' || $issue->type === 'TaintedHtml') {
+                    $issues[] = basename($issue->file_path) . ':' . $issue->line_from . ' ' . $issue->type;
+                }
+            }
+        }
+        sort($issues);
+
+        self::assertSame(
+            [
+                'helpers.php:19 TaintedHtml',
+                'helpers.php:4 CliOnlyCall',
+                // a trait of the file in a class of another one
+                'tests.php:26 CliOnlyCall',
+                // the top-level code isn't marked
+                'tests.php:31 CliOnlyCall',
+            ],
+            $issues,
+        );
+    }
+
     public function testFloatCheckerPlugin(): void
     {
         $this->expectExceptionMessage('NoFloatAssignment');
