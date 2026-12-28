@@ -32,6 +32,14 @@ final class FinallyScope
     public array $jump_targets = [];
 
     /**
+     * The cases a break may leave through this finally, each with what its breaks before the try hold and how many
+     * break reference snapshots were already recorded
+     *
+     * @var list<array{CaseScope, ?array<string, Union>, int}>
+     */
+    public array $case_scopes = [];
+
+    /**
      * @var array<string, Union>
      */
     public readonly array $vars_before_try;

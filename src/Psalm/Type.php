@@ -234,13 +234,7 @@ abstract class Type
      */
     private static function isAnAlias(string $name, array $aliased_classes): bool
     {
-        foreach ($aliased_classes as $alias) {
-            if (strcasecmp($alias, $name) === 0) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($aliased_classes, static fn(string $alias): bool => strcasecmp($alias, $name) === 0);
     }
 
     /**
@@ -1625,24 +1619,8 @@ abstract class Type
                 ? StringRefinement::intersectAsserted($type_2, $type_1)
                 : StringRefinement::intersectAsserted($type_1, $type_2))
             ?? StringRefinement::intersectDecimalIntString($type_1, $type_2)
-            ?? self::intersectSingleLetter($type_1, $type_2)
-            ?? self::intersectSingleLetter($type_2, $type_1);
-    }
-
-    /**
-     * e.g. a single letter and lowercase-string are non-empty-lowercase-string, as Psalm has no type for both
-     *
-     * @psalm-pure
-     */
-    private static function intersectSingleLetter(TString $letter, TString $type): ?TString
-    {
-        if (!$letter instanceof TSingleLetter || $type instanceof TLiteralString) {
-            return null;
-        }
-
-        $refinements = StringRefinement::get($type);
-
-        return $refinements === null ? null : StringRefinement::getType($refinements | StringRefinement::NON_EMPTY);
+            ?? StringRefinement::intersectSingleLetter($type_1, $type_2)
+            ?? StringRefinement::intersectSingleLetter($type_2, $type_1);
     }
 
     private static function intersectAtomicTypes(

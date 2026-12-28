@@ -468,6 +468,63 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '8.0',
         ];
 
+        yield 'constantPolyfilledInTheFunctionUsingItBelowItsVersion' => [
+            'code' => '<?php
+                namespace Images;
+
+                function or_define(): int {
+                    defined("IMAGETYPE_AVIF") or define("IMAGETYPE_AVIF", 19);
+
+                    return IMAGETYPE_AVIF;
+                }
+
+                function define_in_if(): int {
+                    if (!defined("IMAGETYPE_AVIF")) {
+                        define("IMAGETYPE_AVIF", 19);
+                    }
+
+                    return \IMAGETYPE_AVIF;
+                }
+
+                function in_try(callable $check): int {
+                    try {
+                        $check();
+                        define("IMAGETYPE_AVIF", 19);
+                    } catch (\Exception) {
+                        return 1;
+                    }
+
+                    return IMAGETYPE_AVIF;
+                }
+
+                // a constant PHP 8.5 does not know
+                function unknown_to_php(): mixed {
+                    if (!defined("OPENSSL_RSA_PSS_SALTLEN_AUTO")) {
+                        define("OPENSSL_RSA_PSS_SALTLEN_AUTO", -2);
+                    }
+
+                    return OPENSSL_RSA_PSS_SALTLEN_AUTO;
+                }
+
+                /** @return \Closure(): int */
+                function in_closure(): \Closure {
+                    define("IMAGETYPE_AVIF", 19);
+
+                    return static fn(): int => IMAGETYPE_AVIF;
+                }
+
+                final class Image {
+                    public function type(): int {
+                        define("IMAGETYPE_AVIF", 19);
+
+                        return IMAGETYPE_AVIF;
+                    }
+                }',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
         yield 'constantPolyfilledBelowItsVersion' => [
             'code' => '<?php
                 if (!defined("IMAGETYPE_SVG")) {
@@ -1278,6 +1335,82 @@ final class NativeSymbolAvailabilityTest extends TestCase
                 . ' the analysed PHP version',
             'error_levels' => [],
             'php_version' => '8.1',
+        ];
+
+        yield 'constantReadBelowItsVersionBeforeTheFunctionDefinesIt' => [
+            'code' => '<?php
+                function type(): int {
+                    $type = IMAGETYPE_SVG;
+                    define("IMAGETYPE_SVG", 21);
+
+                    return $type;
+                }',
+            'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - Constant'
+                . ' IMAGETYPE_SVG is not defined for the analysed PHP version 8.3',
+            'error_levels' => [],
+            'php_version' => '8.3',
+        ];
+
+        yield 'constantBelowItsVersionDefinedInOneBranch' => [
+            'code' => '<?php
+                function type(bool $define): int {
+                    if ($define) {
+                        define("IMAGETYPE_AVIF", 19);
+                    }
+
+                    return IMAGETYPE_AVIF;
+                }',
+            'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:28 - Constant'
+                . ' IMAGETYPE_AVIF is not defined for the analysed PHP version 8.0',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'constantReadBelowItsVersionInALoopBeforeItsDefine' => [
+            'code' => '<?php
+                function f(): void {
+                    while (rand(0, 1)) {
+                        echo IMAGETYPE_AVIF;
+                        define("IMAGETYPE_AVIF", 19);
+                    }
+                }',
+            'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30 - Constant'
+                . ' IMAGETYPE_AVIF is not defined for the analysed PHP version 8.0',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'constantReadBelowItsVersionInTheCatchOfItsDefine' => [
+            'code' => '<?php
+                function f(callable $g): int {
+                    try {
+                        $g();
+                        define("IMAGETYPE_AVIF", 19);
+                    } catch (Exception) {
+                        return IMAGETYPE_AVIF;
+                    }
+
+                    return 1;
+                }',
+            'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Constant'
+                . ' IMAGETYPE_AVIF is not defined for the analysed PHP version 8.0',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'constantReadBelowItsVersionWhereItIsNotDefined' => [
+            'code' => '<?php
+                function auto(): mixed {
+                    if (!defined("OPENSSL_RSA_PSS_SALTLEN_AUTO")) {
+                        return OPENSSL_RSA_PSS_SALTLEN_AUTO;
+                    }
+
+                    return null;
+                }',
+            'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Constant'
+                . ' OPENSSL_RSA_PSS_SALTLEN_AUTO is not defined for the analysed PHP version 8.5',
+            'error_levels' => [],
+            'php_version' => '8.5',
         ];
 
         yield 'windowsOnlyConstantBelowItsVersion' => [
