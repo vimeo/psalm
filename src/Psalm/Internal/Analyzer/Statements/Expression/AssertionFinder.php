@@ -2501,6 +2501,7 @@ final class AssertionFinder
      * value is known to be it, unless the comparison has a literal bool on its other side
      *
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @return self::ASSIGNMENT_TO_RIGHT|self::ASSIGNMENT_TO_LEFT|null
      * @psalm-capabilities read-props
      */
     private static function getBoolPosition(
@@ -2533,6 +2534,7 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @return self::ASSIGNMENT_TO_RIGHT|self::ASSIGNMENT_TO_LEFT|null
      * @psalm-capabilities read-props
      */
     public static function hasFalseVariable(
@@ -2544,6 +2546,7 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @return self::ASSIGNMENT_TO_RIGHT|self::ASSIGNMENT_TO_LEFT|null
      * @psalm-capabilities read-props
      */
     public static function hasTrueVariable(
@@ -2641,6 +2644,7 @@ final class AssertionFinder
      *
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
      * @param lowercase-string $function_id
+     * @return self::ASSIGNMENT_TO_RIGHT|self::ASSIGNMENT_TO_LEFT|null
      */
     private static function getPositionOfCallComparedWithName(
         PhpParser\Node\Expr\BinaryOp $conditional,
@@ -2712,6 +2716,7 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @return self::ASSIGNMENT_TO_RIGHT|self::ASSIGNMENT_TO_LEFT|null
      */
     private static function hasGetClassCheck(
         PhpParser\Node\Expr\BinaryOp $conditional,
@@ -3036,6 +3041,7 @@ final class AssertionFinder
 
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @return self::ASSIGNMENT_TO_RIGHT|self::ASSIGNMENT_TO_LEFT|false
      * @psalm-capabilities read-props
      */
     private static function hasTypedValueComparison(
@@ -5445,6 +5451,24 @@ final class AssertionFinder
 
         if (!$strict) {
             return $non_empty_haystack;
+        }
+
+        // the labels of a group of `switch ($a ?? D)` that doesn't hold `D`, see SwitchCaseAnalyzer
+        if ($first_arg instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+            && $expr->getAttribute('switchCaseCondition')
+        ) {
+            $first_arg = $first_arg->left;
+            $var_id = ExpressionIdentifier::getExtendedVarId($first_arg, $this_class_name, $source);
+            $assertions = self::getInArrayNeedleAssertions(
+                $source->node_data->getType($first_arg),
+                $second_arg_type,
+                null,
+                $source->getCodebase(),
+            );
+
+            return $var_id !== null && $assertions !== []
+                ? [[$var_id => [[new IsEqualIsset()], $assertions]]]
+                : [];
         }
 
         $if_types = [];

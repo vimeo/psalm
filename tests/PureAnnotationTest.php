@@ -761,6 +761,28 @@ final class PureAnnotationTest extends TestCase
 
                     echo count(getTrace(new Exception("test")));',
             ],
+            'exceptionGetTraceAlwaysHasTheFunction' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     *
+                     * @return list<string>
+                     */
+                    function getFunctions(Throwable $e): array {
+                        $functions = [];
+                        foreach ($e->getTrace() as $frame) {
+                            $functions[] = $frame["function"];
+                        }
+                        foreach ((new Exception("test"))->getTrace() as $frame) {
+                            $functions[] = $frame["function"];
+                        }
+                        foreach ((new Error("test"))->getTrace() as $frame) {
+                            $functions[] = $frame["function"];
+                        }
+
+                        return $functions;
+                    }',
+            ],
             'exceptionGetPrevious' => [
                 'code' => '<?php
                     /**
