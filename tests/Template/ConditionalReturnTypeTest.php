@@ -574,6 +574,22 @@ final class ConditionalReturnTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DocblockTypeContradiction', 'NoValueGivenDocblockType'],
             ],
+            'conditionalOnTheKeysOfAnArgumentTheDocblockTypesLeaveNoValueForHasNoKey' => [
+                'code' => '<?php
+                    /** @param string $value */
+                    function f($value): int|string {
+                        if (is_array($value)) {
+                            $key = array_key_first($value);
+                            /** @psalm-check-type-exact $key = null */
+                            return array_key_last($value) ?? "none";
+                        }
+
+                        return $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction', 'NoValueGivenDocblockType'],
+                'php_version' => '8.0',
+            ],
             'conditionalOnAnArgumentWithoutValueForAnotherReasonTakesTheIfBranch' => [
                 'code' => '<?php
                     /**
