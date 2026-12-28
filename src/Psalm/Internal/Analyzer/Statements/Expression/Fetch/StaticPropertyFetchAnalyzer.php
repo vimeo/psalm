@@ -410,6 +410,11 @@ final class StaticPropertyFetchAnalyzer
             false,
         );
 
+        // reading a static property that isn't initialised yet throws, so the value read is set (`self::$default`)
+        if (!$stmt_type->initialized) {
+            $stmt_type = $stmt_type->setProperties(['initialized' => true]);
+        }
+
         // the type in scope keeps where the value came from, the read itself is still a source
         $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
             $statements_analyzer,

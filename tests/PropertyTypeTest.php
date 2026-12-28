@@ -2728,10 +2728,16 @@ final class PropertyTypeTest extends TestCase
                         public static string $default;
                         private string $name;
 
-                        public function __construct() {
+                        private string $fallback;
+                        private string $copy;
+
+                        public function __construct(bool $c) {
                             self::load();
                             $this->name = self::$default;
                             echo $this->name;
+                            $this->fallback = $c ? self::$default : "x";
+                            $default = self::$default;
+                            $this->copy = $default;
                         }
 
                         private static function load(): void {
@@ -13465,7 +13471,7 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41',
                 'error_levels' => [],
             ],
-            'propertySetToAnUninitializedPropertyIsInitializedButTheReadIsReported' => [
+            'readOfAnUninitializedPropertyAssignedToAnotherInTheConstructorIsReported' => [
                 'code' => '<?php
                     final class A {
                         private string $a;
@@ -13478,6 +13484,49 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:40 - Cannot use uninitialized property $this->b',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'propertySetToItsOwnValueOrANullableParamInAMethodTheConstructorCallsIsNotSet' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        private $message;
+
+                        public function __construct(?string $message) {
+                            $this->init($message);
+                        }
+
+                        private function init(?string $message): void {
+                            $this->message = $message ?? $this->message;
+                        }
+
+                        public function get(): string {
+                            return $this->message;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33',
+            ],
+            'propertySetToAPropertyNotSetYetInAMethodTheConstructorCallsIsNotSet' => [
+                'code' => '<?php
+                    final class B {
+                        private string $a;
+                        private string $b;
+
+                        public function __construct() {
+                            $this->init();
+                            $this->b = "x";
+                        }
+
+                        private function init(): void {
+                            $this->a = $this->b;
+                        }
+
+                        public function get(): string {
+                            return $this->a . $this->b;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:40',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
