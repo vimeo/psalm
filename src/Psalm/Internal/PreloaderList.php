@@ -1141,6 +1141,7 @@ final class PreloaderList {
         \Psalm\Internal\Provider\ReturnTypeProvider\InArrayReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\IniGetReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\IteratorToArrayReturnTypeProvider::class,
+        \Psalm\Internal\Provider\ReturnTypeProvider\LdapSearchReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\MbInternalEncodingReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\MbStrtolowerReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\MergedArray::class,
