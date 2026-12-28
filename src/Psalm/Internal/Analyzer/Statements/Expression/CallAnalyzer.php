@@ -803,8 +803,8 @@ abstract class CallAnalyzer
     /**
      * The type with what the property holds forgotten in the object shapes that a write changes, replaced by the type
      * written when it is known: a shape of an object of a class that takes any property, as `(object) [...]` gives,
-     * which records what the object held when it was created, and a shape whose property may be unset (`unset()`,
-     * `a?: int`), which a write sets
+     * which records what the object held when it was created, and a shape whose property is unset, or may be unset
+     * (`a?: int`) when the type written is known, which a write sets
      *
      * @psalm-mutation-free
      */
@@ -819,7 +819,7 @@ abstract class CallAnalyzer
 
         foreach ($object_type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TObjectWithProperties && isset($atomic->properties[$name])) {
-                if (self::mayBeUnset($atomic->properties[$name])
+                if (self::mayBeUnset($atomic->properties[$name], $written_type)
                     || array_any(
                         $atomic->getIntersectionTypes(),
                         static fn(Atomic $intersection_type): bool => $intersection_type instanceof TNamedObject
@@ -837,7 +837,7 @@ abstract class CallAnalyzer
                 foreach ($extra_types as $key => $extra_type) {
                     if ($extra_type instanceof TObjectWithProperties
                         && isset($extra_type->properties[$name])
-                        && self::mayBeUnset($extra_type->properties[$name])
+                        && self::mayBeUnset($extra_type->properties[$name], $written_type)
                     ) {
                         $properties = $extra_type->properties;
                         $properties[$name] = $written_type ?? Type::getMixed();
@@ -860,9 +860,15 @@ abstract class CallAnalyzer
      *
      * @psalm-pure
      */
-    private static function mayBeUnset(Union $property_type): bool
+    /**
+     * Whether a write sets the property: an unset one, or one that may be unset when the type written is known (a call
+     * may not write `a?: int`)
+     *
+     * @psalm-pure
+     */
+    private static function mayBeUnset(Union $property_type, ?Union $written_type): bool
     {
-        return $property_type->isNever() || $property_type->possibly_undefined;
+        return $property_type->isNever() || ($written_type !== null && $property_type->possibly_undefined);
     }
 
     /**
