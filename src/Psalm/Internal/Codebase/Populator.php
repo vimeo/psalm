@@ -516,7 +516,7 @@ final class Populator
         }
 
         // the alias may be of the same kind as another type of the union, e.g. a second array
-        return $type->setTypes(TypeCombiner::combine($atomic_types)->getAtomicTypes());
+        return $type->setTypes(TypeCombiner::combineDeclared($atomic_types)->getAtomicTypes());
     }
 
     /**

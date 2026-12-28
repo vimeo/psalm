@@ -2828,7 +2828,7 @@ final class TypeAnnotationTest extends TestCase
                     }
 
                     Reader::one(["x" => "a"]);',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'expects array<string, bool|int>, but array{x: \'a\'} provided',
             ],
             'typeAliasUsingTheTemplateOfItsClassAfterAClassStringMapBindingTheSameName' => [
                 'code' => '<?php
