@@ -11426,6 +11426,26 @@ final class AssertAnnotationTest extends TestCase
                     }',
                 'error_message' => 'DocblockTypeContradiction',
             ],
+            'assertObjectOfUnrelatedClassIntersectionIsContradiction' => [
+                'code' => '<?php
+                    interface I {
+                        public function i(): void;
+                    }
+                    class A {}
+                    class B {}
+
+                    /** @psalm-assert-if-true I&B $o */
+                    function isIB(object $o): bool {
+                        return $o instanceof I && $o instanceof B;
+                    }
+
+                    function h(A $o): void {
+                        if (isIB($o)) {
+                            $o->i();
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
             'assertIfFalseOfAnArgumentWithoutIdDoesNotFailWhereTheAssignedCallIsTrue' => [
                 'code' => '<?php
                     /**

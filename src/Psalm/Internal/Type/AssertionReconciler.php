@@ -1511,17 +1511,7 @@ final class AssertionReconciler extends Reconciler
         }
 
         if ($new_type_part instanceof TNamedObject
-            && ($codebase->interfaceExists($new_type_part->value)
-                || (!self::classLikeExists($codebase, $new_type_part->value)
-                    && self::canUnionIntersectUnknown($codebase, $existing_var_type))
-                || self::hasOldInterfaceOrIntersectableUnknown($codebase, $existing_var_type, $new_type_part))
-            && !self::hasShapeToMerge($existing_var_type, $new_type_part)
-            && !UnionTypeComparator::canExpressionTypesBeIdentical(
-                $codebase,
-                new Union([$new_type_part]),
-                $existing_var_type,
-                false,
-            )
+            && self::isIntersectedWithObject($codebase, $existing_var_type, $new_type_part)
         ) {
             $acceptable_atomic_types = [];
 
@@ -3123,6 +3113,15 @@ final class AssertionReconciler extends Reconciler
         return AtomicTypeComparator::isContainedBy($codebase, $narrowed, $parent) ? $narrowed : null;
     }
 
+    private static function intersectObjectsOrClassStrings(
+        Atomic $type_1_atomic,
+        Atomic $type_2_atomic,
+        Codebase $codebase,
+    ): ?Atomic {
+        return self::intersectNamedObjects($type_1_atomic, $type_2_atomic, $codebase)
+            ?? self::intersectClassStrings($type_1_atomic, $type_2_atomic, $codebase);
+    }
+
     /**
      * The intersection of the classes of two class-strings, as a class-string of it. A template class-string is
      * narrowed bound by bound, as is_a() narrows it, so a bound that does not meet the assertion is dropped.
@@ -3136,18 +3135,17 @@ final class AssertionReconciler extends Reconciler
             || !$type_2_atomic instanceof TClassString
             || $type_1_atomic->as_type === null
             || $type_2_atomic->as_type === null
+            || ($type_1_atomic instanceof TTemplateParamClass && $type_2_atomic instanceof TTemplateParamClass)
         ) {
             return null;
         }
 
         if ($type_1_atomic instanceof TTemplateParamClass) {
-            return self::narrowClassString(
-                $codebase,
-                $type_1_atomic,
-                $type_2_atomic->as_type,
-                [],
-                false,
-            );
+            return self::narrowClassString($codebase, $type_1_atomic, $type_2_atomic->as_type, [], false);
+        }
+
+        if ($type_2_atomic instanceof TTemplateParamClass) {
+            return self::narrowClassString($codebase, $type_2_atomic, $type_1_atomic->as_type, [], false);
         }
 
         $class_intersection = self::intersectNamedObjects($type_1_atomic->as_type, $type_2_atomic->as_type, $codebase);
@@ -3808,6 +3806,7 @@ final class AssertionReconciler extends Reconciler
 
         $atomic_comparison_results = new TypeComparisonResult();
 
+        // class-strings are not equal through an interface: the class of one may not implement it
         $atomic_contained_by = AtomicTypeComparator::isContainedBy(
             $codebase,
             $type_2_atomic,
@@ -3869,8 +3868,7 @@ final class AssertionReconciler extends Reconciler
             );
         }
 
-        $object_intersection = self::intersectNamedObjects($type_1_atomic, $type_2_atomic, $codebase)
-            ?? self::intersectClassStrings($type_1_atomic, $type_2_atomic, $codebase);
+        $object_intersection = self::intersectObjectsOrClassStrings($type_1_atomic, $type_2_atomic, $codebase);
         if ($object_intersection !== null) {
             return $object_intersection;
         }
@@ -5614,6 +5612,52 @@ final class AssertionReconciler extends Reconciler
         return true;
     }
 
+    /**
+     * Whether an object type of an interface, or of a class that may not exist, is intersected with the existing parts
+     */
+    private static function isIntersectedWithObject(
+        Codebase $codebase,
+        Union $existing_var_type,
+        TNamedObject $new_type_part,
+    ): bool {
+        return ($codebase->interfaceExists($new_type_part->value)
+                || (!self::classLikeExists($codebase, $new_type_part->value)
+                    && self::canUnionIntersectUnknown($codebase, $existing_var_type))
+                || self::hasOldInterfaceOrIntersectableUnknown($codebase, $existing_var_type, $new_type_part))
+            && !self::hasShapeToMerge($existing_var_type, $new_type_part)
+            && !self::isOnlyUnintersectableObjects($codebase, $existing_var_type, $new_type_part)
+            && !UnionTypeComparator::canExpressionTypesBeIdentical(
+                $codebase,
+                new Union([$new_type_part]),
+                $existing_var_type,
+                false,
+            );
+    }
+
+    /**
+     * Whether every part of the existing type is an object that can't be an instance of the new object type
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function isOnlyUnintersectableObjects(
+        Codebase $codebase,
+        Union $existing_var_type,
+        TNamedObject $new_type_part,
+    ): bool {
+        foreach ($existing_var_type->getAtomicTypes() as $existing_type_part) {
+            if (!$existing_type_part instanceof TNamedObject
+                || self::canBeIntersected($codebase, $existing_type_part, $new_type_part)
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-props
+     */
     private static function canBeIntersectedNames(Codebase $codebase, string $existing_name, string $new_name): bool
     {
         if (!self::classLikeExists($codebase, $existing_name)
