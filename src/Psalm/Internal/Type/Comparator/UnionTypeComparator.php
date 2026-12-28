@@ -37,6 +37,7 @@ use Psalm\Type\Atomic\TIntMaskOf;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
+use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
@@ -55,6 +56,7 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TTypeVariable;
+use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\RecursiveUnion;
 use Psalm\Type\Union;
 
@@ -2043,6 +2045,7 @@ final class UnionTypeComparator
             if ($atomic_type instanceof TTemplateKeyOf
                 || $atomic_type instanceof TTemplateValueOf
                 || $atomic_type instanceof TTemplateIndexedAccess
+                || TemplateKeyOrValueOf::isOfPropertiesOfATemplate($atomic_type)
             ) {
                 return true;
             }
