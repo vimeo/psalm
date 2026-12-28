@@ -922,6 +922,7 @@ final class PreloaderList {
         \Psalm\Internal\FileManipulation\UnusedSuppressionRemover::class,
         \Psalm\Internal\Fork\AnalyzerTask::class,
         \Psalm\Internal\Fork\ChunkedResultTask::class,
+        \Psalm\Internal\Fork\ForkIpcHub::class,
         \Psalm\Internal\Fork\IgbinarySerializer::class,
         \Psalm\Internal\Fork\InitAnalyzerTask::class,
         \Psalm\Internal\Fork\InitScannerTask::class,
