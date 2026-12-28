@@ -31,6 +31,7 @@ use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntMask;
 use Psalm\Type\Atomic\TIntMaskOf;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
@@ -2232,8 +2233,10 @@ final class UnionTypeComparator
     {
         return $type instanceof TTypeAlias
             || $type instanceof TIndexedAccess
+            || $type instanceof TKeyOf
             || $type instanceof TValueOf
             || $type instanceof TPropertiesOf
+            || $type instanceof TIntMask
             || $type instanceof TIntMaskOf
             || ConstFetchAnalyzer::isConstantType($codebase, $type);
     }
