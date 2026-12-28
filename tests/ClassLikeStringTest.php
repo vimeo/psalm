@@ -2440,6 +2440,34 @@ final class ClassLikeStringTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'negatedInstanceofAnObjectOfOneOfSeveralClassesIsNotRedundant' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    function f(Foo $a, Foo|Bar $b): int {
+                        if (!$a instanceof $b) {
+                            return 1;
+                        }
+                        return 2;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedInstanceofAClassStringOfOneOfSeveralClassesIsNotRedundant' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /** @param class-string<Foo>|class-string<Bar> $b */
+                    function f(Foo $a, string $b): int {
+                        if (!$a instanceof $b) {
+                            return 1;
+                        }
+                        return 2;
+                    }',
+            ],
             'returnTemplatedClassString' => [
                 'code' => '<?php
                     /**
@@ -3810,6 +3838,22 @@ final class ClassLikeStringTest extends TestCase
                     $name = "C";
                     if (interface_exists($name)) {}',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'negatedInstanceofAnObjectOfNoneOfSeveralClassesIsRedundant' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+                    final class Baz {}
+
+                    function f(Foo $a, Bar|Baz $b): int {
+                        if (!$a instanceof $b) {
+                            return 1;
+                        }
+                        return 2;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30 - Foo cannot be identical to Bar|Baz',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'traitNameIsNotAnInterfaceString' => [
                 'code' => '<?php
