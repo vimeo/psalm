@@ -742,7 +742,7 @@ final class Analyzer
      */
     private function throwUnlessFileChanged(Codebase $codebase, TaskCrashedException $crash): never
     {
-        if (!$codebase->scanner->changedSinceScan($crash->path)) {
+        if ($crash->path === null || !$codebase->scanner->changedSinceScan($crash->path)) {
             throw $crash;
         }
 
