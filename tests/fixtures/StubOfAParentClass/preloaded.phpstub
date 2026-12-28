@@ -1,0 +1,12 @@
+<?php
+
+namespace Library;
+
+class Preloaded
+{
+    public const FORMAT = 'xml';
+}
+
+class PreloadedChild extends Preloaded
+{
+}

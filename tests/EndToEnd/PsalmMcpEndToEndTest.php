@@ -239,6 +239,43 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('No issues found in 1 file.', $output);
     }
 
+    public function testAStubReplacesWhatItsClassInherits(): void
+    {
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace('</projectFiles>', '</projectFiles>'
+            . '<extraFiles><directory name="library"/></extraFiles><stubs><file name="library.phpstub"/></stubs>', $config));
+        mkdir(self::$tmpDir . '/library');
+        file_put_contents(self::$tmpDir . '/library/Child.php', <<<'PHP'
+            <?php
+            namespace Library;
+            class Base { public const FORMAT = 'xml'; }
+            class Child extends Base {}
+            PHP);
+        file_put_contents(self::$tmpDir . '/library.phpstub', <<<'PHP'
+            <?php
+            namespace Library;
+            class Child { public const FORMAT = 'json'; }
+            PHP);
+        file_put_contents(self::$tmpDir . '/src/format.php', <<<'PHP'
+            <?php
+            namespace Acme\SampleProject;
+            /** @return 'json' */
+            function format(): string { return \Library\Child::FORMAT; }
+            PHP);
+
+        try {
+            $this->startServer();
+            $output = $this->callTool('psalm_check', ['paths' => ['src/format.php']]);
+        } finally {
+            unlink(self::$tmpDir . '/library/Child.php');
+            rmdir(self::$tmpDir . '/library');
+            unlink(self::$tmpDir . '/library.phpstub');
+        }
+
+        $this->assertStringContainsString('No issues found in 1 file.', $output);
+    }
+
     public function testAChangedFileThatAPluginReadsIsLoadedAgain(): void
     {
         $this->initPsalm();

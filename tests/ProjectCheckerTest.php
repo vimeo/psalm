@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
+use LanguageServerProtocol\ClientCapabilities;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
@@ -783,6 +784,91 @@ function checkDirRegression(): int
                 $codebase,
             ),
         );
+    }
+
+    #[DataProvider('provideEntryPointsOfARunWithStubs')]
+    public function testAStubReplacesWhatTheDescendantsOfItsClassInherit(string $entry_point): void
+    {
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm checkForThrowsDocblock="true" loadLibraryPlugins="false">
+                <projectFiles>
+                    <directory name="tests/fixtures/StubOfAParentClass/src" />
+                </projectFiles>
+                <extraFiles>
+                    <directory name="tests/fixtures/StubOfAParentClass/library" />
+                </extraFiles>
+                <stubs>
+                    <file name="tests/fixtures/StubOfAParentClass/preloaded.phpstub" preloadClasses="true" />
+                    <file name="tests/fixtures/StubOfAParentClass/library.phpstub" />
+                </stubs>
+            </psalm>',
+        );
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig($config, false);
+        $file_path = self::fixturePath('StubOfAParentClass/src/uses.php');
+
+        if ($entry_point === 'languageServer') {
+            $codebase = $this->project_analyzer->getCodebase();
+            (new LanguageServer(
+                new MockProtocolStream(),
+                new MockProtocolStream(),
+                $this->project_analyzer,
+                $codebase,
+                new ClientConfiguration(),
+                new Progress(),
+                new PathMapper((string) getcwd(), (string) getcwd()),
+            ))->initialize(new ClientCapabilities());
+            $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        } elseif ($entry_point === 'checkPaths') {
+            $this->project_analyzer->checkPaths([$file_path]);
+        } else {
+            $this->project_analyzer->check((string) getcwd());
+        }
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' ' . $issue->message;
+        }
+
+        self::assertSame([
+            'Trace $of_base: mixed',
+            'Trace $of_child: mixed',
+            "Trace \$constant: 'json'",
+            "Trace \$inherited_constant: 'json'",
+            "Trace \$preloaded: 'json'",
+            "InvalidPropertyAssignmentValue \$magic->size with declared type 'string' cannot be assigned type '1'",
+            'Trace $property: string',
+            'Trace $magic_property: string',
+            'Trace $own_magic_property: string',
+            'Trace $template: string',
+            'MissingThrowsDocblock LogicException is thrown but not caught - please either catch or add a @throws'
+                . ' annotation',
+            'MissingThrowsDocblock RuntimeException is thrown but not caught - please either catch or add a @throws'
+                . ' annotation',
+            'ImpureMethodCall The context is pure but method Library\SubMarker::mark requires'
+                . ' write-props|read-globals|write-globals|write-refs|io|time',
+            'ImpureMethodCall The context is pure but method Library\AnnotatedMarker::mark requires io',
+            'Trace $of_child_promise: string',
+            'Trace $of_own_promise: float',
+        ], $issues);
+
+        $storage_provider = $this->project_analyzer->getCodebase()->classlike_storage_provider;
+        self::assertFalse($storage_provider->get('Library\SubMarker')->is_marker_interface);
+        self::assertSame(
+            ['id' => ['Library\Record::$id']],
+            $storage_provider->get('Library\User')->overridden_property_ids,
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideEntryPointsOfARunWithStubs(): iterable
+    {
+        yield 'check' => ['check'];
+        yield 'checkPaths' => ['checkPaths'];
+        yield 'languageServer' => ['languageServer'];
     }
 
     public function testCheckListsEnabledPlugins(): void

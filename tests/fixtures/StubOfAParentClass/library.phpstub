@@ -1,0 +1,69 @@
+<?php
+
+namespace Library;
+
+class Base
+{
+    public function check(mixed $value): bool {}
+}
+
+class Child
+{
+    public const FORMAT = 'json';
+}
+
+class NamedRecord
+{
+    /** @var string */
+    public $id;
+}
+
+/** @property string $size */
+class Magic
+{
+}
+
+/** @property string $color */
+class MagicChild
+{
+}
+
+/**
+ * @template T
+ * @extends Box<string>
+ */
+class LabelledBox
+{
+}
+
+class Job
+{
+    /** @throws \RuntimeException */
+    public function run(): void {}
+}
+
+interface Marker
+{
+    public function mark(): int;
+}
+
+/** @psalm-capabilities read-props|io */
+interface AnnotatedMarker
+{
+    public function mark(): int;
+}
+
+/** @psalm-yield string */
+class Promise
+{
+}
+
+/** @psalm-yield float */
+class OwnPromise
+{
+}
+
+class PreloadedChild
+{
+    public const FORMAT = 'json';
+}

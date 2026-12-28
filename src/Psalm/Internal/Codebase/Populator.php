@@ -56,6 +56,7 @@ use UnitEnum;
 
 use function array_any;
 use function array_diff_key;
+use function array_fill_keys;
 use function array_filter;
 use function array_keys;
 use function array_merge;
@@ -358,6 +359,7 @@ final class Populator
     private static function inheritThrows(MethodStorage $method_storage, MethodStorage $overridden_storage): void
     {
         if ($overridden_storage->throws && (!$method_storage->throws || $method_storage->inheritdoc)) {
+            $method_storage->inherits_throws = $method_storage->inherits_throws || !$method_storage->throws;
             $method_storage->throws += $overridden_storage->throws;
             $method_storage->throw_intersections += $overridden_storage->throw_intersections;
             $method_storage->throws_alone += $overridden_storage->throws_alone;
@@ -1142,9 +1144,20 @@ final class Populator
 
         $dependent_classlikes[$fq_classlike_name_lc] = true;
 
-        // a storage populated again still holds the `@method`s and method ids it inherited the last time
+        // a storage populated again still holds what it inherited the last time
         self::removeInheritedPseudoMethods($storage);
         self::removeInheritedMethodIds($storage);
+        self::removeInheritedConstants($storage);
+        self::removeInheritedProperties($storage);
+        self::removeInheritedInterfaces($storage);
+        $storage->template_extended_params = null;
+        self::resetMarkerInterface($storage);
+
+        if ($storage->declaring_yield_fqcn !== null) {
+            $storage->yield = null;
+            $storage->declaring_yield_fqcn = null;
+        }
+
         MethodSignatureInheritor::reset($storage);
         self::removePseudoMethodsShadowedByStub($storage);
         $this->resolveAliasesOfTemplatedParents($storage);
@@ -1161,6 +1174,7 @@ final class Populator
             }
         }
 
+        $own_interfaces = $storage->class_implements + $storage->parent_interfaces;
         $trait_storages = [];
 
         foreach ($storage->used_traits as $used_trait_lc => $_) {
@@ -1270,6 +1284,11 @@ final class Populator
                 );
             }
         }
+
+        $storage->inherited_interfaces = array_diff_key(
+            $storage->class_implements + $storage->parent_interfaces,
+            $own_interfaces,
+        );
 
         // an anonymous class has no name, thus no location
         $file_path = ($storage->location ?? $storage->stmt_location)?->file_path;
@@ -1952,16 +1971,19 @@ final class Populator
      */
     private static function inheritMagicProperties(ClassLikeStorage $storage, ClassLikeStorage $parent_storage): void
     {
-        $storage->pseudo_property_get_types += self::localizeInheritedTypes(
-            $storage,
-            $parent_storage,
-            $parent_storage->pseudo_property_get_types,
+        $get_types = array_diff_key(
+            self::localizeInheritedTypes($storage, $parent_storage, $parent_storage->pseudo_property_get_types),
+            $storage->pseudo_property_get_types,
         );
-        $storage->pseudo_property_set_types += self::localizeInheritedTypes(
-            $storage,
-            $parent_storage,
-            $parent_storage->pseudo_property_set_types,
+        $storage->pseudo_property_get_types += $get_types;
+        $storage->inherited_pseudo_property_get_types += $get_types;
+
+        $set_types = array_diff_key(
+            self::localizeInheritedTypes($storage, $parent_storage, $parent_storage->pseudo_property_set_types),
+            $storage->pseudo_property_set_types,
         );
+        $storage->pseudo_property_set_types += $set_types;
+        $storage->inherited_pseudo_property_set_types += $set_types;
     }
 
     /**
@@ -2078,6 +2100,91 @@ final class Populator
         }
 
         $storage->inherited_method_sources = [];
+        $storage->overridden_method_ids = array_fill_keys(array_keys($storage->methods), []);
+    }
+
+    /**
+     * An interface that did nothing when it was populated may since have got a method, from a stub of it or of one
+     * it extends
+     */
+    public static function resetMarkerInterface(ClassLikeStorage $storage): void
+    {
+        if ($storage->is_marker_interface) {
+            $storage->is_marker_interface = false;
+            $storage->has_mutations_annotation = false;
+            $storage->capabilities = Capabilities::ALL;
+        }
+    }
+
+    private static function removeInheritedConstants(ClassLikeStorage $storage): void
+    {
+        $storage->constants = self::withoutInherited($storage->constants, $storage->inherited_constants);
+        $storage->inherited_constants = [];
+    }
+
+    private static function removeInheritedProperties(ClassLikeStorage $storage): void
+    {
+        foreach ($storage->declaring_property_ids as $property_name => $_) {
+            if (!isset($storage->properties[$property_name])) {
+                unset(
+                    $storage->declaring_property_ids[$property_name],
+                    $storage->appearing_property_ids[$property_name],
+                    $storage->inheritable_property_ids[$property_name],
+                );
+            }
+        }
+
+        $storage->overridden_property_ids = [];
+
+        $storage->pseudo_property_get_types = self::withoutInherited(
+            $storage->pseudo_property_get_types,
+            $storage->inherited_pseudo_property_get_types,
+        );
+        $storage->inherited_pseudo_property_get_types = [];
+
+        $storage->pseudo_property_set_types = self::withoutInherited(
+            $storage->pseudo_property_set_types,
+            $storage->inherited_pseudo_property_set_types,
+        );
+        $storage->inherited_pseudo_property_set_types = [];
+    }
+
+    /**
+     * The stub of a native class replaces the interfaces it has in the running PHP version with those it has in the
+     * analysed one
+     */
+    private static function removeInheritedInterfaces(ClassLikeStorage $storage): void
+    {
+        $inherited_interfaces = array_diff_key(
+            $storage->inherited_interfaces,
+            $storage->direct_class_interfaces,
+            $storage->direct_interface_parents,
+        );
+
+        if ($inherited_interfaces !== []) {
+            $storage->class_implements = array_diff_key($storage->class_implements, $inherited_interfaces);
+            $storage->parent_interfaces = array_diff_key($storage->parent_interfaces, $inherited_interfaces);
+        }
+    }
+
+    /**
+     * A member that is no longer the inherited one stays: a stub or a plugin has since declared it
+     *
+     * @template T of object
+     * @param array<string, T> $members
+     * @param array<string, T> $inherited
+     * @return array<string, T>
+     * @psalm-pure
+     */
+    private static function withoutInherited(array $members, array $inherited): array
+    {
+        foreach ($inherited as $name => $member) {
+            if (($members[$name] ?? null) === $member) {
+                unset($members[$name]);
+            }
+        }
+
+        return $members;
     }
 
     private static function removeInheritedPseudoMethods(ClassLikeStorage $storage): void
@@ -2737,6 +2844,7 @@ final class Populator
             }
         }
 
+        $storage->inherited_constants += array_diff_key($constants, $storage->constants);
         $storage->constants = [...$constants, ...$storage->constants];
     }
 
@@ -2770,26 +2878,15 @@ final class Populator
 
         // the aliases and visibility changes of `use T { ... }` are of methods only
         foreach ($trait_storage->constants as $constant_name => $class_constant_storage) {
-            // PHP keeps the constant of the first trait declaring it
-            if ($this->isConstantOfAnotherUsedTrait($storage, $trait_storage, $constant_name)) {
-                continue;
-            }
-
-            // The class's own declaration wins over the constant of the trait. A plain isset() can't tell it from
-            // an inherited one: when a storage is populated again (the Populator resets `populated`), constants
-            // already holds the copies of the parent and of the trait from the first run.
-            $own_location = ($storage->constants[$constant_name] ?? null)?->location;
-            if ($own_location !== null
-                && $storage->stmt_location !== null
-                && $own_location->file_path === $storage->stmt_location->file_path
-                && $own_location->raw_file_start >= $storage->stmt_location->raw_file_start
-                && $own_location->raw_file_end <= $storage->stmt_location->raw_file_end
-            ) {
+            // the constant of the class itself wins, then the one of the first trait declaring it: the class has
+            // none of its parents and interfaces yet
+            if (isset($storage->constants[$constant_name])) {
                 continue;
             }
 
             // a copy of its own: ClassLikes writes the type of a constant it resolves in its storage
             $storage->constants[$constant_name]
+                = $storage->inherited_constants[$constant_name]
                 = $class_constant_storage->withTaintSources($class_constant_storage->taint_source_types);
         }
     }
@@ -2810,51 +2907,6 @@ final class Populator
         $since_php_version_id = MethodAnalyzer::getMethodSincePhpVersionId($codebase, $method_id);
 
         return $since_php_version_id !== null && $since_php_version_id > $codebase->analysis_php_version_id;
-    }
-
-    /**
-     * Whether the constant the class holds under $constant_name is the one of a trait it uses before $trait_storage
-     * (also when it was taken in an earlier run, which a later trait can't have left there for an earlier one)
-     *
-     * @psalm-capabilities read-props
-     */
-    private function isConstantOfAnotherUsedTrait(
-        ClassLikeStorage $storage,
-        ClassLikeStorage $trait_storage,
-        string $constant_name,
-    ): bool {
-        $location = ($storage->constants[$constant_name] ?? null)?->location;
-
-        if ($location === null) {
-            return false;
-        }
-
-        $trait_name_lc = strtolower($trait_storage->name);
-
-        foreach ($storage->used_traits as $used_trait_lc => $_) {
-            try {
-                $used_trait_storage = $this->classlike_storage_provider->get(
-                    $this->classlikes->getUnAliasedName($used_trait_lc),
-                );
-            } catch (InvalidArgumentException) {
-                continue;
-            }
-
-            if (strtolower($used_trait_storage->name) === $trait_name_lc) {
-                return false;
-            }
-
-            $used_location = ($used_trait_storage->constants[$constant_name] ?? null)?->location;
-
-            if ($used_location !== null
-                && $used_location->file_path === $location->file_path
-                && $used_location->raw_file_start === $location->raw_file_start
-            ) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

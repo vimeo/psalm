@@ -3561,12 +3561,39 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->assertTrue($storage->sealed_methods);
     }
 
+    public function testClassKeepsAnInterfaceItsStubNamesWhenItsNativeParentHasNone(): void
+    {
+        // DatePeriod implements IteratorAggregate since PHP 8.0
+        $file_path = $this->analyzeWithStubsOfALibrary(
+            '<?php
+                class Period extends DatePeriod {}',
+            ['<?php
+                class Period implements IteratorAggregate {}'],
+            '<?php
+                function takesAggregate(IteratorAggregate $_aggregate): void {}
+
+                function f(Period $period): void {
+                    takesAggregate($period);
+                }',
+            '7.4',
+        );
+
+        self::assertNotContains('InvalidArgument', array_map(
+            static fn(IssueData $issue): string => $issue->type,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
+    }
+
     /**
      * @param list<string> $stubs
      * @return string the path of the file with $code
      */
-    private function analyzeWithStubsOfALibrary(string $library, array $stubs, string $code): string
-    {
+    private function analyzeWithStubsOfALibrary(
+        string $library,
+        array $stubs,
+        string $code,
+        string $php_version = '8.3',
+    ): string {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
             TestConfig::loadFromXML(
                 dirname(__DIR__),
@@ -3580,7 +3607,7 @@ final class StubTest extends DeferredAnalyzerTestCase
                     </issueHandlers>
                 </psalm>',
             ),
-            '8.3',
+            $php_version,
         );
         $this->project_analyzer->getConfig()->throw_exception = false;
 

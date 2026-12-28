@@ -387,6 +387,20 @@ final class CoreStubsTest extends TestCase
             'ignored_issues' => ['DeprecatedMethod'],
             'php_version' => '7.3',
         ];
+        yield 'a class extending DatePeriod implements only Traversable on PHP 7' => [
+            'code' => '<?php
+            /**
+             * @extends DatePeriod<string, DateTime>
+             * @psalm-immutable
+             */
+            class Period extends DatePeriod {}
+
+            $period = new Period("R4/2012-07-01T00:00:00Z/P7D");
+            if ($period instanceof IteratorAggregate) {}',
+            'assertions' => [],
+            'ignored_issues' => ['DeprecatedMethod'],
+            'php_version' => '7.3',
+        ];
         yield 'DatePeriod implements IteratorAggregate on PHP 8' => [
             'code' => '<?php
 

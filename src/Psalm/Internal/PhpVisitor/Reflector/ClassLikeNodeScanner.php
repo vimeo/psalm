@@ -32,6 +32,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAss
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\Expression\SyntaxVersionAnalyzer;
+use Psalm\Internal\Codebase\Populator;
 use Psalm\Internal\Codebase\PropertyMap;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -280,6 +281,7 @@ final class ClassLikeNodeScanner
                     $storage = $this->storage = $duplicate_storage;
                     $this->codebase->classlike_storage_provider->makeNew($fq_classlike_name_lc);
                     $storage->populated = false;
+                    Populator::resetMarkerInterface($storage);
 
                     // A stub keeps what it doesn't restate of the class. But reflection describes the class of the
                     // running PHP version, with the inherited interfaces among its own: a bundled stub, written for the
@@ -572,6 +574,7 @@ final class ClassLikeNodeScanner
                     );
 
                     $storage->yield = $yield_type;
+                    $storage->declaring_yield_fqcn = null;
                 } catch (TypeParseTreeException $e) {
                     self::addDocblockIssue($storage, $e, $fq_classlike_name, $docblock_location);
                 }
@@ -1881,6 +1884,14 @@ final class ClassLikeNodeScanner
                 && $storage->constants[$const->name->name]->location === null
             ) {
                 unset($storage->constants[$const->name->name]);
+            }
+
+            // the class a stub declares again has the constants it inherited when it was populated
+            if (isset($storage->inherited_constants[$const->name->name])) {
+                unset(
+                    $storage->constants[$const->name->name],
+                    $storage->inherited_constants[$const->name->name],
+                );
             }
 
             if (isset($storage->constants[$const->name->name])
