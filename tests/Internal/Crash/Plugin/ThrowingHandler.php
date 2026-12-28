@@ -19,7 +19,7 @@ final class ThrowingHandler implements AfterCodebasePopulatedInterface
     public static ?LogicException $thrown = null;
 
     #[Override]
-    public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void
+    public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): never
     {
         throw self::$thrown = new LogicException('the handler failed');
     }

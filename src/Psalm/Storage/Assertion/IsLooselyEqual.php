@@ -56,11 +56,8 @@ final class IsLooselyEqual extends Assertion
         return true;
     }
 
-    /**
-     * @return static
-     */
     #[Override]
-    public function setAtomicType(Atomic $type): self
+    public function setAtomicType(Atomic $type): static
     {
         return new static($type, $this->comparand, $this->is_negatable);
     }

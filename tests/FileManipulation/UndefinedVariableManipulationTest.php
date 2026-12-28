@@ -8,9 +8,6 @@ use Override;
 use Psalm\Tests\Config\Plugin\ExactReceiverFixer;
 use Psalm\Tests\TestConfig;
 
-/**
- * @psalm-immutable
- */
 final class UndefinedVariableManipulationTest extends FileManipulationTestCase
 {
     /**
