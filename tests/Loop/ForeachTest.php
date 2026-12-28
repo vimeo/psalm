@@ -5976,7 +5976,7 @@ final class ForeachTest extends TestCase
                         return isset($rows["c"]);
                     }',
             ],
-            'foreachPassingAVariableTheConditionTestsToACallDoesNotWriteIt' => [
+            'foreachThatLeavesAVariableTheConditionTestsAsItIs' => [
                 'code' => '<?php
                     /** @param array{a?: int, b?: string}|list<int> $x */
                     function f(array $x): int {
@@ -5986,6 +5986,23 @@ final class ForeachTest extends TestCase
                                     continue;
                                 }
                                 echo json_encode($x);
+                            }
+                        }
+
+                        return $x[0] ?? 0;
+                    }
+
+                    /** @param array{a?: int, b?: string}|list<int> $x */
+                    function leaving(array $x): int {
+                        if (array_is_list($x)) {
+                            foreach ([1, 2] as $_) {
+                                if (rand(0, 1)) {
+                                    continue;
+                                }
+                                if (rand(0, 1)) {
+                                    $x = [];
+                                    return 1;
+                                }
                             }
                         }
 

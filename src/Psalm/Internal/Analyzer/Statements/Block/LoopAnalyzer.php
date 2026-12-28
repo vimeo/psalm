@@ -1328,11 +1328,12 @@ final class LoopAnalyzer
         $loop_parent_context->possibly_assigned_var_ids += $continue_context->possibly_assigned_var_ids;
 
         // what is assigned before a `continue` isn't in the context of the end of the body
-        if ($loop_scope->vars_at_continues !== null) {
-            foreach ($assignment_mapper->getWrittenVarIds() as $var_id => $_) {
-                if (isset($loop_parent_context->vars_in_scope[$var_id])) {
-                    $loop_parent_context->possibly_assigned_var_ids[$var_id] = true;
-                }
+        foreach ($loop_scope->vars_at_continues ?? [] as $var_id => $type) {
+            if (isset($loop_context->vars_in_scope[$var_id])
+                && isset($assignment_mapper->getWrittenVarIds()[$var_id])
+                && !$type->equals($loop_context->vars_in_scope[$var_id])
+            ) {
+                $loop_parent_context->possibly_assigned_var_ids[$var_id] = true;
             }
         }
 
