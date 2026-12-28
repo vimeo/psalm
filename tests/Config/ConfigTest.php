@@ -3738,6 +3738,137 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($src, new Context(), $track_unused_suppressions);
     }
 
+    #[DataProvider('providerDirectoriesAPluginLeavesOutOfTheTaintAnalysis')]
+    public function testAPluginLeavesADirectoryOutOfTheTaintAnalysis(string $directory, string $config = ''): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                        <directory name="tests" />
+                    </projectFiles>
+                    ' . $config . '
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->config->ignoreTaintsInDirectory($directory);
+
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'page.php';
+        $tests = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'page.php';
+        $code = '<?php
+            $name = $_GET["name"] ?? "";
+            echo is_string($name) ? $name : "";
+        ';
+        $this->addFile($src, $code);
+        $this->addFile($tests, $code);
+
+        $this->analyzeFile($tests, new Context());
+        self::assertSame(0, IssueBuffer::getErrorCount());
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('TaintedHtml - src' . DIRECTORY_SEPARATOR . 'page.php:3:');
+        $this->analyzeFile($src, new Context());
+    }
+
+    /**
+     * @return iterable<string, array{0: string, 1?: string}>
+     * @psalm-pure
+     */
+    public static function providerDirectoriesAPluginLeavesOutOfTheTaintAnalysis(): iterable
+    {
+        $root = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR;
+
+        yield 'absolute' => [$root . 'tests'];
+        yield 'with a separator at the end' => [$root . 'tests' . DIRECTORY_SEPARATOR];
+        yield 'relative to the config' => ['tests'];
+        yield 'next to those of the config' => [
+            $root . 'tests',
+            '<taintAnalysis><ignoreFiles><directory name="docs" /></ignoreFiles></taintAnalysis>',
+        ];
+    }
+
+    #[RequiresOperatingSystem('^(?!WIN)')]
+    public function testAPluginLeavesOutTheDirectoryItsPathLeadsTo(): void
+    {
+        $root = (string) realpath(sys_get_temp_dir()) . '/psalm_ignored_taints_' . uniqid();
+        foreach (['/docs', '/src', '/tests/inner'] as $directory) {
+            mkdir($root . $directory, 0777, true);
+        }
+        file_put_contents($root . '/page.php', '<?php');
+        symlink($root . '/tests/inner', $root . '/suite');
+
+        $ignored = [
+            '../' . basename($root) . '/tests/' => ['docs', 'tests', 'tests/inner'],
+            'src/../tests' => ['docs', 'tests', 'tests/inner'],
+            '*/inner' => ['docs', 'tests/inner'],
+            'suite/..' => ['docs', 'tests', 'tests/inner'],
+            'suite/../../src' => ['docs', 'src'],
+            'missing' => ['docs'],
+            'missing/..' => ['docs'],
+        ];
+        $xml = '<?xml version="1.0"?>
+            <psalm>
+                <taintAnalysis><ignoreFiles><directory name="docs" /></ignoreFiles></taintAnalysis>
+            </psalm>';
+
+        try {
+            foreach ($ignored as $path => $expected) {
+                $config = TestConfig::loadFromXML($root, $xml);
+                $copy = clone $config;
+                $config->ignoreTaintsInDirectory($path);
+
+                self::assertSame($expected, self::getIgnoredTaintDirectories($config, $root), $path);
+                self::assertSame(['docs'], self::getIgnoredTaintDirectories($copy, $root), $path);
+            }
+
+            foreach (['', 'page.php'] as $path) {
+                $config = TestConfig::loadFromXML($root, $xml);
+                try {
+                    $config->ignoreTaintsInDirectory($path);
+                    self::fail('Expected a ConfigException for "' . $path . '"');
+                } catch (ConfigException $e) {
+                    self::assertStringEndsWith($path . ' is not a directory', $e->getMessage());
+                }
+            }
+        } finally {
+            unlink($root . '/suite');
+            unlink($root . '/page.php');
+            foreach (['/tests/inner', '/tests', '/src', '/docs', ''] as $directory) {
+                rmdir($root . $directory);
+            }
+        }
+    }
+
+    public function testAPluginLeavesOutADirectoryIfThatOfTheConfigIsRelative(): void
+    {
+        $config = TestConfig::loadFromXML(dirname(__DIR__, 2), '<?xml version="1.0"?><psalm></psalm>');
+        $config->base_dir = '.';
+        $config->ignoreTaintsInDirectory('tests');
+
+        self::assertFalse($config->trackTaintsInPath(__FILE__));
+        self::assertTrue($config->trackTaintsInPath((string) realpath('src') . DIRECTORY_SEPARATOR . 'page.php'));
+    }
+
+    /**
+     * @return list<string>
+     * @psalm-pure
+     */
+    private static function getIgnoredTaintDirectories(Config $config, string $root): array
+    {
+        $ignored = [];
+        foreach (['', 'docs', 'src', 'tests', 'tests/inner'] as $directory) {
+            if (!$config->trackTaintsInPath($root . '/' . $directory . '/a.php')) {
+                $ignored[] = $directory;
+            }
+        }
+
+        return $ignored;
+    }
+
     public function testACallFromAFileTheTaintAnalysisIgnoresDoesntAnalyzeTheInheritedMethodAgain(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
