@@ -3289,20 +3289,16 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             return false;
         }
 
-        foreach ([$type, ...array_values($type->getIntersectionTypes())] as $part) {
-            if ($part instanceof TNamedObject
+        return array_any(
+            [$type, ...array_values($type->getIntersectionTypes())],
+            static fn(Atomic $part): bool => $part instanceof TNamedObject
                 && ClassLikeAnalyzer::isOfAMissingClass(
                     $statements_analyzer,
                     $context,
                     new CodeLocation($statements_analyzer, $callee),
                     $part,
-                )
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                ),
+        );
     }
 
     private static function analyzeInvokeCall(

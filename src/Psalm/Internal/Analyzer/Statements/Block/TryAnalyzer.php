@@ -1431,13 +1431,7 @@ final class TryAnalyzer
             return true;
         }
 
-        foreach ($exprs as $expr) {
-            if (!self::cannotThrow($expr)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($exprs, static fn(?PhpParser\Node\Expr $expr): bool => !self::cannotThrow($expr));
     }
 
     /**
