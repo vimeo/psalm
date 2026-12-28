@@ -4196,6 +4196,12 @@ final class AssignmentAnalyzer
                     && !$var instanceof PhpParser\Node\Expr\StaticPropertyFetch)
                 || ($has_shape_with_key && !$assign_var_item->key);
 
+            // the item of a mixed part is unknown, which is reported once for the whole destructuring
+            if ($assign_value_type->hasMixed() && $item_type !== null) {
+                $reports_mixed = $reports_mixed && $item_type->hasMixed();
+                $item_type = Type::combineUnionTypes($item_type, Type::getMixed());
+            }
+
             self::assignDestructuredItem(
                 $statements_analyzer,
                 $context,
