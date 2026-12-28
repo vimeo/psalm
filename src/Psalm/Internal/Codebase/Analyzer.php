@@ -1455,7 +1455,7 @@ final class Analyzer
 
     /**
      * @return array{int, int}
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
      */
     public function getTotalTypeCoverage(Codebase $codebase): array
     {
@@ -1479,7 +1479,7 @@ final class Analyzer
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
      */
     public function getTypeInferenceSummary(Codebase $codebase): string
     {

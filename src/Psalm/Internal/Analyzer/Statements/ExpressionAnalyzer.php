@@ -57,6 +57,7 @@ use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
@@ -475,7 +476,7 @@ final class ExpressionAnalyzer
 
         SyntaxVersionAnalyzer::analyzeExpression($statements_analyzer, $stmt, $context);
 
-        if ($statements_analyzer->codebase->analysis_php_version_id >= 8_00_00
+        if (self::canUsePhp8Syntax($statements_analyzer)
             && ($short_circuited = NullsafeAnalyzer::analyzeShortCircuitedLink($statements_analyzer, $stmt, $context))
                 !== null
         ) {
@@ -759,9 +760,8 @@ final class ExpressionAnalyzer
         }
 
         $codebase = $statements_analyzer->codebase;
-        $analysis_php_version_id = $codebase->analysis_php_version_id;
 
-        if ($stmt instanceof PhpParser\Node\Expr\Match_ && $analysis_php_version_id >= 8_00_00) {
+        if ($stmt instanceof PhpParser\Node\Expr\Match_ && self::canUsePhp8Syntax($statements_analyzer)) {
             return MatchAnalyzer::analyze($statements_analyzer, $stmt, $context);
         }
 
@@ -771,7 +771,7 @@ final class ExpressionAnalyzer
 
         if (($stmt instanceof PhpParser\Node\Expr\NullsafePropertyFetch
                 || $stmt instanceof PhpParser\Node\Expr\NullsafeMethodCall)
-            && $analysis_php_version_id >= 8_00_00
+            && self::canUsePhp8Syntax($statements_analyzer)
         ) {
             return NullsafeAnalyzer::analyze($statements_analyzer, $stmt, $context);
         }
@@ -930,5 +930,17 @@ final class ExpressionAnalyzer
         FileManipulationBuffer::add($statements_analyzer->getFilePath(), $event->getFileReplacements());
 
         return $result;
+    }
+
+    /**
+     * The body of a trait of a library, analysed with the classes that use it, may need a newer version than the
+     * analysed one
+     */
+    private static function canUsePhp8Syntax(StatementsAnalyzer $statements_analyzer): bool
+    {
+        $codebase = $statements_analyzer->codebase;
+
+        return $codebase->analysis_php_version_id >= 8_00_00
+            || StatementsProvider::getPhpVersionIdOfFile($codebase, $statements_analyzer->getFilePath()) >= 8_00_00;
     }
 }

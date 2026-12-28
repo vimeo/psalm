@@ -48,6 +48,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Scope\PendingReturn;
 use Psalm\Internal\Type\CallableTemplates;
@@ -1282,6 +1283,19 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Whether PHP calls the method on an object nothing else has yet
+     *
+     * @psalm-mutation-free
+     */
+    private static function fillsNewObject(Codebase $codebase, string $method_name_lc, ?string $class_name): bool
+    {
+        return in_array($method_name_lc, ['__construct', '__unserialize', '__wakeup', '__clone'], true)
+            || ($method_name_lc === 'unserialize'
+                && $class_name !== null
+                && isset($codebase->classlikes->getStorageFor($class_name)->class_implements['serializable']));
+    }
+
+    /**
      * Records what the body does to the state around it, to resolve the purity of the function-like after the analysis
      *
      * @param array<PhpParser\Node\Stmt> $function_stmts
@@ -1297,7 +1311,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         if ($storage instanceof MethodStorage
             && $storage->has_mutations_annotation
-            && !Capabilities::allowsAnyOf($storage->containing_class_capabilities, $storage->capabilities)
+            && !Capabilities::allowsAnyOf(
+                $storage->containing_class_capabilities
+                    | (self::fillsNewObject($codebase, strtolower((string) $storage->cased_name), $context->self)
+                        ? Capabilities::WRITE_THIS_PROPS | Capabilities::WRITE_REFS
+                        : Capabilities::NONE),
+                $storage->capabilities,
+            )
         ) {
             IssueBuffer::maybeAdd(
                 new ImpureFunctionCall(
@@ -4614,7 +4634,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {
@@ -4852,6 +4872,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $storage,
                 $codeLocation,
                 $this->getSuppressedIssues(),
+                StatementsProvider::getPhpVersionIdOfFile($codebase, $this->getFilePath()),
             );
             MethodAnalyzer::checkDeprecatedMagicMethodSignature($storage, $codeLocation, $this->getSuppressedIssues());
             MethodAnalyzer::checkSoftDeprecatedMagicMethod(

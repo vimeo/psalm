@@ -3557,13 +3557,31 @@ final class TemplateStandinTypeReplacer
                 return $mapped_type;
             }
 
-            return self::getRootTemplateType(
+            $root_type = self::getRootTemplateType(
                 $template_types,
                 $first_template->param_name,
                 $first_template->defining_class,
                 $visited_classes + [$defining_class => true],
                 $codebase,
-            ) ?? $mapped_type;
+            );
+
+            if ($root_type === null) {
+                return $mapped_type;
+            }
+
+            // a template bound to itself, as in a call through `static::`, keeps what it is intersected with
+            if ($first_template->extra_types !== [] && $root_type->isSingleAtomic()) {
+                $root_template = $root_type->getSingleAtomic();
+
+                if ($root_template instanceof TTemplateParam
+                    && $root_template->param_name === $first_template->param_name
+                    && $root_template->defining_class === $first_template->defining_class
+                ) {
+                    return $mapped_type;
+                }
+            }
+
+            return $root_type;
         }
 
         return null;

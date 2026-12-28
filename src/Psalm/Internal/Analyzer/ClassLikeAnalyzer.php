@@ -13,12 +13,14 @@ use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\DocComment;
 use Psalm\FileManipulation;
 use Psalm\Internal\Codebase\MixinLookup;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Type\Comparator\LowerBoundProof;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PurityArguments;
@@ -1228,14 +1230,27 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
      * naming undefined classes or outside their bounds, which can only be checked once the codebase is populated.
      *
      * @param array<string> $suppressed_issues
+     * @param array<PhpParser\Node\Stmt\TraitUse> $trait_uses
      */
     protected static function reportDocblockIssues(
         StatementsSource $source,
         ClassLikeStorage $storage,
         array $suppressed_issues,
+        array $trait_uses = [],
     ): void {
+        $trait_use_suppressed_issues = [];
+
+        foreach ($trait_uses as $trait_use) {
+            $trait_use_suppressed_issues[$trait_use->getStartFilePos()]
+                = self::getSuppressedIssuesOfTraitUse($trait_use);
+        }
+
         foreach ($storage->docblock_issues as $docblock_issue) {
-            IssueBuffer::maybeAdd($docblock_issue, $suppressed_issues);
+            IssueBuffer::maybeAdd(
+                $docblock_issue,
+                ($trait_use_suppressed_issues[$docblock_issue->code_location->raw_file_start] ?? [])
+                    + $suppressed_issues,
+            );
         }
 
         $location = $storage->location;
@@ -1550,14 +1565,34 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         }
     }
 
+    /**
+     * The issues the docblock of the `use` statement of a trait suppresses, by offset
+     *
+     * @return array<int, string>
+     */
+    protected static function getSuppressedIssuesOfTraitUse(PhpParser\Node\Stmt\TraitUse $stmt): array
+    {
+        $docblock = $stmt->getDocComment();
+
+        return $docblock !== null
+            ? DocblockParser::getSuppressedIssues(
+                DocComment::parsePreservingLength($docblock, true)->tags['psalm-suppress'] ?? [],
+            )
+            : [];
+    }
+
+    /**
+     * @param array<int, string> $statement_suppressed_issues those of the statement naming the parent
+     */
     protected function checkTemplateParams(
         ClassLikeStorage $parent_storage,
         CodeLocation $code_location,
         int $given_param_count,
+        array $statement_suppressed_issues = [],
     ): void {
         $codebase = $this->getCodebase();
         $storage = $this->storage;
-        $suppressed_issues = $storage->suppressed_issues + $this->getSuppressedIssues();
+        $suppressed_issues = $statement_suppressed_issues + $storage->suppressed_issues + $this->getSuppressedIssues();
 
         $written_type_args = $storage->template_extended_offsets[strtolower($parent_storage->name)] ?? null;
         [$type_args, $purity_args] = PurityArguments::split($written_type_args ?? []);

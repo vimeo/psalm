@@ -885,7 +885,7 @@ function checkDirRegression(): int
             /**
              * @return void
              * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
-             * @psalm-external-mutation-free
+             * @psalm-capabilities write-globals
              */
             #[Override]
             public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event)

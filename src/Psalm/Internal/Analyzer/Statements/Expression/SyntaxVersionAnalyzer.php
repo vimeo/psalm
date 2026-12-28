@@ -12,6 +12,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\SourceAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\PhpVisitor\PartialApplicationVisitor;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Issue\ParseError;
 use Psalm\IssueBuffer;
 
@@ -127,7 +128,10 @@ final class SyntaxVersionAnalyzer
         PhpParser\Node $node,
         array $suppressed_issues,
     ): void {
-        $message = self::getMessage($syntax, $source->getCodebase()->analysis_php_version_id);
+        $message = self::getMessage(
+            $syntax,
+            StatementsProvider::getPhpVersionIdOfFile($source->getCodebase(), $source->getFilePath()),
+        );
 
         if ($message !== null) {
             IssueBuffer::maybeAdd(new ParseError($message, new CodeLocation($source, $node)), $suppressed_issues);

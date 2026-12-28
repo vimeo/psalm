@@ -59,7 +59,7 @@ final class Reflection
     private static array $builtin_functions = [];
 
     /**
-     * @psalm-mutation-free
+     * @psalm-capabilities write-globals
      */
     public function __construct(
         private readonly ClassLikeStorageProvider $storage_provider,
@@ -433,7 +433,7 @@ final class Reflection
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public function hasFunction(string $function_id): bool
     {
@@ -441,7 +441,7 @@ final class Reflection
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public function getFunctionStorage(string $function_id): FunctionStorage
     {
@@ -454,7 +454,7 @@ final class Reflection
 
     /**
      * @return array<string, FunctionStorage>
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public function getFunctions(): array
     {
@@ -462,7 +462,7 @@ final class Reflection
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {
