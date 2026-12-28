@@ -12116,6 +12116,49 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'hookedPropertyTestedInConstructor' => [
+                'code' => '<?php
+                    abstract class Counter {
+                        abstract public int $initial { get; set; }
+
+                        abstract public int $step { get; set; }
+
+                        abstract public int $limit { get; }
+
+                        public int $value;
+
+                        public function __construct() {
+                            if (!isset($this->initial)) {
+                                $this->initial = 1;
+                            }
+
+                            $this->step ??= 1;
+                            $this->value = $this->limit ?? 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'hookedPropertyReadInMethodCalledByConstructor' => [
+                'code' => '<?php
+                    abstract class Counter {
+                        abstract public int $initial { get; }
+
+                        public int $value;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            $this->value = $this->initial;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'hookedPropertyOfAParentTraitOrInterfaceReadInConstructor' => [
                 'code' => '<?php
                     abstract class Base {
@@ -18596,6 +18639,20 @@ final class PropertyTypeTest extends TestCase
                         public function __construct() {}
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'backedPropertyWithAnAbstractHookReadInConstructor' => [
+                'code' => '<?php
+                    abstract class Counter {
+                        abstract public int $initial { get => $this->initial; set; }
+
+                        public function __construct() {
+                            echo $this->initial;
+                            $this->initial = 1;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
