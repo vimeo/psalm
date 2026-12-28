@@ -8,6 +8,8 @@ use Override;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class ValueOfTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
@@ -274,6 +276,9 @@ final class ValueOfTest extends TestCase
                         public string $name = "";
                     }
 
+                    /** @implements Collector<int-mask<Flags::A, Flags::B>> */
+                    final class MasksOfConstants implements Collector {}
+
                     /** @implements Collector<properties-of<Card>> */
                     final class Cards implements Collector {}
 
@@ -309,6 +314,7 @@ final class ValueOfTest extends TestCase
                     takesLetters(new Suits());
                     takesBox(new Suits());
                     takesMasks(new Masks());
+                    takesMasks(new MasksOfConstants());
                     $suit = get(Suits::class);
                     $mask = get(Masks::class);
                     $shape = get(Shapes::class);',
@@ -470,6 +476,28 @@ final class ValueOfTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'keyOfInTheTypeArgumentAClassImplementsWithIsNotTheExpectedType' => [
+                'code' => '<?php
+                    final class Sizes {
+                        const ALL = ["s" => 1, "m" => 2];
+                    }
+
+                    /** @template-covariant V */
+                    interface Collector {}
+
+                    /** @implements Collector<key-of<Sizes::ALL>> */
+                    final class Names implements Collector {}
+
+                    /** @param Collector<"s"|"m"> $collector */
+                    function takesNames(Collector $collector): void {}
+
+                    /** @param Collector<int> $collector */
+                    function takesInts(Collector $collector): void {}
+
+                    takesNames(new Names());
+                    takesInts(new Names());',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:31',
             ],
             'valueOfWithTwoArguments' => [
                 'code' => '<?php
