@@ -672,6 +672,23 @@ final class ArrayAnalyzer
     }
 
     /**
+     * Taking a reference to a variable creates it as null where it isn't defined
+     */
+    private static function defineReferencedVariable(Context $context, string $var_id): void
+    {
+        $type = $context->vars_in_scope[$var_id] ?? null;
+
+        if ($type === null) {
+            $context->vars_in_scope[$var_id] = Type::getNull();
+        } elseif ($type->possibly_undefined || $type->possibly_undefined_from_try) {
+            $context->vars_in_scope[$var_id] = $context->check_variables
+                ? Type::combineUnionTypes($type->setPossiblyUndefined(false, false), Type::getNull())
+                // extract() or the including scope may have defined it
+                : Type::getMixed()->setParentNodes($type->parent_nodes);
+        }
+    }
+
+    /**
      * @param non-empty-list<ArrayCreationInfo>|null $shape_creation_infos
      */
     private static function analyzeArrayItem(
@@ -779,7 +796,7 @@ final class ArrayAnalyzer
             if ($var_id) {
                 if ($array_creation_info->is_read_only_ref_array) {
                     if ($item->value instanceof PhpParser\Node\Expr\Variable) {
-                        $context->vars_in_scope[$var_id] ??= Type::getNull();
+                        self::defineReferencedVariable($context, $var_id);
                     }
                 } else {
                     if (isset($context->vars_in_scope[$var_id])) {

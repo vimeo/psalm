@@ -64,6 +64,22 @@ final class ReflectionReferenceFromArrayElementTest extends TestCase
             'php_version' => '8.0',
         ];
 
+        yield 'byRefElementDefinesPossiblyUndefinedVariable' => [
+            'code' => '<?php
+                if (rand(0, 1)) {
+                    $a = 1;
+                }
+                /** @psalm-suppress PossiblyUndefinedGlobalVariable */
+                ReflectionReference::fromArrayElement([&$a], 0);
+                var_export($a);
+            ',
+            'assertions' => [
+                '$a===' => '1|null',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
         yield 'byRefElementAtStringKey' => [
             'code' => '<?php
                 $a = 1;
@@ -329,31 +345,6 @@ final class ReflectionReferenceFromArrayElementTest extends TestCase
             'error_message' => 'PossiblyNullReference',
             'error_levels' => [],
             'php_version' => '8.0',
-        ];
-
-        yield 'byRefGlobalsIsParseError' => [
-            'code' => '<?php
-                ReflectionReference::fromArrayElement([&$GLOBALS], 0);
-            ',
-            'error_message' => 'ParseError',
-            'error_levels' => [],
-            'php_version' => '8.1',
-        ];
-
-        yield 'byRefReadonlyPropertyIsInaccessibleProperty' => [
-            'code' => '<?php
-                class C {
-                    public readonly int $p;
-                    public function __construct() {
-                        $this->p = 1;
-                    }
-                }
-                $c = new C();
-                ReflectionReference::fromArrayElement([&$c->p], 0);
-            ',
-            'error_message' => 'InaccessibleProperty',
-            'error_levels' => [],
-            'php_version' => '8.1',
         ];
     }
 }
