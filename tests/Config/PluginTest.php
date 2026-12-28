@@ -536,8 +536,8 @@ final class PluginTest extends DeferredAnalyzerTestCase
         );
 
         $codebase = $this->project_analyzer->getCodebase();
-        $this->assertEmpty($codebase->config->eventDispatcher->before_file_checks);
-        $this->assertEmpty($codebase->config->eventDispatcher->after_file_checks);
+        $this->assertCount(0, $codebase->config->eventDispatcher->before_file_checks);
+        $this->assertCount(0, $codebase->config->eventDispatcher->after_file_checks);
         $codebase->config->initializePlugins($this->project_analyzer);
         $this->assertCount(1, $codebase->config->eventDispatcher->before_file_checks);
         $this->assertCount(1, $codebase->config->eventDispatcher->after_file_checks);
