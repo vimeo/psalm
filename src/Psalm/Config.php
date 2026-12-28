@@ -3338,6 +3338,24 @@ final class Config
             || $this->taint_analysis_ignored_files->allows($file_path);
     }
 
+    /**
+     * Leaves the files of a directory out of the taint analysis, as `<taintAnalysis><ignoreFiles>` does: for a plugin
+     * that knows code no production process runs, e.g. the tests. To be called before the analysis starts.
+     *
+     * @param string $directory absolute, or relative to the directory of the config
+     */
+    public function ignoreTaintsInDirectory(string $directory): void
+    {
+        $real_path = realpath(Path::makeAbsolute($directory, $this->base_dir));
+
+        if ($real_path === false) {
+            return;
+        }
+
+        $this->taint_analysis_ignored_files ??= new TaintAnalysisFileFilter(false);
+        $this->taint_analysis_ignored_files->addDirectory($real_path);
+    }
+
     public function getReportingLevelForIssue(CodeIssue $e): string
     {
         if (!$this->isSuppressible($e)) {
