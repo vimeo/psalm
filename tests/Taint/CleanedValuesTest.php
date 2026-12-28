@@ -93,6 +93,28 @@ final class CleanedValuesTest extends TestCase
                     echo $a;
                 }
             }
+            function aroundTheComparedCheck(): void {
+                $a = (string) $_GET["a"];
+                if (@preg_match("/^[0-9]+$/D", $a) === 1) { echo $a; }
+                if (1 === @preg_match("/^[0-9]+$/D", $a)) { echo $a; }
+                if (@preg_match("/^[0-9]+$/D", $a) == 1) { echo $a; }
+                if (@preg_match("/^[0-9]+$/D", $a) !== 1) {} else { echo $a; }
+                if (@preg_match("/\W/", $a) === 0) { echo $a; }
+                if (@preg_match("/\W/", $a) !== 1) { echo $a; }
+                if (@preg_match("/\W/", $a) !== 0) {} else { echo $a; }
+                if (@preg_match("/^[0-9]+$/D", $a) !== 1) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+                if (@preg_match("/^[0-9]+$/D", $a) === 0) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+                if (@preg_match("/\W/", $a) === 1) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+                if (@preg_match("/\W/", $a) !== 0) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+                if (@preg_match("/^[0-9]+$/D", $_GET["a"]) === 1) {
+                    echo $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function aroundTheComparedPrefix(): void {
+                $a = (string) realpath((string) $_GET["a"]);
+                if (@strpos($a, "/var/app/") === 0) { unlink($a); }
+                if (@strpos($a, "/var/app/") !== 0) { unlink($a); } // TaintedFile
+            }
             function aroundTheValue(): void {
                 $a = (string) $_GET["a"];
                 if (is_numeric(@$a)) {

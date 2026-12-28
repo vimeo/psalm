@@ -5456,6 +5456,8 @@ final class AssertionFinder
         }
 
         foreach (self::getComparedOperands($conditional) as [$call, , $zero]) {
+            $call = self::withoutErrorSuppress($call);
+
             if ($zero instanceof PhpParser\Node\Scalar\Int_
                 && $zero->value === 0
                 && self::isFunctionCallToOneOf($call, $source, ['strpos'])
@@ -5499,6 +5501,8 @@ final class AssertionFinder
         bool $negated,
     ): ?array {
         foreach (self::getComparedOperands($conditional) as [$call, , $int]) {
+            $call = self::withoutErrorSuppress($call);
+
             if (!$int instanceof PhpParser\Node\Scalar\Int_
                 || !self::isFunctionCallToOneOf($call, $source, ['preg_match'], 2)
             ) {
