@@ -524,6 +524,7 @@ final class ArgumentAnalyzer
                     ? $context->self
                     : null,
                 $context->calling_method_id ?: $context->calling_function_id,
+                by_ref: $function_param->by_ref,
             );
 
             self::addConstraintFallbacks(
