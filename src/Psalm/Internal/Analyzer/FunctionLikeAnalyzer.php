@@ -560,6 +560,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             && $this->function instanceof ArrowFunction
             && $this->source instanceof StatementsAnalyzer
         ) {
+            $statements_analyzer->included_unanalyzed_file = $this->source->included_unanalyzed_file;
+
             $param_var_ids = [];
 
             foreach ($this->function->params as $param) {
@@ -4429,15 +4431,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                 // writing the reference writes the variable it refers into, not the keys it names
                 if ($node instanceof PhpParser\Node\Expr\AssignRef) {
-                    $referenced = $node->expr;
-
-                    while ($referenced instanceof PhpParser\Node\Expr\ArrayDimFetch
-                        || $referenced instanceof PhpParser\Node\Expr\PropertyFetch
-                    ) {
-                        $referenced = $referenced->var;
-                    }
-
-                    $targets[] = $referenced;
+                    $targets[] = $node->expr;
                 }
             }
         }

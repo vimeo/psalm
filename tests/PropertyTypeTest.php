@@ -4208,6 +4208,341 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'staticPropertyWrittenByClosurePassedInsideMethodIsForgotten' => [
+                'code' => '<?php
+                    final class Parser {
+                        public static bool $hasError = false;
+
+                        /** @param list<int> $values */
+                        public static function run(array $values): void {
+                            array_map(function (int $value): int {
+                                self::$hasError = true;
+                                return $value;
+                            }, $values);
+                        }
+                    }
+
+                    function check(): bool {
+                        Parser::$hasError = false;
+                        Parser::run([1]);
+                        /** @psalm-check-type-exact $error = bool */
+                        $error = Parser::$hasError;
+                        return $error;
+                    }',
+            ],
+            'staticPropertyAssignedByAStaticMethodPassedToACallIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Parser {
+                        private static bool $hasError = false;
+
+                        private static function parse(string $line): int {
+                            if (!is_numeric($line)) {
+                                self::$hasError = true;
+                            }
+
+                            return (int) $line;
+                        }
+
+                        /** @param list<string> $lines */
+                        public static function sum(array $lines): ?int {
+                            self::$hasError = false;
+                            $numbers = array_map(self::parse(...), $lines);
+
+                            if (self::$hasError) {
+                                return null;
+                            }
+
+                            return array_sum($numbers);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticPropertyAssignedByAClosurePassedToACallIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Parser {
+                        private static bool $hasError = false;
+
+                        /** @param list<string> $lines */
+                        public static function sum(array $lines): ?int {
+                            self::$hasError = false;
+                            $numbers = array_map(function (string $line): int {
+                                if (!is_numeric($line)) {
+                                    self::$hasError = true;
+                                }
+
+                                return (int) $line;
+                            }, $lines);
+
+                            if (self::$hasError) {
+                                return null;
+                            }
+
+                            return array_sum($numbers);
+                        }
+                    }',
+            ],
+            'staticPropertyPassedByReferenceByAClosureIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    function writeBool(bool &$value): void {
+                        $value = true;
+                    }
+
+                    final class Parser {
+                        private static bool $hasError = false;
+
+                        /** @param list<string> $lines */
+                        public static function sum(array $lines): ?int {
+                            self::$hasError = false;
+                            $numbers = array_map(function (string $line): int {
+                                if (!is_numeric($line)) {
+                                    writeBool(self::$hasError);
+                                }
+
+                                return (int) $line;
+                            }, $lines);
+
+                            if (self::$hasError) {
+                                return null;
+                            }
+
+                            return array_sum($numbers);
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAMethodAClosureCallsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Parser {
+                        private static bool $hasError = false;
+
+                        private static function parse(string $line): int {
+                            if (!is_numeric($line)) {
+                                self::$hasError = true;
+                            }
+
+                            return (int) $line;
+                        }
+
+                        /** @param list<string> $lines */
+                        public static function sum(array $lines): ?int {
+                            self::$hasError = false;
+                            $numbers = array_map(fn(string $line): int => self::parse($line), $lines);
+
+                            if (self::$hasError) {
+                                return null;
+                            }
+
+                            return array_sum($numbers);
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAMethodOfAnotherClassAClosureCallsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Registry {
+                        public static bool $ready = false;
+
+                        public static function mark(string $step): bool {
+                            self::$ready = $step !== "";
+
+                            return self::$ready;
+                        }
+                    }
+
+                    final class Boot {
+                        /** @param list<string> $steps */
+                        public static function start(array $steps): void {
+                            Registry::$ready = false;
+                            array_map(fn(string $step): bool => Registry::mark($step), $steps);
+
+                            if (Registry::$ready) {
+                                echo "ready";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAnInheritedMethodAClosureCallsIsForgottenOnTheCalledClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static bool $ready = false;
+
+                        public static function mark(string $step): bool {
+                            static::$ready = $step !== "";
+
+                            return static::$ready;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public static bool $ready = false;
+
+                        /** @param list<string> $steps */
+                        public static function run(array $steps): void {
+                            self::$ready = false;
+                            array_map(fn(string $step): bool => self::mark($step), $steps);
+
+                            if (self::$ready) {
+                                echo "ready";
+                            }
+                        }
+                    }',
+            ],
+            'transitiveCallbackWritesThroughBothInheritedMethodIds' => [
+                'code' => '<?php
+                    abstract class Base {
+                        public static bool $ready = false;
+
+                        public static function mark(string $step): void {
+                            static::$ready = $step !== "";
+                        }
+                    }
+
+                    final class First extends Base {
+                        public static bool $ready = false;
+                    }
+
+                    final class Second extends Base {
+                        public static bool $ready = false;
+                    }
+
+                    function markBoth(string $step): string {
+                        First::mark($step);
+                        Second::mark($step);
+                        return $step;
+                    }
+
+                    /** @param list<string> $steps */
+                    function run(array $steps): void {
+                        First::$ready = false;
+                        Second::$ready = false;
+                        array_map(fn(string $step): string => markBoth($step), $steps);
+
+                        if (First::$ready && Second::$ready) {
+                            echo "ready";
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAnInvokedClosureIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Parser {
+                        private static bool $hasError = false;
+
+                        public static function parse(string $line): ?int {
+                            self::$hasError = false;
+                            $parseLine = function () use ($line): int {
+                                if (!is_numeric($line)) {
+                                    self::$hasError = true;
+                                }
+
+                                return (int) $line;
+                            };
+                            $result = $parseLine();
+
+                            if (self::$hasError) {
+                                return null;
+                            }
+
+                            return $result;
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAClosureOfATraitMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    trait ParserTrait {
+                        private static bool $hasError = false;
+
+                        /** @param list<string> $lines */
+                        public static function sum(array $lines): ?int {
+                            self::$hasError = false;
+                            $numbers = array_map(function (string $line): int {
+                                if (!is_numeric($line)) {
+                                    self::$hasError = true;
+                                }
+
+                                return (int) $line;
+                            }, $lines);
+
+                            if (self::$hasError) {
+                                return null;
+                            }
+
+                            return array_sum($numbers);
+                        }
+                    }
+
+                    final class Parser {
+                        use ParserTrait;
+                    }',
+            ],
+            'staticPropertyAssignedByAnInvokedFunctionIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Registry {
+                        public static bool $ready = false;
+                    }
+
+                    function markReady(): void {
+                        Registry::$ready = true;
+                    }
+
+                    function boot(): void {
+                        Registry::$ready = false;
+                        markReady();
+
+                        if (Registry::$ready) {
+                            echo "ready";
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAStaticClosurePassedToACallIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Parser {
+                        private static bool $hasError = false;
+
+                        /** @param list<string> $lines */
+                        public static function sum(array $lines): ?int {
+                            self::$hasError = false;
+                            $numbers = array_map(static function (string $line): int {
+                                if (!is_numeric($line)) {
+                                    self::$hasError = true;
+                                }
+
+                                return (int) $line;
+                            }, $lines);
+
+                            if (self::$hasError) {
+                                return null;
+                            }
+
+                            return array_sum($numbers);
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByACallableArrayPassedToACallIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Parser {
+                        private static bool $hasError = false;
+
+                        private static function parse(string $line): int {
+                            if (!is_numeric($line)) {
+                                self::$hasError = true;
+                            }
+
+                            return (int) $line;
+                        }
+
+                        /** @param list<string> $lines */
+                        public static function sum(array $lines): ?int {
+                            self::$hasError = false;
+                            $numbers = array_map([self::class, "parse"], $lines);
+
+                            if (self::$hasError) {
+                                return null;
+                            }
+
+                            return array_sum($numbers);
+                        }
+                    }',
+            ],
             'propertyPassedByReferenceToAMethodOfAnotherOrANewObjectIsForgottenAfterTheCall' => [
                 'code' => '<?php
                     final class Helper {
@@ -4967,7 +5302,7 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
-            'staticPropertyAssignedByAClosureOfAMethodIsAKnownLimit' => [
+            'staticPropertyAssignedByAClosureOfAMethodIsForgottenAfterTheCall' => [
                 'code' => '<?php
                     final class Holder {
                         public static int $n = 0;
@@ -4983,7 +5318,7 @@ final class PropertyTypeTest extends TestCase
                             self::$n = 0;
                             self::change();
 
-                            /** @psalm-check-type-exact $n = 0 */
+                            /** @psalm-check-type-exact $n = int */
                             $n = self::$n;
                         }
                     }',
@@ -5008,7 +5343,7 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
-            'staticPropertyAssignedByAFirstClassCallableIsAKnownLimit' => [
+            'staticPropertyAssignedByACalledFirstClassCallableIsForgottenAfterTheCall' => [
                 'code' => '<?php
                     final class Holder {
                         public static int $n = 0;
@@ -5022,7 +5357,7 @@ final class PropertyTypeTest extends TestCase
                             $change = self::change(...);
                             $change();
 
-                            /** @psalm-check-type-exact $n = 0 */
+                            /** @psalm-check-type-exact $n = int */
                             $n = self::$n;
                         }
                     }',
@@ -12098,6 +12433,96 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'hookedPropertyReadInConstructor' => [
+                'code' => '<?php
+                    abstract class Counter {
+                        abstract public int $initial { get; }
+
+                        /** @var positive-int */
+                        public int $step { get => 5; }
+
+                        public int $value;
+
+                        public function __construct() {
+                            $this->value = $this->initial + $this->step;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'hookedPropertyTestedInConstructor' => [
+                'code' => '<?php
+                    abstract class Counter {
+                        abstract public int $initial { get; set; }
+
+                        abstract public int $step { get; set; }
+
+                        abstract public int $limit { get; }
+
+                        public int $value;
+
+                        public function __construct() {
+                            if (!isset($this->initial)) {
+                                $this->initial = 1;
+                            }
+
+                            $this->step ??= 1;
+                            $this->value = $this->limit ?? 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'hookedPropertyReadInMethodCalledByConstructor' => [
+                'code' => '<?php
+                    abstract class Counter {
+                        abstract public int $initial { get; }
+
+                        public int $value;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            $this->value = $this->initial;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'hookedPropertyOfAParentTraitOrInterfaceReadInConstructor' => [
+                'code' => '<?php
+                    abstract class Base {
+                        abstract public int $a { get; }
+                    }
+
+                    trait Computed {
+                        abstract public int $b { get; }
+
+                        public int $c { get => 3; }
+                    }
+
+                    interface HasD {
+                        public int $d { get; }
+                    }
+
+                    abstract class Counter extends Base implements HasD {
+                        use Computed;
+
+                        public int $value;
+
+                        public function __construct() {
+                            $this->value = $this->a + $this->b + $this->c + $this->d;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'virtualPropertyWithGetAndSetHooksIsNotSetInConstructor' => [
                 'code' => '<?php
                     final class MyLocale {
@@ -18549,6 +18974,51 @@ final class PropertyTypeTest extends TestCase
                         public function __construct() {}
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'abstractPropertyWithoutGetHookReadInConstructor' => [
+                'code' => '<?php
+                    abstract class Counter {
+                        abstract public int $initial { set; }
+
+                        public int $value;
+
+                        public function __construct() {
+                            $this->value = $this->initial;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'backedPropertyWithAnAbstractHookReadInConstructor' => [
+                'code' => '<?php
+                    abstract class Counter {
+                        abstract public int $initial { get => $this->initial; set; }
+
+                        public function __construct() {
+                            echo $this->initial;
+                            $this->initial = 1;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'backedPropertyWithGetHookReadInConstructor' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $initial { get => $this->initial * 2; }
+
+                        public int $value;
+
+                        public function __construct() {
+                            $this->value = $this->initial;
+                            $this->initial = 1;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],

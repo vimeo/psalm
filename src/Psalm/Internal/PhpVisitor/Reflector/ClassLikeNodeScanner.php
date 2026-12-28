@@ -3131,7 +3131,7 @@ final class ClassLikeNodeScanner
         if ($expr instanceof PhpParser\Node\Expr\ConstFetch) {
             $name = strtolower($expr->name->toString());
 
-            return $name === 'true' || $name === 'false' || $name === 'null' ? $name : null;
+            return in_array($name, ['true', 'false', 'null'], true) ? $name : null;
         }
 
         if (!$expr instanceof PhpParser\Node\Expr\Array_) {

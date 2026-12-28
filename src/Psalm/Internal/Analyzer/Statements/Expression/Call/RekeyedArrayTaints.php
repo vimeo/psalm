@@ -23,6 +23,7 @@ use function array_combine;
 use function array_reverse;
 use function array_slice;
 use function count;
+use function in_array;
 use function is_int;
 use function ksort;
 use function strtolower;
@@ -469,7 +470,7 @@ final class RekeyedArrayTaints
         string $function_id,
         array $args,
     ): ?array {
-        if ($function_id !== 'array_values' && $function_id !== 'array_reverse' && $function_id !== 'array_merge') {
+        if (!in_array($function_id, ['array_values', 'array_reverse', 'array_merge'], true)) {
             return $function_id === 'array_combine'
                 ? self::getPositionsOfCombine($statements_analyzer, $args)
                 : null;

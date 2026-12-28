@@ -33,6 +33,7 @@ use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -742,7 +743,7 @@ final class ArgumentsAnalyzer
             $function_params,
             $argument_offset,
             $arg_type,
-        ) as $param_offset => [$param_type, $passed_type]) {
+        ) as $param_offset => [$param_type, $passed_type, $by_ref]) {
             $default_type = $arg->unpack
                 ? self::getDefaultLeftByUnpackedArg(
                     $statements_analyzer,
@@ -763,6 +764,7 @@ final class ArgumentsAnalyzer
                     $argument_offset,
                     $context->self,
                     $context->calling_method_id ?: $context->calling_function_id,
+                    by_ref: $by_ref,
                 );
             }
         }
@@ -1032,12 +1034,12 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * The types of the parameters an argument gives a value, each with the type it gives: an unpacked one may pass
-     * several
+     * The types of the parameters an argument gives a value, each with the type it gives and whether the parameter is
+     * by reference: an unpacked one may pass several
      *
      * @param array<int, PhpParser\Node\Arg> $args
      * @param array<int, FunctionLikeParameter> $function_params
-     * @return array<int, array{Union, Union}> by the offset of the parameter
+     * @return array<int, array{Union, Union, bool}> by the offset of the parameter
      */
     public static function getTypesPassedToParams(
         StatementsAnalyzer $statements_analyzer,
@@ -1053,9 +1055,9 @@ final class ArgumentsAnalyzer
                 return [];
             }
 
-            $param_type = $function_params[$offset]->type;
+            $param = $function_params[$offset];
 
-            return $param_type ? [$offset => [$param_type, $arg_type]] : [];
+            return $param->type ? [$offset => [$param->type, $arg_type, $param->by_ref]] : [];
         }
 
         $param_offset = 0;
@@ -1091,7 +1093,7 @@ final class ArgumentsAnalyzer
                     $offset - $param_offset,
                     $function_params,
                     $param_offset_known,
-                )];
+                ), $function_param->by_ref];
             }
         }
 
@@ -1371,6 +1373,7 @@ final class ArgumentsAnalyzer
                     $offset,
                     $context->self,
                     $context->calling_method_id ?? $context->calling_function_id,
+                    by_ref: $param->by_ref,
                 );
             }
         }
@@ -3875,7 +3878,9 @@ final class ArgumentsAnalyzer
         ?ClassLikeStorage $called_class_storage = null,
     ): void {
         $method_id_string = (string) $method_id;
-        $in_call_map = $method_id ? InternalCallMapHandler::inCallMap($method_id_string) : false;
+        $in_call_map = $method_id instanceof MethodIdentifier
+            ? Methods::isInCallMap($statements_analyzer->getCodebase()->classlike_storage_provider, $method_id)
+            : $method_id && InternalCallMapHandler::inCallMap($method_id_string);
 
         $variadic_collects_named_args = !$in_call_map
             || isset(self::NATIVE_VARIADICS_WITH_NAMED_ARGS[strtolower($method_id_string)]);
@@ -4783,6 +4788,7 @@ final class ArgumentsAnalyzer
                     $param_offset,
                     $context->self,
                     $context->calling_method_id ?: $context->calling_function_id,
+                    by_ref: true,
                 );
 
                 $joined_template_result = TemplateLowerBoundInference::preview(
@@ -5130,6 +5136,12 @@ final class ArgumentsAnalyzer
                 $check_null_ref,
                 $out_type_holds_value,
                 $function_param->may_keep_reference,
+                // a call only throws on null when the native type refuses it
+                $function_param->signature_type !== null
+                    && !$function_param->signature_type->isNullable()
+                    && !$function_param->signature_type->isMixed(),
+                $argument_offset,
+                $cased_method_id,
             );
         }
 
@@ -5152,7 +5164,7 @@ final class ArgumentsAnalyzer
         array $args,
         array $function_params,
     ): ?Union {
-        if (($function_id !== 'array_walk' && $function_id !== 'array_walk_recursive' && $function_id !== 'settype')
+        if (!in_array($function_id, ['array_walk', 'array_walk_recursive', 'settype'], true)
             || !isset($function_params[1])
             || !($second_arg = self::getArgForParam($args, $function_params, $function_params[1]->name))
             || !($second_type = $statements_analyzer->node_data->getType($second_arg->value))
@@ -6512,15 +6524,10 @@ final class ArgumentsAnalyzer
         array $function_params,
         string $param_name,
     ): PhpParser\Node\Expr|false|null {
-        $param_offset = null;
-
-        foreach ($function_params as $offset => $param) {
-            if ($param->name === $param_name) {
-                $param_offset = $offset;
-
-                break;
-            }
-        }
+        $param_offset = array_find_key(
+            $function_params,
+            static fn(FunctionLikeParameter $param): bool => $param->name === $param_name,
+        );
 
         $position = 0;
 
