@@ -516,8 +516,9 @@ class FileAnalyzer extends SourceAnalyzer
             } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassLike) {
                 $this->addClassLikeAnalyzer($stmt, $this);
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Namespace_) {
-                // PhpStorm reads this namespace, whose functions don't exist, and PHP never runs it
-                if ($stmt->name?->toString() === 'PHPSTORM_META') {
+                // PhpStorm reads this namespace, whose functions don't exist, and PHP never runs it. The names in it
+                // are still changed with the ones of the code.
+                if ($stmt->name?->toString() === 'PHPSTORM_META' && !$this->codebase->alter_code) {
                     continue;
                 }
 

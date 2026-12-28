@@ -111,6 +111,31 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A' => 'Ns\B',
                 ],
             ],
+            'renameClassInPhpStormMetadata' => [
+                'input' => '<?php
+                    namespace PHPSTORM_META;
+
+                    use Ns\A;
+
+                    override(\Ns\make(0), map(["a" => A::class, "b" => \Ns\A::class]));
+
+                    namespace Ns;
+
+                    class A {}',
+                'output' => '<?php
+                    namespace PHPSTORM_META;
+
+                    use Ns\B;
+
+                    override(\Ns\make(0), map(["a" => B::class, "b" => B::class]));
+
+                    namespace Ns;
+
+                    class B {}',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
             'renameClassInDocblockOfTypedProperty' => [
                 'input' => '<?php
                     namespace Ns;
