@@ -17367,6 +17367,58 @@ final class TaintTest extends TestCase
                     read_value($values["read"]);
                     echo $values["other"];',
             ],
+            'noTaintOnArrayItemOverwrittenByRefInAnalyzedFunction' => [
+                'code' => '<?php // --taint-analysis
+                    function clear_value(string &$value): void {
+                        $value = "";
+                    }
+
+                    $values = ["k" => (string) $_GET["b"]];
+                    clear_value($values["k"]);
+                    echo $values["k"];',
+            ],
+            'dontTaintOtherKeyOfAnArrayItemPassedByRefToCallable' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param callable(string &):void $load
+                     * @param "dirty"|"clean" $key
+                     */
+                    function siblingKey(callable $load, string $key): void {
+                        $a = ["dirty" => (string) $_GET["a"], "clean" => "x"];
+                        $load($a[$key]);
+                        echo $a["clean"];
+                    }',
+            ],
+            'dontTaintItemOfOtherKeyOfAnArrayItemPassedByRefToCallable' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param callable(string &):void $load
+                     * @param "dirty"|"clean" $key
+                     */
+                    function siblingItem(callable $load, string $key): void {
+                        $a = ["dirty" => ["k" => (string) $_GET["a"]], "clean" => ["k" => "x"]];
+                        $load($a[$key]["k"]);
+                        echo $a["clean"]["k"];
+                    }',
+            ],
+            'dontTaintArrayItemPassedByRefToCallableThatALaterArgumentOverwrites' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param callable(string &, string):void $load */
+                    function laterArgument(callable $load): void {
+                        $a = ["k" => (string) $_GET["b"]];
+                        $load($a["k"], $a["k"] = "");
+                        echo $a["k"];
+                    }',
+            ],
+            'dontTaintNestedArrayItemPassedByRefToCallableThatALaterArgumentOverwrites' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param callable(string &, string):void $load */
+                    function laterNestedArgument(callable $load): void {
+                        $a = ["m" => ["k" => (string) $_GET["b"]]];
+                        $load($a["m"]["k"], $a["m"]["k"] = "");
+                        echo $a["m"]["k"];
+                    }',
+            ],
             'dontTaintACurlOptionArrayEntryNotChoosingTheDestinationNorWrittenIntoTheRequest' => [
                 'code' => '<?php // --taint-analysis
                     $value = (string) $_GET["value"];
@@ -46167,6 +46219,36 @@ final class TaintTest extends TestCase
                     $values = ["read" => ""];
                     read_value($values["read"]);
                     echo $values["read"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintKeptOnArrayItemPassedByRefToCallable' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param callable(string &):void $load */
+                    function arrayItem(callable $load): void {
+                        $a = ["k" => (string) $_GET["b"]];
+                        $load($a["k"]);
+                        echo $a["k"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintKeptOnNestedArrayItemPassedByRefToCallable' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param callable(string &):void $load */
+                    function nestedItem(callable $load): void {
+                        $a = ["m" => ["k" => (string) $_GET["b"]]];
+                        $load($a["m"]["k"]);
+                        echo $a["m"]["k"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintArrayItemALaterArgumentWritesToWhenPassedByRefToCallable' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param callable(string &, string):void $load */
+                    function laterTaint(callable $load): void {
+                        $a = ["k" => ""];
+                        $load($a["k"], $a["k"] = (string) $_GET["b"]);
+                        echo $a["k"];
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'taintStaticPropertyPassedByRef' => [
