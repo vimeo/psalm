@@ -314,6 +314,7 @@ Explain an issue: psalm --explain=<IssueType>
 
 * `[*]` marks the issues [`--alter`](#applying-fixes) can fix.
 * A clean run prints `0 issues`.
+* In a WordPress project where Psalm doesn't know the WordPress functions, the footer is followed by [the commands that install the plugin](plugins/using_plugins.md#installing-plugins).
 * Exit status `0` means no errors (INFO issues may be left: `--show-info=true` prints them), `2` means errors or a type coverage below the minimum, `1` means Psalm itself failed (bad config, crash) and says nothing about the code, `124` means the run stopped at its [`--timeout`](command_line_usage.md#time-limit) and checked only the files it analysed. A pipe such as `| tail` hides it.
 * A run on single files is for iterating. Only a run on the whole project reports unused code (`UnusedClass`, `PossiblyUnusedMethod`, …) and taint paths that cross files.
 

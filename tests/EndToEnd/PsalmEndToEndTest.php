@@ -569,6 +569,30 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('until it is 1', $output);
     }
 
+    public function testInitSaysHowToAddTheWordPressFunctions(): void
+    {
+        $plugin_file = self::$tmpDir . '/wordpress-plugin.php';
+        file_put_contents($plugin_file, "<?php\n// Plugin Name: Mine\n");
+        // a CI would pick another output format, which gets no hint
+        $args = ['--init', '--no-cache'];
+        $env = ['CI' => false, 'GITHUB_ACTIONS' => false, 'GITHUB_WORKFLOW' => false, 'TERMINAL_EMULATOR' => false];
+
+        try {
+            $shown = $this->runPsalmInTheProject($args, $env);
+            $hidden = $this->runPsalmInTheProject([...$args, '--force', '--no-suggestions'], $env);
+        } finally {
+            unlink($plugin_file);
+        }
+
+        $this->assertSame(0, $shown->getExitCode(), $shown->getErrorOutput());
+        $this->assertMatchesRegularExpression(
+            '/Run Psalm again to analyze the project\s+This looks like a WordPress project \(wordpress-plugin\.php /',
+            $shown->getOutput(),
+        );
+        $this->assertSame(0, $hidden->getExitCode(), $hidden->getErrorOutput());
+        $this->assertStringNotContainsString('WordPress', $hidden->getOutput());
+    }
+
     /**
      * @param list<string> $args
      */
@@ -1461,6 +1485,36 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
         $this->assertSame($plain->getOutput(), $quiet->getOutput());
         $this->assertSame('', $quiet->getErrorOutput());
+    }
+
+    public function testARunOfAWordPressProjectWithoutThePluginSaysHowToAddIt(): void
+    {
+        $this->runPsalmInit(1);
+        $plugin_file = self::$tmpDir . '/wordpress-plugin.php';
+        file_put_contents($plugin_file, "<?php\n// Plugin Name: Mine\n");
+        $env = ['CI' => false, 'GITHUB_ACTIONS' => false, 'GITHUB_WORKFLOW' => false, 'TERMINAL_EMULATOR' => false];
+
+        try {
+            $cold = $this->runPsalmInTheProject(['--output-format=console'], $env);
+            $warm = $this->runPsalmInTheProject(['--output-format=console'], $env);
+            $agent = $this->runPsalmInTheProject([], [...$env, 'CLAUDECODE' => '1']);
+            $json = $this->runPsalmInTheProject(['--output-format=json'], $env);
+            $quiet = $this->runPsalmInTheProject(['--output-format=console', '--no-suggestions'], $env);
+        } finally {
+            unlink($plugin_file);
+        }
+
+        foreach ([$cold, $warm, $agent] as $process) {
+            $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
+            $this->assertStringContainsString(
+                'vendor/bin/psalm-plugin enable humanmade/psalm-plugin-wordpress',
+                $process->getOutput(),
+            );
+        }
+
+        $this->assertIsArray(json_decode($json->getOutput(), true, 512, JSON_THROW_ON_ERROR));
+        $this->assertStringNotContainsString('WordPress', $json->getErrorOutput());
+        $this->assertStringNotContainsString('WordPress', $quiet->getOutput());
     }
 
     public function testUnusedVariablesTurnedOffInTheConfigAreNotReported(): void

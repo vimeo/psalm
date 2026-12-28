@@ -74,6 +74,15 @@ Install them with `composer require --dev <plugin/package> && vendor/bin/psalm-p
 
 Read more about plugins in [Using Plugins chapter](plugins/using_plugins.md).
 
+### WordPress
+
+```bash
+composer require --dev humanmade/psalm-plugin-wordpress
+vendor/bin/psalm-plugin enable humanmade/psalm-plugin-wordpress
+```
+
+The plugin teaches Psalm the WordPress functions. If nothing else does, Psalm prints these commands (only `enable` if the package is installed) in `console`, `phpstorm` and AI agent output, after a run of the whole project or a `psalm --init` that analyses it.
+
 ## Using the Phar
 
 Sometimes your project can conflict with one or more of Psalm’s dependencies. In

@@ -14,6 +14,15 @@ You can find a list of plugins on [Psalm’s own website](https://psalm.dev/plug
 
 `composer require --dev <plugin-vendor/plugin-package>`
 
+For example, in a WordPress project:
+
+```bash
+composer require --dev humanmade/psalm-plugin-wordpress
+vendor/bin/psalm-plugin enable humanmade/psalm-plugin-wordpress
+```
+
+Psalm prints these commands (only `enable` if the package is installed) when it doesn't know `add_action` and the project root has a `wp-includes/` directory, a `style.css` with a `Theme Name:` header or a `*.php` file with a `Plugin Name:` header. They follow a run of the whole project or a `psalm --init` that analyses it, in `console`, `phpstorm` and AI agent output, unless you pass `--no-suggestions`.
+
 ### Managing known plugins
 
 Once installed, use the `psalm-plugin` tool to enable, disable and show available and enabled plugins.

@@ -24,7 +24,8 @@ propose one and explain it.
   a library without types. Stubs don't override classes inside `<projectFiles>`.
 - Plugins add framework knowledge. Psalm ships those of PHPUnit, Mockery, Symfony, Laravel, Doctrine and
   webmozart/assert and enables each when the project depends on its library; `--debug` prints `Loaded plugin …`.
-  Others: `vendor/bin/psalm-plugin enable <package>`.
+  Others: `vendor/bin/psalm-plugin enable <package>`. In a WordPress project where Psalm doesn't know the functions,
+  a run of the whole project and `--init` print the commands for `humanmade/psalm-plugin-wordpress`.
 
 ## Options worth knowing
 

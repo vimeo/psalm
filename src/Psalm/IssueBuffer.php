@@ -20,6 +20,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Perf\DumpWriter;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Testing\Witness;
+use Psalm\Internal\WordPressPluginHint;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\ConfigIssue;
 use Psalm\Issue\MixedIssue;
@@ -1374,6 +1375,10 @@ final class IssueBuffer
             } else {
                 fwrite(STDERR, $summary);
             }
+        }
+
+        if ($is_complete && !$codebase->alter_code && $project_analyzer->test_run === null) {
+            echo WordPressPluginHint::get($project_analyzer) ?? '';
         }
 
         Perf\Collector::step('cache.write');

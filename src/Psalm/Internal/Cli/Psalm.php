@@ -30,6 +30,7 @@ use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Stubs\Generator\StubsGenerator;
 use Psalm\Internal\Testing\TestRun;
 use Psalm\Internal\VersionUtils;
+use Psalm\Internal\WordPressPluginHint;
 use Psalm\IssueBuffer;
 use Psalm\Progress\DebugProgress;
 use Psalm\Progress\DefaultProgress;
@@ -1359,6 +1360,7 @@ final class Psalm
             . '; 1 is the strictest, 8 the most lenient)' . "\n"
             . self::getInitLevelNote($init_level)
             . 'Run Psalm again to analyze the project' . "\n";
+        echo WordPressPluginHint::get($project_analyzer) ?? '';
         exit(0);
     }
 
