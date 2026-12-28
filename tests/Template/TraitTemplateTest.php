@@ -696,6 +696,74 @@ final class TraitTemplateTest extends TestCase
                         }
                     }',
             ],
+            'staticInTheTypeArgumentsOfAUsedTrait' => [
+                'code' => '<?php
+                    class Model {}
+
+                    /** @template T of Model */
+                    class Factory {}
+
+                    /** @template T of Factory */
+                    trait HasFactory {
+                        /** @return T|null */
+                        public static function factory(): ?Factory {
+                            return null;
+                        }
+                    }
+
+                    class Post extends Model {
+                        /** @use HasFactory<Factory<static>> */
+                        use HasFactory;
+                    }
+
+                    $factory = Post::factory();',
+                'assertions' => ['$factory===' => 'Factory<Post>|null'],
+            ],
+            'staticInTheTypeArgumentsOfAnExtendedClassAnInterfaceAndATraitOfATrait' => [
+                'code' => '<?php
+                    class Model {}
+
+                    /** @template T of Model */
+                    class Factory {}
+
+                    /** @template T of Factory */
+                    interface MakesFactory {}
+
+                    /** @template T of Factory */
+                    class Base extends Model {}
+
+                    /** @template T of Factory */
+                    trait HasFactory {}
+
+                    trait UsesFactory {
+                        /** @use HasFactory<Factory<static>> */
+                        use HasFactory;
+                    }
+
+                    /**
+                     * @extends Base<Factory<static>>
+                     * @implements MakesFactory<Factory<static>>
+                     */
+                    class Post extends Base implements MakesFactory {
+                        use UsesFactory;
+                    }',
+            ],
+            'staticInTheTypeArgumentOfATemplateBoundByStatic' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait HasModel {}
+
+                    /** @template T of static */
+                    class Model {
+                        /** @use HasModel<Model<static>> */
+                        use HasModel;
+
+                        /** @return Model<static> */
+                        public function get(): Model {
+                            throw new Exception();
+                        }
+                    }',
+            ],
             'closureReturnTypeNamesInheritedTemplate' => [
                 'code' => '<?php
                     interface a {}
@@ -1690,6 +1758,22 @@ final class TraitTemplateTest extends TestCase
                         public function reset(): void {}
                     }',
                 'error_message' => 'PossiblyUndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:35 - Method FooInterface::reset does not exist',
+            ],
+            'staticOfAnotherClassInTheTypeArgumentsOfAUsedTrait' => [
+                'code' => '<?php
+                    class Model {}
+
+                    /** @template T of Model */
+                    class Factory {}
+
+                    /** @template T of Factory */
+                    trait HasFactory {}
+
+                    class Post {
+                        /** @use HasFactory<Factory<static>> */
+                        use HasFactory;
+                    }',
+                'error_message' => 'Extended template param T of Factory<static> expects type Model, type Post&static given',
             ],
             'traitMethodPassesItsCallableOfAnotherUseTypeToATemplatedFunction' => [
                 'code' => '<?php
