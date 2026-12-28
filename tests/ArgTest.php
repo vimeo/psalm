@@ -3080,6 +3080,93 @@ final class ArgTest extends TestCase
                     function h(array $o): void { g($o + ["a" => 1]); }',
                 'error_message' => 'MixedArgumentTypeCoercion',
             ],
+            'arrayOfMixedOrNullPassedToAListOfStringsIsAMixedCoercion' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function takes(array $names): void {}
+
+                    /** @param array<string, mixed> $data */
+                    function f(array $data): void {
+                        takes([$data["name"] ?? null]);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31 - Argument 1 of takes expects list<string>, but parent type list{',
+            ],
+            'arrayOfMixedOrFalsePassedToAListOfStringsIsAMixedCoercion' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function takes(array $names): void {}
+
+                    /** @param mixed|false $value */
+                    function f($value): void {
+                        takes([$value]);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31',
+            ],
+            'closureReturningMixedOrNullPassedForAClosureReturningAStringIsAMixedCoercion' => [
+                'code' => '<?php
+                    /** @param Closure():string $c */
+                    function takes(Closure $c): void {}
+
+                    /** @param array<string, mixed> $data */
+                    function f(array $data): void {
+                        takes(fn() => $data["name"] ?? null);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31',
+            ],
+            'arrayWithAMixedItemAndANullItemPassedToAnArrayOfStringsIsInvalid' => [
+                'code' => '<?php
+                    /** @param array<string> $names */
+                    function takes(array $names): void {}
+
+                    /** @param array<string, mixed> $data */
+                    function f(array $data): void {
+                        takes([$data["name"], null]);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31 - Argument 1 of takes expects array<array-key, string>, but list{mixed, null} provided',
+            ],
+            'shapeWithAMixedItemAndAFalseItemPassedToAnArrayOfStringsByStringIsInvalid' => [
+                'code' => '<?php
+                    /** @param array<string, string> $names */
+                    function takes(array $names): void {}
+
+                    /** @param array<string, mixed> $data */
+                    function f(array $data): void {
+                        takes(["a" => $data["a"], "b" => false]);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31 - Argument 1 of takes expects array<string, string>, but array{a: mixed, b: false} provided',
+            ],
+            'arrayWithAMixedItemAndANullItemPassedToAnIterableOfStringsIsInvalid' => [
+                'code' => '<?php
+                    /** @param iterable<string> $names */
+                    function takes(iterable $names): void {}
+
+                    /** @param array<string, mixed> $data */
+                    function f(array $data): void {
+                        takes([$data["name"], null]);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31 - Argument 1 of takes expects iterable<mixed, string>, but list{mixed, null} provided',
+            ],
+            'arrayWithAMixedItemAndAStringItemPassedToAnIterableOfStringsIsAMixedCoercion' => [
+                'code' => '<?php
+                    /** @param iterable<string> $names */
+                    function takes(iterable $names): void {}
+
+                    /** @param array<string, mixed> $data */
+                    function f(array $data): void {
+                        takes([$data["name"], "x"]);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31',
+            ],
+            'arrayOfNullableStringPassedToAListOfStringsIsStillInvalid' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function takes(array $names): void {}
+
+                    function f(?string $name): void {
+                        takes([$name]);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:31',
+            ],
             'splObjectStorageSubclassKeepingTheLegacyUnserializeParameterNameIsAMismatch' => [
                 'code' => '<?php
                     /** @extends SplObjectStorage<object, mixed> */
