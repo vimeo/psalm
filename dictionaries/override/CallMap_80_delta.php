@@ -2252,14 +2252,14 @@ return array (
         0 => 'bool',
         'source_file' => 'string',
         'destination_file' => 'string',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
       'new' => 
       array (
         0 => 'bool',
         'from' => 'string',
         'to' => 'string',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
     ),
     'cos' => 
@@ -4212,6 +4212,21 @@ return array (
         0 => 'string',
         'domain' => 'string',
         'message' => 'string',
+      ),
+    ),
+    'dir' => 
+    array (
+      'old' => 
+      array (
+        0 => 'Directory|false',
+        'directory' => 'string',
+        'context=' => 'resource',
+      ),
+      'new' => 
+      array (
+        0 => 'Directory|false',
+        'directory' => 'string',
+        'context=' => 'null|resource',
       ),
     ),
     'directory::close' => 
@@ -7261,7 +7276,7 @@ return array (
         0 => 'false|string',
         'string' => 'string',
         'options=' => 'int',
-        'context=' => 'null|resource',
+        'context=' => 'resource',
       ),
       'new' => 
       array (
@@ -7278,7 +7293,7 @@ return array (
         0 => 'false|string',
         'filename' => 'string',
         'options=' => 'int',
-        'context=' => 'null|resource',
+        'context=' => 'resource',
       ),
       'new' => 
       array (
@@ -7317,7 +7332,7 @@ return array (
         'finfo' => 'resource',
         'string' => 'string',
         'flags=' => 'int',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
     ),
     'finfo_file' => 
@@ -7336,7 +7351,7 @@ return array (
         'finfo' => 'resource',
         'filename' => 'string',
         'flags=' => 'int',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
     ),
     'finfo_open' => 
@@ -24105,7 +24120,7 @@ return array (
       array (
         0 => 'false|resource',
         'directory' => 'string',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
     ),
     'openlog' => 
@@ -28342,14 +28357,14 @@ return array (
         0 => 'false|int',
         'filename' => 'string',
         'flags=' => 'bool',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
       'new' => 
       array (
         0 => 'false|int',
         'filename' => 'string',
         'use_include_path=' => 'bool',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
     ),
     'readline_completion_function' => 
@@ -31660,14 +31675,14 @@ return array (
         0 => 'bool',
         'old_name' => 'string',
         'new_name' => 'string',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
       'new' => 
       array (
         0 => 'bool',
         'from' => 'string',
         'to' => 'string',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
     ),
     'reset' => 
@@ -31779,13 +31794,13 @@ return array (
       array (
         0 => 'bool',
         'dirname' => 'string',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
       'new' => 
       array (
         0 => 'bool',
         'directory' => 'string',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
     ),
     'round' => 
@@ -31864,7 +31879,7 @@ return array (
         0 => 'false|list<string>',
         'directory' => 'string',
         'sorting_order=' => 'int',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
     ),
     'seekableiterator::seek' => 
@@ -33819,7 +33834,7 @@ return array (
       'new' => 
       array (
         0 => 'array<array-key, mixed>',
-        'stream' => 'Socket',
+        'stream' => 'resource',
       ),
     ),
     'socket_getopt' => 
@@ -34094,7 +34109,7 @@ return array (
       'new' => 
       array (
         0 => 'bool',
-        'stream' => 'Socket',
+        'stream' => 'resource',
         'enable' => 'bool',
       ),
     ),
@@ -36981,7 +36996,7 @@ return array (
         '&w error_code=' => 'int',
         '&w error_message=' => 'string',
         'flags=' => 'int',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
     ),
     'stream_socket_shutdown' => 
@@ -41461,12 +41476,12 @@ return array (
       'old' => 
       array (
         0 => 'DOMDocument|false',
-        'doc' => 'DOMNode',
+        'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
       ),
       'new' => 
       array (
         0 => 'DOMDocument|false',
-        'document' => 'DOMNode',
+        'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
         'returnClass=' => 'null|string',
       ),
     ),
@@ -41475,13 +41490,13 @@ return array (
       'old' => 
       array (
         0 => 'int',
-        'doc' => 'DOMDocument',
+        'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
         'uri' => 'string',
       ),
       'new' => 
       array (
         0 => 'int',
-        'document' => 'DOMDocument',
+        'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
         'uri' => 'string',
       ),
     ),
@@ -41490,12 +41505,12 @@ return array (
       'old' => 
       array (
         0 => 'false|string',
-        'doc' => 'DOMDocument',
+        'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
       ),
       'new' => 
       array (
         0 => 'false|string',
-        'document' => 'DOMDocument',
+        'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
       ),
     ),
     'zip_entry_close' => 

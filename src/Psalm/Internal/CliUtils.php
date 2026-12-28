@@ -996,7 +996,7 @@ final class CliUtils
             }
 
             if (strlen($input_path) === 2 && $input_path[0] === '-') {
-                if ($input_path[1] === 'c' || $input_path[1] === 'f' || $input_path[1] === 'r') {
+                if (in_array($input_path[1], ['c', 'f', 'r'], true)) {
                     ++$i;
                 }
                 continue;
@@ -1057,7 +1057,7 @@ final class CliUtils
             }
 
             if (str_starts_with($input_path, '-') && strlen($input_path) === 2) {
-                if ($input_path[1] === 'c' || $input_path[1] === 'f' || $input_path[1] === 'r') {
+                if (in_array($input_path[1], ['c', 'f', 'r'], true)) {
                     ++$i;
                 }
                 continue;

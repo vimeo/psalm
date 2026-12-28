@@ -561,6 +561,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             && $this->function instanceof ArrowFunction
             && $this->source instanceof StatementsAnalyzer
         ) {
+            $statements_analyzer->included_unanalyzed_file = $this->source->included_unanalyzed_file;
+
             $param_var_ids = [];
 
             foreach ($this->function->params as $param) {

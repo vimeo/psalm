@@ -12,6 +12,7 @@ use Psalm\Internal\PhpVisitor\ClassReferencesMigrator;
 use Psalm\Type;
 use Psalm\Type\Union;
 
+use function array_any;
 use function assert;
 use function count;
 use function preg_replace;
@@ -235,13 +236,10 @@ final class NamespaceAnalyzer extends SourceAnalyzer
             return true;
         }
 
-        foreach ($identifiers as $identifier) {
-            if (self::isWithin($calling_identifier, $identifier)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $identifiers,
+            static fn(string $identifier): bool => self::isWithin($calling_identifier, $identifier),
+        );
     }
 
     /**

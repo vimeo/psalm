@@ -4032,6 +4032,29 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateBoundedByNumericGivenAnArrayKeyIsItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of numeric
+                     * @param T $x
+                     * @return T
+                     */
+                    function ofNumeric($x) {
+                        return $x;
+                    }
+
+                    /**
+                     * @param array-key $key
+                     * @return numeric
+                     */
+                    function f($key) {
+                        $r = ofNumeric($key);
+                        /** @psalm-check-type-exact $r = numeric */
+                        return $r;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidScalarArgument'],
+            ],
             'isStringOfATemplateBoundedByNumericNarrowsItToANumericString' => [
                 'code' => '<?php
                     /**
@@ -5531,6 +5554,51 @@ final class FunctionTemplateTest extends TestCase
                         $c = $all ? $mixed : $strings;
                         return fromArrayableOrIterable($c);
                     }',
+                'php_version' => '8.0',
+            ],
+            'unionOfIterableGenericObjectsForAMethodTakingAnInterfaceOrIterable' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @extends Arrayable<TKey, TValue>
+                     * @extends IteratorAggregate<TKey, TValue>
+                     */
+                    interface Coll extends Arrayable, IteratorAggregate {}
+
+                    interface Adder {
+                        /**
+                         * @template TKey
+                         * @template TValue
+                         * @param Arrayable<TKey, TValue>|iterable<TKey, TValue> $items
+                         */
+                        public function add(Arrayable|iterable $items): void;
+
+                        /**
+                         * @template TKey
+                         * @template TValue
+                         * @param Arrayable<TKey, TValue>|iterable<TKey, TValue> $items
+                         */
+                        public static function addStatic(Arrayable|iterable $items): void;
+                    }
+
+                    /**
+                     * @param Coll<int, bool>|Coll<int, string> $items
+                     * @param Coll<int, string>|Coll<int, bool> $reversed
+                     */
+                    function test(Adder $adder, Coll $items, Coll $reversed): void {
+                        $adder->add($items);
+                        $adder->add($reversed);
+                        $adder::addStatic($items);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
             'unionOfGenericObjectsWithMixedValuesForBoundedTemplate' => [
@@ -15659,6 +15727,29 @@ final class FunctionTemplateTest extends TestCase
 
                     latest(new Version(), new Build());',
                 'error_message' => 'Incompatible types found for T (must have only one of Version, Build',
+            ],
+            'unionOfGenericObjectsForAMethodTakingOnlyTheInvariantInterfaceIsInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     */
+                    interface Arrayable {}
+
+                    interface Adder {
+                        /**
+                         * @template TKey
+                         * @template TValue
+                         * @param Arrayable<TKey, TValue> $items
+                         */
+                        public function add(Arrayable $items): void;
+                    }
+
+                    /** @param Arrayable<int, bool>|Arrayable<int, string> $items */
+                    function test(Adder $adder, Arrayable $items): void {
+                        $adder->add($items);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:33 - Incompatible types found for TValue',
             ],
             'unionOfGenericObjectsForGenericObjectOrArrayStillInvalid' => [
                 'code' => '<?php

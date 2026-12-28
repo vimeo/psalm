@@ -33,6 +33,7 @@ use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -3875,7 +3876,9 @@ final class ArgumentsAnalyzer
         ?ClassLikeStorage $called_class_storage = null,
     ): void {
         $method_id_string = (string) $method_id;
-        $in_call_map = $method_id ? InternalCallMapHandler::inCallMap($method_id_string) : false;
+        $in_call_map = $method_id instanceof MethodIdentifier
+            ? Methods::isInCallMap($statements_analyzer->getCodebase()->classlike_storage_provider, $method_id)
+            : $method_id && InternalCallMapHandler::inCallMap($method_id_string);
 
         $variadic_collects_named_args = !$in_call_map
             || isset(self::NATIVE_VARIADICS_WITH_NAMED_ARGS[strtolower($method_id_string)]);
@@ -5130,6 +5133,12 @@ final class ArgumentsAnalyzer
                 $check_null_ref,
                 $out_type_holds_value,
                 $function_param->may_keep_reference,
+                // a call only throws on null when the native type refuses it
+                $function_param->signature_type !== null
+                    && !$function_param->signature_type->isNullable()
+                    && !$function_param->signature_type->isMixed(),
+                $argument_offset,
+                $cased_method_id,
             );
         }
 
@@ -5152,7 +5161,7 @@ final class ArgumentsAnalyzer
         array $args,
         array $function_params,
     ): ?Union {
-        if (($function_id !== 'array_walk' && $function_id !== 'array_walk_recursive' && $function_id !== 'settype')
+        if (!in_array($function_id, ['array_walk', 'array_walk_recursive', 'settype'], true)
             || !isset($function_params[1])
             || !($second_arg = self::getArgForParam($args, $function_params, $function_params[1]->name))
             || !($second_type = $statements_analyzer->node_data->getType($second_arg->value))
@@ -6512,15 +6521,10 @@ final class ArgumentsAnalyzer
         array $function_params,
         string $param_name,
     ): PhpParser\Node\Expr|false|null {
-        $param_offset = null;
-
-        foreach ($function_params as $offset => $param) {
-            if ($param->name === $param_name) {
-                $param_offset = $offset;
-
-                break;
-            }
-        }
+        $param_offset = array_find_key(
+            $function_params,
+            static fn(FunctionLikeParameter $param): bool => $param->name === $param_name,
+        );
 
         $position = 0;
 

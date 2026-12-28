@@ -3219,6 +3219,24 @@ final class UnusedCodeTest extends TestCase
                     (new A)->register();
                     dispatch(new Job);',
             ],
+            'methodNamedAsTheHandlerOfAnXmlParserIsUsed' => [
+                'code' => '<?php
+                    final class Reader {
+                        public function parse(string $xml): void {
+                            $parser = xml_parser_create();
+                            xml_set_object($parser, $this);
+                            xml_set_element_handler($parser, "onStart", "onEnd");
+                            xml_parse($parser, $xml);
+                        }
+
+                        public function onStart(XMLParser $_parser, string $name): void { echo $name; }
+                        private function onEnd(XMLParser $_parser, string $name): void { echo $name; }
+                    }
+
+                    (new Reader())->parse("<a/>");',
+                'ignored_issues' => ['DeprecatedFunction'],
+                'php_version' => '8.3',
+            ],
             'plainArrayForArrayOrCallableParam' => [
                 'code' => '<?php
                     /** @param array|callable $c */

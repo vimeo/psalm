@@ -6226,6 +6226,7 @@ final class BinaryOperationTest extends TestCase
                     '$o===' => 'string',
                     '$t===' => 'string',
                 ],
+                'ignored_issues' => ['RedundantConditionGivenDocblockType'],
             ],
             'stringLengthComparisonsThatImplyANonEmptyStringInOneBranch' => [
                 'code' => '<?php

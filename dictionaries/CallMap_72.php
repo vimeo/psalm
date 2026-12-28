@@ -27562,7 +27562,7 @@ return array (
     0 => 'false|list<string>',
     'filename' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'file_exists' => 
@@ -27587,7 +27587,7 @@ return array (
     'filename' => 'string',
     'data' => 'array<array-key, float|int|stringable-object|string>|float|int|stringable-object|resource|string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'fileatime' => 
@@ -27982,7 +27982,7 @@ return array (
     0 => 'false|string',
     'string' => 'string',
     'options=' => 'int',
-    'context=' => 'null|resource',
+    'context=' => 'resource',
     -2 => 'none',
   ),
   'finfo::file' => 
@@ -27990,7 +27990,7 @@ return array (
     0 => 'false|string',
     'filename' => 'string',
     'options=' => 'int',
-    'context=' => 'null|resource',
+    'context=' => 'resource',
     -2 => 'none',
   ),
   'finfo::finfo' => 
@@ -28090,7 +28090,7 @@ return array (
     'filename' => 'string',
     'mode' => 'string',
     'use_include_path=' => 'bool',
-    'context=' => 'null|resource',
+    'context=' => 'resource',
     -2 => 'none',
   ),
   'forward_static_call' => 
@@ -71855,7 +71855,7 @@ return array (
     0 => 'false|int',
     'filename' => 'string',
     'flags=' => 'bool',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'readgzfile' => 
@@ -114174,20 +114174,20 @@ return array (
   'xsltprocessor::transformtodoc' => 
   array (
     0 => 'DOMDocument|false',
-    'doc' => 'DOMNode',
+    'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     -2 => 'none',
   ),
   'xsltprocessor::transformtouri' => 
   array (
     0 => 'int',
-    'doc' => 'DOMDocument',
+    'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     'uri' => 'string',
     -2 => 'none',
   ),
   'xsltprocessor::transformtoxml' => 
   array (
     0 => 'false|string',
-    'doc' => 'DOMDocument',
+    'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     -2 => 'none',
   ),
   'yac::__construct' => 
