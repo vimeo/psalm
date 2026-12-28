@@ -5865,6 +5865,38 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'assertIfTrueOnAMethodCallGivenAParameterHoldsForANamedArgument' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, array<string, string>> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale]["default"] ?? null;
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get($locale)
+                         */
+                        public function hasIn(string $domain, string $locale): bool {
+                            return isset($this->translations[$locale][$domain]);
+                        }
+                    }
+
+                    $t = new Translations(["en" => ["default" => "Hello"]]);
+                    $named = $t->hasIn(locale: "en", domain: "default") ? $t->get("en") : "none";
+                    $positional = $t->hasIn("default", "en") ? $t->get("en") : "none";
+                    $other = $t->hasIn(locale: "en", domain: "default") ? $t->get("default") : "none";',
+                'assertions' => [
+                    '$named===' => 'string',
+                    '$positional===' => 'string',
+                    '$other===' => 'null|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'assertIfTrueOnAMethodCallGivenParametersWrittenWithSpaces' => [
                 'code' => '<?php
                     final class Store {
