@@ -122,9 +122,7 @@ final class InheritedMethodTaints
         $class = $class_storage->name;
         $declaring_class = $declaring_class_storage->name;
 
-        if (strtolower($storage_method_id->fq_class_name) !== strtolower($declaring_method_id->fq_class_name)
-            && $codebase->classlikes->hasFullyQualifiedTraitName($storage_method_id->fq_class_name)
-        ) {
+        if ($codebase->classlikes->hasFullyQualifiedTraitName($storage_method_id->fq_class_name)) {
             self::analyzeTraitMethodBody(
                 $codebase,
                 $statements_analyzer->getRootFilePath(),
@@ -204,13 +202,6 @@ final class InheritedMethodTaints
         string $suffix,
     ): void {
         $fq_trait_name = $storage_method_id->fq_class_name;
-        $trait_storage = $codebase->classlike_storage_provider->get($fq_trait_name);
-        $trait_aliases = $trait_storage->aliases;
-
-        if ($trait_aliases === null) {
-            return;
-        }
-
         $declaring_class = $declaring_class_storage->name;
 
         self::runWithBodyContext(
@@ -226,11 +217,8 @@ final class InheritedMethodTaints
                 $root_file_name,
                 $declaring_class_storage,
                 $declaring_class,
-                $declaring_method_id,
                 $storage_method_id,
                 $fq_trait_name,
-                $trait_storage,
-                $trait_aliases,
             ): void {
                 $trait_file_analyzer = ProjectAnalyzer::getInstance()->getFileAnalyzerForClassLike($fq_trait_name);
                 $trait_file_analyzer->setRootFilePath($root_file_path, $root_file_name);
@@ -239,28 +227,24 @@ final class InheritedMethodTaints
                 try {
                     $trait_node = $codebase->classlikes->getTraitNode($fq_trait_name);
 
+                    $trait_analyzer = TraitAnalyzer::ofClassUsing(
+                        $codebase,
+                        $trait_file_analyzer,
+                        $fq_trait_name,
+                        $declaring_class_storage->parent_class,
+                        $declaring_class,
+                    );
+
+                    if ($trait_analyzer === null) {
+                        return;
+                    }
+
                     foreach ($trait_node->stmts as $trait_stmt) {
                         if ($trait_stmt instanceof ClassMethod
                             && strtolower($trait_stmt->name->name) === $storage_method_id->method_name
                         ) {
-                            $trait_analyzer = new TraitAnalyzer(
-                                $trait_node,
-                                $trait_file_analyzer,
-                                $trait_storage->name,
-                                $trait_aliases,
-                                $declaring_class_storage->parent_class,
-                                $declaring_class,
-                            );
-
                             $method_analyzer = new MethodAnalyzer($trait_stmt, $trait_analyzer);
-
-                            if (strtolower($trait_stmt->name->name) !== $declaring_method_id->method_name) {
-                                $method_analyzer->name_in_class = FunctionLikeAnalyzer::getAliasOfTraitMethod(
-                                    $declaring_class_storage,
-                                    $storage_method_id,
-                                ) ?? $declaring_method_id->method_name;
-                            }
-
+                            $method_analyzer->nameAsAliasIn($declaring_class_storage);
                             $method_analyzer->analyze($context, new NodeDataProvider(), null, true);
 
                             return;

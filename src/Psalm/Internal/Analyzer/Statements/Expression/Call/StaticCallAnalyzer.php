@@ -949,9 +949,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
             $method_source = DataFlowNode::getForCallableReturn($cased_method_id);
         } else {
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
-            $body_method_id = $declaring_method_id
-                ? FunctionLikeAnalyzer::getBodyMethodId($codebase, $method_id)
-                : $method_id;
+            $body_method_id = FunctionLikeAnalyzer::getBodyMethodId($codebase, $method_id);
             $cased_body_method_id = $declaring_method_id && $codebase->methods->hasStorage($declaring_method_id)
                 ? FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $method_id)
                 : $cased_method_id;

@@ -3073,6 +3073,20 @@ final class ArgumentAnalyzer
      * in this call, so a named argument resolves to the same node as the equivalent positional one (and as the method
      * body's parameter node). When the caller has no storage it is resolved from the cased method id.
      */
+    private static function getCasedParameterMethodId(
+        Codebase $codebase,
+        string $cased_method_id,
+        ?MethodIdentifier $method_id,
+    ): string {
+        // The parameters of a method are keyed by the class and the name it is called by: the declaring id, which
+        // Methods::getCasedMethodId() gives for an alias, is shared by every class using the trait.
+        if ($method_id !== null && $codebase->methods->getDeclaringMethodId($method_id) !== null) {
+            return $method_id->fq_class_name . '::' . $codebase->methods->getCasedMethodName($method_id);
+        }
+
+        return $cased_method_id;
+    }
+
     public static function getParameterNode(
         StatementsAnalyzer $statements_analyzer,
         string $cased_method_id,
@@ -3085,6 +3099,11 @@ final class ArgumentAnalyzer
         ?CodeLocation $specialization_location,
     ): ?DataFlowNode {
         $methods = $statements_analyzer->codebase->methods;
+        $cased_method_id = self::getCasedParameterMethodId(
+            $statements_analyzer->codebase,
+            $cased_method_id,
+            $method_id,
+        );
         $called_body = $method_id !== null
             ? self::getCalledBody($statements_analyzer, $method_id, $expr)
             : null;
@@ -3145,6 +3164,7 @@ final class ArgumentAnalyzer
         bool $converts_to_string = false,
     ): void {
         $codebase = $statements_analyzer->codebase;
+        $cased_method_id = self::getCasedParameterMethodId($codebase, $cased_method_id, $method_id);
 
         if ($unpacked_argument_offset !== null) {
             $input_type = self::addUnpackedElementFlow(

@@ -10,6 +10,7 @@ use PhpParser\Node\Stmt\ClassConst;
 use PhpParser\Node\Stmt\Trait_;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Type;
 use Psalm\Type\Union;
@@ -44,6 +45,27 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
             $this->using_class_template_types
                 = $source->getCodebase()->classlike_storage_provider->get($using_fq_class_name)->template_types ?? [];
         }
+    }
+
+    /**
+     * The analyzer of a trait as part of a class using it, null if the trait was not scanned
+     */
+    public static function ofClassUsing(
+        Codebase $codebase,
+        FileAnalyzer $source,
+        string $fq_trait_name,
+        ?string $parent_fq_class_name,
+        string $using_fq_class_name,
+    ): ?self {
+        $aliases = $codebase->classlike_storage_provider->get($fq_trait_name)->aliases;
+
+        if ($aliases === null) {
+            return null;
+        }
+
+        $node = $codebase->classlikes->getTraitNode($fq_trait_name);
+
+        return new self($node, $source, $fq_trait_name, $aliases, $parent_fq_class_name, $using_fq_class_name);
     }
 
     /**

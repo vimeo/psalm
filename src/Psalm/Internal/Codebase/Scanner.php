@@ -36,10 +36,13 @@ use Throwable;
 use UnexpectedValueException;
 
 use function Amp\Future\await;
+use function array_diff_key;
 use function array_filter;
+use function array_flip;
 use function array_keys;
 use function array_merge;
 use function array_pop;
+use function array_push;
 use function ceil;
 use function class_exists;
 use function count;
@@ -585,10 +588,8 @@ final class Scanner
                     $trait_declared = [];
                     $visited_traits = [];
                     $trait_stack = array_keys($class_storage->used_traits);
-                    $trait_aliases_by_original = [];
-                    foreach ($class_storage->trait_alias_map as $alias_lc => $original_lc) {
-                        $trait_aliases_by_original[$original_lc][] = $alias_lc;
-                    }
+                    // the methods inherited under an alias, whatever overrides the name they have in their trait
+                    $inherited_as_alias = array_flip(array_diff_key($class_storage->trait_alias_map, $declared));
 
                     while ($trait_stack !== []) {
                         $trait_lc = array_pop($trait_stack);
@@ -600,26 +601,14 @@ final class Scanner
                         $visited_traits[$trait_lc] = true;
                         $trait_storage = $classlike_storage_provider->get($trait_lc);
 
-                        foreach ($trait_storage->trait_alias_map as $alias_lc => $original_lc) {
-                            $trait_aliases_by_original[$original_lc][] = $alias_lc;
-                        }
+                        $inherited_as_alias += array_flip(array_diff_key($trait_storage->trait_alias_map, $declared));
 
                         foreach ($trait_storage->methods as $method_name_lc => $method_storage) {
                             if ($method_storage->is_static || $method_storage->abstract) {
                                 continue;
                             }
 
-                            $is_inherited = !isset($declared[$method_name_lc]);
-                            if (!$is_inherited && isset($trait_aliases_by_original[$method_name_lc])) {
-                                foreach ($trait_aliases_by_original[$method_name_lc] as $alias_lc) {
-                                    if (!isset($declared[$alias_lc])) {
-                                        $is_inherited = true;
-                                        break;
-                                    }
-                                }
-                            }
-
-                            if ($is_inherited) {
+                            if (!isset($declared[$method_name_lc]) || isset($inherited_as_alias[$method_name_lc])) {
                                 $queued = $this->queueInheritedMethodFile($parent_file, $class_storage->user_defined)
                                     || $queued;
                                 $queued = $this->queueInheritedMethodFile(
@@ -633,11 +622,7 @@ final class Scanner
 
                         $trait_declared += $trait_storage->methods + $trait_storage->trait_alias_map;
 
-                        foreach ($trait_storage->used_traits as $nested_trait_lc => $_) {
-                            if (!isset($visited_traits[$nested_trait_lc])) {
-                                $trait_stack[] = $nested_trait_lc;
-                            }
-                        }
+                        array_push($trait_stack, ...array_keys($trait_storage->used_traits));
                     }
 
                     $declared += $class_storage->methods + $class_storage->trait_alias_map + $trait_declared;

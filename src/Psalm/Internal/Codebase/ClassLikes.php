@@ -824,14 +824,6 @@ final class ClassLikes
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    public function clearTraitNodes(): void
-    {
-        $this->trait_nodes = [];
-    }
-
-    /**
      * @psalm-external-mutation-free
      */
     public function addClassAlias(string $fq_class_name, string $alias_name): void

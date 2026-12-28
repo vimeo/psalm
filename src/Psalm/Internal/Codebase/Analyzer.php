@@ -404,7 +404,6 @@ final class Analyzer
         $project_analyzer->clearStatementsForMutations();
         if (!$codebase->diff_methods && !$codebase->language_server && !$codebase->server_mode) {
             $codebase->statements_provider->evictAllStatements();
-            $codebase->classlikes->clearTraitNodes();
         }
 
         $scanned_files = $codebase->scanner->getScannedFiles();

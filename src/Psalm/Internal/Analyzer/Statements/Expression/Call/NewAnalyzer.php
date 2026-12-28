@@ -1177,9 +1177,7 @@ final class NewAnalyzer extends CallAnalyzer
             $method_storage = $codebase->methods->getStorage($declaring_method_id);
         }
 
-        $body_method_id = $declaring_method_id
-            ? FunctionLikeAnalyzer::getBodyMethodId($codebase, $method_id)
-            : $method_id;
+        $body_method_id = FunctionLikeAnalyzer::getBodyMethodId($codebase, $method_id);
 
         // an inherited constructor analyzed for the class of the object (see InheritedMethodTaints) returns into a node
         // of its own
