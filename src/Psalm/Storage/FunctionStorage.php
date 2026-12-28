@@ -14,8 +14,10 @@ final class FunctionStorage extends FunctionLikeStorage
     public array $byref_uses = [];
 
     /**
-     * Whether only command-line processes load the function, which a plugin can say of the functions of a test suite
-     * (see ClassLikeStorage::$cli_only_loaded)
+     * Whether a plugin said that only command-line processes load the function (see
+     * AfterCodebasePopulatedEvent::markAsCliOnlyLoaded())
+     *
+     * @internal
      */
     public bool $cli_only_loaded = false;
 

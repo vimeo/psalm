@@ -727,13 +727,13 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 $codebase = $event->getCodebase();
                 foreach ($codebase->classlike_storage_provider->getAll() as $storage) {
                     if (basename($storage->location->file_path ?? '') === 'tests.php') {
-                        $storage->cli_only_loaded = true;
+                        $event->markAsCliOnlyLoaded($storage);
                     }
                 }
                 foreach ($codebase->file_storage_provider->getAll() as $file_storage) {
                     if (basename($file_storage->file_path) === 'tests.php') {
                         foreach ($file_storage->functions as $function_storage) {
-                            $function_storage->cli_only_loaded = true;
+                            $event->markAsCliOnlyLoaded($function_storage);
                         }
                     }
                 }
