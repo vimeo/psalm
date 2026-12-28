@@ -93,14 +93,34 @@ final class TypeVariableTest extends TestCase
         );
     }
 
-    public function testMixedArrayGivenToABoundedTypeVariableIsReportedAtTheCall(): void
+    /** @param list<string> $expected */
+    #[DataProvider('providerMixedArrayTypeVariableBounds')]
+    public function testMixedArrayTypeVariableBounds(string $code, array $expected): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
         $this->project_analyzer->setPhpVersion('8.0', 'tests');
         $file_path = self::$src_dir_path . 'somefile.php';
 
-        $this->addFile(
-            $file_path,
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            $expected,
+            array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ':' . $issue->column_from
+                    . ' ' . $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, list<string>}>
+     */
+    public static function providerMixedArrayTypeVariableBounds(): iterable
+    {
+        yield 'bounded' => [
             '<?php
                 /** @template TKey of array-key */
                 final class Items {
@@ -122,43 +142,9 @@ final class TypeVariableTest extends TestCase
                     $keys = $items->keys;
                     /** @psalm-check-type-exact $keys = list<"a"> */;
                 }',
-        );
-        $this->analyzeFile($file_path, new Context());
-
-        $this->assertSame(
             ['18:33 MixedArgumentTypeCoercion: Type mixed should be a subtype of array-key'],
-            array_map(
-                static fn(IssueData $issue): string => $issue->line_from . ':' . $issue->column_from
-                    . ' ' . $issue->type . ': ' . $issue->message,
-                IssueBuffer::getIssuesDataForFile($file_path),
-            ),
-        );
-    }
+        ];
 
-    /** @param list<string> $expected */
-    #[DataProvider('providerMixedArrayTypeVariableBoundaries')]
-    public function testMixedArrayTypeVariableBoundaries(string $code, array $expected): void
-    {
-        $this->project_analyzer->getConfig()->throw_exception = false;
-        $this->project_analyzer->setPhpVersion('8.0', 'tests');
-        $file_path = self::$src_dir_path . 'somefile.php';
-
-        $this->addFile($file_path, $code);
-        $this->analyzeFile($file_path, new Context());
-
-        $this->assertSame(
-            $expected,
-            array_map(
-                static fn(IssueData $issue): string => $issue->line_from . ':' . $issue->column_from
-                    . ' ' . $issue->type . ': ' . $issue->message,
-                IssueBuffer::getIssuesDataForFile($file_path),
-            ),
-        );
-    }
-
-    /** @return iterable<string, array{string, list<string>}> */
-    public static function providerMixedArrayTypeVariableBoundaries(): iterable
-    {
         yield 'unbounded' => [
             '<?php
                 /** @template T */
@@ -326,31 +312,6 @@ final class TypeVariableTest extends TestCase
                 }',
             ['26:30 MixedArgumentTypeCoercion: Type mixed should be a subtype of array-key'],
         ];
-    }
-
-
-    /** @param list<string> $expected */
-    #[DataProvider('providerRejectedMixedBounds')]
-    public function testRejectedMixedBounds(string $code, array $expected): void
-    {
-        $this->project_analyzer->getConfig()->throw_exception = false;
-        $this->project_analyzer->setPhpVersion('8.0', 'tests');
-        $file_path = self::$src_dir_path . 'somefile.php';
-        $this->addFile($file_path, $code);
-        $this->analyzeFile($file_path, new Context());
-
-        $this->assertEqualsCanonicalizing(
-            $expected,
-            array_map(
-                static fn(IssueData $issue): string => $issue->line_from . ' ' . $issue->type,
-                IssueBuffer::getIssuesDataForFile($file_path),
-            ),
-        );
-    }
-
-    /** @return iterable<string, array{string, list<string>}> */
-    public static function providerRejectedMixedBounds(): iterable
-    {
         yield 'reportedWithCleanReads' => [
             '<?php
                 /** @template T of array-key */
@@ -373,7 +334,11 @@ final class TypeVariableTest extends TestCase
                     foreach (array_flip($items->keys) as $key => $_) { echo $key; }
                     foreach ($items->keys as $key) { echo $key; }
                 }',
-            ['14 MixedArgumentTypeCoercion', '18 MixedArgumentTypeCoercion'],
+            [
+                '14:33 MixedArgumentTypeCoercion: Argument 1 of Items::add expects array<array-key, string>,'
+                    . ' but parent type array<array-key, mixed> provided',
+                '18:33 MixedArgumentTypeCoercion: Type mixed should be a subtype of array-key',
+            ],
         ];
 
         yield 'legalDownstream' => [
@@ -397,7 +362,7 @@ final class TypeVariableTest extends TestCase
                     takesStrings($items);
                     return $items;
                 }',
-            ['17 MixedArgumentTypeCoercion'],
+            ['17:33 MixedArgumentTypeCoercion: Type mixed should be a subtype of array-key'],
         ];
 
         yield 'propertyAssignmentWithDownstream' => [
@@ -421,7 +386,7 @@ final class TypeVariableTest extends TestCase
                     $items->keys = $more;
                     takesStrings($items);
                 }',
-            ['18 MixedPropertyTypeCoercion'],
+            ['18:36 MixedPropertyTypeCoercion: Type mixed should be a subtype of array-key'],
         ];
 
         yield 'propertyAssignmentEagerControl' => [
@@ -441,7 +406,10 @@ final class TypeVariableTest extends TestCase
                     $keys = $items->keys;
                     /** @psalm-check-type-exact $keys = list<mixed> */;
                 }',
-            ['13 MixedPropertyTypeCoercion'],
+            [
+                '13:36 MixedPropertyTypeCoercion: $items->keys expects \'list<string>\','
+                    . '  parent type `list<mixed>` provided',
+            ],
         ];
 
         yield 'emptyBagInitialControl' => [
@@ -460,7 +428,6 @@ final class TypeVariableTest extends TestCase
                 }',
             [],
         ];
-
 
         yield 'templateMixed' => [
             '<?php
@@ -484,7 +451,7 @@ final class TypeVariableTest extends TestCase
                     $keys = $items->keys;
                     /** @psalm-check-type-exact $keys = list<"a"> */;
                 }',
-            ['18 MixedArgumentTypeCoercion'],
+            ['18:33 MixedArgumentTypeCoercion: Type U:fn-f as mixed should be a subtype of array-key'],
         ];
 
         yield 'loopRollback' => [
@@ -508,7 +475,7 @@ final class TypeVariableTest extends TestCase
                     $keys = $items->keys;
                     /** @psalm-check-type-exact $keys = list<"a"> */;
                 }',
-            ['15 MixedArgumentTypeCoercion'],
+            ['15:37 MixedArgumentTypeCoercion: Type mixed should be a subtype of array-key'],
         ];
 
         yield 'suppressionNoWidening' => [
@@ -563,9 +530,8 @@ final class TypeVariableTest extends TestCase
                     $values = $box->values;
                     /** @psalm-check-type-exact $values = list<"a"> */;
                 }',
-            ['26 MixedArgumentTypeCoercion'],
+            ['26:21 MixedArgumentTypeCoercion: Type mixed should be a subtype of array-key'],
         ];
-
 
         yield 'compoundMixed' => [
             '<?php
@@ -586,7 +552,10 @@ final class TypeVariableTest extends TestCase
                     $items->add($more);
                     takesInts($items);
                 }',
-            ['16 MixedArgumentTypeCoercion'],
+            [
+                '16:33 MixedArgumentTypeCoercion: Type array<array-key, mixed>'
+                    . ' should be a subtype of array<array-key, int>',
+            ],
         ];
 
         yield 'nonEmptyMixed' => [
@@ -606,7 +575,7 @@ final class TypeVariableTest extends TestCase
                     $keys = $items->keys;
                     /** @psalm-check-type-exact $keys = list<"a"> */;
                 }',
-            ['13 MixedArgumentTypeCoercion'],
+            ['13:33 MixedArgumentTypeCoercion: Type mixed should be a subtype of non-empty-mixed'],
         ];
 
         yield 'emptyBag' => [
@@ -624,7 +593,7 @@ final class TypeVariableTest extends TestCase
                     $values = $bag->values;
                     /** @psalm-check-type-exact $values = list<array-key> */;
                 }',
-            ['11 MixedArgumentTypeCoercion'],
+            ['11:31 MixedArgumentTypeCoercion: Type mixed should be a subtype of array-key'],
         ];
     }
 

@@ -168,7 +168,7 @@ final class TypeVariableTracker
             $bounds->addLowerBound($bound);
 
             if ($has_type_variable) {
-                foreach ($this->bounds[$name]->upper_bounds as $upper_bound) {
+                foreach ($bounds->upper_bounds as $upper_bound) {
                     if (!self::hasTypeVariable($upper_bound)) {
                         $this->addBoundsBetween($name, $bound, $upper_bound);
                     }
