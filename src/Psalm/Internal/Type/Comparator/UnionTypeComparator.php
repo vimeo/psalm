@@ -1707,6 +1707,24 @@ final class UnionTypeComparator
             }
         }
 
+        // numeric and array-key stand for several kinds, and fit where one of them does; the parts of a scalar are
+        // wider than it (int for a non-empty-scalar), and a scalar is compared as a coercion anyway; a template binds
+        // the parts of its input as they are, so it is not given a type its bound refuses
+        foreach ($input_is_expanded ? [] : $input_type_parts as $input_type_part) {
+            $kind_parts = $input_type_part instanceof TScalar ? null : AtomicParts::getKindParts($input_type_part);
+
+            if ($kind_parts !== null && self::canBeContainedBy(
+                $codebase,
+                new Union($kind_parts),
+                $container_type,
+                $ignore_null,
+                $ignore_false,
+                coerced_parts_match: $coerced_parts_match,
+            )) {
+                $matching_input_keys[$input_type_part->getKey()] = true;
+            }
+        }
+
         return (bool)$matching_input_keys;
     }
 
