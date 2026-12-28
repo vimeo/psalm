@@ -887,7 +887,7 @@ final class MissingMethodCallHandler
                         true,
                     ),
                     // the closure of a member without the method says nothing
-                    $all_intersection_existent_method_ids ? $all_intersection_return_type : null,
+                    $all_intersection_existent_method_ids !== [] ? $all_intersection_return_type : null,
                 );
 
                 return;
@@ -956,7 +956,7 @@ final class MissingMethodCallHandler
         }
 
         // a part may know the method exists without knowing what it returns, like __invoke() of a callable-object
-        if ($all_intersection_existent_method_ids) {
+        if ($all_intersection_existent_method_ids !== []) {
             $result->existent_method_ids = array_merge(
                 $result->existent_method_ids,
                 $all_intersection_existent_method_ids,
