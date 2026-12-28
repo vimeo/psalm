@@ -1192,6 +1192,7 @@ final class MethodCallPurityAnalyzer
                 // a read here doesn't reach what the method writes: it is analysed as a read from here, which calls
                 // `__get()` or reports the property it can't access
                 $context->forgetAssignedProperty($mutation_var_id);
+                $result->properties_to_read_again[$mutation_var_id] = true;
 
                 continue;
             }
@@ -1311,6 +1312,11 @@ final class MethodCallPurityAnalyzer
         AtomicMethodCallAnalysisResult $result,
     ): void {
         foreach ($result->property_types_after_call as $property_id => $type) {
+            // a type of the receiver that hides the property writes it too: what it held before the call may be gone
+            if (isset($result->properties_to_read_again[$property_id])) {
+                continue;
+            }
+
             if ($result->property_writer_counts[$property_id] >= count($result->analysed_receiver_classes)) {
                 continue;
             }
