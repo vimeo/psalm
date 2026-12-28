@@ -62,6 +62,7 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 use ReflectionProperty;
 
+use function array_any;
 use function array_intersect_key;
 use function array_values;
 use function assert;
@@ -1445,13 +1446,10 @@ final class ClassConstAnalyzer
      */
     private static function hasOverrideAttribute(array $attributes): bool
     {
-        foreach ($attributes as $attribute) {
-            if ($attribute->fq_class_name === 'Override') {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $attributes,
+            static fn(AttributeStorage $attribute): bool => $attribute->fq_class_name === 'Override',
+        );
     }
 
     /**
@@ -1535,13 +1533,11 @@ final class ClassConstAnalyzer
         ?ClassConstantStorage $const_storage,
         Codebase $codebase,
     ): bool {
-        foreach (self::getInheritedConstants($class_storage, $const_name, $codebase) as $inherited) {
-            if ($inherited === $const_storage || $inherited->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            self::getInheritedConstants($class_storage, $const_name, $codebase),
+            static fn(ClassConstantStorage $inherited): bool => $inherited === $const_storage
+                || $inherited->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE,
+        );
     }
 
     /**

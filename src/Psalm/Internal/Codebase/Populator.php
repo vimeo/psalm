@@ -1142,9 +1142,11 @@ final class Populator
 
         $dependent_classlikes[$fq_classlike_name_lc] = true;
 
-        // a storage populated again still holds the `@method`s and method ids it inherited the last time
+        // a storage populated again still holds the `@method`s, method ids and template bindings it inherited the
+        // last time
         self::removeInheritedPseudoMethods($storage);
         self::removeInheritedMethodIds($storage);
+        $storage->template_extended_params = null;
         MethodSignatureInheritor::reset($storage);
         self::removePseudoMethodsShadowedByStub($storage);
         $this->resolveAliasesOfTemplatedParents($storage);
@@ -2329,11 +2331,11 @@ final class Populator
             $storage->declaring_yield_fqcn = $parent_storage->declaring_yield_fqcn ?? $parent_storage->name;
         }
         if ($parent_storage->template_types) {
-            $storage->template_extended_params[$parent_storage->name] = [];
-
             $parent_name_lc = strtolower($parent_storage->name);
 
             if (isset($storage->template_extended_offsets[$parent_name_lc])) {
+                $storage->template_extended_params[$parent_storage->name] = [];
+
                 // the generic types written in the arguments get the defaults they leave out, as in any other use
                 $written_params = [];
 
@@ -2388,10 +2390,12 @@ final class Populator
                     }
                 }
             } else {
+                $storage->template_extended_params ??= [];
+
                 // templates with a default are bound to it, others to their bound
                 foreach (TemplateDefaults::bindOmitted($parent_storage, [], true) as $template_name => $type) {
                     $storage->template_extended_params[$parent_storage->name][$template_name]
-                        = $type->setProperties(['from_docblock' => false]);
+                        ??= $type->setProperties(['from_docblock' => false]);
                 }
 
                 $parent_extended_params = $parent_storage->template_extended_params ?? [];

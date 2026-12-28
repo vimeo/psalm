@@ -37,6 +37,7 @@ use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
@@ -570,11 +571,7 @@ final class UnionTypeComparator
                 return false;
             }
 
-            $failed_part = self::mergeFailedResults(
-                $failed_results,
-                $input_type_part instanceof TNamedObject || $input_type_part instanceof TObjectWithProperties,
-                $input_type->from_template_default && $input_type->from_docblock,
-            );
+            $failed_part = self::mergeFailedResults($failed_results, $input_type, $input_type_part);
 
             if ($failed_part->to_string_cast) {
                 $union_comparison_result->to_string_cast = true;
@@ -696,15 +693,17 @@ final class UnionTypeComparator
      * What an input part no container part accepts is to the whole container
      *
      * @param list<TypeComparisonResult> $failed_results one per container part it was compared with
-     * @param bool $can_be_cast_to_string whether the input part is an object
-     * @param bool $is_docblock_template_default whether the input is the default of a template, from a docblock
      * @psalm-capabilities read-props
      */
     private static function mergeFailedResults(
         array $failed_results,
-        bool $can_be_cast_to_string,
-        bool $is_docblock_template_default,
+        Union $input_type,
+        Atomic $input_type_part,
     ): TypeComparisonResult {
+        $can_be_cast_to_string = $input_type_part instanceof TNamedObject
+            || $input_type_part instanceof TObjectWithProperties;
+        $is_docblock_template_default = $input_type->from_template_default && $input_type->from_docblock;
+
         $merged = new TypeComparisonResult();
         $all_coerced_from_as_mixed = true;
         $reasons = [];
@@ -728,6 +727,15 @@ final class UnionTypeComparator
         // the reasons of the one container part the input part was compared with part by part, none if there are
         // several such parts
         $merged->mismatch_reasons = count($reasons) === 1 ? $reasons[0] : null;
+
+        // a mixed already includes the null or false next to it
+        if (($input_type_part instanceof TNull || $input_type_part instanceof TFalse)
+            && isset($input_type->getAtomicTypes()['mixed'])
+            && $input_type->getAtomicTypes()['mixed']::class === TMixed::class
+        ) {
+            $merged->type_coerced = true;
+            $merged->type_coerced_from_mixed = true;
+        }
 
         return $merged;
     }
@@ -1704,6 +1712,24 @@ final class UnionTypeComparator
                     $matching_input_keys[$input_type_part->getKey()] = true;
                     unset($input_type_parts[$i]);
                 }
+            }
+        }
+
+        // numeric and array-key stand for several kinds, and fit where one of them does; the parts of a scalar are
+        // wider than it (int for a non-empty-scalar), and a scalar is compared as a coercion anyway; a template binds
+        // the parts of its input as they are, so it is not given a type its bound refuses
+        foreach ($input_is_expanded ? [] : $input_type_parts as $input_type_part) {
+            $kind_parts = $input_type_part instanceof TScalar ? null : AtomicParts::getKindParts($input_type_part);
+
+            if ($kind_parts !== null && self::canBeContainedBy(
+                $codebase,
+                new Union($kind_parts),
+                $container_type,
+                $ignore_null,
+                $ignore_false,
+                coerced_parts_match: $coerced_parts_match,
+            )) {
+                $matching_input_keys[$input_type_part->getKey()] = true;
             }
         }
 
