@@ -1342,7 +1342,8 @@ final class StubTest extends DeferredAnalyzerTestCase
                 $f = ucfirst("object");
                 $g = ucfirst((string) rand(0, 1));
                 $h = pickConditional("a");
-                $i = pickElement(new Foo(), []);',
+                $i = pickElement(new Foo(), []);
+                $j = nl2br("object");',
         );
 
         $context = new Context();
@@ -1355,10 +1356,12 @@ final class StubTest extends DeferredAnalyzerTestCase
                 '$c===' => 'Foo',
                 '$d===' => 'Foo',
                 '$e===' => '1',
-                '$f===' => 'stdClass',
+                // Psalm knows the literal, which comes before the override
+                '$f===' => "'Object'",
                 '$g' => 'string',
                 '$h===' => 'int',
                 '$i===' => 'Foo',
+                '$j===' => 'stdClass',
             ],
             $context,
         );

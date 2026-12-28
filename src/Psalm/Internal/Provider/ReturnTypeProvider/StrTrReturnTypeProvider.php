@@ -10,8 +10,9 @@ use Psalm\Internal\Codebase\Base64Characters;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Provider\FunctionCallEffectsInterface;
+use Psalm\Internal\Provider\TypeOnlyReturnTypeProviderInterface;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
-use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -19,7 +20,7 @@ use UnexpectedValueException;
 /**
  * @internal
  */
-final class StrTrReturnTypeProvider implements FunctionReturnTypeProviderInterface
+final class StrTrReturnTypeProvider implements TypeOnlyReturnTypeProviderInterface, FunctionCallEffectsInterface
 {
     /**
      * @return array<lowercase-string>
@@ -36,12 +37,16 @@ final class StrTrReturnTypeProvider implements FunctionReturnTypeProviderInterfa
     #[Override]
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
     {
+        return Type::getString();
+    }
+
+    #[Override]
+    public static function applyCallEffects(FunctionReturnTypeProviderEvent $event): array
+    {
         $statements_source = $event->getStatementsSource();
         if (!$statements_source instanceof StatementsAnalyzer) {
             throw new UnexpectedValueException();
         }
-
-        $type = Type::getString();
 
         if ($statements_source->data_flow_graph) {
             $call_args = $event->getCallArgs();
@@ -94,9 +99,9 @@ final class StrTrReturnTypeProvider implements FunctionReturnTypeProviderInterfa
                 );
             }
 
-            return $type->setParentNodes([$function_return_sink->id => $function_return_sink]);
+            return [$function_return_sink->id => $function_return_sink];
         }
 
-        return $type;
+        return [];
     }
 }

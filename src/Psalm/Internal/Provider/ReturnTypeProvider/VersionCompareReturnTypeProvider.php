@@ -42,7 +42,7 @@ final class VersionCompareReturnTypeProvider implements FunctionReturnTypeProvid
             return Type::getMixed();
         }
 
-        $literal_type = LiteralCallEvaluator::evaluate($event);
+        $literal_type = LiteralCallEvaluator::getFunctionReturnType($event);
 
         if ($literal_type !== null) {
             return $literal_type;

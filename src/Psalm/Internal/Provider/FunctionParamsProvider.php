@@ -28,10 +28,14 @@ final class FunctionParamsProvider
 
     public function __construct()
     {
-        $this->registerClass(ArrayFilterParamsProvider::class);
-        $this->registerClass(ArrayMultisortParamsProvider::class);
-        $this->registerClass(ArrayUArrayParamsProvider::class);
-        $this->registerClass(PregReplaceCallbackParamsProvider::class);
+        foreach ([
+            ArrayFilterParamsProvider::class,
+            ArrayMultisortParamsProvider::class,
+            ArrayUArrayParamsProvider::class,
+            PregReplaceCallbackParamsProvider::class,
+        ] as $class) {
+            $this->registerOwnHandler($class::getFunctionIds(), $class::getFunctionParams(...));
+        }
     }
 
     /**
@@ -55,21 +59,19 @@ final class FunctionParamsProvider
     ): ?array {
         $function_id = strtolower($function_id);
 
-        foreach ($this->handlers[$function_id] ?? [] as $class_handler) {
-            $event = new FunctionParamsProviderEvent(
-                $statements_source,
-                $function_id,
-                $call_args,
-                $context,
-                $code_location,
-            );
-            $result = $class_handler($event);
+        $event = new FunctionParamsProviderEvent(
+            $statements_source,
+            $function_id,
+            $call_args,
+            $context,
+            $code_location,
+        );
 
-            if ($result !== null) {
-                return $result;
-            }
-        }
+        // Psalm's own provider also checks the arguments, whoever gives the parameters
+        $own_params = $this->ask($this->own_handlers[$function_id] ?? [], $event);
 
-        return null;
+        return $this->ask($this->handlers[$function_id] ?? [], $event)
+            ?? $own_params
+            ?? $this->ask($this->meta_handlers[$function_id] ?? [], $event);
     }
 }
