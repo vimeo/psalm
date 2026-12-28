@@ -557,6 +557,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     {
         $class_context = new Context($this->fq_class_name);
         $class_context->parent = $this->parent_fq_class_name;
+        // the imported trait methods have this context too, wherever the trait is declared
+        $class_context->in_cli_only_class = $this->getFileAnalyzer()->declarations_cli_only;
 
         if (!$global_context) {
             return $class_context;

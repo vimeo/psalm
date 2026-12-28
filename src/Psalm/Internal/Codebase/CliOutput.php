@@ -102,13 +102,13 @@ final class CliOutput
     /**
      * Whether the code being analyzed only runs from the command line: that of a function-like with `@psalm-cli-only`
      * or requiring an instance of a class with `@psalm-cli-only-instances`, of a method of a class with the former, of
-     * an instance method of a class with the latter, of a method of a class only loaded from the command line (see
-     * ClassLikeStorage::$cli_only_loaded), the top-level code of a file a plugin marked (or included from such code),
-     * the code a PHP_SAPI or php_sapi_name() check guards, or a closure or an anonymous class in them
+     * an instance method of a class with the latter, the top-level code of a file a plugin marked (or included from
+     * such code), the functions and classes of a file whose declarations a plugin marked, the code a PHP_SAPI or
+     * php_sapi_name() check guards, or a closure or an anonymous class in them
      */
     public static function isInCliOnlyCode(StatementsAnalyzer $statements_analyzer, Context $context): bool
     {
-        if (self::isNarrowedToCli($context) || $context->in_cli_only_anonymous_class) {
+        if (self::isNarrowedToCli($context) || $context->in_cli_only_class) {
             return true;
         }
 
@@ -142,19 +142,14 @@ final class CliOutput
         }
 
         if (!$source instanceof MethodAnalyzer) {
-            return false;
+            return $statements_analyzer->getFileAnalyzer()->declarations_cli_only;
         }
 
         $class = $context->self; // For a trait method, this is the class that uses the trait.
-        if ($class === null || !$codebase->classlike_storage_provider->has($class)) {
-            return false;
-        }
-
-        $class_storage = $codebase->classlike_storage_provider->get($class);
-
-        return $class_storage->cli_only
-            || $class_storage->cli_only_loaded
-            || self::runsOnCliOnlyInstance($codebase, $storage, $class);
+        return $class !== null
+            && $codebase->classlike_storage_provider->has($class)
+            && ($codebase->classlike_storage_provider->get($class)->cli_only
+                || self::runsOnCliOnlyInstance($codebase, $storage, $class));
     }
 
     /**
@@ -591,8 +586,8 @@ final class CliOutput
      * it: a call of one of them can run it, and checkMethodCall() only sees the method a call names. It has to start
      * with a check that it runs from the command line then (see checkGuardedOverride()). Methods only running on an
      * instance of a class with `@psalm-cli-only-instances`, or requiring one, need none: their callers hold one.
-     * Neither do those of a class only loaded from the command line: no other code can run them. Neither do the
-     * methods of traits: a trait is no type to call them through, and its own calls are analysed in the class using
+     * Neither do those of a class that only exists in command-line processes: no other code can run them. Neither do
+     * the methods of traits: a trait is no type to call them through, and its own calls are analysed in the class using
      * it, where they reach this method.
      *
      * @return list<MethodIdentifier>
@@ -600,7 +595,8 @@ final class CliOutput
      */
     public static function getOverridesOutsideCli(Codebase $codebase, MethodStorage $storage, Context $context): array
     {
-        if ($context->self === null
+        if ($context->in_cli_only_class
+            || $context->self === null
             || $storage->cased_name === null
             || !$codebase->classlike_storage_provider->has($context->self)
         ) {
@@ -609,8 +605,7 @@ final class CliOutput
 
         $class_storage = $codebase->classlike_storage_provider->get($context->self);
         $method_name = strtolower($storage->cased_name);
-        if ($class_storage->cli_only_loaded
-            || !isset($class_storage->overridden_method_ids[$method_name])
+        if (!isset($class_storage->overridden_method_ids[$method_name])
             || !self::isCliOnlyMethod($codebase, new MethodIdentifier($class_storage->name, $method_name))
             || self::requiresCliOnlyInstance($codebase, $storage)
             || self::runsOnCliOnlyInstance($codebase, $storage, $class_storage->name)

@@ -24,7 +24,6 @@ use Psalm\IssueBuffer;
 use Psalm\Plugin\DynamicFunctionStorage;
 use Psalm\Plugin\EventHandler\AfterClassLikeAnalysisInterface;
 use Psalm\Plugin\EventHandler\AfterClassLikeExistenceCheckInterface;
-use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
 use Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface;
 use Psalm\Plugin\EventHandler\AfterEveryFunctionCallAnalysisInterface;
 use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
@@ -37,7 +36,6 @@ use Psalm\Plugin\EventHandler\BeforeFileAnalysisInterface;
 use Psalm\Plugin\EventHandler\BeforeStatementAnalysisInterface;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeExistenceCheckEvent;
-use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
 use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
 use Psalm\Plugin\EventHandler\Event\AfterEveryFunctionCallAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
@@ -706,7 +704,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         );
     }
 
-    public function testAfterClassLikeVisitHookMarksClassesOnlyLoadedFromTheCommandLine(): void
+    public function testBeforeFileAnalysisHookMarksTheDeclarationsOfAFileCliOnly(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
             TestConfig::loadFromXML(
@@ -722,16 +720,13 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $hook = new class implements AfterClassLikeVisitInterface {
-            /**
-             * @return void
-             * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
-             */
+        $hook = new class implements BeforeFileAnalysisInterface {
             #[Override]
-            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event)
+            public static function beforeAnalyzeFile(BeforeFileAnalysisEvent $event): void
             {
-                $storage = $event->getStorage();
-                $storage->cli_only_loaded = str_starts_with($storage->name, 'Tests\\');
+                if (basename($event->getStatementsSource()->getFilePath()) === 'tests.php') {
+                    $event->markDeclarationsAsCliOnly();
+                }
             }
         };
 
@@ -739,79 +734,88 @@ final class PluginTest extends DeferredAnalyzerTestCase
         (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($hook::class);
         $codebase->config->throw_exception = false;
 
-        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
-        $this->addFile(
-            $file_path,
-            '<?php
-                namespace App {
-                    interface Subscriber {
-                        public static function events(): string;
-                        public function handle(): void;
-                    }
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $files = [
+            'app.php' => '<?php
+                namespace App;
 
-                    trait Imports {
-                        public function import(): void {
-                            \Tests\KernelTest::dir(); // reported for App\Importer only
-                        }
-                    }
-
-                    final class Importer {
-                        use Imports;
-
-                        public function kernel(): string {
-                            return (new \Tests\Kernel())->dir(); // Tests\Kernel is not @psalm-cli-only
-                        }
-                    }
-
-                    /** @psalm-cli-only */
-                    final class Worker implements Subscriber {
-                        public static function events(): string { return ""; } // reported
-                        public function handle(): void {} // reported
-                    }
+                interface Subscriber {
+                    public static function events(): string;
                 }
 
-                namespace Tests {
-                    /** @psalm-cli-only */
-                    final class KernelTest implements \App\Subscriber {
-                        public static function dir(): string { return "/tmp"; }
-                        public static function events(): string { return ""; }
-                        public function handle(): void {}
-                    }
+                trait UsedByTests {
+                    public function cacheDir(): string { return \Tests\KernelTest::dir(); }
+                }
 
-                    final class Kernel implements \App\Subscriber {
-                        use \App\Imports;
+                final class Importer {
+                    use \Tests\UsedByApp;
 
-                        private string $dir;
+                    public function run(): string { return (new \Tests\Kernel())->dir() . \Tests\dir(); }
+                }
 
-                        public function __construct() {
-                            $this->dir = KernelTest::dir();
-                        }
+                require __DIR__ . "/tests.php";',
+            'tests.php' => '<?php
+                namespace Tests;
 
-                        public static function events(): string { return KernelTest::dir(); }
-                        public function handle(): void { self::show(); }
+                /** @psalm-cli-only */
+                final class KernelTest implements \App\Subscriber {
+                    public static function dir(): string { return "/tmp"; }
+                    public static function events(): string { return ""; }
+                }
 
-                        public function dir(): string {
-                            return (fn(): string => KernelTest::dir())() . $this->dir;
-                        }
+                /** @psalm-cli-only */
+                interface Contract extends \App\Subscriber {
+                    public static function events(): string;
+                }
 
-                        private static function show(): void { echo (string) $_GET["name"]; }
-                    }
+                final class Kernel implements \App\Subscriber {
+                    use \App\UsedByTests;
 
-                    function dir(): string { return KernelTest::dir(); } // reported
-                }',
-        );
+                    public static function events(): string { return KernelTest::dir(); }
+                    public function dir(): string { return (fn(): string => KernelTest::dir())(); }
+                    public function show(): void { echo (string) $_GET["name"]; }
+                }
 
-        $this->analyzeFile($file_path, new Context(), false, true);
+                trait UsedByApp {
+                    public function logDir(): string { return KernelTest::dir(); }
+                }
+
+                function dir(): string { return KernelTest::dir(); }
+
+                KernelTest::dir();
+                require __DIR__ . "/helpers.php";',
+            'helpers.php' => '<?php
+                namespace Helpers;
+
+                function dir(): string { return \Tests\KernelTest::dir(); }',
+        ];
+        foreach ($files as $name => $code) {
+            $this->addFile($dir . $name, $code);
+            $codebase->addFilesToAnalyze([$dir . $name => $dir . $name]);
+        }
+
+        $this->analyzeFile($dir . 'app.php', new Context(), false, true);
 
         $issues = [];
-        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
-            if ($issue->type === 'CliOnlyCall' || $issue->type === 'TaintedHtml') {
-                $issues[] = $issue->line_from . ' ' . $issue->type;
+        foreach (IssueBuffer::getIssuesData() as $file_issues) {
+            foreach ($file_issues as $issue) {
+                if ($issue->type === 'CliOnlyCall' || $issue->type === 'TaintedHtml') {
+                    $issues[] = basename($issue->file_path) . ':' . $issue->line_from . ' ' . $issue->type;
+                }
             }
         }
         sort($issues);
 
-        self::assertSame(['10 CliOnlyCall', '24 CliOnlyCall', '25 CliOnlyCall', '56 CliOnlyCall'], $issues);
+        self::assertSame(
+            [
+                'helpers.php:4 CliOnlyCall',
+                // a trait of the file in a class of another one
+                'tests.php:24 CliOnlyCall',
+                // the top-level code isn't marked
+                'tests.php:29 CliOnlyCall',
+            ],
+            $issues,
+        );
     }
 
     public function testFloatCheckerPlugin(): void

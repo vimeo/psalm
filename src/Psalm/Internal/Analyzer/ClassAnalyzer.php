@@ -278,7 +278,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         // the methods of an anonymous class, imported trait methods included, run in the process of the code declaring
         // it
         if ($declared_in_cli_only_code) {
-            $class_context->in_cli_only_anonymous_class = true;
+            $class_context->in_cli_only_class = true;
         }
 
         // an anonymous class using a trait whose method creates it again is analysed while it already is

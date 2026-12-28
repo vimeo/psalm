@@ -16,6 +16,8 @@ use Psalm\Storage\FileStorage;
  */
 final class BeforeFileAnalysisEvent
 {
+    private bool $declarations_cli_only = false;
+
     /**
      * @param list<Stmt> $stmts
      * @internal
@@ -85,12 +87,36 @@ final class BeforeFileAnalysisEvent
 
     /**
      * Says that the top-level code of the file, and the closures in it, only run from the command line (e.g. a
-     * framework's migrations), like code marked `@psalm-cli-only`. The functions and classes it declares are not.
+     * framework's migrations), like code marked `@psalm-cli-only`. The functions and classes it declares are not: see
+     * markDeclarationsAsCliOnly().
      *
      * @psalm-external-mutation-free
      */
     public function markFileAsCliOnly(): void
     {
         $this->cli_only = true;
+    }
+
+    /**
+     * Whether the functions and classes the file declares only exist in command-line processes: a plugin marked them
+     *
+     * @psalm-mutation-free
+     */
+    public function areDeclarationsCliOnly(): bool
+    {
+        return $this->declarations_cli_only;
+    }
+
+    /**
+     * Says that only command-line processes load the functions and classes the file declares (e.g. those of a test
+     * suite), so their code only runs from the command line, whatever it overrides. Unlike `@psalm-cli-only`, it
+     * doesn't make Psalm report the code calling them. It says nothing about the top-level code of the file: see
+     * markFileAsCliOnly().
+     *
+     * @psalm-external-mutation-free
+     */
+    public function markDeclarationsAsCliOnly(): void
+    {
+        $this->declarations_cli_only = true;
     }
 }

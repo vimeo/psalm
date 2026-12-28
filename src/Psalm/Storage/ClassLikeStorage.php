@@ -315,13 +315,6 @@ final class ClassLikeStorage implements HasAttributesInterface
     public bool $cli_only_instances = false;
 
     /**
-     * Whether only command-line processes load the class, which a plugin can say of the classes of a test suite: its
-     * methods, the static ones included, only run from the command line, whatever they override. Unlike $cli_only, it
-     * doesn't make Psalm report the code calling them.
-     */
-    public bool $cli_only_loaded = false;
-
-    /**
      * @var array<lowercase-string, MethodStorage>
      */
     public array $methods = [];

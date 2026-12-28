@@ -282,12 +282,13 @@ final class Context
     public bool $inside_isset = false;
 
     /**
-     * Whether this is the code of an anonymous class declared in code that only runs from the command line, or of a
-     * closure in it: its methods run in the process of that code (see CliOutput::isInCliOnlyCode())
+     * Whether this is the code of a class that only exists in command-line processes, or of a closure in it: an
+     * anonymous class declared in code that only runs from the command line, or a class of a file whose declarations a
+     * plugin marked (see CliOutput::isInCliOnlyCode())
      *
      * @internal
      */
-    public bool $in_cli_only_anonymous_class = false;
+    public bool $in_cli_only_class = false;
 
     /**
      * The object id of the expression a plain `isset()` is checking (0 outside one): unlike
