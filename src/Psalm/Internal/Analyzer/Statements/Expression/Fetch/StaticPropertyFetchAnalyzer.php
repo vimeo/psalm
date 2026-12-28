@@ -43,6 +43,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
 use function array_values;
@@ -148,18 +149,24 @@ final class StaticPropertyFetchAnalyzer
         Context $context,
     ): void {
         $codebase = $statements_analyzer->codebase;
+        [$calling_fq_class_name, $calling_method_id] = $codebase->classlikes->getCodeAroundAnonymousClasses(
+            $statements_analyzer,
+            $context->calling_method_id,
+        );
 
-        // the class of `$object::$property` is not a name in the code
+        // the class of `$object::$property` is not a name in the code, and `self`, `static` and `parent` in an
+        // anonymous class move with it (the anonymous class has no name to write)
         if ($class instanceof VirtualNode
-            || $context->calling_method_id === null
-            || !isset($codebase->methods_to_move[$context->calling_method_id])
+            || ($class->isSpecialClassName() && $calling_fq_class_name !== $statements_analyzer->getFQCLN())
+            || $calling_method_id === null
+            || !isset($codebase->methods_to_move[$calling_method_id])
         ) {
             return;
         }
 
         $codebase->classlikes->airliftClassLikeReference(
             $fq_class_name,
-            explode('::', $codebase->methods_to_move[$context->calling_method_id])[0],
+            explode('::', $codebase->methods_to_move[$calling_method_id])[0],
             $statements_analyzer->getFilePath(),
             (int) $class->getAttribute('startFilePos'),
             (int) $class->getAttribute('endFilePos') + 1,
@@ -728,7 +735,7 @@ final class StaticPropertyFetchAnalyzer
             $stmt_type = Type::combineUnionTypes($stmt_type, $fake_stmt_type, $codebase);
         }
 
-        if ($other_atomic_types) {
+        if ($other_atomic_types !== []) {
             // the types that name no class are fetched from together, so that an object among them, or next to
             // them, makes an invalid one only possibly invalid
             $fake_var_name = '__fake_var_' . (string) $stmt->getAttribute('startFilePos');
@@ -894,6 +901,17 @@ final class StaticPropertyFetchAnalyzer
      */
     private static function getClassNamesFromClassStringType(Atomic $class_type): ?array
     {
+        if ($class_type instanceof TTemplateParamClass) {
+            $bound_objects = $class_type->getBoundNamedObjects();
+            if ($bound_objects !== null) {
+                $fq_class_names = [];
+                foreach ($bound_objects as $bound_object) {
+                    $fq_class_names[] = $bound_object->value;
+                }
+                return $fq_class_names;
+            }
+        }
+
         if ($class_type instanceof TClassString) {
             return $class_type->as_type !== null ? [$class_type->as_type->value] : null;
         }

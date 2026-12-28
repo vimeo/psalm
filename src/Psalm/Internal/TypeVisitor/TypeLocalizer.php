@@ -256,23 +256,12 @@ final class TypeLocalizer extends MutableTypeVisitor
                     from_docblock: $class_string->from_docblock,
                 );
             } elseif ($type instanceof TTemplateParam) {
-                $bound = $type->as->getSingleAtomic();
-
-                $class_strings[] = TTemplateParamClass::ofTemplateBoundedByTemplate(
+                $class_strings[] = TTemplateParamClass::ofTemplate(
                     $type,
                     $class_string->from_docblock,
                     $class_string->is_interface,
                     $class_string->is_enum,
-                )
-                    ?? new TTemplateParamClass(
-                        $type->param_name,
-                        $type->as->hasMixed() ? 'object' : $type->as->getId(),
-                        $bound instanceof TNamedObject ? $bound : null,
-                        $type->defining_class,
-                        $class_string->from_docblock,
-                        $class_string->is_interface,
-                        $class_string->is_enum,
-                    );
+                );
             } elseif ($type instanceof TObject || $type instanceof TMixed) {
                 $class_strings[] = new TClassString(
                     is_interface: $class_string->is_interface,

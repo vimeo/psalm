@@ -323,7 +323,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
             $class_state->afterLink($stmt_type)->markOn($stmt);
 
-            if ($stmt_type && !$stmt_type->isNullable()) {
+            if ($stmt_type && (!$stmt_type->isNullable() || $stmt_type->ignore_nullable_issues)) {
                 $statements_analyzer->node_data->setType(
                     $stmt,
                     Type::combineUnionTypes($stmt_type, Type::getNull()),
@@ -441,7 +441,9 @@ final class StaticCallAnalyzer extends CallAnalyzer
             if ($lhs_type_part instanceof TTemplateParamClass) {
                 $bound_classes = $lhs_type_part->getBoundClasses(
                     $template_type_map[$lhs_type_part->param_name][$lhs_type_part->defining_class] ?? null,
-                );
+                ) ?? ($lhs_type_part->getEffectiveUnionBound() !== null
+                    ? $lhs_type_part->getBoundNamedObjects()
+                    : null);
 
                 if ($bound_classes === null) {
                     $expanded[] = $lhs_type_part;
@@ -635,7 +637,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $union_receiver_assertions?->endCall($context, $statements_analyzer->codebase);
 
         self::setCommonAssertions(
-            $statements_analyzer->node_data,
+            $statements_analyzer,
             $stmt,
             $targets_if_true_assertions,
             $targets_if_false_assertions,
@@ -698,8 +700,12 @@ final class StaticCallAnalyzer extends CallAnalyzer
                         && (!$context_type || !$context_type->initialized)
                         && self::isPropertyOf($self_storage, $property_name, $declaring_storage)
                     ) {
+                        // the type the class sees, unless the constructor narrowed it before the call
+                        $property_type = $context_type?->from_property === true
+                            ? $context_type
+                            : $property_storage->type ?? Type::getMixed();
                         $context->vars_in_scope['$this->' . $property_name]
-                            = ($property_storage->type ?? Type::getMixed())->setProperties([
+                            = $property_type->setProperties([
                                 'initialized_class' => $construct_fq_class_name,
                                 'initialized' => true,
                             ]);

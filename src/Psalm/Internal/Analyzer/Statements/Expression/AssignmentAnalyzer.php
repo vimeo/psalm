@@ -50,6 +50,7 @@ use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Scanner\VarDocblockComment;
 use Psalm\Internal\Type\AtomicParts;
@@ -564,7 +565,10 @@ final class AssignmentAnalyzer
      */
     public static function checkConstantObjectWrite(StatementsAnalyzer $statements_analyzer, Expr $assign_var): void
     {
-        if ($statements_analyzer->codebase->analysis_php_version_id >= 8_06_00) {
+        if (StatementsProvider::getPhpVersionIdOfFile(
+            $statements_analyzer->codebase,
+            $statements_analyzer->getFilePath(),
+        ) >= 8_06_00) {
             return;
         }
 
@@ -1022,6 +1026,12 @@ final class AssignmentAnalyzer
                     $comment_type,
                     $extended_var_id,
                     $comment_type_location,
+                    self::getVarAnnotationsToRemove(
+                        $statements_analyzer,
+                        $var_comments,
+                        $destructuring_var_comments === null ? $var_id : $extended_var_id,
+                        $destructuring_var_comments === null,
+                    ),
                 );
             }
 
@@ -1271,7 +1281,6 @@ final class AssignmentAnalyzer
             $assign_value_type,
             $var_id,
             $context,
-            $extended_var_id,
             $var_comments,
         ) === false
         ) {
@@ -1360,7 +1369,6 @@ final class AssignmentAnalyzer
         Union $assign_value_type,
         ?string $var_id,
         Context $context,
-        ?string $extended_var_id,
         array $var_comments,
     ): ?bool {
         if ($assign_var instanceof PhpParser\Node\Expr\Variable) {
@@ -1572,18 +1580,64 @@ final class AssignmentAnalyzer
         return [$var_comment_type, $type_location];
     }
 
+    /**
+     * The `@var` and `@psalm-var` that type a variable: without an unnecessary one, the one it overrides would apply.
+     * None if they override a `@phpstan-var` of another type, which stays.
+     *
+     * @param list<VarDocblockComment> $var_comments
+     * @return list<DocblockTypeLocation>
+     * @psalm-capabilities read-props
+     */
+    private static function getVarAnnotationsToRemove(
+        StatementsAnalyzer $statements_analyzer,
+        array $var_comments,
+        ?string $var_id,
+        bool $include_unnamed,
+    ): array {
+        $locations = [];
+        $type_id = null;
+        $phpstan_type_id = null;
+
+        foreach ($var_comments as $var_comment) {
+            if ($var_comment->var_id === null ? !$include_unnamed : $var_comment->var_id !== $var_id) {
+                continue;
+            }
+
+            $type_id = $var_comment->type?->getId();
+
+            if ($var_comment->from_phpstan) {
+                $phpstan_type_id = $type_id;
+                continue;
+            }
+
+            $location = $var_comment->getTypeLocation($statements_analyzer);
+
+            if ($location !== null) {
+                $locations[] = $location;
+            }
+        }
+
+        return $phpstan_type_id === null || $phpstan_type_id === $type_id ? $locations : [];
+    }
+
+    /**
+     * @param list<DocblockTypeLocation> $annotations_to_remove
+     */
     private static function reportUnnecessaryVarAnnotation(
         StatementsAnalyzer $statements_analyzer,
         Union $var_comment_type,
         string $var_id,
         DocblockTypeLocation $type_location,
+        array $annotations_to_remove,
     ): void {
         if ($statements_analyzer->codebase->shouldFixIssueType(
             'UnnecessaryVarAnnotation',
             $statements_analyzer->getFilePath(),
             $statements_analyzer->getSuppressedIssues(),
         )) {
-            FileManipulationBuffer::addVarAnnotationToRemove($type_location);
+            foreach ($annotations_to_remove as $annotation_location) {
+                FileManipulationBuffer::addVarAnnotationToRemove($annotation_location);
+            }
         } else {
             IssueBuffer::maybeAdd(
                 new UnnecessaryVarAnnotation(
@@ -1672,7 +1726,13 @@ final class AssignmentAnalyzer
             && $existing_var_type->getId() === $var_comment_type->getId()
             && !$var_comment_type->isMixed(true)
         ) {
-            self::reportUnnecessaryVarAnnotation($statements_analyzer, $var_comment_type, $var_id, $type_location);
+            self::reportUnnecessaryVarAnnotation(
+                $statements_analyzer,
+                $var_comment_type,
+                $var_id,
+                $type_location,
+                [$type_location],
+            );
         }
 
         // what was known about the elements of the previous type doesn't hold for the declared one
@@ -2335,14 +2395,16 @@ final class AssignmentAnalyzer
         }
 
         if ($lhs_var_id === null || $rhs_var_id === null) {
+            if ($stmt->expr instanceof ArrayDimFetch) {
+                ArrayAssignmentAnalyzer::taintReferencedArrayKeys($statements_analyzer, $stmt->expr, $context);
+            }
+
             return false;
         }
 
-        if (!isset($context->vars_in_scope[$rhs_var_id])) {
-            // Sometimes the $rhs_var_id isn't set in $vars_in_scope, for example if it's an unknown array offset.
-            $context->vars_in_scope[$rhs_var_id] = $statements_analyzer->node_data->getType($stmt->expr)
-                ?? Type::getMixed();
-        }
+        // Sometimes the $rhs_var_id isn't set in $vars_in_scope, for example if it's an unknown array offset.
+        $context->vars_in_scope[$rhs_var_id] ??= $statements_analyzer->node_data->getType($stmt->expr)
+            ?? Type::getMixed();
 
         $rhs_offset_is_set = $stmt->expr instanceof ArrayDimFetch
             ? self::getOffsetSetState($statements_analyzer, $stmt->expr)
@@ -2377,6 +2439,32 @@ final class AssignmentAnalyzer
 
         if ($stmt->expr instanceof ArrayDimFetch && $rhs_offset_is_set === false) {
             self::createBoundOffsetInShape($statements_analyzer, $stmt->expr, $context, $rhs_var_id);
+        }
+
+        // the binding may have created it: what was known of it not being set holds no more
+        if ($rhs_possibly_undefined
+            || ($stmt->expr instanceof ArrayDimFetch && !$rhs_was_set && $rhs_offset_is_set !== true)
+        ) {
+            $context->removeVarFromConflictingClauses($rhs_var_id);
+        }
+
+        // bound to itself, it stays bound to what it was: the binding only creates it when it is not set
+        if ($lhs_var_id === $rhs_var_id) {
+            self::constrainReferenceToProperty(
+                $statements_analyzer,
+                $stmt,
+                $lhs_var_id,
+                $rhs_var_id,
+                $rhs_was_set,
+                $rhs_possibly_undefined,
+                $context,
+            );
+
+            if ($from_stmt === null) {
+                $statements_analyzer->node_data->setType($stmt, $context->vars_in_scope[$rhs_var_id]->setByRef(false));
+            }
+
+            return true;
         }
 
         FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->codebase, $context, $lhs_var_id);
@@ -2563,7 +2651,7 @@ final class AssignmentAnalyzer
                 }
             }
 
-            return $item_types ? Type::combineUnionTypeArray($item_types, $codebase) : null;
+            return $item_types !== [] ? Type::combineUnionTypeArray($item_types, $codebase) : null;
         }
 
         if ($expr instanceof PropertyFetch) {
