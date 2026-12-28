@@ -32931,7 +32931,7 @@ return array (
   ),
   'hash_init' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'algo' => 'string',
     'options=' => 'int',
     'key=' => 'string',
@@ -104461,13 +104461,13 @@ return array (
   ),
   'xml_parser_create' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'encoding=' => 'string',
     -2 => 'none',
   ),
   'xml_parser_create_ns' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'encoding=' => 'string',
     'sep=' => 'string',
     -2 => 'none',

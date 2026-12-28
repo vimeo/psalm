@@ -4146,7 +4146,7 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => ['DeprecatedFunction', 'DeprecatedMethod'],
                 'php_version' => '8.3',
             ],
-            'socketAddrinfoFunctionsMayFailBeforePhp80' => [
+            'socketAndXmlParserFunctionsMayFailBeforePhp80' => [
                 'code' => '<?php
                     /** @param resource $address */
                     function f($address): void {
@@ -4154,10 +4154,27 @@ final class FunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $bound = resource|false */;
                         $connected = socket_addrinfo_connect($address);
                         /** @psalm-check-type-exact $connected = resource|false */;
-                    }',
-                'assertions' => [],
+                    }
+
+                    $parser = xml_parser_create("UTF-7");
+                    $ns_parser = xml_parser_create_ns("UTF-7");
+                    // only an unsupported encoding fails: an unchecked parser is not reported
+                    xml_parse(xml_parser_create(), "<a/>");',
+                'assertions' => [
+                    '$parser===' => 'false|resource',
+                    '$ns_parser===' => 'false|resource',
+                ],
                 'ignored_issues' => [],
                 'php_version' => '7.4',
+            ],
+            'hashInitMayFailBeforePhp72' => [
+                'code' => '<?php
+                    $hash = hash_init("unknown");',
+                'assertions' => [
+                    '$hash===' => 'false|resource',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.1',
             ],
             'ociLobAndCollectionParametersBeforePhp80' => [
                 'code' => '<?php

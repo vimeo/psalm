@@ -40290,7 +40290,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'encoding=' => 'string',
       ),
       'new' => 
@@ -40303,7 +40303,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'encoding=' => 'string',
         'sep=' => 'string',
       ),
