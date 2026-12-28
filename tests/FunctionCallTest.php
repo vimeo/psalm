@@ -13160,7 +13160,7 @@ final class FunctionCallTest extends TestCase
                     function f(): void {
                         check("a", $error);
                     }',
-                'error_message' => 'NullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36 - Not expecting null argument passed by reference',
+                'error_message' => 'NullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36 - Argument 2 of check cannot be null, undefined variable passed by reference to parameter with type string',
             ],
             'newVariableForAByRefParamOfAMethodWithOnlyADocblockTypeIsANullArgument' => [
                 'code' => '<?php
@@ -13174,7 +13174,7 @@ final class FunctionCallTest extends TestCase
                     function f(): void {
                         C::check($error);
                     }',
-                'error_message' => 'NullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:34 - Not expecting null argument passed by reference',
+                'error_message' => 'NullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:34 - Argument 1 of C::check cannot be null, undefined variable passed by reference to parameter with type string',
             ],
             'newVariableForANativeMixedByRefParamWithADocblockTypeIsANullArgument' => [
                 'code' => '<?php
@@ -13186,7 +13186,7 @@ final class FunctionCallTest extends TestCase
                     function f(): void {
                         check($error);
                     }',
-                'error_message' => 'NullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:31 - Not expecting null argument passed by reference',
+                'error_message' => 'NullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:31 - Argument 1 of check cannot be null, undefined variable passed by reference to parameter with type string',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

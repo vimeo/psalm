@@ -3081,6 +3081,8 @@ final class AssignmentAnalyzer
         bool $out_type_holds_value = false,
         bool $may_keep_reference = false,
         bool $null_is_a_type_error = true,
+        ?int $argument_offset = null,
+        ?string $cased_method_id = null,
     ): void {
         // a condition holding the call is then known to assign the argument (see FormulaGenerator::getAssignedVarIds())
         $statements_analyzer->node_data->markWrittenByReference($stmt);
@@ -3246,7 +3248,15 @@ final class AssignmentAnalyzer
                         IssueBuffer::maybeAdd(
                             $null_is_a_type_error
                                 ? new NullReference('Not expecting null argument passed by reference', $location)
-                                : new NullArgument('Not expecting null argument passed by reference', $location),
+                                : new NullArgument(
+                                    $argument_offset !== null && $cased_method_id !== null
+                                        ? 'Argument ' . ($argument_offset + 1) . ' of ' . $cased_method_id
+                                            . ' cannot be null, undefined variable passed by reference to parameter'
+                                            . ' with type ' . $by_ref_type->getId()
+                                        : 'Not expecting null argument passed by reference',
+                                    $location,
+                                    $cased_method_id,
+                                ),
                             $statements_analyzer->getSuppressedIssues(),
                         );
                     }
