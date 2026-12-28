@@ -27,6 +27,7 @@ use function define;
 use function defined;
 use function getcwd;
 use function ini_set;
+use function is_array;
 use function is_string;
 
 use const ARRAY_FILTER_USE_KEY;
@@ -160,8 +161,8 @@ abstract class AsyncTestCase extends BaseTestCase
      */
     public static function assertArrayKeysAreStrings(array $array, string $message = ''): void
     {
-        $validKeys = array_filter($array, 'is_string', ARRAY_FILTER_USE_KEY);
-        self::assertTrue(count($array) === count($validKeys), $message);
+        $validKeys = array_filter($array, is_string(...), ARRAY_FILTER_USE_KEY);
+        self::assertCount(count($validKeys), $array, $message);
     }
 
     /**
@@ -171,7 +172,7 @@ abstract class AsyncTestCase extends BaseTestCase
     {
         $isZeroOrString = /** @param mixed $key */ static fn($key): bool => $key === 0 || is_string($key);
         $validKeys = array_filter($array, $isZeroOrString, ARRAY_FILTER_USE_KEY);
-        self::assertTrue(count($array) === count($validKeys), $message);
+        self::assertCount(count($validKeys), $array, $message);
     }
 
     /**
@@ -179,8 +180,8 @@ abstract class AsyncTestCase extends BaseTestCase
      */
     public static function assertArrayValuesAreArrays(array $array, string $message = ''): void
     {
-        $validValues = array_filter($array, 'is_array');
-        self::assertTrue(count($array) === count($validValues), $message);
+        $validValues = array_filter($array, is_array(...));
+        self::assertCount(count($validValues), $array, $message);
     }
 
     /**
@@ -188,8 +189,8 @@ abstract class AsyncTestCase extends BaseTestCase
      */
     public static function assertArrayValuesAreStrings(array $array, string $message = ''): void
     {
-        $validValues = array_filter($array, 'is_string');
-        self::assertTrue(count($array) === count($validValues), $message);
+        $validValues = array_filter($array, is_string(...));
+        self::assertCount(count($validValues), $array, $message);
     }
 
     /**

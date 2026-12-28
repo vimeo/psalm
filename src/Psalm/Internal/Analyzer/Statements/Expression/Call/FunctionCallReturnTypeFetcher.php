@@ -34,6 +34,7 @@ use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
+use Psalm\Internal\Codebase\ReplacedCharacters;
 use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -97,7 +98,6 @@ use function is_string;
 use function max;
 use function preg_match;
 use function preg_match_all;
-use function preg_quote;
 use function range;
 use function reset;
 use function str_contains;
@@ -108,10 +108,8 @@ use function strlen;
 use function strpbrk;
 use function strpos;
 use function strrpos;
-use function strspn;
 use function strtolower;
 use function substr;
-use function trim;
 
 use const PREG_SET_ORDER;
 
@@ -3074,9 +3072,7 @@ final class FunctionCallReturnTypeFetcher
         $removed_taints |= $function_storage->removed_taints;
 
         if ($function_storage->return_source_params) {
-            if ($function_id === 'preg_replace' && count($args) > 2) {
-                $removed_taints |= self::getTaintsRemovedByPregReplace($statements_analyzer, $args[0], $args[1]);
-            }
+            $removed_taints |= ReplacedCharacters::getRemovedTaints($statements_analyzer, $function_id, $args);
 
             [
                 $arg_removed_taints,
@@ -3229,52 +3225,6 @@ final class FunctionCallReturnTypeFetcher
             $stmt_type,
             $method_id,
         );
-    }
-
-    /**
-     * The taints preg_replace() removes when it replaces every character but those of a class (`/[^a-z]/`)
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function getTaintsRemovedByPregReplace(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Arg $pattern_arg,
-        PhpParser\Node\Arg $replacement_arg,
-    ): int {
-        $pattern_type = $statements_analyzer->node_data->getType($pattern_arg->value);
-        $replacement_type = $statements_analyzer->node_data->getType($replacement_arg->value);
-
-        if (!$pattern_type?->isSingleStringLiteral() || !$replacement_type?->isSingleStringLiteral()) {
-            return 0;
-        }
-
-        $regex = $pattern_type->getSingleStringLiteral()->value;
-        $replacement = $replacement_type->getSingleStringLiteral()->value;
-
-        $delimiter = substr($regex, 0, 1);
-        $pattern = trim(substr($regex, 1, -1));
-
-        if (!str_starts_with($pattern, '[^') || !str_ends_with($pattern, ']')) {
-            return 0;
-        }
-
-        $kept_characters = substr($pattern, 2, -1);
-
-        // the result holds the replacement too, where `$0` or `\1` puts back what the class removes
-        if (!self::simpleExclusion($kept_characters, $delimiter)
-            || strspn($replacement, self::SIMPLE_REPLACEMENT_CHARACTERS) !== strlen($replacement)
-        ) {
-            return 0;
-        }
-
-        // letters, digits and spaces are SQL syntax outside quotes, as in `0 union select`
-        return TaintKind::INPUT_HTML
-            | TaintKind::INPUT_HAS_QUOTES
-            | TaintKind::INPUT_SQL
-            | (PatternCharacters::getTaintsRemoved(
-                $delimiter . '^[' . $kept_characters . preg_quote($replacement, $delimiter) . ']*\\z'
-                    . substr($regex, -1),
-            ) & TaintKind::INPUT_SQL_UNQUOTED);
     }
 
     /**
@@ -4401,23 +4351,6 @@ final class FunctionCallReturnTypeFetcher
                 $parent = $node;
             }
         }
-    }
-
-    /**
-     * The characters simpleExclusion() lets a negated class keep, which a preg_replace() replacement can also add
-     */
-    private const SIMPLE_REPLACEMENT_CHARACTERS
-        = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-|:#. ()[]' . " \t\n\r\x0B\x0C";
-
-    /**
-     * @psalm-pure
-     */
-    private static function simpleExclusion(string $pattern, string $escape_char): bool
-    {
-        return preg_match(
-            '~\A(?:\\\\(?:[.()[\]sw]|' . preg_quote($escape_char, '~') . ')|[_|:#. -](?!-)|a-[zZ]|A-Z|0-9)*+\z~',
-            $pattern,
-        ) === 1;
     }
 
     /**

@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type;
 
 use Psalm\Aliases;
 use Psalm\CodeLocation;
+use Psalm\Internal\Scanner\TemplateTag;
 use Psalm\Internal\Type\Comparator\LowerBoundProof;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Internal\TypeVisitor\TypeScanner;
@@ -34,14 +35,14 @@ final class TemplateLowerBoundDeclaration
      * supported. A template whose upper bound names a template of the same declaration can't have a lower bound
      * either. A lower bound may name the templates of the scope (a method's class).
      *
-     * @param array<string, array{type: string, line_number: int}> $entries
+     * @param list<TemplateTag> $templates
      * @param array<string, non-empty-array<string, Union>> $template_types the templates of the declaration
      * @param array<string, array<string, Union>> $scope_template_types the templates the lower bounds may name
      * @param array<string, TypeAlias> $type_aliases
      * @return array{array<string, Union>, list<InvalidDocblock>}
      */
     public static function parse(
-        array $entries,
+        array $templates,
         array $template_types,
         array $scope_template_types,
         Aliases $aliases,
@@ -55,19 +56,20 @@ final class TemplateLowerBoundDeclaration
         $lower_bounds = [];
         $issues = [];
 
-        foreach ($entries as $template_name => $entry) {
+        foreach ($templates as $template) {
+            $template_name = $template->name;
             $type_map = $template_types[$template_name] ?? null;
 
-            if ($type_map === null) {
+            if ($template->lower_bound === null || $type_map === null) {
                 continue;
             }
 
-            $entry_location = $location->setCommentLine($entry['line_number']);
+            $tag_location = $location->setCommentLine($template->line_number);
             $lower_bound = TemplateDefaults::parseTagType(
                 ['lower bound', 'super'],
                 $template_name,
-                $entry['type'],
-                $entry_location,
+                $template->lower_bound,
+                $tag_location,
                 $owner,
                 $aliases,
                 $scope_template_types,
@@ -94,7 +96,7 @@ final class TemplateLowerBoundDeclaration
                                 : 'Upper bound of template ' . $template_name . ', which has a lower bound,')
                                 . ' references template ' . $used_template->param_name
                                 . ' of the same declaration, which is not supported, in docblock for ' . $owner,
-                            $entry_location,
+                            $tag_location,
                         );
 
                         continue 3;
