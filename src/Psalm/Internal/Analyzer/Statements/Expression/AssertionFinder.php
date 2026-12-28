@@ -2400,7 +2400,7 @@ final class AssertionFinder
                         // the class of the object, or one of its subclasses
                         $literal_class_strings[] = new IsIdentical(new TNamedObject($atomic_type->value));
                     } else {
-                        // a class name that isn't known: only objects are instances of a class
+                        // any other class: an instance of it is an object
                         $literal_class_strings[] = new IsIdentical(new TObject());
                     }
                 }
@@ -6437,49 +6437,52 @@ final class AssertionFinder
                     ? $source->node_data->getType($conditional->expr)
                     : null;
 
-                foreach ($instanceof_assertions as $instanceof_assertion) {
-                    $instanceof_type = $instanceof_assertion->getAtomicType();
+                if ($codebase
+                    && $var_type
+                    && $inside_negation
+                    && $source instanceof StatementsAnalyzer
+                ) {
+                    // the check is only decided when none of the classes it may name is possible
+                    $impossible_types = [];
 
-                    if (!$instanceof_type instanceof TNamedObject) {
-                        continue;
+                    foreach ($instanceof_assertions as $instanceof_assertion) {
+                        $instanceof_type = $instanceof_assertion->getAtomicType();
+
+                        // a class that is missing may be an interface
+                        if (!$instanceof_type instanceof TNamedObject
+                            || $codebase->interfaceExists($instanceof_type->value)
+                            || !$codebase->classOrInterfaceOrEnumExists($instanceof_type->value)
+                            // instanceof only checks the class: compared with the type arguments, the bare
+                            // class would not fit an `Iterator<K, V>` whose K is a template
+                            || UnionTypeComparator::canExpressionTypesBeIdentical(
+                                $codebase,
+                                new Union([$instanceof_type]),
+                                self::withoutTypeArguments($var_type),
+                            )
+                        ) {
+                            $impossible_types = [];
+                            break;
+                        }
+
+                        $impossible_types[] = $instanceof_type;
                     }
 
-                    if ($codebase
-                        && $var_type
-                        && $inside_negation
-                        && $source instanceof StatementsAnalyzer
-                    ) {
-                        // a class that is missing may be an interface
-                        if ($codebase->interfaceExists($instanceof_type->value)
-                            || !$codebase->classOrInterfaceOrEnumExists($instanceof_type->value)
-                        ) {
-                            continue;
-                        }
+                    if ($impossible_types !== []) {
+                        $instanceof_type = new Union($impossible_types);
+                        $from_docblock = self::isComparisonGivenByDocblock($var_type, $instanceof_type);
 
-                        $instanceof_type = new Union([$instanceof_type]);
-
-                        // instanceof only checks the class: compared with the type arguments, the bare
-                        // class would not fit an `Iterator<K, V>` whose K is a template
-                        if (!UnionTypeComparator::canExpressionTypesBeIdentical(
-                            $codebase,
-                            $instanceof_type,
-                            self::withoutTypeArguments($var_type),
-                        )) {
-                            $from_docblock = self::isComparisonGivenByDocblock($var_type, $instanceof_type);
-
-                            IssueBuffer::maybeAdd(
-                                ConditionIssueFactory::create(
-                                    true,
-                                    $from_docblock,
-                                    $var_type->getId()
-                                        . ($from_docblock ? ' does not contain ' : ' cannot be identical to ')
-                                        . $instanceof_type->getId(),
-                                    new CodeLocation($source, $conditional),
-                                    $var_type->getId() . ' ' . $instanceof_type->getId(),
-                                ),
-                                $source->getSuppressedIssues(),
-                            );
-                        }
+                        IssueBuffer::maybeAdd(
+                            ConditionIssueFactory::create(
+                                true,
+                                $from_docblock,
+                                $var_type->getId()
+                                    . ($from_docblock ? ' does not contain ' : ' cannot be identical to ')
+                                    . $instanceof_type->getId(),
+                                new CodeLocation($source, $conditional),
+                                $var_type->getId() . ' ' . $instanceof_type->getId(),
+                            ),
+                            $source->getSuppressedIssues(),
+                        );
                     }
                 }
             } elseif (($coalesced_var_name = self::getNullCoalescedOrNullsafeVarId(
