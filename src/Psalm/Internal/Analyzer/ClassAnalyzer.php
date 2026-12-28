@@ -43,7 +43,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
-use Psalm\Internal\TypeVisitor\ContainsConditionalVisitor;
+use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
 use Psalm\Internal\TypeVisitor\ExceedsSizeVisitor;
 use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
 use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
@@ -3767,8 +3767,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         string $original_fq_classlike_name,
         ?string $method_name,
     ): Union {
-        // the replacer below leaves the branches of a conditional type as they are
-        if ((new ContainsConditionalVisitor())->isIn($return_type)) {
+        // the replacer below leaves the types computed from templates, as the branches of a conditional, as they are
+        if ((new ContainsTemplateExpressionVisitor())->isIn($return_type)) {
             $return_type = Methods::localizeType(
                 $codebase,
                 $return_type,
