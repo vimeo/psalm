@@ -674,6 +674,11 @@ final class NamedFunctionCallHandler
                 $statements_analyzer->node_data->getType($args[1]->value) ?? Type::getMixed(),
                 $context,
             );
+
+            $codebase = $statements_analyzer->codebase;
+            if (ConstFetchAnalyzer::getIntroducingPhpVersionId($codebase, $fq_const_name) !== null) {
+                $context->vars_in_scope[Context::PHP_CONSTANT_VAR_ID_PREFIX . $fq_const_name] = Type::getTrue();
+            }
         }
     }
 
