@@ -833,7 +833,14 @@ final class AtomicTypeComparator
                 || $input_type_part instanceof TKeyedArray
                 || $input_type_part instanceof TClassStringMap
             ) {
+                $input_values = null;
+
                 if ($input_type_part instanceof TKeyedArray) {
+                    // each value on its own, as for an array
+                    if (ArrayTypeComparator::holdsAMixedNextToANullOrFalse($input_type_part)) {
+                        $input_values = ArrayTypeComparator::getValues($input_type_part);
+                    }
+
                     $input_type_part = $input_type_part->getGenericArrayType();
                 } elseif ($input_type_part instanceof TClassStringMap) {
                     // the classes of the bound and their objects
@@ -859,15 +866,22 @@ final class AtomicTypeComparator
                         continue;
                     }
 
-                    if (!$input_param->isNever()) {
+                    if ($input_param->isNever()) {
+                        continue;
+                    }
+
+                    // a value that fails for good means the param is not coerced from a mixed in another value
+                    $param_failures_from_mixed = null;
+
+                    foreach ($i === 1 && $input_values !== null ? $input_values : [$input_param] as $input_part) {
                         $array_comparison_result = $atomic_comparison_result ? new TypeComparisonResult() : null;
 
                         if (!UnionTypeComparator::isContainedBy(
                             $codebase,
-                            $input_param,
+                            $input_part,
                             $container_param,
-                            $input_param->ignore_nullable_issues,
-                            $input_param->ignore_falsable_issues,
+                            $input_part->ignore_nullable_issues,
+                            $input_part->ignore_falsable_issues,
                             $array_comparison_result,
                             $allow_interface_equality,
                             $allow_float_int_equality,
@@ -876,8 +890,8 @@ final class AtomicTypeComparator
                                 && $array_comparison_result?->type_coerced === true;
                             $all_failures_from_scalar = $all_failures_from_scalar
                                 && $array_comparison_result?->type_coerced_from_scalar === true;
-                            $some_failure_from_mixed = $some_failure_from_mixed
-                                || $array_comparison_result?->type_coerced_from_mixed === true;
+                            $param_failures_from_mixed = $param_failures_from_mixed !== false
+                                && $array_comparison_result?->type_coerced_from_mixed === true;
                             $all_types_contain = false;
                         } else {
                             if ($atomic_comparison_result && $array_comparison_result) {
@@ -887,6 +901,8 @@ final class AtomicTypeComparator
                             }
                         }
                     }
+
+                    $some_failure_from_mixed = $some_failure_from_mixed || $param_failures_from_mixed === true;
                 }
                 if ($atomic_comparison_result && !$all_types_contain) {
                     // A coercible parameter must not hide a hard mismatch in another parameter.
@@ -1908,11 +1924,15 @@ final class AtomicTypeComparator
     /**
      * A list has every key below the highest it has, so it can only be identical to a shape that allows all the
      * keys below the highest int key the shape requires (`array{0: int, 2: int}` is not a list).
+     *
+     * @param bool $for_coercion whether the items the list declares are already compared, and the type of its other
+     *                           items may also be coerced to the one the shape declares
      */
     public static function listCanHaveTheRequiredKeysOf(
         Codebase $codebase,
         TKeyedArray $list,
         TKeyedArray $other,
+        bool $for_coercion = false,
     ): bool {
         if (!$list->is_list) {
             return true;
@@ -1946,13 +1966,28 @@ final class AtomicTypeComparator
             }
 
             if ($list_item !== null
+                && !($for_coercion && isset($list->properties[$key]))
                 && !UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $list_item, $other_item)
+                && !($for_coercion && self::canBeCoerced($codebase, $list_item, $other_item))
             ) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    private static function canBeCoerced(Codebase $codebase, Union $input, Union $container): bool
+    {
+        $comparison_result = new TypeComparisonResult();
+
+        return UnionTypeComparator::isContainedBy(
+            $codebase,
+            $input,
+            $container,
+            union_comparison_result: $comparison_result,
+        )
+            || $comparison_result->type_coerced === true;
     }
 
     private static function canShapeBeIdenticalToArray(

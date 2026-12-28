@@ -231,6 +231,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /** Whether the analysis stopped at a statement: the ones after it, in the blocks around it too, aren't analysed */
     public bool $analysis_stopped = false;
 
+    /** Whether a file that is not analysed was included in the scope so far, which may have defined any variable */
+    public bool $included_unanalyzed_file = false;
+
     /** @var array<int, PhpParser\Node> the statements and the parts of a loop the analysis stopped at, by object id */
     private array $stopping_nodes = [];
 
@@ -936,7 +939,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && self::contains($node->expr, $stopping_expr) ? -1 : $position;
 
             /** @var mixed $sub_nodes */
-            $sub_nodes = $node->$name;
+            $sub_nodes = $node->{$name};
 
             foreach (is_array($sub_nodes) ? $sub_nodes : [$sub_nodes] as $sub_node) {
                 if (!$sub_node instanceof PhpParser\Node
@@ -1314,7 +1317,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     ): void {
         foreach ($checked_types as [$check_type_line, $is_exact]) {
             [$checked_var, $check_type_string] = array_map(
-                'trim',
+                trim(...),
                 explode('=', self::joinDocblockLines($check_type_line), 2),
             ) + ['', ''];
 

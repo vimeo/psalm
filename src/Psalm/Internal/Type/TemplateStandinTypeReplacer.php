@@ -121,7 +121,7 @@ final class TemplateStandinTypeReplacer
     private static function countLowerBounds(TemplateResult $template_result): array
     {
         return array_map(
-            static fn(array $bounds_by_class): array => array_map('count', $bounds_by_class),
+            static fn(array $bounds_by_class): array => array_map(count(...), $bounds_by_class),
             $template_result->lower_bounds,
         );
     }
@@ -345,7 +345,9 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
-     * Checks whether every input atom that matches $source_handled is also contained by $covariant_handled.
+     * Checks whether every input atom that matches $source_handled is also contained by $covariant_handled. When
+     * the equality bounds have several types, which conflict whether the values fit or not, coercion from mixed is
+     * enough, and an atom neither takes is left to the argument check.
      * Bare TTemplateParam is excluded: e.g. `Box<int>` is not subsumed by bare `T` in `Box<T>|T`.
      *
      * @param list<Atomic> $source_handled
@@ -357,12 +359,13 @@ final class TemplateStandinTypeReplacer
         array $source_handled,
         Atomic $covariant_source,
         array $covariant_handled,
+        bool $equality_bounds_conflict,
     ): bool {
         if ($source_input === null || $covariant_source instanceof TTemplateParam) {
             return false;
         }
 
-        $matched_any = false;
+        $matched_any = $equality_bounds_conflict;
 
         foreach ($source_input->getAtomicTypes() as $input_atomic) {
             if (!self::isContainedByAny($codebase, $input_atomic, $source_handled)) {
@@ -371,7 +374,7 @@ final class TemplateStandinTypeReplacer
 
             $matched_any = true;
 
-            if (!self::isContainedByAny($codebase, $input_atomic, $covariant_handled)) {
+            if (!self::isContainedByAny($codebase, $input_atomic, $covariant_handled, $equality_bounds_conflict)) {
                 return false;
             }
         }
@@ -402,15 +405,21 @@ final class TemplateStandinTypeReplacer
 
                 /** @var array<string, list<array{Atomic, list<Atomic>}>> $covariant_sources */
                 $covariant_sources = [];
+                $equality_types = [];
 
                 foreach ($sources_by_offset as $offset => [$source_atomic, $handled_atomics]) {
                     $bound = $bounds[$offset] ?? null;
 
-                    if ($bound !== null && $bound->equality_bound_classlike === null) {
-                        $covariant_sources[$bound->arg_offset . ':' . $bound->type->getId()][] = [
-                            $source_atomic,
-                            $handled_atomics,
-                        ];
+                    if ($bound === null) {
+                        continue;
+                    }
+
+                    $key = $bound->arg_offset . ':' . $bound->type->getId();
+
+                    if ($bound->equality_bound_classlike === null) {
+                        $covariant_sources[$key][] = [$source_atomic, $handled_atomics];
+                    } else {
+                        $equality_types[$key] = true;
                     }
                 }
 
@@ -442,6 +451,7 @@ final class TemplateStandinTypeReplacer
                                         $source_entry[1],
                                         $covariant_entry[0],
                                         $covariant_entry[1],
+                                        count($equality_types) > 1,
                                     )
                                 ),
                         )
@@ -1112,18 +1122,22 @@ final class TemplateStandinTypeReplacer
         Codebase $codebase,
         Atomic $input_atomic_type,
         array $container_atomic_types,
+        bool $coerce_mixed = false,
     ): bool {
         return array_any(
             $container_atomic_types,
-            static function (Atomic $atomic_type) use ($codebase, $input_atomic_type): bool {
+            static function (Atomic $atomic_type) use ($codebase, $input_atomic_type, $coerce_mixed): bool {
                 $comparison_result = new TypeComparisonResult();
 
-                return AtomicTypeComparator::isContainedBy(
+                return (AtomicTypeComparator::isContainedBy(
                     $codebase,
                     $input_atomic_type,
                     $atomic_type,
                     atomic_comparison_result: $comparison_result,
-                ) && !$comparison_result->to_string_cast;
+                ) || ($coerce_mixed
+                    && $comparison_result->type_coerced
+                    && $comparison_result->type_coerced_from_mixed))
+                    && !$comparison_result->to_string_cast;
             },
         );
     }
@@ -2686,7 +2700,7 @@ final class TemplateStandinTypeReplacer
                         input_is_expanded: true,
                     )
                 ) {
-                    if ($matching_input_keys) {
+                    if ($matching_input_keys !== []) {
                         if ($compared_input_type !== $input_type) {
                             $generic_param = $compared_input_type->getBuilder();
                         }
@@ -2889,7 +2903,7 @@ final class TemplateStandinTypeReplacer
             $matching_input_keys,
             input_is_expanded: true,
         )) {
-            if ($matching_input_keys) {
+            if ($matching_input_keys !== []) {
                 if ($compared_input_type !== $input_type) {
                     $generic_param = $compared_input_type->getBuilder();
                 }
@@ -3543,13 +3557,31 @@ final class TemplateStandinTypeReplacer
                 return $mapped_type;
             }
 
-            return self::getRootTemplateType(
+            $root_type = self::getRootTemplateType(
                 $template_types,
                 $first_template->param_name,
                 $first_template->defining_class,
                 $visited_classes + [$defining_class => true],
                 $codebase,
-            ) ?? $mapped_type;
+            );
+
+            if ($root_type === null) {
+                return $mapped_type;
+            }
+
+            // a template bound to itself, as in a call through `static::`, keeps what it is intersected with
+            if ($first_template->extra_types !== [] && $root_type->isSingleAtomic()) {
+                $root_template = $root_type->getSingleAtomic();
+
+                if ($root_template instanceof TTemplateParam
+                    && $root_template->param_name === $first_template->param_name
+                    && $root_template->defining_class === $first_template->defining_class
+                ) {
+                    return $mapped_type;
+                }
+            }
+
+            return $root_type;
         }
 
         return null;
@@ -3582,13 +3614,10 @@ final class TemplateStandinTypeReplacer
      */
     private static function isConstraintFallbackOnly(array $lower_bounds): bool
     {
-        foreach ($lower_bounds as $lower_bound) {
-            if (!$lower_bound->from_constraint_fallback) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all(
+            $lower_bounds,
+            static fn(TemplateBound $lower_bound): bool => $lower_bound->from_constraint_fallback,
+        );
     }
 
     /**
@@ -3626,13 +3655,11 @@ final class TemplateStandinTypeReplacer
             return false;
         }
 
-        foreach ($extra_types as $extra_type) {
-            if (!$extra_type instanceof TNamedObject && !$extra_type instanceof TObjectWithProperties) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all(
+            $extra_types,
+            static fn(Atomic $extra_type): bool => $extra_type instanceof TNamedObject
+                || $extra_type instanceof TObjectWithProperties,
+        );
     }
 
     /**
@@ -3739,13 +3766,10 @@ final class TemplateStandinTypeReplacer
      */
     private static function areAllPurityBounds(array $lower_bounds): bool
     {
-        foreach ($lower_bounds as $template_bound) {
-            if (!Capabilities::isPurityArgument($template_bound->type)) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all(
+            $lower_bounds,
+            static fn(TemplateBound $template_bound): bool => Capabilities::isPurityArgument($template_bound->type),
+        );
     }
 
     /**
@@ -4156,7 +4180,7 @@ final class TemplateStandinTypeReplacer
                     || !self::holdsTemplatesOfClass($read_type_params, $input_type_part->value))
             ) {
                 foreach ($input_template_types as $template_name => $_) {
-                    if (!isset($input_type_params[$i])) {
+                    if (!isset($read_type_params[$i])) {
                         break;
                     }
 

@@ -253,17 +253,13 @@ final class ProjectAnalyzer
         ?Progress $progress = null,
         ?Codebase $codebase = null,
     ) {
-        if ($progress === null) {
-            $progress = new VoidProgress();
-        }
+        $progress ??= new VoidProgress();
 
-        if ($codebase === null) {
-            $codebase = new Codebase(
-                $config,
-                $providers,
-                $progress,
-            );
-        }
+        $codebase ??= new Codebase(
+            $config,
+            $providers,
+            $progress,
+        );
 
         $this->parser_cache_provider = $providers->parser_cache_provider;
         $this->project_cache_provider = $providers->project_cache_provider;
@@ -831,6 +827,9 @@ final class ProjectAnalyzer
         }
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     private function expandWildcards(): void
     {
         foreach ($this->to_refactor as $source => $destination) {
@@ -1286,6 +1285,7 @@ final class ProjectAnalyzer
      * methods that no longer override or implement it
      *
      * @return list<MethodIdentifier>
+     * @psalm-capabilities read-props
      */
     private function getMethodsToRenameWith(MethodIdentifier $method_id, string $new_name): array
     {
@@ -1335,6 +1335,7 @@ final class ProjectAnalyzer
      * The class and those whose declaration of the property overrides its own, or is overridden by it
      *
      * @return array<lowercase-string, ClassLikeStorage>
+     * @psalm-capabilities read-props
      */
     private function getClassesToRenamePropertyIn(string $fq_class_name, string $property_name): array
     {
@@ -1372,6 +1373,7 @@ final class ProjectAnalyzer
      * The class and those whose declaration of the constant overrides its own, or is overridden by it
      *
      * @return array<lowercase-string, ClassLikeStorage>
+     * @psalm-capabilities read-props
      */
     private function getClassesToRenameConstantIn(string $fq_class_name, string $constant_name): array
     {
@@ -1774,7 +1776,7 @@ final class ProjectAnalyzer
     /**
      * @param array<string>  $diff_files
      * @return array<string, string>
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
      */
     public function getReferencedFilesFromDiff(array $diff_files, bool $include_referencing_files = true): array
     {
@@ -1974,6 +1976,14 @@ final class ProjectAnalyzer
     private int $mutation_statements_bytes = 0;
 
     /**
+     * The last file whose statements alone take more than the budget, kept in addition to $mutation_statements: the
+     * larger the file, the longer it takes to read its statements again.
+     *
+     * @var array{string, list<Stmt>}|null
+     */
+    private ?array $large_mutation_statements = null;
+
+    /**
      * Files fetched once already. A file is only retained from its second fetch,
      * so files needed once never push out the ones needed again and again.
      *
@@ -1989,6 +1999,7 @@ final class ProjectAnalyzer
     {
         $this->mutation_statements = [];
         $this->mutation_statements_bytes = 0;
+        $this->large_mutation_statements = null;
         $this->mutation_statements_seen = [];
     }
 
@@ -2010,6 +2021,10 @@ final class ProjectAnalyzer
             return $entry[0];
         }
 
+        if ($this->large_mutation_statements !== null && $this->large_mutation_statements[0] === $file_path) {
+            return $this->large_mutation_statements[1];
+        }
+
         $memory_before = memory_get_usage();
         $stmts = $this->codebase->getStatementsForFile($file_path);
 
@@ -2027,6 +2042,8 @@ final class ProjectAnalyzer
         $bytes = max(1024, memory_get_usage() - $memory_before);
 
         if ($bytes > self::MUTATION_STATEMENTS_BUDGET) {
+            $this->large_mutation_statements = [$file_path, $stmts];
+
             return $stmts;
         }
 
