@@ -118,6 +118,7 @@ use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_find_key;
+use function array_flip;
 use function array_keys;
 use function array_map;
 use function array_slice;
@@ -132,6 +133,7 @@ use function is_string;
 use function ltrim;
 use function max;
 use function preg_match;
+use function preg_match_all;
 use function preg_split;
 use function sort;
 use function str_contains;
@@ -366,6 +368,52 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * The constants of the file scope that the body may read: all of them, unless it only reads those it names
+     *
+     * @return array<string, Union>
+     */
+    private function getReadableConstants(?Context $global_context): array
+    {
+        $codebase = $this->codebase;
+        $file_path = $this->getFilePath();
+        $start = $this->function->getStartFilePos();
+        $length = $this->function->getEndFilePos() - $start + 1;
+        $has_aliases = $this->getAliases()->constants !== [];
+
+        return IncludedBodies::ask(
+            'constants',
+            $global_context,
+            static function (?Context $includer) use ($codebase, $file_path, $start, $length, $has_aliases): array {
+                $constants = $includer->constants ?? [];
+
+                if ($constants === [] || $has_aliases) {
+                    return $constants;
+                }
+
+                $code = substr($codebase->getFileContents($file_path), $start, $length);
+
+                // an included file finds them in the scope of the body
+                if (preg_match(
+                    '/\b(?:constant|defined|eval|include|require|get_defined_vars|compact|extract)/i',
+                    $code,
+                )) {
+                    return $constants;
+                }
+
+                // neither variables nor members nor functions
+                preg_match_all('/(?<![\w$]|->|::)[a-z_\x80-\xff][\w\x80-\xff]*+(?!\s*\()/i', $code, $matches);
+                $names = array_flip($matches[0]);
+
+                return array_filter(
+                    $constants,
+                    static fn(string $name): bool => isset($names[substr($name, (int) strrpos('\\' . $name, '\\'))]),
+                    ARRAY_FILTER_USE_KEY,
+                );
+            },
+        );
+    }
+
+    /**
      * @param bool          $add_mutations  whether or not to add mutations to this method
      * @param array<string, Union> $byref_vars
      * @param-out array<string, Union> $byref_vars
@@ -402,11 +450,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $function_stmts[0]->setAttributes($function_stmts[0]->expr->getAttributes());
         }
 
-        if ($global_context) {
-            foreach ($global_context->constants as $const_name => $var_type) {
-                if (!$context->hasVariable($const_name)) {
-                    $context->vars_in_scope[$const_name] = $var_type;
-                }
+        foreach ($this->getReadableConstants($global_context) as $const_name => $var_type) {
+            if (!$context->hasVariable($const_name)) {
+                $context->vars_in_scope[$const_name] = $var_type;
             }
         }
 
