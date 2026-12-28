@@ -438,6 +438,13 @@ final class ExpressionScanner
     {
         $storage->global_variables += $closure_storage->global_variables;
 
+        if ($storage instanceof MethodStorage || $storage instanceof FunctionStorage) {
+            foreach ($closure_storage->static_property_mutations ?? [] as $id => $writes_property) {
+                $storage->static_property_mutations[$id] = $writes_property
+                    || ($storage->static_property_mutations[$id] ?? false);
+            }
+        }
+
         foreach ($closure_storage->called_function_like_ids as $callee_id => $_) {
             // in a method, the method called may be one of `$this`, whose writes of its properties would be taken for
             // done when the method returns: the closure may run later
@@ -717,7 +724,9 @@ final class ExpressionScanner
                 $var = $var->var;
             }
 
-            if ($var instanceof PhpParser\Node\Expr\StaticPropertyFetch && $storage instanceof MethodStorage) {
+            if ($var instanceof PhpParser\Node\Expr\StaticPropertyFetch
+                && ($storage instanceof MethodStorage || $storage instanceof FunctionStorage)
+            ) {
                 $static_property_id = self::getWrittenStaticPropertyId($var);
 
                 if ($static_property_id === null) {
@@ -1073,6 +1082,10 @@ final class ExpressionScanner
             && isset(DocComment::parsePreservingLength($statement_doc_comment, true)->tags['deprecated']);
 
         if ($defined_in_file) {
+            if ($functionlike_storage !== null) {
+                $file_storage->has_function_like_constants = true;
+            }
+
             $file_storage->constants[$const_name] = $stored_const_type;
             $file_storage->declaring_constants[$const_name] = $file_storage->file_path;
 
