@@ -3494,7 +3494,7 @@ final class ArrayFetchAnalyzer
         ) {
             return Type::combineUnionTypes(
                 $array_access_type,
-                new Union([new TNull(), new TNamedObject('SimpleXMLElement')]),
+                new Union([new TNull(), $type]),
             );
         }
 
