@@ -24,6 +24,7 @@ use Psalm\Internal\Scope\TryScope;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\InvalidCatch;
 use Psalm\Issue\InvalidScope;
+use Psalm\Issue\UnreachableCatch;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
@@ -59,6 +60,14 @@ use const PHP_INT_MAX;
  */
 final class TryAnalyzer
 {
+    /**
+     * Native classes added after some of their subclasses: on an older PHP, a catch of one takes nothing
+     */
+    private const NATIVE_PARENTS_NEWER_THAN_SUBCLASSES = [
+        'throwable' => 7_00_00,
+        'compileerror' => 7_03_00,
+    ];
+
     private const ISSUES_SUPPRESSED_IN_CATCHES = [
         'RedundantCondition',
         'RedundantConditionGivenDocblockType',
@@ -949,10 +958,61 @@ final class TryAnalyzer
                 );
             }
 
+            if ($check_classes) {
+                self::checkCaughtBefore($statements_analyzer, $stmt, $catch, $catch_type, $fq_catch_class, $context);
+            }
+
             $fq_catch_classes[] = $fq_catch_class;
         }
 
         return $fq_catch_classes;
+    }
+
+    /**
+     * A class an earlier catch of the try takes, itself or as a parent, never reaches this catch
+     */
+    private static function checkCaughtBefore(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\TryCatch $stmt,
+        PhpParser\Node\Stmt\Catch_ $catch,
+        PhpParser\Node\Name $catch_type,
+        string $fq_catch_class,
+        Context $context,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+
+        if (!$codebase->classOrInterfaceExists($fq_catch_class, null, $context)) {
+            return;
+        }
+
+        foreach ($stmt->catches as $earlier_catch) {
+            if ($earlier_catch === $catch) {
+                return;
+            }
+
+            foreach ($earlier_catch->types as $earlier_catch_type) {
+                $earlier_catch_class = $codebase->classlikes->getUnAliasedName(
+                    ClassLikeAnalyzer::getFQCLNFromNameObject($earlier_catch_type, $statements_analyzer->getAliases()),
+                );
+
+                if ($codebase->classOrInterfaceExists($earlier_catch_class, null, $context)
+                    && $codebase->analysis_php_version_id
+                        >= (self::NATIVE_PARENTS_NEWER_THAN_SUBCLASSES[strtolower($earlier_catch_class)] ?? 0)
+                    && TypeExpander::isOrExtends($codebase, $fq_catch_class, $earlier_catch_class)
+                ) {
+                    IssueBuffer::maybeAdd(
+                        new UnreachableCatch(
+                            $fq_catch_class . ' is already caught by the earlier catch of ' . $earlier_catch_class,
+                            new CodeLocation($statements_analyzer, $catch_type, $context->include_location),
+                            $fq_catch_class,
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+
+                    return;
+                }
+            }
+        }
     }
 
     /**
