@@ -515,7 +515,7 @@ final class DatabaseTaints
                 $call_location,
             );
 
-            if ($result === 'value' || $result === 'column' || $result === 'value_or_row') {
+            if (in_array($result, ['value', 'column', 'value_or_row'], true)) {
                 if ($offset === 0) {
                     $graph->addPath($read_node, $result_node, $result === 'column' ? 'arrayvalue-assignment' : '=');
                 }
