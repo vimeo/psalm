@@ -3477,6 +3477,150 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    #[DataProvider('providerStringsOfAFileTheTaintAnalysisIgnores')]
+    public function testAStringOfAFileTheTaintAnalysisIgnoresIsNotAHardcodedSecret(string $tests, string $src): void
+    {
+        $this->analyzeIgnoredTestsAndSrc($tests, $src);
+
+        self::assertSame(0, IssueBuffer::getErrorCount());
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerStringsOfAFileTheTaintAnalysisIgnores(): iterable
+    {
+        $store = '
+            class Salt {
+                public function get(): string { return (string) getenv("SALT"); }
+            }
+
+            class Store {
+                public function hash(Salt $salt, string $data): string {
+                    return hash_hmac("sha256", $data, $salt->get());
+                }
+            }
+        ';
+
+        yield 'returned by an override' => [
+            '<?php
+                class TestSalt extends Salt {
+                    public function get(): string { return "the salt of a test"; }
+                }
+            ',
+            '<?php' . $store,
+        ];
+        yield 'of another file, returned by an override' => [
+            '<?php
+                class TestSalt extends Salt {
+                    public function get(): string { return Example::SALT; }
+                }
+            ',
+            '<?php
+                class Example {
+                    public const string SALT = "the salt of an example";
+                }
+            ' . $store,
+        ];
+        yield 'returned by a method' => [
+            '<?php
+                class TestKeys {
+                    public static function salt(): string { return "the salt of a test"; }
+                }
+            ',
+            '<?php
+                function sign(string $data): string { return hash_hmac("sha256", $data, TestKeys::salt()); }
+            ',
+        ];
+        yield 'in a constant' => [
+            '<?php
+                class TestKeys {
+                    public const string SALT = "the salt of a test";
+                }
+            ',
+            '<?php
+                function sign(string $data): string { return hash_hmac("sha256", $data, TestKeys::SALT); }
+            ',
+        ];
+    }
+
+    public function testAStringOfATrackedFileIsAHardcodedSecretNextToAnIgnoredOverride(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('TaintedHardcodedSecret - src' . DIRECTORY_SEPARATOR . 'code.php:7:');
+
+        $this->analyzeIgnoredTestsAndSrc(
+            '<?php
+                class TestSalt extends Salt {
+                    public function get(): string { return "the salt of a test"; }
+                }
+            ',
+            '<?php
+                class Salt {
+                    public function get(): string { return "the salt of the project"; }
+                }
+
+                function sign(Salt $salt, string $data): string {
+                    return hash_hmac("sha256", $data, $salt->get());
+                }
+            ',
+        );
+    }
+
+    public function testASuppressedTaintIssueOfAFileTheTaintAnalysisIgnoresIsNotUnused(): void
+    {
+        $code = '<?php
+            /** @psalm-suppress TaintedHtml */
+            echo "a";
+        ';
+        $this->analyzeIgnoredTestsAndSrc($code, $code, false);
+
+        self::assertSame(
+            [(string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'code.php'],
+            array_keys(IssueBuffer::getUnusedSuppressions()),
+        );
+    }
+
+    /**
+     * Analyses a file of tests/, which the taint analysis ignores, and one of src/, both named code.php
+     */
+    private function analyzeIgnoredTestsAndSrc(
+        string $tests_code,
+        string $src_code,
+        bool $track_unused_suppressions = true,
+    ): void {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                        <directory name="tests" />
+                    </projectFiles>
+                    <taintAnalysis>
+                        <ignoreFiles>
+                            <directory name="tests" />
+                        </ignoreFiles>
+                    </taintAnalysis>
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $tests = $directory . 'tests' . DIRECTORY_SEPARATOR . 'code.php';
+        $src = $directory . 'src' . DIRECTORY_SEPARATOR . 'code.php';
+        $this->addFile($src, $src_code);
+        $this->addFile($tests, $tests_code);
+        $this->project_analyzer->getCodebase()->scanner->addFilesToDeepScan([$src => $src, $tests => $tests]);
+
+        $this->analyzeFile($tests, new Context(), $track_unused_suppressions);
+        $this->analyzeFile($src, new Context(), $track_unused_suppressions);
+    }
+
     #[DataProvider('providerDirectoriesAPluginLeavesOutOfTheTaintAnalysis')]
     public function testAPluginLeavesADirectoryOutOfTheTaintAnalysis(string $directory, string $config = ''): void
     {
