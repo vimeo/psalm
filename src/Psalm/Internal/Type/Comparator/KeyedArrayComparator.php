@@ -300,7 +300,12 @@ final class KeyedArrayComparator
         // no list has the keys of `array{0: int, 2: int}`, even if some of its keys fit
         if (!$all_types_contain
             && $atomic_comparison_result?->type_coerced
-            && !AtomicTypeComparator::listCanHaveTheRequiredKeysOf($codebase, $input_type_part, $container_type_part)
+            && !AtomicTypeComparator::listCanHaveTheRequiredKeysOf(
+                $codebase,
+                $input_type_part,
+                $container_type_part,
+                for_coercion: true,
+            )
         ) {
             $atomic_comparison_result->type_coerced = false;
         }
