@@ -14571,6 +14571,14 @@ final class FunctionCallTest extends TestCase
                     echo str_replace(["a", "b"], ["c"], $name);
                     return Missing::camel($name);
                 }
+                /** @param non-empty-list<string> $list */
+                function siblingOfAStoppedItem(string $name, array $list): array {
+                    return [
+                        Missing::camel($name),
+                        strtoupper(array_shift($list)),
+                        str_replace(["a", "b"], ["c"], $name),
+                    ];
+                }
             ',
         );
         $this->analyzeFile($file_path, new Context());
@@ -14592,6 +14600,8 @@ final class FunctionCallTest extends TestCase
                 'UndefinedClass 15',
                 'InvalidArgument 18',
                 'UndefinedClass 19',
+                'UndefinedClass 24',
+                'InvalidArgument 26',
             ],
             array_values($issues),
         );
