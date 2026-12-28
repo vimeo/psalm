@@ -868,9 +868,9 @@ in `psalm.xml`:
 A plugin can add a directory when Psalm loads it:
 
 ```php
-public function __invoke(RegistrationInterface $registration, ?SimpleXMLElement $config = null): void
+public function __invoke(PluginRegistrationSocket $registration, ?SimpleXMLElement $config = null): void
 {
-    \Psalm\Config::getInstance()->ignoreTaintsInDirectory('tests');
+    $registration->config->ignoreTaintsInDirectory('tests');
 }
 ```
 

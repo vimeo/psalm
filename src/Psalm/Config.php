@@ -3342,18 +3342,26 @@ final class Config
      * Leaves the files of a directory out of the taint analysis, as `<taintAnalysis><ignoreFiles>` does: for a plugin
      * that knows code no production process runs, e.g. the tests. To be called before the analysis starts.
      *
-     * @param string $directory absolute, or relative to the directory of the config
+     * @param string $directory a path as in the config: absolute or relative, with wildcards or without. One that
+     *                          doesn't exist is skipped.
+     * @throws ConfigException if it isn't a directory
      */
     public function ignoreTaintsInDirectory(string $directory): void
     {
-        $real_path = realpath(Path::makeAbsolute($directory, $this->base_dir));
-
-        if ($real_path === false) {
-            return;
+        if ($directory === '') {
+            throw new ConfigException('An empty path is not a directory');
         }
 
-        $this->taint_analysis_ignored_files ??= new TaintAnalysisFileFilter(false);
-        $this->taint_analysis_ignored_files->addDirectory($real_path);
+        $filter = clone ($this->taint_analysis_ignored_files ?? new TaintAnalysisFileFilter(false));
+        $added = TaintAnalysisFileFilter::loadFromArray(
+            ['allowMissingFiles' => true, 'directory' => [['name' => $directory]]],
+            $this->base_dir,
+            false,
+        );
+        foreach ($added->getDirectories() as $path) {
+            $filter->addDirectory($path);
+        }
+        $this->taint_analysis_ignored_files = $filter;
     }
 
     public function getReportingLevelForIssue(CodeIssue $e): string

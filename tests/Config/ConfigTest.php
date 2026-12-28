@@ -3667,9 +3667,6 @@ final class ConfigTest extends DeferredAnalyzerTestCase
 
         yield 'absolute' => [$root . 'tests'];
         yield 'with a separator at the end' => [$root . 'tests' . DIRECTORY_SEPARATOR];
-        yield 'through a parent directory' => [
-            $root . 'src' . DIRECTORY_SEPARATOR . '..' . DIRECTORY_SEPARATOR . 'tests',
-        ];
         yield 'relative to the config' => ['tests'];
         yield 'next to those of the config' => [
             $root . 'tests',
@@ -3677,12 +3674,82 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         ];
     }
 
-    public function testADirectoryAPluginLeavesOutOfTheTaintAnalysisMayNotExist(): void
+    #[RequiresOperatingSystem('^(?!WIN)')]
+    public function testAPluginLeavesOutTheDirectoryItsPathLeadsTo(): void
+    {
+        $root = (string) realpath(sys_get_temp_dir()) . '/psalm_ignored_taints_' . uniqid();
+        foreach (['/docs', '/src', '/tests/inner'] as $directory) {
+            mkdir($root . $directory, 0777, true);
+        }
+        file_put_contents($root . '/page.php', '<?php');
+        symlink($root . '/tests/inner', $root . '/suite');
+
+        $ignored = [
+            '../' . basename($root) . '/tests/' => ['docs', 'tests', 'tests/inner'],
+            'src/../tests' => ['docs', 'tests', 'tests/inner'],
+            '*/inner' => ['docs', 'tests/inner'],
+            'suite/..' => ['docs', 'tests', 'tests/inner'],
+            'suite/../../src' => ['docs', 'src'],
+            'missing' => ['docs'],
+            'missing/..' => ['docs'],
+        ];
+        $xml = '<?xml version="1.0"?>
+            <psalm>
+                <taintAnalysis><ignoreFiles><directory name="docs" /></ignoreFiles></taintAnalysis>
+            </psalm>';
+
+        try {
+            foreach ($ignored as $path => $expected) {
+                $config = TestConfig::loadFromXML($root, $xml);
+                $copy = clone $config;
+                $config->ignoreTaintsInDirectory($path);
+
+                self::assertSame($expected, self::getIgnoredTaintDirectories($config, $root), $path);
+                self::assertSame(['docs'], self::getIgnoredTaintDirectories($copy, $root), $path);
+            }
+
+            foreach (['', 'page.php'] as $path) {
+                $config = TestConfig::loadFromXML($root, $xml);
+                try {
+                    $config->ignoreTaintsInDirectory($path);
+                    self::fail('Expected a ConfigException for "' . $path . '"');
+                } catch (ConfigException $e) {
+                    self::assertStringEndsWith($path . ' is not a directory', $e->getMessage());
+                }
+            }
+        } finally {
+            unlink($root . '/suite');
+            unlink($root . '/page.php');
+            foreach (['/tests/inner', '/tests', '/src', '/docs', ''] as $directory) {
+                rmdir($root . $directory);
+            }
+        }
+    }
+
+    public function testAPluginLeavesOutADirectoryIfThatOfTheConfigIsRelative(): void
     {
         $config = TestConfig::loadFromXML(dirname(__DIR__, 2), '<?xml version="1.0"?><psalm></psalm>');
-        $config->ignoreTaintsInDirectory('no-such-directory');
+        $config->base_dir = '.';
+        $config->ignoreTaintsInDirectory('tests');
 
-        self::assertTrue($config->trackTaintsInPath(__FILE__));
+        self::assertFalse($config->trackTaintsInPath(__FILE__));
+        self::assertTrue($config->trackTaintsInPath((string) realpath('src') . DIRECTORY_SEPARATOR . 'page.php'));
+    }
+
+    /**
+     * @return list<string>
+     * @psalm-pure
+     */
+    private static function getIgnoredTaintDirectories(Config $config, string $root): array
+    {
+        $ignored = [];
+        foreach (['', 'docs', 'src', 'tests', 'tests/inner'] as $directory) {
+            if (!$config->trackTaintsInPath($root . '/' . $directory . '/a.php')) {
+                $ignored[] = $directory;
+            }
+        }
+
+        return $ignored;
     }
 
     public function testACallFromAFileTheTaintAnalysisIgnoresDoesntAnalyzeTheInheritedMethodAgain(): void
