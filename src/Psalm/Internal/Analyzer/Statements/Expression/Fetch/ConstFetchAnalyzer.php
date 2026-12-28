@@ -560,7 +560,16 @@ final class ConstFetchAnalyzer
                 >= $since_php_version_id
             || self::isDeclaredInCode($codebase, $fq_const_name)
             || self::isDeclaredInCode($codebase, $const_name)
-            || ($context->vars_in_scope[Context::PHP_CONSTANT_VAR_ID_PREFIX . $const_name] ?? null)?->isTrue() === true
+        ) {
+            return;
+        }
+
+        $is_defined = $context->vars_in_scope[Context::PHP_CONSTANT_VAR_ID_PREFIX . $const_name] ?? null;
+
+        // a loop or a `try` may not have reached the define()
+        if ($is_defined?->isTrue() === true
+            && !$is_defined->possibly_undefined
+            && !$is_defined->possibly_undefined_from_try
         ) {
             return;
         }
