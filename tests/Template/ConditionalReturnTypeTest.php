@@ -574,18 +574,51 @@ final class ConditionalReturnTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DocblockTypeContradiction', 'NoValueGivenDocblockType'],
             ],
-            'conditionalWithTheKeyOfAnArgumentTheDocblockTypesLeaveNoValueForTakesTheIfBranch' => [
+            'conditionalOnAnArgumentWithoutValueForAnotherReasonTakesTheIfBranch' => [
                 'code' => '<?php
-                    /** @param string $value */
-                    function f($value): void {
-                        if (is_array($value)) {
-                            $key = key($value);
-                            /** @psalm-check-type-exact $key = null */
-                            echo gettype($key);
+                    /**
+                     * @template T
+                     * @param array<T> $values
+                     * @return (T is string ? string : int)
+                     */
+                    function first(array $values): int|string {
+                        return is_string(reset($values)) ? "" : 1;
+                    }
+
+                    /** @return ($value is string ? string : int) */
+                    function same(mixed $value): int|string {
+                        return is_string($value) ? "" : 1;
+                    }
+
+                    function fail(): never {
+                        throw new Exception();
+                    }
+
+                    /** @param list<string> $names */
+                    function f(array $names, int $native): void {
+                        $of_literal = first([]);
+                        /** @psalm-check-type-exact $of_literal = string */
+                        echo $of_literal;
+
+                        if ($names === []) {
+                            $of_empty = first($names);
+                            /** @psalm-check-type-exact $of_empty = string */
+                            echo $of_empty;
                         }
+
+                        if (is_string($native)) {
+                            $of_native = same($native);
+                            /** @psalm-check-type-exact $of_native = string */
+                            echo $of_native;
+                        }
+
+                        $of_call = same(fail());
+                        /** @psalm-check-type-exact $of_call = string */
+                        echo $of_call;
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['DocblockTypeContradiction', 'NoValueGivenDocblockType'],
+                'ignored_issues' => ['TypeDoesNotContainType', 'NoValue', 'UnevaluatedCode'],
+                'php_version' => '8.1',
             ],
             'conditionalParamOutOfAnArrayStillEmptyInTheFirstPassOfALoopKeepsItsItems' => [
                 'code' => '<?php
