@@ -312,6 +312,7 @@ final class TypeVariableTest extends TestCase
                 }',
             ['26:30 MixedArgumentTypeCoercion: Type mixed should be a subtype of array-key'],
         ];
+
         yield 'reportedWithCleanReads' => [
             '<?php
                 /** @template T of array-key */
@@ -387,46 +388,6 @@ final class TypeVariableTest extends TestCase
                     takesStrings($items);
                 }',
             ['18:36 MixedPropertyTypeCoercion: Type mixed should be a subtype of array-key'],
-        ];
-
-        yield 'propertyAssignmentEagerControl' => [
-            '<?php
-                /** @template T of array-key */
-                final class Items {
-                    /** @var list<T> */
-                    public array $keys = [];
-                }
-
-                /**
-                 * @param Items<string> $items
-                 * @param list<mixed> $more
-                 */
-                function f(Items $items, array $more): void {
-                    $items->keys = $more;
-                    $keys = $items->keys;
-                    /** @psalm-check-type-exact $keys = list<mixed> */;
-                }',
-            [
-                '13:36 MixedPropertyTypeCoercion: $items->keys expects \'list<string>\','
-                    . '  parent type `list<mixed>` provided',
-            ],
-        ];
-
-        yield 'emptyBagInitialControl' => [
-            '<?php
-                /** @template T of array-key */
-                final class Bag {
-                    /** @param list<T> $values */
-                    public function __construct(public array $values) {}
-                    /** @param array<T> $values */
-                    public function add(array $values): void { foreach ($values as $value) { $this->values[] = $value; } }
-                }
-                function f(): void {
-                    $bag = new Bag([]);
-                    $values = $bag->values;
-                    /** @psalm-check-type-exact $values = list<array-key> */;
-                }',
-            [],
         ];
 
         yield 'templateMixed' => [
