@@ -10247,25 +10247,31 @@ final class FunctionCallTest extends TestCase
                 'code' => <<<'PHP'
                     <?php
                     /** @param \LDAP\Connection|list<\LDAP\Connection> $either */
-                    function f(\LDAP\Connection $ldap, $either, array $args): void {
+                    function f(\LDAP\Connection $ldap, ?\LDAP\Connection $nullable, $either, array $args): void {
                         $one = ldap_search($ldap, 'dc=example', 'cn=*');
                         /** @psalm-check-type-exact $one = \LDAP\Result|false */;
 
-                        $read = ldap_read(base: 'dc=example', filter: 'cn=*', ldap: $ldap);
+                        $connected = ldap_search(ldap_connect('ldap://example.com'), 'dc=example', 'cn=*');
+                        /** @psalm-check-type-exact $connected = \LDAP\Result|false */;
+
+                        $from_nullable = ldap_search($nullable, 'dc=example', 'cn=*');
+                        /** @psalm-check-type-exact $from_nullable = \LDAP\Result|false */;
+
+                        $read = ldap_read(base: 'dc=example', filter: 'cn=*', sizelimit: 1, ldap: $ldap);
                         /** @psalm-check-type-exact $read = \LDAP\Result|false */;
 
                         $several = ldap_list([$ldap, $ldap], 'dc=example', ['cn=*', 'cn=a']);
-                        /** @psalm-check-type-exact $several = array<array-key, \LDAP\Result>|false */;
+                        /** @psalm-check-type-exact $several = list<\LDAP\Result|false>|false */;
 
                         $unknown = ldap_search($either, 'dc=example', 'cn=*');
-                        /** @psalm-check-type-exact $unknown = \LDAP\Result|array<array-key, \LDAP\Result>|false */;
+                        /** @psalm-check-type-exact $unknown = \LDAP\Result|list<\LDAP\Result|false>|false */;
 
                         $spread = ldap_search(...$args);
-                        /** @psalm-check-type-exact $spread = \LDAP\Result|array<array-key, \LDAP\Result>|false */;
+                        /** @psalm-check-type-exact $spread = \LDAP\Result|list<\LDAP\Result|false>|false */;
                     }
                     PHP,
                 'assertions' => [],
-                'ignored_issues' => ['MixedArgument'],
+                'ignored_issues' => ['MixedArgument', 'PossiblyFalseArgument', 'PossiblyNullArgument'],
                 'php_version' => '8.1',
             ],
             'ldapSearchReturnsAnArrayOnlyForSeveralConnectionsBeforePhp81' => [
@@ -10277,7 +10283,7 @@ final class FunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $one = resource|false */;
 
                         $several = ldap_read([$ldap], 'dc=example', 'cn=*');
-                        /** @psalm-check-type-exact $several = array<array-key, resource>|false */;
+                        /** @psalm-check-type-exact $several = list<resource|false>|false */;
                     }
                     PHP,
                 'assertions' => [],
