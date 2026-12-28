@@ -58,6 +58,7 @@ use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
 use Psalm\Node\Expr\BinaryOp\VirtualNotIdentical;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualPropertyFetch;
+use Psalm\Node\VirtualNode;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Any;
 use Psalm\Storage\Assertion\ArrayKeyExists;
@@ -531,10 +532,7 @@ final class AssertionFinder
                     : [];
             }
 
-            return [
-                ...self::getOrderComparisonAssertions($conditional, $source, $this_class_name),
-                ...self::getNonEmptyCountAssertions($conditional, $this_class_name, $source),
-            ];
+            return self::getOrderAssertions($conditional, $source, $this_class_name);
         }
 
         if ($conditional instanceof PhpParser\Node\Expr\FuncCall && !$conditional->isFirstClassCallable()) {
@@ -5994,6 +5992,29 @@ final class AssertionFinder
     }
 
     /**
+     * The assertions of an order comparison, which is reported when its operands decide it and it asserts nothing
+     *
+     * @param Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
+     */
+    private static function getOrderAssertions(
+        PhpParser\Node\Expr\BinaryOp $conditional,
+        FileSource $source,
+        ?string $this_class_name,
+    ): array {
+        $order_assertions = [
+            ...self::getOrderComparisonAssertions($conditional, $source, $this_class_name),
+            ...self::getNonEmptyCountAssertions($conditional, $this_class_name, $source),
+        ];
+
+        if ($order_assertions === [] && $source instanceof StatementsAnalyzer) {
+            self::processIrreconcilableOrderComparison($conditional, $source, $this_class_name);
+        }
+
+        return $order_assertions;
+    }
+
+    /**
      * @param Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
      */
@@ -6041,6 +6062,91 @@ final class AssertionFinder
         }
 
         return self::getIntBoundComparisonAssertions($conditional, $source, $this_class_name);
+    }
+
+    /**
+     * Reports a comparison that the int types of its operands decide, where it says nothing of a variable for the
+     * reconciler to report, as for `strlen($s) < 0`. Like an identity check, it is judged without the negations
+     * around it, which may analyse the condition once each way.
+     *
+     * @param Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
+     */
+    private static function processIrreconcilableOrderComparison(
+        PhpParser\Node\Expr\BinaryOp $conditional,
+        StatementsAnalyzer $source,
+        ?string $this_class_name,
+    ): void {
+        $left_type = $source->node_data->getType($conditional->left);
+        $right_type = $source->node_data->getType($conditional->right);
+
+        // the negation of a condition builds the opposite comparison, and an operand that writes a variable may change
+        // what the other one is
+        if ($left_type === null
+            || $right_type === null
+            || $conditional instanceof VirtualNode
+            || FormulaGenerator::getAssignedVarIds($conditional, $this_class_name, $source->node_data) !== []
+        ) {
+            return;
+        }
+
+        if ($conditional instanceof Greater || $conditional instanceof GreaterOrEqual) {
+            $greater_expr = $conditional->left;
+            $lesser_expr = $conditional->right;
+        } else {
+            $greater_expr = $conditional->right;
+            $lesser_expr = $conditional->left;
+        }
+
+        $strict = $conditional instanceof Greater || $conditional instanceof Smaller;
+        $greater_min = self::getIntBound($source, $greater_expr, true);
+        $greater_max = self::getIntBound($source, $greater_expr, false);
+        $lesser_min = self::getIntBound($source, $lesser_expr, true);
+        $lesser_max = self::getIntBound($source, $lesser_expr, false);
+
+        if ($greater_min !== null
+            && $lesser_max !== null
+            && ($strict ? $greater_min > $lesser_max : $greater_min >= $lesser_max)
+        ) {
+            $always_holds = true;
+        } elseif ($greater_max !== null
+            && $lesser_min !== null
+            && ($strict ? $greater_max <= $lesser_min : $greater_max < $lesser_min)
+        ) {
+            $always_holds = false;
+        } else {
+            return;
+        }
+
+        $operator = match (true) {
+            $conditional instanceof Greater => '>',
+            $conditional instanceof GreaterOrEqual => '>=',
+            $conditional instanceof Smaller => '<',
+            default => '<=',
+        };
+
+        // a literal is named after what it is compared with: `int<0, max> is never < 0`
+        if (self::getIntLiteralValue($source, $conditional->left) !== null
+            && self::getIntLiteralValue($source, $conditional->right) === null
+        ) {
+            [$left_type, $right_type] = [$right_type, $left_type];
+            $operator = ['>' => '<', '>=' => '<=', '<' => '>', '<=' => '>='][$operator];
+        }
+
+        $message = $left_type->getId() . ($always_holds ? ' is always ' : ' is never ') . $operator . ' '
+            . $right_type->getId();
+        $from_docblock = self::isComparisonGivenByDocblock($left_type, $right_type)
+            || self::isComparisonGivenByDocblock($right_type, $left_type);
+
+        IssueBuffer::maybeAdd(
+            ConditionIssueFactory::create(
+                $always_holds,
+                $from_docblock,
+                ($from_docblock ? 'Docblock type ' : '') . $message,
+                new CodeLocation($source, $conditional),
+                $message,
+            ),
+            $source->getSuppressedIssues(),
+        );
     }
 
     /**
