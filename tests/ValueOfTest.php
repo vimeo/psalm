@@ -243,6 +243,83 @@ final class ValueOfTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'valueOfInTheTypeArgumentAClassImplementsWith' => [
+                'code' => '<?php
+                    enum Suit: string {
+                        case Hearts = "h";
+                        case Spades = "s";
+                    }
+
+                    final class Flags {
+                        const A = 1;
+                        const B = 2;
+                    }
+
+                    /** @template-covariant V */
+                    interface Collector {}
+
+                    /** @template V */
+                    interface Box {}
+
+                    /**
+                     * @implements Collector<value-of<Suit>>
+                     * @implements Box<value-of<Suit>>
+                     */
+                    final class Suits implements Collector, Box {}
+
+                    /** @implements Collector<int-mask-of<Flags::*>> */
+                    final class Masks implements Collector {}
+
+                    final class Card {
+                        public string $name = "";
+                    }
+
+                    /** @implements Collector<properties-of<Card>> */
+                    final class Cards implements Collector {}
+
+                    /** @implements Collector<array{suit: value-of<Suit>}> */
+                    final class Shapes implements Collector {}
+
+                    /**
+                     * @template V
+                     * @param class-string<Collector<V>> $class
+                     * @return V
+                     */
+                    function get(string $class): mixed {
+                        throw new Exception($class);
+                    }
+
+                    /** @param Collector<value-of<Suit>> $collector */
+                    function takesSuits(Collector $collector): void {}
+
+                    /** @param Collector<"h"|"s"> $collector */
+                    function takesLetters(Collector $collector): void {}
+
+                    /** @param Box<value-of<Suit>> $box */
+                    function takesBox(Box $box): void {}
+
+                    /** @param Collector<int-mask-of<Flags::*>> $collector */
+                    function takesMasks(Collector $collector): void {}
+
+                    /** @param Collector<properties-of<Card>> $collector */
+                    function takesCards(Collector $collector): void {}
+
+                    takesCards(new Cards());
+                    takesSuits(new Suits());
+                    takesLetters(new Suits());
+                    takesBox(new Suits());
+                    takesMasks(new Masks());
+                    $suit = get(Suits::class);
+                    $mask = get(Masks::class);
+                    $shape = get(Shapes::class);',
+                'assertions' => [
+                    '$suit===' => "'h'|'s'",
+                    '$mask===' => '0|1|2|3',
+                    '$shape===' => "array{suit: 'h'|'s'}",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'valueOfTemplatedEnum' => [
                 'code' => '<?php
                     /**
@@ -370,6 +447,27 @@ final class ValueOfTest extends TestCase
                 // TODO turn this into an InvalidDocblock with a better error message. This is difficult because it
                 // has to happen after scanning has finished, otherwise the class might not have been scanned yet.
                 'error_message' => 'MismatchingDocblockParamType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfInTheTypeArgumentAClassImplementsWithIsMoreThanTheExpectedOne' => [
+                'code' => '<?php
+                    enum Suit: string {
+                        case Hearts = "h";
+                        case Spades = "s";
+                    }
+
+                    /** @template-covariant V */
+                    interface Collector {}
+
+                    /** @implements Collector<value-of<Suit>> */
+                    final class Suits implements Collector {}
+
+                    /** @param Collector<"h"> $collector */
+                    function takesHearts(Collector $collector): void {}
+
+                    takesHearts(new Suits());',
+                'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
