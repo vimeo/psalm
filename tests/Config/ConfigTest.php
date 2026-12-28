@@ -5958,6 +5958,64 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         );
     }
 
+    public function testReferencedFunctionSuppressesANullArgumentForANewVariablePassedByReference(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <issueHandlers>
+                        <NullArgument>
+                            <errorLevel type="suppress">
+                                <referencedFunction name="check" />
+                                <referencedFunction name="C::check" />
+                            </errorLevel>
+                        </NullArgument>
+                    </issueHandlers>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param string $error */
+                function check(string $value, &$error): bool { $error = "bad " . $value; return false; }
+
+                /** @param string $error */
+                function other(string $value, &$error): bool { $error = "bad " . $value; return false; }
+
+                final class C {
+                    /** @param string $error */
+                    public static function check(&$error): void { $error = "bad"; }
+                }
+
+                function f(): void {
+                    check("a", $a);
+                    C::check($b);
+                    other("a", $c);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            ['NullArgument: Argument 2 of other cannot be null, undefined variable passed by reference to parameter with type string'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * @psalm-pure
      * @return iterable<string, array{string, string, bool}>
