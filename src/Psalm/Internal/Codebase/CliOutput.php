@@ -149,8 +149,22 @@ final class CliOutput
         $class = $context->self; // For a trait method, this is the class that uses the trait.
         return $class !== null
             && $codebase->classlike_storage_provider->has($class)
-            && ($codebase->classlike_storage_provider->get($class)->cli_only
-                || self::runsOnCliOnlyInstance($codebase, $storage, $class));
+            && self::isMethodOfCliOnlyClass($codebase, $storage, $class);
+    }
+
+    /**
+     * Whether the annotations of the class make the method, which may be one of a trait it uses, only run from the
+     * command line
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function isMethodOfCliOnlyClass(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        string $fq_class_name,
+    ): bool {
+        return $codebase->classlike_storage_provider->get($fq_class_name)->cli_only
+            || self::runsOnCliOnlyInstance($codebase, $storage, $fq_class_name);
     }
 
     /**
