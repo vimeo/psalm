@@ -305,7 +305,10 @@ final class ArgumentsAnalyzer
                 ? self::getParamOfArg($function_params, $arg, $argument_offset)
                 : null;
 
-            if (!$in_call_map && !($param && $param->by_ref)) {
+            if (!$in_call_map
+                && !($param && $param->by_ref)
+                && !self::isReflectionReferenceArray($method_id, $arg, $argument_offset)
+            ) {
                 CallAnalyzer::forgetVarsBoundByReferenceInto($statements_analyzer, $context, $arg->value);
             }
 
@@ -361,6 +364,19 @@ final class ArgumentsAnalyzer
         ) !== false;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isReflectionReferenceArray(
+        ?string $method_id,
+        PhpParser\Node\Arg $arg,
+        int $argument_offset,
+    ): bool {
+        return $method_id !== null
+            && strtolower($method_id) === 'reflectionreference::fromarrayelement'
+            && ($arg->name ? $arg->name->name === 'array' : $argument_offset === 0);
+    }
+
     private static function markArgumentExpression(
         StatementsAnalyzer $statements_analyzer,
         ?string $method_id,
@@ -407,6 +423,12 @@ final class ArgumentsAnalyzer
             && ($arg->name ? $arg->name->name === 'command' : $argument_offset === 0)
         ) {
             $arg->value->setAttribute(ShellCommandTaints::COMMAND_ATTRIBUTE, true);
+        }
+
+        if ($arg->value instanceof PhpParser\Node\Expr\Array_
+            && self::isReflectionReferenceArray($method_id, $arg, $argument_offset)
+        ) {
+            $arg->value->setAttribute(ArrayAnalyzer::READ_ONLY_REF_ARRAY_ATTRIBUTE, true);
         }
     }
 
