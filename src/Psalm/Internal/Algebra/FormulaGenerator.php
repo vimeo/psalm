@@ -2085,7 +2085,7 @@ final class FormulaGenerator
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_node */
-            $sub_node = $node->$name;
+            $sub_node = $node->{$name};
 
             if ($sub_node instanceof PhpParser\Node) {
                 if (self::hasAssigningRightSide($sub_node, $this_class_name, $node_data)) {
@@ -2631,7 +2631,7 @@ final class FormulaGenerator
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_node */
-            $sub_node = $node->$name;
+            $sub_node = $node->{$name};
 
             if ($sub_node instanceof PhpParser\Node) {
                 self::addWrittenExprs($sub_node, $with_arguments, $node_data, $targets, $iterated);

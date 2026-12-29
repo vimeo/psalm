@@ -791,6 +791,52 @@ final class ComparisonAssertionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'nullsafePropertyInstanceofOrTypeCheckNarrowsTheProperty' => [
+                'code' => '<?php
+                    class A {}
+
+                    final class B extends A {
+                        public int $j = 1;
+                    }
+
+                    final class Holder {
+                        public ?A $value = null;
+                        public int|string|null $s = null;
+                        public ?Holder $next = null;
+                    }
+
+                    function f(?Holder $h): void {
+                        if ($h?->value instanceof B) {
+                            /** @psalm-check-type-exact $h->value = B */;
+                            echo $h->value->j;
+                        }
+
+                        if (is_string($h?->s)) {
+                            /** @psalm-check-type-exact $h->s = string */;
+                        }
+
+                        if ($h?->next?->value instanceof B) {
+                            echo $h->next->value->j;
+                        }
+
+                        if (is_null($h?->value)) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $h->value = A */;
+                    }
+
+                    function g(?Holder $h): int {
+                        if (!$h?->value instanceof B) {
+                            return 0;
+                        }
+
+                        return $h->value->j;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assigningTheNullsafeResultToTheReceiverNarrowsTheNewValue' => [
                 'code' => '<?php
                     final class A {
@@ -1846,6 +1892,50 @@ final class ComparisonAssertionTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'nullsafePropertyNotInstanceofLeavesThePropertyPossiblyNull' => [
+                'code' => '<?php
+                    class A {}
+
+                    final class B extends A {
+                        public int $j = 1;
+                    }
+
+                    final class Holder {
+                        public ?A $value = null;
+                    }
+
+                    function f(?Holder $h): void {
+                        if ($h?->value instanceof B) {
+                            return;
+                        }
+
+                        echo $h->value;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:30',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafePropertyInstanceofAClassWhoseExpressionWritesTheReceiverDoesNotNarrowTheProperty' => [
+                'code' => '<?php
+                    class A {}
+
+                    final class B extends A {
+                        public int $j = 1;
+                    }
+
+                    final class Holder {
+                        public ?A $value = null;
+                    }
+
+                    function f(?Holder $h): void {
+                        if ($h?->value instanceof (($h = new Holder()) ? B::class : A::class)) {
+                            echo $h->value->j;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:34',
+                'error_levels' => ['RedundantCondition'],
+                'php_version' => '8.0',
+            ],
             'assignedNullsafeCallReplacingTheRootOfTheReceiverDoesNotNarrowTheNewValue' => [
                 'code' => '<?php
                     final class A {
@@ -1882,6 +1972,57 @@ final class ComparisonAssertionTest extends TestCase
                 'error_message' => 'RedundantCondition',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'negatedImpossibleTypeCheckOfANullsafePropertyIsRedundant' => [
+                'code' => '<?php
+                    final class Holder {
+                        public ?int $i = null;
+                    }
+
+                    function f(?Holder $h): int {
+                        if (!is_string($h?->i)) {
+                            return 0;
+                        }
+
+                        return 1;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30 - int|null can never contain string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedImpossibleInstanceofOfANullsafePropertyIsRedundant' => [
+                'code' => '<?php
+                    final class Unrelated {}
+                    final class Leaf {}
+
+                    final class Holder {
+                        public ?Leaf $leaf = null;
+                    }
+
+                    function g(?Holder $h): void {
+                        if (!$h?->leaf instanceof Unrelated) {
+                            echo "a";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:30 - Leaf|null can never contain Unrelated',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedImpossibleTypeCheckOfANullCoalescedPropertyIsRedundant' => [
+                'code' => '<?php
+                    final class Holder {
+                        public ?int $i = null;
+                    }
+
+                    function f(Holder $h): int {
+                        if (!is_string($h->i ?? null)) {
+                            return 0;
+                        }
+
+                        return 1;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30 - int|null can never contain string',
+                'error_levels' => [],
             ],
             'looseComparisonOfDifferentNonNumericStringLiteralsIsNeverTrue' => [
                 'code' => '<?php
