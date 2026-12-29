@@ -1167,6 +1167,23 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'switchOnAnOffsetOfAnArrayOrStringKeepsTheItemsOfTheArray' => [
+                'code' => '<?php
+                    /** @param list<list{int, string, int}|string> $tokens */
+                    function test(array $tokens): void {
+                        if (count($tokens) === 1) {
+                            switch ($tokens[0][0]) {
+                                case T_STRING:
+                                    break;
+                            }
+
+                            test2($tokens);
+                        }
+                    }
+
+                    /** @param list<list{int, string, int}|string> $_tokens */
+                    function test2(array $_tokens): void {}',
+            ],
             'offsetPassedByReferenceInACaseIsNotKeptAsItWasBeforeTheSwitch' => [
                 'code' => '<?php
                     /** @param array{n: float} $a */
