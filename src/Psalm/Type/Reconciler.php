@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
@@ -89,6 +90,7 @@ use Psalm\Storage\Assertion\PassesCtype;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
 use Psalm\Type\Atomic\DependentType;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallableObject;
@@ -96,6 +98,7 @@ use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -4303,6 +4306,10 @@ class Reconciler
             }
         }
 
+        if (!$may_be_unset) {
+            self::removeTypesWithoutOffset($new_base_type, $result_type);
+        }
+
         $new_base_type = $new_base_type->isUnionEmpty() ? Type::getNever() : $new_base_type->freeze();
 
         self::setTypeOfAdjustedArray(
@@ -4565,9 +4572,8 @@ class Reconciler
                             $new_base_type_builder->addType($base_atomic_type);
                         }
 
-                        // the offset of null is null
-                        if (count($array_key_offsets) === 1 && self::isSetAndNotNull($result_type)) {
-                            $new_base_type_builder->removeType('null');
+                        if (count($array_key_offsets) === 1) {
+                            self::removeTypesWithoutOffset($new_base_type_builder, $result_type);
                         }
 
                         $new_base_type = $new_base_type_builder->isUnionEmpty()
@@ -4708,6 +4714,32 @@ class Reconciler
     private static function isSetAndNotNull(Union $type): bool
     {
         return !$type->possibly_undefined && !$type->isNever() && !self::mayHoldNull($type);
+    }
+
+    /**
+     * Removes the types whose offset can't be of type $offset_type: the offset of a string is a string, and the one
+     * of null, a bool, an int or a float is null
+     *
+     * @psalm-capabilities write-refs
+     */
+    private static function removeTypesWithoutOffset(MutableUnion $type, Union $offset_type): void
+    {
+        if (!self::isSetAndNotNull($offset_type)) {
+            return;
+        }
+
+        $offset_may_be_string = CastAnalyzer::mayBeString($offset_type);
+
+        foreach ($type->getAtomicTypes() as $key => $atomic_type) {
+            if ($atomic_type instanceof TNull
+                || $atomic_type instanceof TBool
+                || $atomic_type instanceof TInt
+                || $atomic_type instanceof TFloat
+                || ($atomic_type instanceof Scalar && !$offset_may_be_string)
+            ) {
+                $type->removeType($key);
+            }
+        }
     }
 
     /**
