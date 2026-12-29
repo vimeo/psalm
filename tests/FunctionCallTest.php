@@ -14579,6 +14579,22 @@ final class FunctionCallTest extends TestCase
                         str_replace(["a", "b"], ["c"], $name),
                     ];
                 }
+                function replaceAfterAStoppedItem(string $name): array {
+                    return [
+                        str_replace(["a", "b"], ["c", Missing::camel($name)], $name),
+                        str_replace(["a", "b"], ["c", Missing::camel($name)], $name),
+                    ];
+                }
+                function combineAfterAStoppedItem(): array {
+                    return [
+                        Missing::go(),
+                        array_combine(["a", "b"], [1, Missing::go()]),
+                    ];
+                }
+                function eitherFunction(string $name): void {
+                    $function = rand(0, 1) ? "str_replace" : "str_ireplace";
+                    $function(["a", "b"], ["c", Missing::camel($name)], $name);
+                }
             ',
         );
         $this->analyzeFile($file_path, new Context());
@@ -14602,6 +14618,11 @@ final class FunctionCallTest extends TestCase
                 'UndefinedClass 19',
                 'UndefinedClass 24',
                 'InvalidArgument 26',
+                'UndefinedClass 31',
+                'UndefinedClass 32',
+                'UndefinedClass 37',
+                'UndefinedClass 38',
+                'UndefinedClass 43',
             ],
             array_values($issues),
         );
