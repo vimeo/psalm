@@ -8378,6 +8378,24 @@ final class IssetTest extends TestCase
                 'error_levels' => ['MixedAssignment'],
                 'php_version' => '8.1',
             ],
+            'coalescedOffsetOfAnItemAssignedAMixedValueLaterInALoopIsAMixedAccess' => [
+                'code' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $v, mixed $m, array $xs): void {
+                        if (isset($v["ca"]["tls"])) {
+                            return;
+                        }
+
+                        foreach ($xs as $_) {
+                            $r = $v["ca"]["self"] ?? null;
+                            echo is_string($r) ? $r : "";
+                            $v["ca"] = $m;
+                        }
+                    }',
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34',
+                'error_levels' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
             'coalesceAssignmentToAnOffsetOfAMixedItemIsAMixedAssignment' => [
                 'code' => '<?php
                     function f(array $v): array {
