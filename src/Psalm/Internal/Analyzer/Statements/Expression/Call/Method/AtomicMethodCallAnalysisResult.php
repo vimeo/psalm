@@ -31,6 +31,12 @@ final class AtomicMethodCallAnalysisResult
     public bool $has_mixed_method_call = false;
 
     /**
+     * Whether a target of the call may run code whose effects Psalm hasn't charged: a method of a value of unknown
+     * type, of a missing or mock class, or one called by an unknown name
+     */
+    public bool $has_unresolved_target = false;
+
+    /**
      * Whether a call that found no method analysed the arguments: they are evaluated once
      */
     public bool $arguments_analyzed = false;

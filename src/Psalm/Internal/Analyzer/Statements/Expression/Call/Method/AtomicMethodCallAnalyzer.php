@@ -489,6 +489,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
             if (!$calls_invoke) {
                 $result->has_mixed_method_call = true;
+                $result->has_unresolved_target = true;
 
                 return;
             }
@@ -597,6 +598,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             // next to a member of an intersection whose class is known, that member decides
             if (!$is_intersection) {
                 $result->has_mixed_method_call = true;
+                $result->has_unresolved_target = true;
             }
 
             $result->return_type = $stmt->isFirstClassCallable()
@@ -627,6 +629,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         if (!$does_class_exist) {
             $result->has_missing_class = $result->has_missing_class || $does_class_exist === false;
+            $result->has_unresolved_target = true;
 
             return;
         }
@@ -927,6 +930,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             // the missing class may have the method
             if ($intersects_with_missing_class && !$all_intersection_existent_method_ids) {
                 $result->has_missing_class = true;
+                $result->has_unresolved_target = true;
 
                 return;
             }
@@ -1042,16 +1046,22 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         $intersection_types = $lhs_type_part->getIntersectionTypes();
 
+        $unknown_method_capabilities = MethodCallPurityAnalyzer::getUnknownMethodCapabilities(
+            $statements_analyzer,
+            $stmt->var,
+            $class_storage,
+            $intersection_types,
+        );
+
+        // a contract of the class limits what the method may do
+        $result->has_unresolved_target = $result->has_unresolved_target
+            || $unknown_method_capabilities === Capabilities::ALL;
+
         $statements_analyzer->signalMutation(
             ByRefArgumentAnalyzer::adjustUnknownParamsCapabilities(
                 $statements_analyzer,
                 $context,
-                MethodCallPurityAnalyzer::getUnknownMethodCapabilities(
-                    $statements_analyzer,
-                    $stmt->var,
-                    $class_storage,
-                    $intersection_types,
-                ),
+                $unknown_method_capabilities,
                 $stmt->getArgs(),
             ),
             $context,
@@ -1289,6 +1299,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                         $context->calling_method_id ?? $statements_analyzer->getFileName(),
                     );
                 } elseif (!$is_intersection) {
+                    $result->has_unresolved_target = true;
+
                     if ($stmt->name instanceof PhpParser\Node\Identifier) {
                         $codebase->analyzer->addMixedMemberName(
                             strtolower($stmt->name->name),

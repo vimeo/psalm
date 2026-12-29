@@ -15449,9 +15449,38 @@ final class CapabilitiesTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
-    public function testWithoutRememberedPropertiesACallOfAMethodOfAnObjectForgetsItsPropertyRefinements(): void
+    public function testWithoutRememberedPropertiesACallOfAMethodOfAnObjectForgetsPropertyRefinements(): void
     {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement - somefile.php:15:28');
         Config::getInstance()->remember_property_assignments_after_call = false;
+        Config::getInstance()->setCustomErrorLevel('MixedMethodCall', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                function f(Owner $owner, object $db): Child {
+                    if ($owner->child === null || $db->error) {
+                        return new Child();
+                    }
+
+                    $db->query("SELECT 1");
+
+                    if ($db->error) {
+                        echo "error";
+                    }
+
+                    return $owner->child;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testACallOfAMethodOfAnObjectForgetsItsPropertyRefinements(): void
+    {
         Config::getInstance()->setCustomErrorLevel('MixedMethodCall', Config::REPORT_SUPPRESS);
 
         $this->addFile(
@@ -15473,10 +15502,10 @@ final class CapabilitiesTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
-    public function testWithoutRememberedPropertiesACallOfAMethodOfAnObjectForgetsPropertyRefinementsOfOthers(): void
+    public function testWithoutRememberedPropertiesACallOfAnUnknownMethodNameForgetsPropertyRefinements(): void
     {
         $this->expectException(CodeException::class);
-        $this->expectExceptionMessage('NullableReturnStatement - somefile.php:9:28');
+        $this->expectExceptionMessage('NullableReturnStatement - somefile.php:10:28');
         Config::getInstance()->remember_property_assignments_after_call = false;
         Config::getInstance()->setCustomErrorLevel('MixedMethodCall', Config::REPORT_SUPPRESS);
 
@@ -15485,7 +15514,34 @@ final class CapabilitiesTest extends TestCase
             '<?php
                 final class Child {}
                 final class Owner { public ?Child $child = null; }
-                function f(Owner $owner, object $service): Child {
+                class Service {}
+                function f(Owner $owner, Service $service, string $name): Child {
+                    if ($owner->child === null) {
+                        return new Child();
+                    }
+                    $service->$name();
+                    return $owner->child;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWithoutRememberedPropertiesACallOfAMethodOfASuppressedMissingClassForgetsPropertyRefinements(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement - somefile.php:11:28');
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        Config::getInstance()->setCustomErrorLevel('UndefinedDocblockClass', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                function f(Owner $owner, object $o): Child {
+                    /** @var Missing $service */
+                    $service = $o;
                     if ($owner->child === null) {
                         return new Child();
                     }
@@ -15494,6 +15550,90 @@ final class CapabilitiesTest extends TestCase
                 }',
         );
 
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWithoutRememberedPropertiesAPureMethodOfATemplateKeepsPropertyRefinements(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Reader {
+                    /** @psalm-pure */
+                    public function ready(): bool;
+                }
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                /**
+                 * @template T of Reader
+                 * @param T $reader
+                 */
+                function f(Owner $owner, Reader $reader): Child {
+                    if ($owner->child === null) {
+                        return new Child();
+                    }
+                    $reader->ready();
+                    return $owner->child;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWithoutRememberedPropertiesAMethodMissingFromAFinalClassOfAUnionKeepsPropertyRefinements(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        Config::getInstance()->setCustomErrorLevel('PossiblyUndefinedMethod', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class WithReady {
+                    /** @psalm-pure */
+                    public function ready(): bool {
+                        return true;
+                    }
+                }
+                final class WithoutReady {}
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                function f(Owner $owner, WithReady|WithoutReady $r): Child {
+                    if ($owner->child === null) {
+                        return new Child();
+                    }
+                    $r->ready();
+                    return $owner->child;
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWithoutRememberedPropertiesAForeachKeepsPropertyRefinements(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                /** @param ArrayObject<int, int>|EmptyIterator $it */
+                function f(Owner $owner, ArrayObject|EmptyIterator $it): Child {
+                    if ($owner->child === null) {
+                        return new Child();
+                    }
+                    foreach ($it as $v) {
+                        echo $v;
+                    }
+                    return $owner->child;
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
         $this->analyzeFile('somefile.php', new Context());
     }
 
@@ -15548,6 +15688,7 @@ final class CapabilitiesTest extends TestCase
                 }',
         );
 
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
         $this->analyzeFile('somefile.php', new Context());
     }
 

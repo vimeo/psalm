@@ -205,21 +205,24 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType($codebase, $context, $result);
 
-        // a method Psalm can't resolve may write anything, as a resolved one is taken to without the option
-        if (!$codebase->config->remember_property_assignments_after_call
-            && !$context->collect_initializations
+        // a call Psalm can't resolve may write the properties of its receiver, and without the option any property
+        if (!$context->collect_initializations
+            && !$context->inside_type_only_call
             && !$stmt->isFirstClassCallable()
-            && ($result->has_mixed_method_call
-                || $result->has_missing_class
-                || $result->non_existent_class_method_ids
-                || $result->non_existent_interface_method_ids)
+            && ($result->has_unresolved_target
+                || (($result->non_existent_class_method_ids || $result->non_existent_interface_method_ids)
+                    && self::canASubclassHaveTheMissingMethod($codebase, $result)))
         ) {
             // the arguments are evaluated before the method runs
             if (!$result->existent_method_ids) {
                 AtomicMethodCallAnalyzer::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
             }
 
-            $context->removeMutableObjectVars(false, Capabilities::ALL);
+            if (!$codebase->config->remember_property_assignments_after_call) {
+                $context->removeMutableObjectVars(false, Capabilities::ALL);
+            } elseif ($lhs_var_id !== null) {
+                $context->removeMutableObjectVars(false, Capabilities::ALL, object_var_id: $lhs_var_id);
+            }
         }
 
         AttributesAnalyzer::analyzeGetAttributesCall($statements_analyzer, $result, $stmt);
