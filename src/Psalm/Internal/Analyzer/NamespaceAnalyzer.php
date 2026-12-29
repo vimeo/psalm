@@ -125,7 +125,7 @@ final class NamespaceAnalyzer extends SourceAnalyzer
 
     /**
      * @return array<string, Union>
-     * @psalm-capabilities read-globals|write-globals
+     * @psalm-capabilities read-props|write-props|read-globals|write-globals
      */
     public static function getConstantsForNamespace(string $namespace_name): array
     {
@@ -179,7 +179,7 @@ final class NamespaceAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-capabilities read-globals
+     * @psalm-capabilities read-props|write-props|read-globals|write-globals
      */
     public static function getConstantOfAnyFile(string $namespace_name, string $const_name): ?Union
     {
