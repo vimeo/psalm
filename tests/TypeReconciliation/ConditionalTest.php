@@ -2819,6 +2819,272 @@ final class ConditionalTest extends TestCase
                         return $c["tag"] === "b" ? $c["i"] : "";
                     }',
             ],
+            'checkOfAnOffsetOfAnArrayOrStringKeepsTheItemsOfTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @param list{int, string}|string $token
+                     */
+                    function f($token): void {
+                        if ($token[0]) {
+                            /** @psalm-check-type-exact $token = list{int, string}|string */;
+                        } else {
+                            /** @psalm-check-type-exact $token = list{0, string}|string */;
+                        }
+
+                        /** @psalm-check-type-exact $token = list{int, string}|string */;
+                    }',
+            ],
+            'checkOfAnOffsetThatNoItemOfTheArrayPassesLeavesTheString' => [
+                'code' => '<?php
+                    /**
+                     * @param list{int, string}|string $token
+                     */
+                    function f($token): void {
+                        if (is_string($token[0])) {
+                            /** @psalm-check-type-exact $token = string */;
+                        }
+                    }',
+            ],
+            'checkOfAnOffsetOfAGenericArrayOrStringKeepsTheItemsOfTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, int>|string $a
+                     */
+                    function f($a): void {
+                        if ($a[0]) {
+                            /** @psalm-check-type-exact $a = array{0: int, ...<int, int>}|string */;
+                        }
+                    }',
+            ],
+            'failedCheckOfAnOffsetOfAGenericArrayOrStringKeepsAnArrayWithoutTheOffset' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, int>|string $a
+                     */
+                    function f($a): void {
+                        if (is_int($a[0])) {
+                            /** @psalm-check-type-exact $a = array{0: int, ...<int, int>} */;
+                        } else {
+                            /** @psalm-check-type-exact $a = array<int, int>|string */;
+                        }
+                    }',
+            ],
+            'failedCheckOfAnOptionalOffsetOfAnArrayOrStringLeavesItUnset' => [
+                'code' => '<?php
+                    /**
+                     * @param array{0?: int, 1: int}|string $a
+                     */
+                    function f($a): void {
+                        if (is_string($a[0] ?? null)) {
+                            /** @psalm-check-type-exact $a = non-empty-string */;
+                        } else {
+                            /** @psalm-check-type-exact $a = array{0?: int, 1: int}|string */;
+                        }
+                    }',
+            ],
+            'checkOfAnOffsetThatMayBeSeveralKeysOfAListOrStringKeepsTheItemsOfTheList' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int>|string $a
+                     * @param 0|1 $i
+                     */
+                    function f($a, int $i): void {
+                        if (is_string($a[$i])) {
+                            /** @psalm-check-type-exact $a = list{0: int, 1?: int, ...<int>}|string */;
+                        }
+                    }',
+            ],
+            'checkOfAnOffsetOfAnArrayOrArrayAccessKeepsTheItemsOfTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int}|ArrayObject<string, string> $a
+                     */
+                    function f($a): void {
+                        if ($a["a"]) {
+                            /** @psalm-check-type-exact $a = array{a: int}|ArrayObject<string, string> */;
+                        }
+                    }',
+            ],
+            'checkOfAnOffsetOfATemplateBoundByAnArrayOrStringKeepsTheItemsOfTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @param T $token
+                     * @template T as list{int, string}|string
+                     */
+                    function f($token): void {
+                        if ($token[0]) {
+                            g($token);
+                        }
+                    }
+
+                    /** @param list{int, string}|string $_token */
+                    function g($_token): void {}',
+            ],
+            'checkOfAnOffsetOfSeveralShapesOrStringKeepsTheItemsOfEachShape' => [
+                'code' => '<?php
+                    /**
+                     * @param list{int, string}|list{string}|string $token
+                     */
+                    function f($token): void {
+                        if ($token[0]) {
+                            /** @psalm-check-type-exact $token = list{int, string}|list{non-falsy-string}|string */;
+                        }
+                    }',
+            ],
+            'checkOfAnOffsetOfDisjointShapesKeepsTheItemOfEachShape' => [
+                'code' => '<?php
+                    /** @param array{a: int, k: "x"}|array{a: string|null, k: "y"} $a */
+                    function f(array $a): void {
+                        if ($a["a"] == 5) {
+                            /** @psalm-check-type-exact $a = array{a: 5, k: "x"}|array{a: string, k: "y"} */;
+                        }
+                    }',
+            ],
+            'checkOfAnItemOfATemplateTypeOfDisjointShapesKeepsItsTypeAfterTheIf' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|string
+                     * @param array{type: "x", value: T}|array{type: "y", value: bool} $a
+                     * @return T|null
+                     */
+                    function f(array $a) {
+                        if (is_int($a["value"])) {
+                            echo "int";
+                        }
+
+                        $b = $a;
+                        if ($b["type"] === "x") {
+                            if (is_string($b["value"])) {
+                                return null;
+                            }
+
+                            return $b["value"];
+                        }
+
+                        return null;
+                    }',
+            ],
+            'checkOfAnItemOfATemplateTypeNarrowsItInAnArrayOrString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|string
+                     * @param list{T, string}|string $token
+                     */
+                    function f($token): void {
+                        if (is_int($token[0])) {
+                            wantsInt($token);
+                        } else {
+                            wantsString($token);
+                        }
+                    }
+
+                    /** @param list{int, string}|string $_token */
+                    function wantsInt($_token): void {}
+
+                    /** @param list{string, string}|string $_token */
+                    function wantsString($_token): void {}',
+            ],
+            'checkOfAnItemOfATemplateTypeWithNullNarrowsItInAnArrayOrString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|null
+                     * @param list{T, string}|string $token
+                     */
+                    function f($token): void {
+                        if ($token[0] !== null) {
+                            g($token);
+                        }
+                    }
+
+                    /** @param list{int, string}|string $_token */
+                    function g($_token): void {}',
+            ],
+            'checkOfAnOffsetOfAnArrayOrArrayAccessOfMixedNarrowsTheItemOfTheArray' => [
+                'code' => '<?php
+                    /** @param array{e: int|null}|ArrayObject<string, mixed> $a */
+                    function f($a): void {
+                        if ($a["e"] !== null) {
+                            /** @psalm-check-type-exact $a = array{e: int}|ArrayObject<string, mixed> */;
+                        } else {
+                            /** @psalm-check-type-exact $a = array{e: null}|ArrayObject<string, mixed> */;
+                        }
+                    }
+
+                    /** @param array{e: false}|ArrayObject<string, mixed> $a */
+                    function g($a): void {
+                        if ($a["e"]) {
+                            /** @psalm-check-type-exact $a = ArrayObject<string, mixed> */;
+                        }
+                    }',
+            ],
+            'checkOfAPropertyOfAnObjectShapeOrClassKeepsThePropertyOfTheShape' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                    }
+
+                    /** @param object{a: int}|A $o */
+                    function f(object $o): void {
+                        if ($o->a) {
+                            /** @psalm-check-type-exact $o = A|object{a: int} */;
+                        }
+
+                        if (is_string($o->a)) {
+                            /** @psalm-check-type-exact $o = A */;
+                        }
+                    }',
+            ],
+            'checkOfAPropertyOfATemplateTypeNarrowsItInAnObjectShapeOrClass' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                    }
+
+                    /**
+                     * @template T of int|string
+                     * @param object{a: T}|A $o
+                     */
+                    function f(object $o): void {
+                        if (is_int($o->a)) {
+                            g($o);
+                        }
+                    }
+
+                    /** @param object{a: int}|A $_o */
+                    function g(object $_o): void {}',
+            ],
+            'checkThatAMissingPropertyPassesKeepsTheObjectShapeWhereItIsOptional' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                    }
+
+                    /** @param object{a?: int}|A $o */
+                    function f(object $o): void {
+                        if (!is_int($o->a)) {
+                            /** @psalm-check-type-exact $o = A|object{a?: int} */;
+                        }
+                    }',
+            ],
+            'checkOfAPropertyThatMayBeAStringableObjectNarrowsItInAnObjectShapeOrClass' => [
+                'code' => '<?php
+                    final class S {
+                        public function __toString(): string {
+                            return "";
+                        }
+                    }
+
+                    final class A {
+                        public string $a = "";
+                    }
+
+                    /** @param object{a: S|int}|A $o */
+                    function f(object $o): void {
+                        if (is_scalar($o->a)) {
+                            /** @psalm-check-type-exact $o = A|object{a: int} */;
+                        }
+                    }',
+            ],
             'mixedItemOfShapeCheckedInIfWithAClosureWritingItsOwnVariableStaysMixed' => [
                 'code' => '<?php
                     /** @param array{i: mixed} $c */

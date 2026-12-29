@@ -2953,6 +2953,25 @@ final class AssignmentAnalyzer
 
             $root_id = '$' . $root->name;
             $root_type = $context->vars_in_scope[$root_id] ?? null;
+
+            // the binding creates the array where the variable is not defined, unless extract() may have defined it
+            if ($context->check_variables
+                && ($root_type?->possibly_undefined || $root_type?->possibly_undefined_from_try)
+            ) {
+                $root_type = $root_type->setPossiblyUndefined(false, false);
+
+                // a null becomes an array holding the item below
+                if (!$root_type->isNull() && !$root_type->hasMixed()) {
+                    $root_type = Type::combineUnionTypes(
+                        $root_type,
+                        Type::getEmptyArray(),
+                        $statements_analyzer->codebase,
+                    );
+                }
+
+                $context->vars_in_scope[$root_id] = $root_type;
+                $context->removeVarFromConflictingClauses($root_id, $root_type, $statements_analyzer);
+            }
         } elseif ($property_root
             && ($root instanceof PropertyFetch || $root instanceof PhpParser\Node\Expr\StaticPropertyFetch)
         ) {
@@ -3035,12 +3054,15 @@ final class AssignmentAnalyzer
 
     /**
      * The array holds what a call leaves in one of its items passed by reference, as if it was assigned to it
+     *
+     * @param bool $keeps_item whether the call may leave in the item the value it held
      */
     public static function assignArrayItemByRef(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\ArrayDimFetch $stmt,
         Union $by_ref_out_type,
         Context $context,
+        bool $keeps_item = false,
     ): void {
         // the array holds what the call leaves in the item, as if it was assigned to it; the argument
         // itself keeps the type it was passed with, and its keys are not evaluated again
@@ -3057,6 +3079,7 @@ final class AssignmentAnalyzer
                 null,
                 $by_ref_out_type,
                 true,
+                $keeps_item,
             );
         } finally {
             $node_data->unmarkEvaluated($operands);
@@ -3210,7 +3233,13 @@ final class AssignmentAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-            self::assignArrayItemByRef($statements_analyzer, $stmt, $by_ref_out_type, $context);
+            self::assignArrayItemByRef(
+                $statements_analyzer,
+                $stmt,
+                $by_ref_out_type,
+                $context,
+                keeps_item: !$out_type_holds_value,
+            );
         }
 
         if ($var_id) {
@@ -4195,6 +4224,12 @@ final class AssignmentAnalyzer
             $reports_mixed = (!$var instanceof PropertyFetch
                     && !$var instanceof PhpParser\Node\Expr\StaticPropertyFetch)
                 || ($has_shape_with_key && !$assign_var_item->key);
+
+            // the item of a mixed part is unknown, which is reported once for the whole destructuring
+            if ($assign_value_type->hasMixed() && $item_type !== null) {
+                $reports_mixed = $reports_mixed && $item_type->hasMixed();
+                $item_type = Type::combineUnionTypes($item_type, Type::getMixed());
+            }
 
             self::assignDestructuredItem(
                 $statements_analyzer,

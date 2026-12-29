@@ -15071,7 +15071,7 @@ return array (
   ),
   'dba_open' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'path' => 'string',
     'mode' => 'string',
     'handler=' => 'null|string',
@@ -15087,7 +15087,7 @@ return array (
   ),
   'dba_popen' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'path' => 'string',
     'mode' => 'string',
     'handler=' => 'null|string',
@@ -58008,7 +58008,7 @@ return array (
   ),
   'odbc_do' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'odbc' => 'resource',
     'query' => 'string',
     -2 => 'none',
@@ -58025,7 +58025,7 @@ return array (
   ),
   'odbc_exec' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'odbc' => 'resource',
     'query' => 'string',
     -2 => 'none',
@@ -58116,7 +58116,7 @@ return array (
   ),
   'odbc_gettypeinfo' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'odbc' => 'resource',
     'data_type=' => 'int',
     -2 => 'none',
@@ -62068,37 +62068,37 @@ return array (
   'pdo::pgsqlcopyfromarray' => 
   array (
     0 => 'bool',
-    'table_name' => 'string',
+    'tableName' => 'string',
     'rows' => 'array<array-key, mixed>',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'separator=' => 'string',
+    'nullAs=' => 'string',
+    'fields=' => 'null|string',
   ),
   'pdo::pgsqlcopyfromfile' => 
   array (
     0 => 'bool',
-    'table_name' => 'string',
+    'tableName' => 'string',
     'filename' => 'string',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'separator=' => 'string',
+    'nullAs=' => 'string',
+    'fields=' => 'null|string',
   ),
   'pdo::pgsqlcopytoarray' => 
   array (
-    0 => 'array<array-key, mixed>',
-    'table_name' => 'string',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    0 => 'array<array-key, mixed>|false',
+    'tableName' => 'string',
+    'separator=' => 'string',
+    'nullAs=' => 'string',
+    'fields=' => 'null|string',
   ),
   'pdo::pgsqlcopytofile' => 
   array (
     0 => 'bool',
-    'table_name' => 'string',
+    'tableName' => 'string',
     'filename' => 'string',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'separator=' => 'string',
+    'nullAs=' => 'string',
+    'fields=' => 'null|string',
   ),
   'pdo::pgsqlgetnotify' => 
   array (
@@ -62112,11 +62112,11 @@ return array (
   ),
   'pdo::pgsqllobcreate' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
   ),
   'pdo::pgsqllobopen' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'oid' => 'string',
     'mode=' => 'string',
   ),
@@ -112932,7 +112932,7 @@ return array (
   ),
   'zip_read' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'zip' => 'resource',
     -2 => 'none',
   ),

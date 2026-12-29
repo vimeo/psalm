@@ -123,6 +123,7 @@ final class ArrayAssignmentAnalyzer
     /**
      * @param bool $by_reference whether the item is passed by reference, and $assignment_value_type is what the call
      *     leaves in it
+     * @param bool $keeps_item whether the item may still hold its old value too
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -131,6 +132,7 @@ final class ArrayAssignmentAnalyzer
         ?PhpParser\Node\Expr $assign_value,
         Union $assignment_value_type,
         bool $by_reference = false,
+        bool $keeps_item = false,
     ): void {
         $root = $stmt->var;
 
@@ -147,6 +149,7 @@ final class ArrayAssignmentAnalyzer
             $assignment_value_type,
             $context,
             by_reference: $by_reference,
+            keeps_item: $keeps_item,
         );
 
         PropertyBagTaints::taintAssignment($statements_analyzer, $stmt, $assignment_value_type, $context);
@@ -187,6 +190,7 @@ final class ArrayAssignmentAnalyzer
      *     array then only has its type updated, it isn't assigned
      * @param bool $by_reference whether the item is passed by reference (or a reference to it is taken)
      * @param bool $root_is_analyzed whether the expression holding the array was analyzed already
+     * @param bool $keeps_item whether the item may still hold its old value too
      * @return false|null
      */
     public static function updateArrayType(
@@ -198,6 +202,7 @@ final class ArrayAssignmentAnalyzer
         bool $assigns_root_property = true,
         bool $by_reference = false,
         bool $root_is_analyzed = false,
+        bool $keeps_item = false,
     ): ?bool {
         $root_array_expr = $stmt;
 
@@ -243,6 +248,7 @@ final class ArrayAssignmentAnalyzer
                     $assigns_root_property,
                     $by_reference,
                     true,
+                    $keeps_item,
                 );
             } finally {
                 $append_stmt->dim = null;
@@ -293,6 +299,7 @@ final class ArrayAssignmentAnalyzer
             $current_dim,
             $offset_already_existed,
             $by_reference,
+            $keeps_item,
             $write_below,
             $written_offsets,
         );
@@ -611,8 +618,15 @@ final class ArrayAssignmentAnalyzer
         PhpParser\Node\Expr\ArrayDimFetch $stmt,
         ?string $array_var_id,
         Union $array_type,
+        bool $keeps_item,
     ): Union {
-        $array_type = self::fetchItemOfAnOverwrittenKey($statements_analyzer, $stmt->var, $array_var_id, $array_type);
+        $array_type = self::fetchItemOfAnOverwrittenKey(
+            $statements_analyzer,
+            $stmt->var,
+            $array_var_id,
+            $array_type,
+            $keeps_item,
+        );
 
         return $stmt->dim ? $array_type : self::addArrayAnAppendCreates($statements_analyzer, $stmt, $array_type);
     }
@@ -792,6 +806,11 @@ final class ArrayAssignmentAnalyzer
         $array_before_item_writes = self::getArrayBeforeItemWrites($context, $item_var_id, $root_type);
         $array_type = $array_before_item_writes ?? $root_type;
 
+        // the key a later write is under didn't exist in the array before the first one if a write added it
+        if ($array_before_item_writes !== null && $item_var_id !== null) {
+            $offset_already_existed = $offset_already_existed && !$context->arrays_before_item_writes[$item_var_id][4];
+        }
+
         // an append writes to an item of its own
         $fills_items = $array_before_item_writes === null && $is_nested_write && $current_dim !== null;
 
@@ -826,6 +845,7 @@ final class ArrayAssignmentAnalyzer
             ),
             $array_type,
             $new_child_type,
+            !$offset_already_existed,
         );
 
         return $new_child_type;
@@ -976,6 +996,7 @@ final class ArrayAssignmentAnalyzer
         ?string $array_var_id,
         Union $array_before_item_writes,
         Union $array_type,
+        bool $key_added,
     ): void {
         if ($item_var_id !== null && $array_var_id !== null) {
             $context->arrays_before_item_writes[$item_var_id] = [
@@ -983,6 +1004,7 @@ final class ArrayAssignmentAnalyzer
                 $array_type->getId(),
                 $array_var_id,
                 $context->parent_remove_vars,
+                $key_added,
             ];
         }
     }
@@ -1789,8 +1811,10 @@ final class ArrayAssignmentAnalyzer
         foreach ($child_stmt_type->getAtomicTypes() as $type) {
             $old_type = $type;
             if ($type instanceof TNull) {
-                // null becomes an array holding only the assigned offset
-                $had_null = true;
+                // null becomes an array holding only the assigned offset, unless it is one to ignore
+                $had_null = $had_null
+                    || !$child_stmt_type->ignore_nullable_issues
+                    || $child_stmt_type->isSingleAtomic();
                 $changed = true;
                 continue;
             }
@@ -2278,6 +2302,7 @@ final class ArrayAssignmentAnalyzer
      * @param list<TLiteralInt|TLiteralString> $key_values $key_values
      * @param ?Context $assignment_context the context of the assignment if $child_stmt_type is the type of
      *                                     the value it assigns, $assign_value: not of an operand of it
+     * @param bool $keeps_item whether the array may still hold its old value under the key assigned
      */
     private static function taintArrayAssignment(
         StatementsAnalyzer $statements_analyzer,
@@ -2288,6 +2313,7 @@ final class ArrayAssignmentAnalyzer
         array $key_values,
         ?PhpParser\Node\Expr $assign_value = null,
         ?Context $assignment_context = null,
+        bool $keeps_item = false,
     ): void {
         if ($graph = $statements_analyzer->getDataFlowGraphWithSuppressed()) {
             $element_copy_source = $assignment_context
@@ -2325,8 +2351,8 @@ final class ArrayAssignmentAnalyzer
                 }
             }
 
-            // what the array held under the key assigned, if only one, is replaced
-            $copy_path_type = self::getCopyPathType($stmt_type, $key_values);
+            // what the array held under the key assigned, if only one, is replaced, unless a call may have left it
+            $copy_path_type = $keeps_item ? '=' : self::getCopyPathType($stmt_type, $key_values);
 
             $stmt_type = $stmt_type->setParentNodes([$parent_node->id => $parent_node]);
 
@@ -2645,8 +2671,16 @@ final class ArrayAssignmentAnalyzer
                 $statements_analyzer,
             );
             $location = new CodeLocation($statements_analyzer, $fetch->var);
-            $array_node = DataFlowNode::getForAssignment($var_id ?? 'assignment', $location);
+            $assignment_node = DataFlowNode::getForAssignment($var_id ?? 'assignment', $location);
+            // a node of its own: the fetch may have created the variable, whose uses are those of the assignment node
+            $array_node = DataFlowNode::getForAssignment(
+                ($var_id ?? 'assignment') . ' bound by reference',
+                $location,
+                label: $assignment_node->label,
+            );
             $graph->addNode($array_node);
+            $graph->addNode($assignment_node);
+            $graph->addPath($array_node, $assignment_node, '=');
             $statements_analyzer->variable_use_graph?->addTaintOnlySource($array_node);
 
             if ($has_key_taint && $fetch->dim) {
@@ -2731,12 +2765,16 @@ final class ArrayAssignmentAnalyzer
      * The type of $item, which a nested write writes to, with the node of its fetch from the array holding it: where
      * the write replaces what the array held under the key of $item, what $item keeps only flows through it. The
      * variable use graph follows the array through that write whatever the key.
+     *
+     * @param bool $after_call whether a call writes to the item: the array may not be the one its argument was fetched
+     *     from, which has a node of its own
      */
     public static function fetchItemOfAnOverwrittenKey(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $item,
         ?string $item_var_id,
         Union $item_type,
+        bool $after_call = false,
     ): Union {
         if (!$item instanceof PhpParser\Node\Expr\ArrayDimFetch
             || !($taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
@@ -2752,7 +2790,7 @@ final class ArrayAssignmentAnalyzer
         }
 
         $item_node = DataFlowNode::getForAssignment(
-            $item_var_id ?? 'arrayvalue-fetch',
+            ($item_var_id ?? 'arrayvalue-fetch') . ($after_call ? ' after a call' : ''),
             new CodeLocation($statements_analyzer, $item->var),
         );
         $taint_flow_graph->addNode($item_node);
@@ -3150,6 +3188,7 @@ final class ArrayAssignmentAnalyzer
         ?PhpParser\Node\Expr &$current_dim,
         bool &$offset_already_existed,
         bool $by_reference,
+        bool $keeps_item,
         ?Closure &$write_below,
         array &$written_offsets,
     ): void {
@@ -3211,6 +3250,7 @@ final class ArrayAssignmentAnalyzer
                 $child_stmt,
                 $parent_var_id,
                 $array_type,
+                $keeps_item,
             );
 
             // a string's negative offset counts from its end; an ArrayAccess is taken to key its items as an array does
@@ -3287,6 +3327,7 @@ final class ArrayAssignmentAnalyzer
                         $offset_type,
                         $assign_value,
                         $context,
+                        $keeps_item,
                     );
                 }
             }
@@ -3804,6 +3845,10 @@ final class ArrayAssignmentAnalyzer
         $array_before_item_writes = self::getArrayBeforeItemWrites($context, $item_var_id, $child_stmt_type);
         $array_type = $array_before_item_writes ?? $child_stmt_type;
 
+        if ($array_before_item_writes !== null && $item_var_id !== null) {
+            $offset_existed = $offset_existed && !$context->arrays_before_item_writes[$item_var_id][4];
+        }
+
         // the deepest array holds the written value, as the root of a write that is not nested does, and an append
         // writes to an item of its own
         $fills_items = $array_before_item_writes === null && $is_nested && $current_dim !== null;
@@ -3871,7 +3916,7 @@ final class ArrayAssignmentAnalyzer
             );
         }
 
-        if ($item_may_be_missing || $array_type->isNullable()) {
+        if ($item_may_be_missing || ($array_type->isNullable() && !$array_type->ignore_nullable_issues)) {
             $new_child_type = self::withAnArrayOfTheWrittenOffsetOnly($new_child_type, $array_assignment_type);
         }
 
@@ -3879,7 +3924,14 @@ final class ArrayAssignmentAnalyzer
             $new_child_type = self::gatherItemNodes($statements_analyzer, $child_stmt, $new_child_type);
         }
 
-        self::rememberArrayBeforeItemWrites($context, $item_var_id, $array_var_id, $array_type, $new_child_type);
+        self::rememberArrayBeforeItemWrites(
+            $context,
+            $item_var_id,
+            $array_var_id,
+            $array_type,
+            $new_child_type,
+            !$offset_existed,
+        );
 
         return $new_child_type;
     }
@@ -4600,6 +4652,7 @@ final class ArrayAssignmentAnalyzer
         TLiteralInt|TLiteralString|null $offset_type,
         ?PhpParser\Node\Expr $assign_value,
         Context $assignment_context,
+        bool $keeps_item,
     ): void {
         self::taintArrayAssignment(
             $statements_analyzer,
@@ -4614,7 +4667,31 @@ final class ArrayAssignmentAnalyzer
             $offset_type !== null ? [$offset_type] : self::getDimKeyValues($statements_analyzer, $child_stmt->dim),
             $assign_value,
             $assignment_context,
+            $keeps_item && !self::isHeldByAnArrayCopiedWhole($statements_analyzer, $child_stmt->var),
         );
+    }
+
+    /**
+     * Whether one of the arrays holding the array $item, which a nested write writes to, is copied with what it held
+     * under all its keys (see getCopyPathType()): it then keeps what $item held, under the keys of $item only
+     */
+    private static function isHeldByAnArrayCopiedWhole(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $item,
+    ): bool {
+        while ($item instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $array_type = $statements_analyzer->node_data->getType($item->var);
+
+            if ($array_type
+                && self::getCopyPathType($array_type, self::getDimKeyValues($statements_analyzer, $item->dim)) === '='
+            ) {
+                return true;
+            }
+
+            $item = $item->var;
+        }
+
+        return false;
     }
 
     /**

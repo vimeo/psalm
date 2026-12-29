@@ -301,6 +301,36 @@ final class KeyOfTemplateTest extends TestCase
                         return $t[$k];
                     }',
             ],
+            'keyOfATemplateNoArgumentBindsIsAKeyOfItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template A of array<string, mixed>
+                     * @template P of A
+                     * @param A $arr
+                     * @param key-of<P> $key
+                     */
+                    function pick(array $arr, string $key): void {}
+
+                    pick(["x" => 1], "x");',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'valueOfATemplateNoArgumentBindsWhoseBoundNamesItIsKeptInTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{a: int, b: value-of<T>}
+                     * @param value-of<T> $v
+                     */
+                    function selfBound(mixed $v): void {
+                        echo gettype($v);
+                    }
+
+                    selfBound(1);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assertionOfKeyOfAnArrayTemplateWithSeveralKeyTypesNarrowsTheirUnion' => [
                 'code' => '<?php
                     /** @template T of array<int|string, mixed> */
@@ -1514,6 +1544,38 @@ final class KeyOfTemplateTest extends TestCase
                     }
                 ',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'keyOfATemplateNoArgumentBindsWhoseBoundNamesItIsKeptInTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<key-of<T>, int>
+                     * @param key-of<T> $k
+                     */
+                    function selfKeyBound(mixed $k): void {
+                        echo gettype($k);
+                    }
+
+                    selfKeyBound("a");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:34',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'valueOfTemplatesNoArgumentBindsWhoseBoundsNameEachOtherAreKeptInTheBounds' => [
+                'code' => '<?php
+                    /**
+                     * @template A of array<string, value-of<B>>
+                     * @template B of array<string, value-of<A>>
+                     * @param value-of<A> $a
+                     * @param value-of<B> $b
+                     */
+                    function mutualBounds(mixed $a, mixed $b): void {
+                        echo gettype($a), gettype($b);
+                    }
+
+                    mutualBounds(1, 2);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:34',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'keyOfUnresolvedTemplateParamIsStillChecked' => [
                 'code' => '<?php

@@ -51,6 +51,55 @@ final class ReflectionReferenceFromArrayElementTest extends TestCase
             'php_version' => '8.0',
         ];
 
+        yield 'byRefElementDefinesMissingVariable' => [
+            'code' => '<?php
+                /** @psalm-suppress UndefinedGlobalVariable */
+                ReflectionReference::fromArrayElement([&$undef], 0);
+                var_export($undef);
+            ',
+            'assertions' => [
+                '$undef===' => 'null',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'byRefElementDefinesPossiblyUndefinedVariable' => [
+            'code' => '<?php
+                if (rand(0, 1)) {
+                    $a = 1;
+                }
+                /** @psalm-suppress PossiblyUndefinedGlobalVariable */
+                ReflectionReference::fromArrayElement([&$a], 0);
+                var_export($a);
+            ',
+            'assertions' => [
+                '$a===' => '1|null',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'byRefElementDefinesCatchVariableAsMixed' => [
+            'code' => '<?php
+                function f(): void {
+                    try {
+                        echo random_int(0, 5);
+                    } catch (Exception $e) {
+                        $a = 1;
+                    }
+                    /** @psalm-suppress PossiblyUndefinedVariable */
+                    ReflectionReference::fromArrayElement([&$a], 0);
+                    if ($a !== null) {
+                        echo "caught";
+                    }
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
         yield 'byRefElementAtStringKey' => [
             'code' => '<?php
                 $a = 1;
@@ -58,6 +107,7 @@ final class ReflectionReferenceFromArrayElementTest extends TestCase
             ',
             'assertions' => [
                 '$r===' => 'ReflectionReference',
+                '$a===' => '1',
             ],
             'ignored_issues' => [],
             'php_version' => '8.0',
@@ -96,6 +146,7 @@ final class ReflectionReferenceFromArrayElementTest extends TestCase
             ',
             'assertions' => [
                 '$r===' => 'ReflectionReference',
+                '$a===' => '1',
             ],
             'ignored_issues' => [],
             'php_version' => '8.0',
@@ -267,6 +318,20 @@ final class ReflectionReferenceFromArrayElementTest extends TestCase
             ',
             'assertions' => [
                 '$r===' => 'ReflectionReference|null',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'arrayVariablePreservesBoundReference' => [
+            'code' => '<?php
+                $x = 1;
+                $refs = [];
+                $refs[0] = &$x;
+                ReflectionReference::fromArrayElement($refs, 0);
+            ',
+            'assertions' => [
+                '$x===' => '1',
             ],
             'ignored_issues' => [],
             'php_version' => '8.0',

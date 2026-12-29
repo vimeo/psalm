@@ -697,7 +697,7 @@ final class InternalCallMapHandlerTest extends TestCase
                 /** @var array<string, string> $callMapEntry */
                 $this->assertEntryParameters($function, $callMapEntry);
                 $this->assertEntryReturnType($function, $entryReturnType);
-            } catch (AssertionFailedError $e) {
+            } catch (AssertionFailedError) {
                 $this->assertTrue(true);
                 return;
             }
@@ -706,7 +706,7 @@ final class InternalCallMapHandlerTest extends TestCase
 
         try {
             $this->assertEntryReturnType($function, $entryReturnType);
-        } catch (AssertionFailedError $e) {
+        } catch (AssertionFailedError) {
             $this->assertTrue(true);
             return;
         }
@@ -764,7 +764,7 @@ final class InternalCallMapHandlerTest extends TestCase
 
             /** @var callable-string $functionName */
             return new ReflectionFunction($functionName);
-        } catch (ReflectionException $e) {
+        } catch (ReflectionException) {
             return null;
         }
     }

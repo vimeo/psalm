@@ -515,13 +515,24 @@ final class SwitchAnalyzer
     ): void {
         foreach ($possibly_redefined_vars as $var_id => $type) {
             if (isset($context->vars_in_scope[$var_id])) {
-                $context->vars_in_scope[$var_id] = self::addPossiblyRedefinedType(
+                $previous_type = $context->vars_in_scope[$var_id];
+                $new_type = self::addPossiblyRedefinedType(
                     $statements_analyzer,
                     $case_writes,
                     $var_id,
                     $type,
-                    $context->vars_in_scope[$var_id],
+                    $previous_type,
                 );
+                $context->vars_in_scope[$var_id] = $new_type;
+
+                // a case that only narrows the variable adds nothing to its type; one that writes a part of that type
+                // only adds data flow
+                if ($new_type->possibly_undefined !== $previous_type->possibly_undefined
+                    || $new_type->getId() !== $previous_type->getId()
+                    || (!$new_type->equals($previous_type) && $case_writes->mayAssignAsAWhole($var_id, true))
+                ) {
+                    $context->possibly_assigned_var_ids[$var_id] = true;
+                }
             }
         }
     }
@@ -542,6 +553,7 @@ final class SwitchAnalyzer
             // one by one, which writes the references to them too
             foreach ($cond_vars_in_scope as $var_id => $type) {
                 $context->vars_in_scope[$var_id] = $type;
+                $context->possibly_assigned_var_ids[$var_id] = true;
             }
 
             $context->assigned_var_ids += $switch_scope->cond_assigned_var_ids;
