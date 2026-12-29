@@ -6007,10 +6007,44 @@ final class ForeachTest extends TestCase
                         }
 
                         return $x[0] ?? 0;
+                    }
+
+                    /** @param array{a?: int, b?: string}|list<int> $x */
+                    function narrowing(array $x): int {
+                        if (array_is_list($x)) {
+                            foreach ([1, 2] as $_) {
+                                if ($x === []) {
+                                    continue;
+                                }
+                                if (rand(0, 1)) {
+                                    $x = [];
+                                    return 1;
+                                }
+                            }
+                        }
+
+                        return $x[0] ?? 0;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'foreachPassingAVariableTheConditionTestsToACallDoesNotWriteIt' => [
+                'code' => '<?php
+                    /** @return ($x is null ? null : string) */
+                    function f(?string $x): ?string {
+                        if ($x !== null) {
+                            foreach ([1, 2] as $i) {
+                                if (strlen($x) === $i) {
+                                    continue;
+                                }
+                                echo strlen($x);
+                            }
+                            return $x;
+                        }
+
+                        return $x;
+                    }',
             ],
             'foreachKeepsItsValueInAVariableTheConditionTests' => [
                 'code' => '<?php
