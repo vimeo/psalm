@@ -10,6 +10,13 @@ use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Tests\TestCase;
 use Psalm\Type\TaintKind;
+use ReflectionMethod;
+
+use function array_diff;
+use function array_slice;
+use function file;
+use function implode;
+use function preg_match_all;
 
 final class TaintFlowGraphTest extends TestCase
 {
@@ -109,6 +116,33 @@ final class TaintFlowGraphTest extends TestCase
             static fn(TaintFlowGraph $graph) => $graph->addCliOutputPath($from->id, $to->id, 'b::run'),
             $flow,
         ];
+    }
+
+    /**
+     * A property that addGraph() merges without findUnknownIn() comparing it would hide what a graph lacks
+     */
+    public function testComparesAllThatAddingAGraphMerges(): void
+    {
+        $merged = [
+            ...self::getPropertiesOfOtherGraph('addGraph'),
+            ...self::getPropertiesOfOtherGraph('addTimingComparisonsOf'),
+        ];
+
+        $this->assertContains('comparison_paths', $merged);
+        $this->assertSame([], array_diff($merged, self::getPropertiesOfOtherGraph('findUnknownIn')));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function getPropertiesOfOtherGraph(string $method_name): array
+    {
+        $method = new ReflectionMethod(TaintFlowGraph::class, $method_name);
+        $start = (int) $method->getStartLine();
+        $lines = array_slice((array) file((string) $method->getFileName()), $start, (int) $method->getEndLine() - $start);
+        preg_match_all('/\$other->(\w+)\b(?!\()/', implode('', $lines), $matches);
+
+        return $matches[1];
     }
 
     public function testPathsGivingAllOfTheValueAreTheSame(): void
