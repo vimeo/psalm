@@ -442,27 +442,16 @@ final class CommentAnalyzer
 
         $type = '';
 
-        $expects_callable_return = false;
-
         $return_block = str_replace("\t", ' ', $return_block);
 
         for ($i = 0, $l = strlen($return_block); $i < $l; ++$i) {
             $char = $return_block[$i];
             $next_char = $i < $l - 1 ? $return_block[$i + 1] : null;
-            $last_char = $i > 0 ? $return_block[$i - 1] : null;
 
             if ($char === '"' || $char === '\'') {
                 $quote_end = self::findQuoteEnd($return_block, $i);
                 $type .= substr($return_block, $i, $quote_end - $i + 1);
                 $i = $quote_end;
-
-                continue;
-            }
-
-            if ($char === ':' && $last_char === ')') {
-                $expects_callable_return = true;
-
-                $type .= $char;
 
                 continue;
             }
@@ -504,23 +493,16 @@ final class CommentAnalyzer
                 continue;
             } elseif ($char === ' ') {
                 if ($brackets
+                    || $next_char === ':'
+                    // the return type of a callable after a run of spaces: `callable(int)  : void`
+                    || (str_ends_with($type, ')') && preg_match('/ +:(?!:)/A', $return_block, $_, 0, $i) === 1)
                     || ($next_char === '{' && !self::isHashNotation($return_block, $i + 1))
                     || (($next_char === '<' || $next_char === '[') && self::isTypeSuffix($return_block, $i + 1))
-                    || ($expects_callable_return && $next_char !== ':')
-                    // `? int`, `Foo:: BAR`
-                    || rtrim($type) === '?'
-                    || str_ends_with(rtrim($type), '::')
+                    // `? int`, `Foo:: BAR`, `callable(): int`, `callable() : int`
+                    || preg_match('/(?:^\?|::|[ )]:) *$/D', $type) === 1
                     || self::isCallableParamList($return_block, $i, $type)
                 ) {
-                    $expects_callable_return = $expects_callable_return && $next_char === ' ';
                     $type .= ' ';
-                    continue;
-                }
-
-                if ($next_char === ':') {
-                    ++$i;
-                    $type .= ' :';
-                    $expects_callable_return = true;
                     continue;
                 }
 
@@ -535,8 +517,6 @@ final class CommentAnalyzer
 
                 return [$type];
             }
-
-            $expects_callable_return = false;
 
             $type .= $char;
         }
@@ -576,7 +556,7 @@ final class CommentAnalyzer
      */
     private static function isCallableParamList(string $doc_line, int $offset, string $type): bool
     {
-        if (preg_match('/(?:^|[\s|&(])([\w\\\\-]++)(?:\[[^\]]*+\])?$/', $type, $keyword) !== 1
+        if (preg_match('/(?:^|[\s|&(?])([\w\\\\-]++)(?:\[[^\]]*+\])?(?:<[^<>]*+>)?$/', rtrim($type), $keyword) !== 1
             || !isset(ParseTreeCreator::CALLABLE_KEYWORDS[$keyword[1]])
         ) {
             return false;
@@ -619,15 +599,9 @@ final class CommentAnalyzer
 
         // each parameter is a type, optionally followed by its variable
         foreach ($params as $param) {
-            $param = trim($param);
-
-            if ($param === '') {
-                continue;
-            }
-
             try {
-                $parts = self::splitDocLine($param);
-            } catch (DocblockParseException|IncorrectDocblockException) {
+                $parts = self::splitDocLine(trim($param));
+            } catch (DocblockParseException) {
                 return false;
             }
 
