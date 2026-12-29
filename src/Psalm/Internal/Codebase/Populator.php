@@ -64,6 +64,7 @@ use function array_replace_recursive;
 use function array_search;
 use function count;
 use function explode;
+use function implode;
 use function in_array;
 use function reset;
 use function serialize;
@@ -392,30 +393,52 @@ final class Populator
     private function shareEqualIdTables(): void
     {
         $tables = [];
+        $method_tables = [];
+        $class_tables = [];
+        // what the class before holds: mostly the same tables, and comparing two is faster than serializing one
+        $last_method_tables = [];
+        $last_property_tables = [];
+        $last = [];
 
         foreach ($this->classlike_storage_provider->getNew() as $storage) {
             $overridden_method_ids = $storage->overridden_method_ids;
+            $table_numbers = [];
 
             foreach ($overridden_method_ids as $method_name => $ids) {
-                $overridden_method_ids[$method_name] = self::shareTable($ids, $tables);
+                if (($last_method_tables[$method_name][0] ?? null) !== $ids) {
+                    $last_method_tables[$method_name]
+                        = $method_tables[serialize($ids)] ??= [$ids, count($method_tables)];
+                }
+
+                [$overridden_method_ids[$method_name], $table_numbers[]] = $last_method_tables[$method_name];
             }
 
-            $storage->overridden_method_ids = self::shareTable($overridden_method_ids, $tables);
+            $class_key = implode(' ', array_keys($overridden_method_ids)) . ' ' . implode(' ', $table_numbers);
+            $storage->overridden_method_ids = $class_tables[$class_key] ??= $overridden_method_ids;
 
             $overridden_property_ids = $storage->overridden_property_ids;
 
             foreach ($overridden_property_ids as $property_name => $ids) {
-                $overridden_property_ids[$property_name] = self::shareTable($ids, $tables);
+                $overridden_property_ids[$property_name]
+                    = self::shareTable($ids, $tables, $last_property_tables[$property_name]);
             }
 
-            $storage->overridden_property_ids = self::shareTable($overridden_property_ids, $tables);
-            $storage->documenting_method_ids = self::shareTable($storage->documenting_method_ids, $tables);
-            $storage->inherited_method_sources = self::shareTable($storage->inherited_method_sources, $tables);
-            $storage->class_implements = self::shareTable($storage->class_implements, $tables);
-            $storage->parent_classes = self::shareTable($storage->parent_classes, $tables);
-            $storage->declaring_property_ids = self::shareTable($storage->declaring_property_ids, $tables);
-            $storage->appearing_property_ids = self::shareTable($storage->appearing_property_ids, $tables);
-            $storage->inheritable_property_ids = self::shareTable($storage->inheritable_property_ids, $tables);
+            $storage->overridden_property_ids
+                = self::shareTable($overridden_property_ids, $tables, $last['overridden_property_ids']);
+            $storage->documenting_method_ids
+                = self::shareTable($storage->documenting_method_ids, $tables, $last['documenting_method_ids']);
+            $storage->inherited_method_sources
+                = self::shareTable($storage->inherited_method_sources, $tables, $last['inherited_method_sources']);
+            $storage->class_implements
+                = self::shareTable($storage->class_implements, $tables, $last['class_implements']);
+            $storage->parent_classes
+                = self::shareTable($storage->parent_classes, $tables, $last['parent_classes']);
+            $storage->declaring_property_ids
+                = self::shareTable($storage->declaring_property_ids, $tables, $last['declaring_property_ids']);
+            $storage->appearing_property_ids
+                = self::shareTable($storage->appearing_property_ids, $tables, $last['appearing_property_ids']);
+            $storage->inheritable_property_ids
+                = self::shareTable($storage->inheritable_property_ids, $tables, $last['inheritable_property_ids']);
         }
     }
 
@@ -423,16 +446,21 @@ final class Populator
      * @template T of array
      * @param T $table
      * @param array<string, array> $tables
+     * @param ?array $last_table the table shared last in the same place
      * @return T
      */
-    private static function shareTable(array $table, array &$tables): array
+    private static function shareTable(array $table, array &$tables, ?array &$last_table): array
     {
         if ($table === []) {
             return $table;
         }
 
+        if ($table !== $last_table) {
+            $last_table = $tables[serialize($table)] ??= $table;
+        }
+
         /** @var T */
-        return $tables[serialize($table)] ??= $table;
+        return $last_table;
     }
 
     /**
@@ -2863,8 +2891,7 @@ final class Populator
     }
 
     /**
-     * The names a method of the parent is inherited under: its own, unless `insteadof` excludes the parent's, and
-     * the aliases of a trait.
+     * The names a method of a trait is inherited under: its own, unless `insteadof` excludes it, and its aliases.
      *
      * @param lowercase-string $method_name_lc
      * @return list<lowercase-string>
@@ -2875,10 +2902,6 @@ final class Populator
         ClassLikeStorage $parent_storage,
         string $method_name_lc,
     ): array {
-        if (!$parent_storage->is_trait) {
-            return [$method_name_lc];
-        }
-
         $parent_name_lc = strtolower($parent_storage->name);
         $names = isset($storage->trait_excluded_methods[$method_name_lc][$parent_name_lc])
             ? []
@@ -2907,7 +2930,9 @@ final class Populator
 
         // register where they appear (can never be in a trait)
         foreach ($parent_storage->appearing_method_ids as $method_name_lc => $appearing_method_id) {
-            $aliased_method_names = self::getTraitMethodNames($storage, $parent_storage, $method_name_lc);
+            $aliased_method_names = $parent_storage->is_trait
+                ? self::getTraitMethodNames($storage, $parent_storage, $method_name_lc)
+                : [$method_name_lc];
 
             foreach ($aliased_method_names as $aliased_method_name) {
                 if (isset($storage->appearing_method_ids[$aliased_method_name])) {
@@ -2924,9 +2949,13 @@ final class Populator
             }
         }
 
+        // most of the methods are of a few classes
+        $storages = [];
+
         // register where they're declared
         foreach ($parent_storage->inheritable_method_ids as $method_name_lc => $declaring_method_id) {
-            $declaring_class_storage = $this->classlike_storage_provider->get($declaring_method_id->fq_class_name);
+            $declaring_class_storage = $storages[$declaring_method_id->fq_class_name]
+                ??= $this->classlike_storage_provider->get($declaring_method_id->fq_class_name);
             // a trait has the method under its own name, not the alias a `use` adaptation gives it
             $declaring_method_storage = $declaring_class_storage->methods[$declaring_method_id->method_name] ?? null;
 
@@ -2957,7 +2986,8 @@ final class Populator
                     // wrongly drop a real override.
                     $appearing_method_id = $parent_storage->appearing_method_ids[$method_name_lc] ?? null;
                     $appearing_class_storage = $appearing_method_id !== null
-                        ? $this->classlike_storage_provider->get($appearing_method_id->fq_class_name)
+                        ? $storages[$appearing_method_id->fq_class_name]
+                            ??= $this->classlike_storage_provider->get($appearing_method_id->fq_class_name)
                         : $parent_storage;
                     $declaring_visibility = $appearing_class_storage->trait_visibility_map[$method_name_lc]
                         ?? $declaring_method_storage?->visibility;
@@ -2984,7 +3014,9 @@ final class Populator
                 }
             }
 
-            $aliased_method_names = self::getTraitMethodNames($storage, $parent_storage, $method_name_lc);
+            $aliased_method_names = $parent_storage->is_trait
+                ? self::getTraitMethodNames($storage, $parent_storage, $method_name_lc)
+                : [$method_name_lc];
 
             foreach ($aliased_method_names as $aliased_method_name) {
                 if (isset($storage->declaring_method_ids[$aliased_method_name])) {
