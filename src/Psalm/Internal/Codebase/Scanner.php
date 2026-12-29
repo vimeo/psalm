@@ -1295,7 +1295,7 @@ final class Scanner
     private static function getClassAliasedBy(string $file_path, string $name): ?string
     {
         if (!(class_exists($name, false) || interface_exists($name, false) || trait_exists($name, false))
-            || !in_array($file_path, get_included_files(), true)
+            || !in_array(self::getRealPath($file_path), get_included_files(), true)
         ) {
             return null;
         }
