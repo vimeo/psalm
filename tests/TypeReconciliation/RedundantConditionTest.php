@@ -335,7 +335,7 @@ final class RedundantConditionTest extends TestCase
         yield 'unpacked argument' => ['return max(...$v);'];
         yield 'property assignment' => ['$v->p = 1; return 1;'];
         yield 'bitwise not' => ['return ~$v;'];
-        yield 'bitwise not as an argument' => ['return max(~$v, 1);'];
+        yield 'bitwise not as an argument' => ['return dechex(~$v);'];
         yield 'bitwise not in an assignment' => ['$w = ~$v; return 1;'];
         yield 'clone' => ['return clone $v;'];
         yield 'properties of a clone' => ['return clone(new stdClass(), $v);'];
