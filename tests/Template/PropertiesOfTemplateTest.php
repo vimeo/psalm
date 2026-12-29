@@ -400,6 +400,38 @@ final class PropertiesOfTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'keyOfAndValueOfPropertiesOfTemplateParamComparedWithAnotherVariableAreNoContradiction' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param value-of<properties-of<T>> $value
+                     */
+                    function target(object $object, mixed $value): void {}
+
+                    /**
+                     * @template T of object
+                     * @param T $object
+                     * @param key-of<properties-of<T>> $name
+                     * @param value-of<properties-of<T>> $value
+                     * @param "a"|"b" $ab
+                     */
+                    function f(object $object, string $name, mixed $value, string $ab, int $i, ?string $s): void {
+                        if ($ab === $name) {}
+                        if (in_array($ab, [$name], true)) {}
+                        if ($i === $value) {
+                            target($object, $value);
+                        }
+                        if ($value === $i) {}
+                        if (in_array($i, [$value], true)) {}
+                        if ($i == $value) {}
+                        if ($s === $value) {}
+                        if ($name === $value) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['LooseEqualityComparison'],
+                'php_version' => '8.0',
+            ],
             'propertiesOfTemplateParamWithTemplate' => [
                 'code' => '<?php
                     /**
