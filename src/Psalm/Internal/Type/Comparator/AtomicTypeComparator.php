@@ -439,10 +439,12 @@ final class AtomicTypeComparator
         }
 
         if ($container_type_part instanceof TClosure) {
-            if ($input_type_part instanceof TCallable) {
+            $callable = $input_type_part instanceof TCallableObject ? $input_type_part->callable : $input_type_part;
+
+            if ($callable instanceof TCallable) {
                 if (CallableTypeComparator::isContainedBy(
                     $codebase,
-                    $input_type_part,
+                    $callable,
                     $container_type_part,
                     $atomic_comparison_result,
                 ) && $atomic_comparison_result) {
@@ -463,6 +465,14 @@ final class AtomicTypeComparator
                     $container_type_part,
                     $atomic_comparison_result,
                 );
+            }
+
+            // any object may be a closure, as it may be of any class
+            if ($atomic_comparison_result
+                && $input_type_part instanceof TObject
+                && !$input_type_part instanceof TObjectWithProperties
+            ) {
+                $atomic_comparison_result->type_coerced = true;
             }
 
             return false;
@@ -911,6 +921,10 @@ final class AtomicTypeComparator
                                     = $atomic_comparison_result->to_string_cast === true
                                         || $array_comparison_result->to_string_cast === true;
                             }
+                        }
+
+                        if ($atomic_comparison_result && $array_comparison_result) {
+                            $atomic_comparison_result->addTypeVariableBounds($array_comparison_result);
                         }
                     }
 

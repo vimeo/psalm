@@ -2385,6 +2385,115 @@ final class ClassLikeStringTest extends TestCase
                     }
                 }',
             ],
+            'instanceofAClassNameOrObjectNotKnownNarrowsToAnObject' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+                    interface I {}
+                    class Baz {}
+
+                    function className(mixed $a, string $b): void {
+                        if ($a instanceof $b) {
+                            /** @psalm-check-type-exact $a = object */;
+                        } else {
+                            /** @psalm-check-type-exact $a = mixed */;
+                        }
+                    }
+
+                    function classNameOfAnObjectOrNot(int|Foo $a, string $b): void {
+                        if ($a instanceof $b) {
+                            /** @psalm-check-type-exact $a = Foo */;
+                        } else {
+                            /** @psalm-check-type-exact $a = Foo|int */;
+                        }
+                    }
+
+                    /** @param class-string $b */
+                    function anyClassString(mixed $a, string $b): void {
+                        if (!$a instanceof $b) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = object */;
+                    }
+
+                    /** @param class-string<Foo>|string $b */
+                    function classStringOrString(mixed $a, string $b): void {
+                        if ($a instanceof $b) {
+                            /** @psalm-check-type-exact $a = object */;
+                        }
+                    }
+
+                    function classOfAnObject(Foo|Bar|int $a, Foo $b): void {
+                        if ($a instanceof $b) {
+                            /** @psalm-check-type-exact $a = Foo */;
+                        } else {
+                            /** @psalm-check-type-exact $a = Bar|Foo|int */;
+                        }
+                    }
+
+                    function classOfAnObjectOfAnInterface(Baz $a, I $b): void {
+                        if ($a instanceof $b) {
+                            /** @psalm-check-type-exact $a = Baz&I */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedInstanceofAnObjectOfOneOfSeveralClassesIsNotRedundant' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    function f(Foo $a, Foo|Bar $b): int {
+                        if (!$a instanceof $b) {
+                            return 1;
+                        }
+                        return 2;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedInstanceofAClassStringOfOneOfSeveralClassesIsNotRedundant' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /** @param class-string<Foo>|class-string<Bar> $b */
+                    function f(Foo $a, string $b): int {
+                        if (!$a instanceof $b) {
+                            return 1;
+                        }
+                        return 2;
+                    }',
+            ],
+            'instanceofAClassStringOrNullNarrowsToTheClass' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @var mixed */
+                    $a = $_GET["a"];
+                    /** @var class-string<Foo>|null */
+                    $b = $_GET["b"];
+                    $narrowed = $a instanceof $b ? $a : null;',
+                'assertions' => ['$narrowed===' => 'Foo|null'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofAnObjectOrNullNarrowsToItsClass' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @var mixed */
+                    $a = $_GET["a"];
+                    /** @var Foo|null */
+                    $b = $_GET["b"];
+                    $narrowed = $a instanceof $b ? $a : null;',
+                'assertions' => ['$narrowed===' => 'Foo|null'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'returnTemplatedClassString' => [
                 'code' => '<?php
                     /**
@@ -3755,6 +3864,35 @@ final class ClassLikeStringTest extends TestCase
                     $name = "C";
                     if (interface_exists($name)) {}',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'negatedInstanceofAnObjectOfNoneOfSeveralClassesIsRedundant' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+                    final class Baz {}
+
+                    function f(Foo $a, Bar|Baz $b): int {
+                        if (!$a instanceof $b) {
+                            return 1;
+                        }
+                        return 2;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30 - Foo cannot be identical to Bar|Baz',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedInstanceofWithAnImpossibleClassStringOrNull' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /** @param class-string<Bar>|null $b */
+                    function f(Foo $a, ?string $b): bool {
+                        return !$a instanceof $b;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Foo cannot be identical to Bar',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'traitNameIsNotAnInterfaceString' => [
                 'code' => '<?php
