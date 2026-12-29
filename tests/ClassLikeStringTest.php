@@ -2468,6 +2468,32 @@ final class ClassLikeStringTest extends TestCase
                         return 2;
                     }',
             ],
+            'instanceofAClassStringOrNullNarrowsToTheClass' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @var mixed */
+                    $a = $_GET["a"];
+                    /** @var class-string<Foo>|null */
+                    $b = $_GET["b"];
+                    $narrowed = $a instanceof $b ? $a : null;',
+                'assertions' => ['$narrowed===' => 'Foo|null'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofAnObjectOrNullNarrowsToItsClass' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @var mixed */
+                    $a = $_GET["a"];
+                    /** @var Foo|null */
+                    $b = $_GET["b"];
+                    $narrowed = $a instanceof $b ? $a : null;',
+                'assertions' => ['$narrowed===' => 'Foo|null'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'returnTemplatedClassString' => [
                 'code' => '<?php
                     /**
@@ -3852,6 +3878,19 @@ final class ClassLikeStringTest extends TestCase
                         return 2;
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30 - Foo cannot be identical to Bar|Baz',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedInstanceofWithAnImpossibleClassStringOrNull' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /** @param class-string<Bar>|null $b */
+                    function f(Foo $a, ?string $b): bool {
+                        return !$a instanceof $b;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Foo cannot be identical to Bar',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
