@@ -90,7 +90,6 @@ use Psalm\Storage\Assertion\PassesCtype;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
 use Psalm\Type\Atomic\DependentType;
-use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallableObject;
@@ -98,7 +97,6 @@ use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
-use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -4307,7 +4305,9 @@ class Reconciler
         }
 
         if (!$may_be_unset) {
-            self::removeTypesWithoutOffset($new_base_type, $result_type);
+            foreach (self::getTypesWithoutOffset($base_type, $result_type) as $type_key) {
+                $new_base_type->removeType($type_key);
+            }
         }
 
         $new_base_type = $new_base_type->isUnionEmpty() ? Type::getNever() : $new_base_type->freeze();
@@ -4573,7 +4573,9 @@ class Reconciler
                         }
 
                         if (count($array_key_offsets) === 1) {
-                            self::removeTypesWithoutOffset($new_base_type_builder, $result_type);
+                            foreach (self::getTypesWithoutOffset($new_base_type, $result_type) as $type_key) {
+                                $new_base_type_builder->removeType($type_key);
+                            }
                         }
 
                         $new_base_type = $new_base_type_builder->isUnionEmpty()
@@ -4717,29 +4719,29 @@ class Reconciler
     }
 
     /**
-     * Removes the types whose offset can't be of type $offset_type: the offset of a string is a string, and the one
-     * of null, a bool, an int or a float is null
+     * The keys of the types whose offset cannot be of type $offset_type: the offset of null is null, and the one of a
+     * string is a string. The offset of an int, a float or a bool is null too, but the type of the offset leaves that
+     * null out, so it does not tell whether the condition holds for them.
      *
-     * @psalm-capabilities write-refs
+     * @return list<string>
+     * @psalm-pure
      */
-    private static function removeTypesWithoutOffset(MutableUnion $type, Union $offset_type): void
+    private static function getTypesWithoutOffset(Union $type, Union $offset_type): array
     {
         if (!self::isSetAndNotNull($offset_type)) {
-            return;
+            return [];
         }
 
         $offset_may_be_string = CastAnalyzer::mayBeString($offset_type);
+        $type_keys = [];
 
         foreach ($type->getAtomicTypes() as $key => $atomic_type) {
-            if ($atomic_type instanceof TNull
-                || $atomic_type instanceof TBool
-                || $atomic_type instanceof TInt
-                || $atomic_type instanceof TFloat
-                || ($atomic_type instanceof Scalar && !$offset_may_be_string)
-            ) {
-                $type->removeType($key);
+            if ($atomic_type instanceof TNull || ($atomic_type instanceof TString && !$offset_may_be_string)) {
+                $type_keys[] = $key;
             }
         }
+
+        return $type_keys;
     }
 
     /**
