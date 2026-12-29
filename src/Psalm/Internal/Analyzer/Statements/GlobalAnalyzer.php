@@ -33,8 +33,10 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Union;
 use WeakMap;
 
+use function array_map;
 use function array_pop;
 use function explode;
+use function in_array;
 use function is_string;
 use function substr;
 
@@ -461,14 +463,23 @@ final class GlobalAnalyzer
 
     /**
      * What the globals bound in this scope hold once code that is not known has run, as the rest of the program does
-     * while a generator or a fiber is suspended: what they held or the type this scope declares for them.
+     * while a generator or a fiber is suspended: what they held or the type this scope declares for them. The
+     * variables given as $args, to read or to write them, are taken as not written by that code.
+     *
+     * @param array<PhpParser\Node\Arg> $args
      */
     public static function forgetBoundGlobals(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
+        array $args = [],
     ): void {
+        $given_var_ids = array_map(
+            static fn(PhpParser\Node\Arg $arg): ?string => ExpressionIdentifier::getVarId($arg->value, null),
+            $args,
+        );
+
         foreach ($context->bound_globals as $var_id => $declared_type) {
-            if (isset($context->vars_in_scope[$var_id])) {
+            if (isset($context->vars_in_scope[$var_id]) && !in_array($var_id, $given_var_ids, true)) {
                 self::forgetBoundGlobal($statements_analyzer, $context, $var_id, $declared_type);
             }
         }

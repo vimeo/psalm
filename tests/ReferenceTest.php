@@ -1533,6 +1533,20 @@ final class ReferenceTest extends TestCase
                 'ignored_issues' => ['MixedArrayAccess', 'MixedOperand'],
                 'php_version' => '8.0',
             ],
+            'globalsGivenToAnXmlParserAreNotWrittenByItsHandlers' => [
+                'code' => '<?php
+                    function parse(string $data): int {
+                        global $parser, $values, $index;
+                        $parser = xml_parser_create();
+                        xml_parse_into_struct($parser, $data, $values, $index);
+                        echo xml_get_error_code($parser);
+
+                        return count($values) + count($index);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'itemOfAGlobalMayHoldAnotherValueWhenTheFunctionIsCalled' => [
                 'code' => '<?php
                     $config = ["user" => null, "plugins" => [], "db" => ["port" => null], "name" => "a"];
