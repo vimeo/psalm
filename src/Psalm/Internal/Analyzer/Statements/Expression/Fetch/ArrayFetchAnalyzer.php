@@ -2112,11 +2112,13 @@ final class ArrayFetchAnalyzer
      */
     private static function hasOffsetsOutsideArrays(Codebase $codebase, Union $array_type, Union $offset_type): bool
     {
+        $offset_type = self::replaceTemplatesWithBounds($offset_type);
+
         // the offsets of a string are integers
         $may_be_in_string = $offset_type->hasInt() || $offset_type->hasMixed();
 
         return array_any(
-            $array_type->getAtomicTypes(),
+            self::replaceTemplatesWithBounds($array_type)->getAtomicTypes(),
             static fn(Atomic $type): bool => ($type instanceof TString && $may_be_in_string)
                 || ($type instanceof TNamedObject && self::isIndexableObject($codebase, $type, true)),
         );

@@ -3825,6 +3825,48 @@ final class ArrayAccessTest extends TestCase
                         }
                     }',
             ],
+            'issetOnATemplateOfAnEmptyArrayOrAnObjectLeavesTheObject' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayObject<string, string>|array{}
+                     * @param T $x
+                     */
+                    function f($x): string {
+                        if (isset($x["a"])) {
+                            return $x["a"];
+                        }
+
+                        return $x["k"] ?? "d";
+                    }
+
+                    /** @template T of ArrayObject<int, string>|array{}|null */
+                    final class C {
+                        /** @param T $x */
+                        public function __construct(private $x) {}
+
+                        public function g(int $i): string {
+                            return isset($this->x[$i]) ? $this->x[$i] : ($this->x[$i + 1] ?? "q");
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOnAnEmptyArrayAnIncludedFileMayFillLeavesTheArray' => [
+                'code' => '<?php
+                    /** @param ArrayObject<string, string> $o */
+                    function f(ArrayObject $o, bool $b, string $file): void {
+                        $x = [];
+                        /** @psalm-suppress UnresolvableInclude */
+                        include $file;
+                        if ($b) {
+                            $x = $o;
+                        }
+                        if (isset($x["k"]) && is_array($x)) {
+                            echo "filled";
+                        }
+                    }',
+            ],
             'coalesceOfAnOffsetOfAnObjectOrAnEmptyArrayHasTheTypesOfBoth' => [
                 'code' => '<?php
                     /** @param ArrayObject<string, bool> $o */
@@ -7460,6 +7502,17 @@ final class ArrayAccessTest extends TestCase
                 'error_message' => 'PossiblyUndefinedArrayOffset',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'offsetOfATemplateOfAnObjectOrAnEmptyArrayIsPossiblyUndefined' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayObject<int, string>
+                     * @param T|array{} $a
+                     */
+                    function f($a, int $i): string {
+                        return $a[$i];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
             'offsetOfNullOrAnEmptyArrayIsStillAnEmptyArrayAccess' => [
                 'code' => '<?php

@@ -2389,9 +2389,10 @@ final class SimpleAssertionReconciler extends Reconciler
         return array_all(
             $bound_types,
             static fn(Atomic $bound): bool => $bound instanceof TMixed
-                || ($int_key
-                    ? $bound->isArrayAccessibleWithIntOrStringKey($codebase)
-                    : $bound->isArrayAccessibleWithStringKey($codebase)),
+                || ((!$bound instanceof TArray || !$bound->isEmptyArray() || count($bound_types) === 1)
+                    && ($int_key
+                        ? $bound->isArrayAccessibleWithIntOrStringKey($codebase)
+                        : $bound->isArrayAccessibleWithStringKey($codebase))),
         );
     }
 
@@ -2469,7 +2470,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         if ($array_types !== []) {
-            return new Union(self::withoutEmptyArray($array_types));
+            return self::withoutEmptyArray($existing_var_type, new Union($array_types));
         }
 
         if ($key && $code_location) {
@@ -2491,20 +2492,27 @@ final class SimpleAssertionReconciler extends Reconciler
     }
 
     /**
-     * The types that can have an offset: the empty array has none, but is kept if it is alone
+     * The empty array of the type has no offset: it is only kept if it is alone, or if an included file may have
+     * filled it
      *
-     * @param non-empty-list<Atomic> $types
-     * @return non-empty-list<Atomic>
      * @psalm-pure
      */
-    private static function withoutEmptyArray(array $types): array
+    private static function withoutEmptyArray(Union $existing_var_type, Union $type): Union
     {
-        $other_types = array_values(array_filter(
-            $types,
-            static fn(Atomic $type): bool => !$type instanceof TArray || !$type->isEmptyArray(),
-        ));
+        if ($existing_var_type->possibly_filled_by_include) {
+            return $type->setProperties(['possibly_filled_by_include' => true]);
+        }
 
-        return $other_types === [] ? $types : $other_types;
+        $array = $type->getAtomicTypes()['array'] ?? null;
+
+        if (!$array instanceof TArray || !$array->isEmptyArray() || $type->isSingle()) {
+            return $type;
+        }
+
+        $builder = $type->getBuilder();
+        $builder->removeType('array');
+
+        return $builder->freeze();
     }
 
     /**
@@ -2568,7 +2576,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         if ($array_types !== []) {
-            return TypeCombiner::combine(self::withoutEmptyArray($array_types));
+            return self::withoutEmptyArray($existing_var_type, TypeCombiner::combine($array_types));
         }
 
         if ($key && $code_location) {
