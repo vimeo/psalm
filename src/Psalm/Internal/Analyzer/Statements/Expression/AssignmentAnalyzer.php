@@ -2953,6 +2953,25 @@ final class AssignmentAnalyzer
 
             $root_id = '$' . $root->name;
             $root_type = $context->vars_in_scope[$root_id] ?? null;
+
+            // the binding creates the array where the variable is not defined, unless extract() may have defined it
+            if ($context->check_variables
+                && ($root_type?->possibly_undefined || $root_type?->possibly_undefined_from_try)
+            ) {
+                $root_type = $root_type->setPossiblyUndefined(false, false);
+
+                // a null becomes an array holding the item below
+                if (!$root_type->isNull() && !$root_type->hasMixed()) {
+                    $root_type = Type::combineUnionTypes(
+                        $root_type,
+                        Type::getEmptyArray(),
+                        $statements_analyzer->codebase,
+                    );
+                }
+
+                $context->vars_in_scope[$root_id] = $root_type;
+                $context->removeVarFromConflictingClauses($root_id, $root_type, $statements_analyzer);
+            }
         } elseif ($property_root
             && ($root instanceof PropertyFetch || $root instanceof PhpParser\Node\Expr\StaticPropertyFetch)
         ) {

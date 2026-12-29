@@ -134,6 +134,7 @@ use function count;
 use function implode;
 use function in_array;
 use function is_int;
+use function is_string;
 use function max;
 use function preg_match;
 use function reset;
@@ -315,6 +316,13 @@ final class ArrayFetchAnalyzer
             $statements_analyzer,
             $stmt->var,
             $context,
+            // PHP creates the array too, where the variable is not defined; a superglobal is, and another file may
+            // define a global variable
+            $was_inside_by_ref_offset
+                && $stmt->var instanceof PhpParser\Node\Expr\Variable
+                && is_string($stmt->var->name)
+                && !VariableFetchAnalyzer::isSuperGlobal('$' . $stmt->var->name)
+                && !$context->is_global,
         );
 
         $context->inside_by_ref_offset = $was_inside_by_ref_offset;
