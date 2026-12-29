@@ -2781,6 +2781,24 @@ final class IncludeTest extends TestCase
         yield 'typed first' => [['typed.php', 'untyped.php', 'other_untyped.php']];
     }
 
+    public function testBodyReadsAConstantThroughAnAliasOfConstant(): void
+    {
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($directory . 'library.php', '<?php
+            use function constant as read_constant;
+
+            $name = "TITLE";
+            define($name, "ok");
+
+            function read(): void {
+                echo strlen(read_constant("TITLE"));
+            }
+        ');
+        $this->addFile($directory . 'includer.php', '<?php require_once __DIR__ . "/library.php";');
+
+        $this->assertSame([], $this->analyzeFilesInOrder(['library.php', 'includer.php']));
+    }
+
     public function testBodyOfAReloadedFileIsAnalysedAgain(): void
     {
         $codebase = $this->project_analyzer->getCodebase();
