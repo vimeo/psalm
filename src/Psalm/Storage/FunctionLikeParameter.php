@@ -65,6 +65,11 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public bool $promoted_property = false;
 
     /**
+     * Whether the docblock in front of the parameter has `@deprecated`. That of a promoted one is about its property.
+     */
+    public bool $deprecated = false;
+
+    /**
      * Whether the function-like may still hold the reference of a by-reference parameter once it has returned
      * (`$this->foo = &$foo`): what the caller then assigns to its variable is written there too
      */

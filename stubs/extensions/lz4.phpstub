@@ -1,0 +1,48 @@
+<?php
+
+/**
+ * The lz4 extension (https://github.com/kjdev/php-ext-lz4), from its lz4.stub.php; the constants have the values of
+ * liblz4 1.10.0
+ */
+
+/** @var int<1, max> */
+const LZ4_CLEVEL_MIN = 2;
+
+/** @var int<1, max> */
+const LZ4_CLEVEL_MAX = 12;
+
+/** @var int<1, max> */
+const LZ4_VERSION_NUMBER = 11000;
+
+/** @var non-empty-string */
+const LZ4_VERSION_TEXT = '1.10.0';
+
+const LZ4_CHECKSUM_FRAME = 1;
+
+const LZ4_CHECKSUM_BLOCK = 2;
+
+const LZ4_BLOCK_SIZE_64KB = 4;
+
+const LZ4_BLOCK_SIZE_256KB = 5;
+
+const LZ4_BLOCK_SIZE_1MB = 6;
+
+const LZ4_BLOCK_SIZE_4MB = 7;
+
+/** @psalm-pure */
+function lz4_compress(string $data, int $level = 0, ?string $extra = null): string|false {}
+
+/** @psalm-pure */
+function lz4_uncompress(string $data, int $maxsize = -1, int $offset = 0): string|false {}
+
+/** @psalm-pure */
+function lz4_compress_raw(string $data, int $level = 0): string|false {}
+
+/** @psalm-pure */
+function lz4_uncompress_raw(string $data, int $maxsize): string|false {}
+
+/** @psalm-pure */
+function lz4_compress_frame(string $data, int $level = 0, int $max_block_size = 0, int $checksums = 0): string|false {}
+
+/** @psalm-pure */
+function lz4_uncompress_frame(string $data): string|false {}
