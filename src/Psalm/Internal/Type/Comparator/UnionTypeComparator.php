@@ -743,26 +743,16 @@ final class UnionTypeComparator
             $merged->type_coerced_from_mixed = true;
         }
 
-        $merged->is_part_of_mixed_with_offset = self::isPartOfMixedWithOffset($input_type, $input_type_part);
+        // a mixed whose offset is checked may be an array: where one fits, the object it may be too is as little known
+        if ($input_type_part instanceof TNamedObject
+            && $input_type_part->from_checked_offset
+            && isset($input_type->getAtomicTypes()['array'])
+        ) {
+            $merged->type_coerced = true;
+            $merged->type_coerced_from_mixed = true;
+        }
 
         return $merged;
-    }
-
-    /**
-     * Whether the part is the array or the object that a mixed value may be once one of its offsets is checked
-     *
-     * @psalm-pure
-     */
-    private static function isPartOfMixedWithOffset(Union $input_type, Atomic $part): bool
-    {
-        $input_parts = $input_type->getAtomicTypes();
-        $array = $input_parts['array'] ?? null;
-        $object = $input_parts['ArrayAccess'] ?? null;
-
-        return $array !== null
-            && $object instanceof TNamedObject
-            && $object->from_checked_offset
-            && ($part === $array || $part === $object);
     }
 
     /**
@@ -870,24 +860,6 @@ final class UnionTypeComparator
      */
     private static function recordFailedParts(TypeComparisonResult $union_comparison_result, array $failed_parts): void
     {
-        $failed_parts_of_mixed = array_filter(
-            $failed_parts,
-            static fn(TypeComparisonResult $part): bool => $part->is_part_of_mixed_with_offset,
-        );
-
-        // the array or the object fits: the value is as little known as the mixed it was
-        if (count($failed_parts_of_mixed) === 1
-            || array_any(
-                $failed_parts_of_mixed,
-                static fn(TypeComparisonResult $part): bool => $part->type_coerced === true,
-            )
-        ) {
-            foreach ($failed_parts_of_mixed as $failed_part) {
-                $failed_part->type_coerced = true;
-                $failed_part->type_coerced_from_mixed = true;
-            }
-        }
-
         $all_coerced = true;
         $any_to_string_cast = false;
         $all_coerced_from_mixed = true;
