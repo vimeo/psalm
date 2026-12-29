@@ -3209,26 +3209,15 @@ final class ReturnTypeTest extends TestCase
 
                     /** @param mixed $value */
                     function iterate($value): iterable {
-                        return isset($value["a"]) && $value["a"] === 1 ? $value : [];
-                    }
-
-                    /** @param mixed $value */
-                    function getObject($value): object {
-                        return isset($value["a"]) && $value["a"] === 1 ? $value : new stdClass();
-                    }
-
-                    /** @param mixed $value */
-                    function getArrayObject($value): ArrayObject {
                         switch (true) {
                             case isset($value["a"]) && $value["a"] === 1:
                                 return $value;
                         }
 
-                        return new ArrayObject();
+                        return [];
                     }',
                 'assertions' => [],
                 'ignored_issues' => [
-                    'MissingTypeArguments',
                     'MixedArgumentTypeCoercion',
                     'MixedArrayAccess',
                     'MixedAssignment',
@@ -4654,6 +4643,20 @@ final class ReturnTypeTest extends TestCase
                         }
 
                         return [];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MissingTypeArguments'],
+            ],
+            'mixedValueWithACheckedKeyOrAnArrayIsNotTheDeclaredObject' => [
+                'code' => '<?php
+                    /** @param mixed $value */
+                    function f($value, bool $b): ArrayObject {
+                        /** @psalm-suppress MixedArrayAccess */
+                        if (isset($value["a"]) && $value["a"] === "x") {
+                            return $b ? $value : [1];
+                        }
+
+                        return new ArrayObject();
                     }',
                 'error_message' => 'InvalidReturnStatement',
                 'error_levels' => ['MissingTypeArguments'],
