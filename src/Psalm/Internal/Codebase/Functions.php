@@ -147,7 +147,7 @@ final class Functions
             return $checked_file_storage->functions[$function_id];
         }
 
-        [$included_function, $declaring_file_path] = IncludedBodies::ask(
+        [$declared_function, $may_be_native] = IncludedBodies::ask(
             'function ' . $function_id . ' of ' . $checked_file_path,
             $statements_analyzer?->getFileAnalyzer(),
             function (?FileAnalyzer $includer) use ($function_id, $root_file_path, $checked_file_storage): array {
@@ -155,34 +155,32 @@ final class Functions
                     $includer?->getRootFilePath() ?? (string) $root_file_path,
                 );
 
+                if (isset($root_file_storage->functions[$function_id])) {
+                    return [$root_file_storage->functions[$function_id], false, false];
+                }
+
+                // the root file may not know what a file it includes through a path only analysis tells declares
+                $declaring_file_path = $root_file_storage->declaring_function_ids[$function_id]
+                    ?? $checked_file_storage->declaring_function_ids[$function_id]
+                    ?? null;
+
+                // PHP skips a polyfill in an included file, but only when the analysed version has the function
+                $may_be_native = $declaring_file_path === null || InternalCallMapHandler::inCallMap($function_id);
+
                 return [
-                    $root_file_storage->functions[$function_id] ?? null,
-                    // the root file may not know what a file it includes through a path only analysis tells declares
-                    $root_file_storage->declaring_function_ids[$function_id]
-                        ?? $checked_file_storage->declaring_function_ids[$function_id]
-                        ?? null,
+                    $declaring_file_path === null
+                        ? null
+                        : $this->file_storage_provider->get($declaring_file_path)->functions[$function_id] ?? null,
+                    $may_be_native,
                     // only to compare: the body itself may register the function
-                    $this->reflection->hasFunction($function_id),
+                    $may_be_native && $this->reflection->hasFunction($function_id),
                 ];
             },
         );
 
-        if ($included_function !== null) {
-            return $included_function;
-        }
-
-        // PHP skips a polyfill in an included file, but only when the analysed version has the function
-        if ($this->reflection->hasFunction($function_id)
-            && ($declaring_file_path === null || InternalCallMapHandler::inCallMap($function_id))
-        ) {
-            return $this->reflection->getFunctionStorage($function_id);
-        }
-
-        if ($declaring_file_path === null) {
-            return null;
-        }
-
-        return $this->file_storage_provider->get($declaring_file_path)->functions[$function_id] ?? null;
+        return $may_be_native && $this->reflection->hasFunction($function_id)
+            ? $this->reflection->getFunctionStorage($function_id)
+            : $declared_function;
     }
 
     /**

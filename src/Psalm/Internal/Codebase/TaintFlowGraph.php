@@ -2822,7 +2822,11 @@ final class TaintFlowGraph extends DataFlowGraph
             foreach ($paths as $to_id => $path) {
                 $known = $other->forward_edges[$from_id][$to_id] ?? null;
 
-                if ($known !== null && $known->type !== $path->type) {
+                if ($known !== null
+                    && $known->type !== $path->type
+                    // both give all of the value
+                    && array_diff([$known->type, $path->type], ['=', 'param-out']) !== []
+                ) {
                     // see mergePath()
                     $variant_id = $from_id . ' via ' . $path->type;
                     $known = isset($other->forward_edges[$variant_id][$to_id])

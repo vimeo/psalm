@@ -100,6 +100,18 @@ final class TaintFlowGraphTest extends TestCase
         ];
     }
 
+    public function testPathsGivingAllOfTheValueAreTheSame(): void
+    {
+        $known_graph = self::getGraph(TaintKind::INPUT_HTML, TaintKind::INPUT_HTML, 0);
+        $from = DataFlowNode::getForGlobalVariable('from');
+        $to = DataFlowNode::getForGlobalVariable('to');
+        $known_graph->addPath($from, $to, 'param-out');
+        $graph = new TaintFlowGraph();
+        $graph->addPath($from, $to, '=');
+
+        $this->assertNull($graph->findUnknownIn($known_graph));
+    }
+
     private static function getGraph(int $source_taints, int $sink_taints, int $removed_taints): TaintFlowGraph
     {
         $graph = new TaintFlowGraph();
