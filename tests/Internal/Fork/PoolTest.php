@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Tests\Internal\Fork;
 
 use Amp\DeferredFuture;
+use Amp\Parallel\Worker\Task;
 use Amp\Parallel\Worker\TaskFailureException;
 use Amp\Parallel\Worker\TaskFailureThrowable;
 use Amp\TimeoutCancellation;
+use Closure;
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use Psalm\Internal\Fork\Pool;
@@ -18,7 +21,9 @@ use Psalm\Tests\TestConfig;
 use Revolt\EventLoop;
 use Revolt\EventLoop\Driver\StreamSelectDriver;
 use RuntimeException;
+use Throwable;
 
+use function Amp\Future\await;
 use function Amp\async;
 use function Amp\delay;
 use function array_fill;
@@ -33,6 +38,7 @@ use function gc_collect_cycles;
 use function getmypid;
 use function glob;
 use function mkdir;
+use function pcntl_waitpid;
 use function posix_kill;
 use function random_bytes;
 use function rmdir;
@@ -48,6 +54,7 @@ use function touch;
 use function unlink;
 
 use const PHP_EOL;
+use const SIGKILL;
 use const STREAM_IPPROTO_IP;
 use const STREAM_PF_UNIX;
 use const STREAM_SOCK_STREAM;
@@ -467,6 +474,140 @@ final class PoolTest extends TestCase
         unset($e);
         gc_collect_cycles();
         EventLoop::run();
+    }
+
+    /**
+     * The first worker works until the second one is gone: if that one closes its connection on the way, the parent
+     * sees it closed first.
+     */
+    #[DataProvider('provideDeaths')]
+    #[RunInSeparateProcess]
+    public function testAWorkerThatDiesLeavesTheConnectionsOfTheOthersOpen(string $death): void
+    {
+        $dir = $this->createTempDir();
+
+        $crash = $this->catchCrash(["outlive:$dir", "$death:$dir"]);
+
+        $this->assertSame("$death:$dir", $crash->path);
+        $this->assertStringContainsString('The worker process died', $crash->getMessage());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideDeaths(): iterable
+    {
+        yield 'exit' => ['exit'];
+        yield 'out of memory' => ['fatal'];
+        yield 'signal' => ['signal'];
+    }
+
+    #[RunInSeparateProcess]
+    public function testTwoWorkersThatDieTogetherAreReportedAsOneOfTheirFiles(): void
+    {
+        $dirs = [$this->createTempDir(), $this->createTempDir()];
+        $files = ["exit:$dirs[0]", "exit:$dirs[1]"];
+
+        $this->assertContains($this->catchCrash($files)->path, $files);
+    }
+
+    #[DataProvider('provideWhetherAFileIsLeft')]
+    #[RunInSeparateProcess]
+    public function testAWorkerThatDiesBetweenTwoTasksIsNotReportedAsACrashOnAFile(bool $file_left): void
+    {
+        $dir = $this->createTempDir();
+        $files = ["hold:$dir", "next:$dir"];
+
+        $crash = $this->catchCrash(
+            $file_left ? [...$files, "next:$dir", "next:$dir"] : $files,
+            static function (string $action) use ($dir): void {
+                if ($action === 'hold') {
+                    $pid = (int) file_get_contents($dir . '/pid');
+                    posix_kill($pid, SIGKILL);
+                    pcntl_waitpid($pid, $_);
+                }
+            },
+            new ReportPidTask(),
+        );
+
+        $this->assertNull($crash->path);
+        $this->assertStringStartsWith(
+            'Psalm crashed' . PHP_EOL
+                . 'A worker process died while it was on no file: out of memory, a segfault or a signal.' . PHP_EOL
+                . "The last file it finished is hold:$dir" . PHP_EOL,
+            $crash->getMessage(),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function provideWhetherAFileIsLeft(): iterable
+    {
+        yield 'before another file' => [true];
+        yield 'before its final task' => [false];
+    }
+
+    #[RunInSeparateProcess]
+    public function testAWorkerThatDiesInItsFinalTaskIsNotReportedAsACrashOnAFile(): void
+    {
+        $crash = $this->catchCrash(['a', 'b'], null, new ThrowOnBoomTask('die'), ThrowOnBoomTask::class);
+
+        $this->assertNull($crash->path);
+        $this->assertMatchesRegularExpression('~\RThe last file it finished is [ab]\R~', $crash->getMessage());
+    }
+
+    #[RunInSeparateProcess]
+    public function testAWorkerThatDiesBeforeItsFirstFileIsNotReportedAsACrashOnAFile(): void
+    {
+        $pool = new Pool(2, 1000.0, new VoidProgress());
+
+        try {
+            await($pool->runAll(new ThrowOnBoomTask('die')));
+            $this->fail('The lost worker should have been reported');
+        } catch (TaskCrashedException $e) {
+            $this->assertNull($e->path);
+            $this->assertStringStartsWith(
+                'Psalm crashed' . PHP_EOL . 'A worker process died while it was on no file: ',
+                $e->getMessage(),
+            );
+            $this->assertStringNotContainsString('The last file', $e->getMessage());
+        }
+    }
+
+    /**
+     * @param list<string> $files
+     * @param ?Closure(string): void $task_done_closure
+     * @param ?Task<string|WorkerResult, void, void> $final_task
+     * @param class-string<Task<string, void, void>> $task
+     */
+    private function catchCrash(
+        array $files,
+        ?Closure $task_done_closure = null,
+        ?Task $final_task = null,
+        string $task = DieTask::class,
+    ): TaskCrashedException {
+        new TestConfig();
+        $pool = new Pool(2, 1000.0, new VoidProgress());
+
+        try {
+            $pool->run(
+                $files,
+                $task,
+                $task_done_closure,
+                final_task: $final_task,
+                consume: $final_task === null ? null : static function (): void {
+                },
+            );
+        } catch (Throwable $e) {
+            $this->assertInstanceOf(TaskCrashedException::class, $e, $e::class . ': ' . $e->getMessage());
+
+            return $e;
+        }
+
+        $this->fail('The lost worker should have been reported');
     }
 
     private function createTempDir(): string

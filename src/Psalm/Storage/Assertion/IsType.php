@@ -28,7 +28,7 @@ final class IsType extends Assertion
     }
 
     #[Override]
-    public function getNegation(): Assertion
+    public function getNegation(): IsNotType
     {
         return new IsNotType($this->type, $this->comparand);
     }
@@ -63,11 +63,8 @@ final class IsType extends Assertion
         return $this->type;
     }
 
-    /**
-     * @return static
-     */
     #[Override]
-    public function setAtomicType(Atomic $type): self
+    public function setAtomicType(Atomic $type): static
     {
         return new static($type, $this->comparand);
     }
