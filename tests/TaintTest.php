@@ -25834,6 +25834,21 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintTheKeyOfAnItemBoundByReferenceInASwitchCreatingTheArray' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                /** @psalm-suppress UnsupportedReferenceUsage */
+                                $r = &$created[trim((string) $_GET["k"])];
+                                $r = 1;
+                                break;
+                        }
+
+                        echo json_encode($created ?? []);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintTheKeyOfANestedItemBoundByReference' => [
                 'code' => '<?php
                     /** @param array{group: array<string, list<int>>} $a */
