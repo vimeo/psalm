@@ -166,6 +166,7 @@ final class SwitchCaseAnalyzer
 
         $case_equality_expr = null;
         $vars_before_cond = $case_context->vars_in_scope;
+        $context_before_cond = clone $case_context;
 
         // a call is compared through a temporary variable holding its value
         $switch_condition = $switch_var_id !== null && str_starts_with($switch_var_id, '$__tmp_switch__')
@@ -302,6 +303,8 @@ final class SwitchCaseAnalyzer
                 $switch_var_id,
                 $case_context,
                 $switch_scope,
+                $context_before_cond,
+                $entry_formula,
             );
         }
 
@@ -1543,6 +1546,7 @@ final class SwitchCaseAnalyzer
 
     /**
      * @param array<PhpParser\Node\Stmt> $case_stmts starting with the statements the earlier cases fall through
+     * @param list<Clause> $entry_formula
      * @return array<PhpParser\Node\Stmt>
      */
     private static function simplifyFallThroughIf(
@@ -1554,14 +1558,25 @@ final class SwitchCaseAnalyzer
         ?string $switch_var_id,
         Context $case_context,
         SwitchScope $switch_scope,
+        Context $context_before_cond,
+        array $entry_formula,
     ): array {
         if (AssertionFinder::isBoolLiteral($switch_condition, true)) {
             // `||` and `elseif` don't give the variables their conditions assign the same types
-            if ($fall_through_if->stmts === [] && $switch_scope->cond_vars_in_scope === []) {
-                self::splitFallThroughCondition($fall_through_if);
+            if ($fall_through_if->stmts !== [] || $switch_scope->cond_vars_in_scope !== []) {
+                return $case_stmts;
             }
 
-            return $case_stmts;
+            self::splitFallThroughCondition($fall_through_if);
+            self::analyzeSplitFallThroughIf(
+                $statements_analyzer,
+                $fall_through_if,
+                $case_context,
+                $context_before_cond,
+                $entry_formula,
+            );
+
+            return array_slice($case_stmts, 1);
         }
 
         if ($switch_condition instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
@@ -1602,6 +1617,27 @@ final class SwitchCaseAnalyzer
                 => new VirtualElseIf($condition, [], $condition->getAttributes()),
             array_reverse($conditions),
         );
+    }
+
+    /**
+     * The context of the case knows that one of the conditions of the group is true: this narrows what the body gets,
+     * but makes a part of a condition redundant where the others can't be true. The conditions are checked without it.
+     *
+     * @param list<Clause> $entry_formula
+     */
+    private static function analyzeSplitFallThroughIf(
+        StatementsAnalyzer $statements_analyzer,
+        VirtualIf $fall_through_if,
+        Context $case_context,
+        Context $context_before_cond,
+        array $entry_formula,
+    ): void {
+        $context_before_cond->clauses = $entry_formula;
+        $statements_analyzer->analyze([$fall_through_if], $context_before_cond);
+
+        $edits_before = IssueBuffer::startDiscardedRecording();
+        $statements_analyzer->analyze([$fall_through_if], $case_context);
+        IssueBuffer::stopDiscardedRecording($edits_before);
     }
 
     /**
