@@ -888,6 +888,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         if ($function_call_info->function_storage) {
             GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $function_call_info->function_storage);
+        } elseif ($context->bound_globals !== []
+            && in_array($function_call_info->function_id, ['xml_parse', 'xml_parse_into_struct'], true)
+        ) {
+            // they run the handlers set on the parser, by any other code
+            GlobalAnalyzer::forgetBoundGlobals($statements_analyzer, $context);
         }
 
         if ($is_assert && $other_callees_type === null && isset($stmt->getArgs()[0])) {

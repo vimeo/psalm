@@ -460,10 +460,10 @@ final class GlobalAnalyzer
     }
 
     /**
-     * While a generator or a fiber is suspended, the rest of the program runs and may write the globals bound in this
-     * scope: they hold what they held or the type this scope declares for them again.
+     * What the globals bound in this scope hold once code that is not known has run, as the rest of the program does
+     * while a generator or a fiber is suspended: what they held or the type this scope declares for them.
      */
-    public static function forgetGlobalsWhileSuspended(
+    public static function forgetBoundGlobals(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
     ): void {
