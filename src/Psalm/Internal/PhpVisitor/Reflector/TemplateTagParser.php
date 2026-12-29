@@ -10,6 +10,7 @@ use Psalm\Exception\IncorrectDocblockException;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
+use Psalm\Internal\Scanner\TemplateTag;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Storage\TemplateVariance;
 
@@ -44,18 +45,12 @@ final class TemplateTagParser
 
     /**
      * The templates of the docblock in order of first declaration in any form, each from its preferred form
-     * (`@psalm-`, then `@phpstan-`, then the plain tag), as `[name, modifier, upper bound, variance, offset of the
-     * first declaration in the docblock]`, their defaults and their lower bounds. An invalid bound comes with what
-     * follows it, for the scanner to report.
+     * (`@psalm-`, then `@phpstan-`, then the plain tag). An invalid bound comes with what follows it, for the scanner
+     * to report.
      *
      * @param array<string, TemplateVariance> $tags the tags to read, and the variance of their templates
-     * @param array<string, array<string, array{string, ?string, ?string, TemplateVariance, int}>> $templates
-     *     the purity templates already read, by name and form
-     * @return array{
-     *     list<array{string, ?string, ?string, TemplateVariance, int}>,
-     *     array<string, array{type: string, line_number: int}>,
-     *     array<string, array{type: string, line_number: int}>
-     * }
+     * @param array<string, array<string, TemplateTag>> $templates the purity templates already read, by name and form
+     * @return list<TemplateTag>
      * @throws IncorrectDocblockException
      * @psalm-capabilities read-props
      */
@@ -65,9 +60,6 @@ final class TemplateTagParser
         array $tags,
         array $templates,
     ): array {
-        // the lower bound, the default and the offset of the tag of each declaration, by name and form
-        $clauses = [];
-
         foreach ($tags as $tag => $variance) {
             foreach ($parsed_docblock->combined_tags[$tag] ?? [] as $offset => $template_line) {
                 [$name, $bound, $lower_bound, $default] = self::parse($template_line, $tag);
@@ -79,18 +71,23 @@ final class TemplateTagParser
                     $source_prefix = 'phpstan';
                 }
 
-                $docblock_offset = $offset - $comment->getStartFilePos();
-                $templates[$name][$source_prefix]
-                    = [$name, $bound === null ? null : 'of', $bound, $variance, $docblock_offset];
-                $clauses[$name][$source_prefix] = [$lower_bound, $default, $offset];
+                $templates[$name][$source_prefix] = new TemplateTag(
+                    $name,
+                    $bound,
+                    $lower_bound,
+                    $default,
+                    $variance,
+                    $offset - $comment->getStartFilePos(),
+                    DocblockParser::getTagLineNumber($comment, $offset),
+                );
             }
         }
 
         $declared_at = [];
 
-        foreach ($templates as $name => $entries) {
-            foreach ($entries as $entry) {
-                $declared_at[$name] = min($declared_at[$name] ?? $entry[4], $entry[4]);
+        foreach ($templates as $name => $forms) {
+            foreach ($forms as $template) {
+                $declared_at[$name] = min($declared_at[$name] ?? $template->offset, $template->offset);
             }
         }
 
@@ -98,35 +95,18 @@ final class TemplateTagParser
         asort($declared_at);
 
         $chosen_templates = [];
-        $chosen_defaults = [];
-        $chosen_lower_bounds = [];
 
-        foreach ($declared_at as $name => $offset) {
+        foreach ($declared_at as $name => $_) {
             foreach (['psalm', 'phpstan', 'none'] as $source_prefix) {
                 if (isset($templates[$name][$source_prefix])) {
-                    [$template_name, $modifier, $bound, $variance] = $templates[$name][$source_prefix];
-                    $chosen_templates[] = [$template_name, $modifier, $bound, $variance, $offset];
-
-                    [$lower_bound, $default, $tag_offset] = $clauses[$name][$source_prefix] ?? [null, null, 0];
-
-                    if ($lower_bound !== null || $default !== null) {
-                        $line_number = DocblockParser::getTagLineNumber($comment, $tag_offset);
-
-                        if ($lower_bound !== null) {
-                            $chosen_lower_bounds[$name] = ['type' => $lower_bound, 'line_number' => $line_number];
-                        }
-
-                        if ($default !== null) {
-                            $chosen_defaults[$name] = ['type' => $default, 'line_number' => $line_number];
-                        }
-                    }
+                    $chosen_templates[] = $templates[$name][$source_prefix];
 
                     break;
                 }
             }
         }
 
-        return [$chosen_templates, $chosen_defaults, $chosen_lower_bounds];
+        return $chosen_templates;
     }
 
     /**
