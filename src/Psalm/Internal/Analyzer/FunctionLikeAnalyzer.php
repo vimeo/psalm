@@ -366,6 +366,78 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Puts the constants of the file scope in the one of the body: while it is recorded, only those it names, and the
+     * file including it is asked for another one when the body reads it (`constant($name)`)
+     */
+    private function addConstantsOfFile(Context $context, ?Context $global_context): void
+    {
+        $names = IncludedBodies::isRecording() ? self::getNamesOfConstants($this->function) : null;
+        $body_id = $this->getFilePath() . ':' . $this->function->getStartFilePos();
+
+        $constants = IncludedBodies::ask(
+            'constants of ' . $body_id,
+            $global_context,
+            static fn(?Context $includer): array => $names === null
+                ? $includer->constants ?? []
+                : array_filter(
+                    $includer->constants ?? [],
+                    static fn(string $name): bool => self::isNamed($name, $names),
+                    ARRAY_FILTER_USE_KEY,
+                ),
+        );
+
+        foreach ($constants as $const_name => $type) {
+            if (!$context->hasVariable($const_name)) {
+                $context->vars_in_scope[$const_name] = $type;
+            }
+        }
+
+        if ($names !== null) {
+            // a method followed with the scope of its caller finds what its caller does
+            $context->unexpected_constants ??= static fn(string $const_name): ?Union
+                => self::isNamed($const_name, $names)
+                    ? null
+                    : IncludedBodies::ask(
+                        'constant ' . $const_name . ' of the file scope',
+                        $global_context,
+                        static fn(?Context $includer): ?Union => $includer->constants[$const_name] ?? null,
+                    );
+        }
+    }
+
+    /**
+     * @param array<string, true> $names without their namespaces
+     * @psalm-pure
+     */
+    private static function isNamed(string $const_name, array $names): bool
+    {
+        return isset($names[substr($const_name, (int) strrpos('\\' . $const_name, '\\'))]);
+    }
+
+    /**
+     * The names, without their namespaces, of the constants the function-like fetches or may give to define() or
+     * constant(), null if the code it includes may fetch others
+     *
+     * @return ?array<string, true>
+     */
+    private static function getNamesOfConstants(PhpParser\Node\FunctionLike $function): ?array
+    {
+        $names = [];
+
+        foreach ((new NodeFinder())->find($function, static fn(): bool => true) as $node) {
+            if ($node instanceof PhpParser\Node\Expr\ConstFetch) {
+                $names[$node->name->getLast()] = true;
+            } elseif ($node instanceof PhpParser\Node\Scalar\String_) {
+                $names[substr($node->value, (int) strrpos('\\' . $node->value, '\\'))] = true;
+            } elseif ($node instanceof PhpParser\Node\Expr\Include_ || $node instanceof PhpParser\Node\Expr\Eval_) {
+                return null;
+            }
+        }
+
+        return $names;
+    }
+
+    /**
      * @param bool          $add_mutations  whether or not to add mutations to this method
      * @param array<string, Union> $byref_vars
      * @param-out array<string, Union> $byref_vars
@@ -402,13 +474,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $function_stmts[0]->setAttributes($function_stmts[0]->expr->getAttributes());
         }
 
-        if ($global_context) {
-            foreach ($global_context->constants as $const_name => $var_type) {
-                if (!$context->hasVariable($const_name)) {
-                    $context->vars_in_scope[$const_name] = $var_type;
-                }
-            }
-        }
+        $this->addConstantsOfFile($context, $global_context);
 
         $codebase = $this->codebase;
         $project_analyzer = $this->getProjectAnalyzer();

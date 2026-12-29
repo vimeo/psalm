@@ -397,14 +397,18 @@ final class AttributesAnalyzer
 
                 $flags = $first_arg_type->getSingleIntLiteral()->value;
 
-                // the stub declares the targets of the latest PHP: #[\Override] reached class constants in 8.6
-                // (RFC override_constants)
-                if ($lc_attribute_name === 'override'
-                    && $attribute_class_storage->user_defined === false
-                    && StatementsProvider::getPhpVersionIdOfFile($source->getCodebase(), $source->getFilePath())
-                        < 8_06_00
-                ) {
-                    $flags &= ~GlobalAttribute::TARGET_CLASS_CONSTANT;
+                // The stub declares the targets of the latest PHP version.
+                if ($lc_attribute_name === 'override' && !$attribute_class_storage->user_defined) {
+                    $php_version = StatementsProvider::getPhpVersionIdOfFile(
+                        $source->getCodebase(),
+                        $source->getFilePath(),
+                    );
+                    if ($php_version < 8_06_00) {
+                        $flags &= ~GlobalAttribute::TARGET_CLASS_CONSTANT;
+                    }
+                    if ($php_version < 8_05_00) {
+                        $flags &= ~GlobalAttribute::TARGET_PROPERTY;
+                    }
                 }
 
                 return $flags;

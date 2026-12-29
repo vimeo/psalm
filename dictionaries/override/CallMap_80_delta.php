@@ -25353,6 +25353,88 @@ return array (
         'name=' => 'null|string',
       ),
     ),
+    'pdo::pgsqlcopyfromarray' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'table_name' => 'string',
+        'rows' => 'array<array-key, mixed>',
+        'delimiter=' => 'string',
+        'null_as=' => 'string',
+        'fields=' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'tableName' => 'string',
+        'rows' => 'array<array-key, mixed>',
+        'separator=' => 'string',
+        'nullAs=' => 'string',
+        'fields=' => 'null|string',
+      ),
+    ),
+    'pdo::pgsqlcopyfromfile' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'table_name' => 'string',
+        'filename' => 'string',
+        'delimiter=' => 'string',
+        'null_as=' => 'string',
+        'fields=' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'tableName' => 'string',
+        'filename' => 'string',
+        'separator=' => 'string',
+        'nullAs=' => 'string',
+        'fields=' => 'null|string',
+      ),
+    ),
+    'pdo::pgsqlcopytoarray' => 
+    array (
+      'old' => 
+      array (
+        0 => 'array<array-key, mixed>|false',
+        'table_name' => 'string',
+        'delimiter=' => 'string',
+        'null_as=' => 'string',
+        'fields=' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'array<array-key, mixed>|false',
+        'tableName' => 'string',
+        'separator=' => 'string',
+        'nullAs=' => 'string',
+        'fields=' => 'null|string',
+      ),
+    ),
+    'pdo::pgsqlcopytofile' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'table_name' => 'string',
+        'filename' => 'string',
+        'delimiter=' => 'string',
+        'null_as=' => 'string',
+        'fields=' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'tableName' => 'string',
+        'filename' => 'string',
+        'separator=' => 'string',
+        'nullAs=' => 'string',
+        'fields=' => 'null|string',
+      ),
+    ),
     'pdo::prepare' => 
     array (
       'old' => 
