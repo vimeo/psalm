@@ -29,6 +29,7 @@ use Psalm\Internal\PhpVisitor\AssignmentMapVisitor;
 use Psalm\Internal\PhpVisitor\NodeCleanerVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\LoopScope;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LoopTypeWidener;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\DetailsMissingFromIdCollector;
@@ -1327,11 +1328,17 @@ final class LoopAnalyzer
         // what the loop assigns, a foreach key or value included, is possibly assigned after it
         $loop_parent_context->possibly_assigned_var_ids += $continue_context->possibly_assigned_var_ids;
 
-        // what is assigned before a `continue` isn't in the context of the end of the body
+        // what is assigned before a `continue` isn't in the context of the end of the body: a variable that is only
+        // narrowed there has a part of its type and no other data flow
+        $written_var_ids = $assignment_mapper->getWrittenVarIds();
         foreach ($loop_scope->vars_at_continues ?? [] as $var_id => $type) {
-            if (isset($loop_context->vars_in_scope[$var_id])
-                && isset($assignment_mapper->getWrittenVarIds()[$var_id])
-                && !$type->equals($loop_context->vars_in_scope[$var_id])
+            $type_before = $loop_context->vars_in_scope[$var_id] ?? null;
+
+            if ($type_before !== null
+                && isset($written_var_ids[$var_id])
+                && ($type->possibly_undefined !== $type_before->possibly_undefined
+                    || array_diff_key($type->parent_nodes, $type_before->parent_nodes) !== []
+                    || !UnionTypeComparator::isContainedBy($statements_analyzer->codebase, $type, $type_before))
             ) {
                 $loop_parent_context->possibly_assigned_var_ids[$var_id] = true;
             }
