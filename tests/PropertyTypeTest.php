@@ -3013,6 +3013,24 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DynamicPropertyAssignment'],
             ],
+            'privatePropertyThatATraitMayHaveInitializedUnderAnUnknownName' => [
+                'code' => '<?php
+                    trait Fills {
+                        public function __construct(string $key) {
+                            $this->$key = "a";
+                            echo $this->name;
+                            $this->name = "b";
+                        }
+                    }
+
+                    final class A {
+                        use Fills;
+
+                        private string $name;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DynamicPropertyAssignment'],
+            ],
             'propertyThatAnAssignmentUnderOneOfSeveralNamesMayHaveInitialized' => [
                 'code' => '<?php
                     final class A {
