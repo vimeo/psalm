@@ -563,6 +563,7 @@ final class TemplateInferredTypeReplacer
 
         $is_mixed = false;
         $from_array_key = false;
+        $has_never_from_docblock = false;
         $recursive_bounds = [];
 
         $inferred_lower_bounds = $template_result->getLowerBounds();
@@ -594,6 +595,7 @@ final class TemplateInferredTypeReplacer
                 } elseif ($template_type) {
                     $should_set = false;
                     $from_array_key = $from_array_key || $template_type->from_array_key;
+                    $has_never_from_docblock = $has_never_from_docblock || self::isNeverFromDocblock($template_type);
 
                     foreach ($template_type->getAtomicTypes() as $template_type_part) {
                         if ($template_type_part::class === TMixed::class) {
@@ -604,17 +606,6 @@ final class TemplateInferredTypeReplacer
                     }
                 } else {
                     $atomic_type = self::readBoundInPosition($atomic_type, $template_result, $codebase);
-                }
-            } elseif ($atomic_type instanceof TTemplateParamClass) {
-                $class_template_types = self::replaceTemplateParamClass(
-                    $codebase,
-                    $atomic_type,
-                    $inferred_lower_bounds,
-                );
-
-                if ($class_template_types !== []) {
-                    $should_set = false;
-                    $new_types = [...$new_types, ...$class_template_types];
                 }
             } elseif ($atomic_type instanceof TTemplateIndexedAccess) {
                 /** @psalm-suppress ImpureMethodCall reads codebase storage */
@@ -634,15 +625,20 @@ final class TemplateInferredTypeReplacer
                 } elseif (!$should_set) {
                     $new_types[] = new TMixed();
                 }
-            } elseif ($atomic_type instanceof TTemplateKeyOf
+            } elseif ($atomic_type instanceof TTemplateParamClass
+                || $atomic_type instanceof TTemplateKeyOf
                 || $atomic_type instanceof TTemplateValueOf
                 || $atomic_type instanceof TTemplatePropertiesOf
             ) {
-                $operator_types = self::replaceTemplateOperator($codebase, $atomic_type, $inferred_lower_bounds);
+                $types_of_bound = $atomic_type instanceof TTemplateParamClass
+                    ? self::replaceTemplateParamClass($codebase, $atomic_type, $inferred_lower_bounds)
+                    : self::replaceTemplateOperator($codebase, $atomic_type, $inferred_lower_bounds);
 
-                if ($operator_types !== []) {
+                if ($types_of_bound !== []) {
                     $should_set = false;
-                    $new_types = [...$new_types, ...$operator_types];
+                    // these are only never for a value only a docblock excludes
+                    $has_never_from_docblock = $has_never_from_docblock || $types_of_bound[0] instanceof TNever;
+                    $new_types = [...$new_types, ...$types_of_bound];
                 }
             } elseif ($atomic_type instanceof TIntersection) {
                 $atomic_type = $atomic_type->setTypes(array_map(
@@ -662,6 +658,7 @@ final class TemplateInferredTypeReplacer
 
                 $should_set = false;
                 $from_array_key = $from_array_key || $conditional_type->from_array_key;
+                $has_never_from_docblock = $has_never_from_docblock || self::isNeverFromDocblock($conditional_type);
                 $new_types = [...$new_types, ...array_values($conditional_type->getAtomicTypes())];
             }
 
@@ -675,7 +672,30 @@ final class TemplateInferredTypeReplacer
         return $recursive_bounds !== []
             ? self::combineWithRecursiveBounds($recursive_bounds, $replaced_types, $codebase)
                 ->setPossiblyUndefined($union->possibly_undefined)
-            : self::combineReplacedTypes($union, $replaced_types, $from_array_key, $codebase);
+            : self::markNever(
+                self::combineReplacedTypes($union, $replaced_types, $from_array_key, $codebase),
+                $has_never_from_docblock,
+            );
+    }
+
+    /**
+     * Whether only a docblock says that no value is of the type
+     *
+     * @psalm-pure
+     */
+    private static function isNeverFromDocblock(Union $type): bool
+    {
+        return $type->isNever() && $type->kind_from_docblock;
+    }
+
+    /**
+     * $type, which only a docblock says has no value if it is never and $from_docblock is true
+     *
+     * @psalm-pure
+     */
+    private static function markNever(Union $type, bool $from_docblock): Union
+    {
+        return $from_docblock && $type->isNever() ? $type->setProperties(['kind_from_docblock' => true]) : $type;
     }
 
     /**
@@ -1349,6 +1369,11 @@ final class TemplateInferredTypeReplacer
         TTemplateKeyOf|TTemplateValueOf $atomic_type,
         Union $template_type,
     ): ?Atomic {
+        // a value only a docblock excludes has no key nor value
+        if (self::isNeverFromDocblock($template_type)) {
+            return new TNever(true);
+        }
+
         // the template stands for a template of a callable type: `key-of<T>` with `T` of a callable type opened or
         // renamed, which is the template under its bound
         $template = $template_type->isSingleAtomic() ? $template_type->getSingleAtomic() : null;
@@ -1548,6 +1573,7 @@ final class TemplateInferredTypeReplacer
 
         $matching_if_types = [];
         $matching_else_types = [];
+        $is_never_from_docblock = self::isNeverFromDocblock($template_type);
         $has_overlapping_candidate = false;
 
         $l = $template_type->getAtomicTypes();
@@ -1563,7 +1589,10 @@ final class TemplateInferredTypeReplacer
             )) {
                 $matching_if_types[] = $candidate_atomic_type;
 
-                if ($atomic_type->is_condition_widened) {
+                // a value only a docblock excludes may be of the condition or not
+                if ($atomic_type->is_condition_widened
+                    || ($is_never_from_docblock && !$conditional_type->isNever())
+                ) {
                     $matching_else_types[] = $candidate_atomic_type;
                 }
 
@@ -1631,9 +1660,11 @@ final class TemplateInferredTypeReplacer
         }
 
         // combined: a candidate and a part of another one, as array and callable-array, can share a key
-        $if_candidate_type = $matching_if_types !== [] ? TypeCombiner::combine($matching_if_types, $codebase) : null;
+        $if_candidate_type = $matching_if_types !== []
+            ? self::markNever(TypeCombiner::combine($matching_if_types, $codebase), $is_never_from_docblock)
+            : null;
         $else_candidate_type = $matching_else_types !== []
-            ? TypeCombiner::combine($matching_else_types, $codebase)
+            ? self::markNever(TypeCombiner::combine($matching_else_types, $codebase), $is_never_from_docblock)
             : null;
 
         $else_comparison_result = new TypeComparisonResult();

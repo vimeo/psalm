@@ -900,10 +900,7 @@ final class TaintStore
     {
         $codebase = $statements_analyzer->codebase;
 
-        return isset($codebase->file_storage_provider->get($statements_analyzer->getRootFilePath())
-                ->declaring_function_ids[$function_id])
-            || isset($codebase->file_storage_provider->get($statements_analyzer->getFilePath())
-                ->declaring_function_ids[$function_id])
+        return $codebase->functions->isDeclaredFor($statements_analyzer, $function_id)
             || $codebase->functions->hasStubbedFunction($function_id);
     }
 
