@@ -526,17 +526,6 @@ final class OverrideTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.5',
             ],
-            'propertyOverrideAttributeBeforePhp83' => [
-                'code' => '<?php
-                    final class C {
-                        #[\Override]
-                        public ?bool $done = null;
-                    }
-                ',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.2',
-            ],
             'propertyOverridingAPropertyNeedsNoOverrideAttributeBeforePhp85' => [
                 'code' => '<?php
                     class P {
@@ -950,6 +939,18 @@ final class OverrideTest extends TestCase
                 'error_message' => 'InvalidOverride',
                 'error_levels' => [],
                 'php_version' => '8.6',
+            ],
+            'propertyOverrideAttributeOnPhp82' => [
+                'code' => '<?php
+                    final class C {
+                        #[\Override]
+                        public ?bool $done = null;
+                    }
+                ',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:27 - Attribute Override cannot be used on a property',
+                'error_levels' => [],
+                'php_version' => '8.2',
             ],
             'promotedPropertyOverrideAttributeOnPhp83' => [
                 'code' => '<?php
