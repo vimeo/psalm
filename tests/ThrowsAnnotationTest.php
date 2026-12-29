@@ -813,8 +813,9 @@ final class ThrowsAnnotationTest extends TestCase
 
                 function f(int $i): int {
                     switch (true) {
-                        case a($i):
                         case $i === 3:
+                        case a($i):
+                        case $i === 4:
                             return 1;
                         default:
                             return 2;
