@@ -259,11 +259,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                                 $item->value,
                                 $item->byRef,
                                 false,
-                                $item->getAttributes(),
+                                [ArgumentAnalyzer::GIVEN_BY_CODE_ATTRIBUTE => true] + $item->getAttributes(),
                             ),
                             $list->items,
                         )
-                        : [new VirtualArg($list, false, true)],
+                        : [new VirtualArg($list, false, true, [ArgumentAnalyzer::GIVEN_BY_CODE_ATTRIBUTE => true])],
                     $stmt->getAttributes(),
                 );
             }
@@ -657,6 +657,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $function_callable,
                 $template_result,
                 $context,
+                $arguments_analyzed,
             );
 
             if ($function_call_info->function_storage?->has_yield
@@ -876,6 +877,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $function_call_info->kept_memoized_results ?? [],
         );
 
+        if ($function_call_info->function_storage instanceof FunctionStorage && !$stmt->isFirstClassCallable()) {
+            CallAnalyzer::forgetStaticPropertiesWrittenByFunctionLike(
+                $statements_analyzer,
+                $context,
+                $function_call_info->function_storage,
+                null,
+            );
+        }
+
         if ($function_call_info->function_storage) {
             GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $function_call_info->function_storage);
         }
@@ -990,6 +1000,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                             $stmt->getArgs(),
                             $statements_analyzer->node_data,
                             $context->strict_types,
+                            $context,
+                            $codebase,
                         ),
                         $codebase,
                         $context,
@@ -1088,6 +1100,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $stmt->getArgs(),
                 $statements_analyzer->node_data,
                 $context->strict_types,
+                $context,
+                $statements_analyzer->codebase,
             ),
         );
     }

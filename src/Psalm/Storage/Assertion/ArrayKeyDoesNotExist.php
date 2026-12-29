@@ -19,7 +19,7 @@ final class ArrayKeyDoesNotExist extends Assertion
      * @psalm-pure
      */
     #[Override]
-    public function getNegation(): Assertion
+    public function getNegation(): ArrayKeyExists
     {
         return new ArrayKeyExists();
     }

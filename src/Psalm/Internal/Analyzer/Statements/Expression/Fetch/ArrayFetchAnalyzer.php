@@ -122,6 +122,7 @@ use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_find;
+use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function array_pop;
@@ -132,6 +133,7 @@ use function count;
 use function implode;
 use function in_array;
 use function is_int;
+use function is_string;
 use function max;
 use function preg_match;
 use function reset;
@@ -313,6 +315,13 @@ final class ArrayFetchAnalyzer
             $statements_analyzer,
             $stmt->var,
             $context,
+            // PHP creates the array too, where the variable is not defined; a superglobal is, and another file may
+            // define a global variable
+            $was_inside_by_ref_offset
+                && $stmt->var instanceof PhpParser\Node\Expr\Variable
+                && is_string($stmt->var->name)
+                && !VariableFetchAnalyzer::isSuperGlobal('$' . $stmt->var->name)
+                && !$context->is_global,
         );
 
         $context->inside_by_ref_offset = $was_inside_by_ref_offset;
@@ -2881,6 +2890,8 @@ final class ArrayFetchAnalyzer
                 $distinct_keys[$key_value->value] = true;
             }
             $has_several_keys = count($distinct_keys) > 1;
+            // a write into the item of a listed key is checked against its type
+            $has_listed_key = array_intersect_key($distinct_keys, $properties) !== [];
             // another of the keys may be the one written
             $unwritten_item_type = Type::getNever()->setPossiblyUndefined($has_several_keys);
             $creates_missing_offset = $context->inside_by_ref_offset
@@ -2942,7 +2953,20 @@ final class ArrayFetchAnalyzer
                 } elseif ($in_assignment) {
                     $properties[$key_value->value] = $unwritten_item_type;
 
-                    $array_access_type = Type::combineUnionTypes($array_access_type, Type::getNever());
+                    $array_access_type = Type::combineUnionTypes(
+                        $array_access_type,
+                        // the item may be there with any type, as for a single key
+                        !$has_listed_key
+                            && $type->fallback_params !== null
+                            && $type->fallback_params[1]->isMixed()
+                            && UnionTypeComparator::canExpressionTypesBeIdentical(
+                                $codebase,
+                                new Union([$key_value]),
+                                $type->fallback_params[0],
+                            )
+                            ? Type::getMixed()
+                            : Type::getNever(),
+                    );
                 } elseif ($type->fallback_params !== null && !$is_no_key_of_the_list) {
                     $key_type = new Union([$key_value]);
                     $rest_key_type = $type->fallback_params[0];
@@ -3494,7 +3518,7 @@ final class ArrayFetchAnalyzer
         ) {
             return Type::combineUnionTypes(
                 $array_access_type,
-                new Union([new TNull(), new TNamedObject('SimpleXMLElement')]),
+                new Union([new TNull(), $type]),
             );
         }
 

@@ -43,7 +43,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
-use Psalm\Internal\TypeVisitor\ContainsConditionalVisitor;
+use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
 use Psalm\Internal\TypeVisitor\ExceedsSizeVisitor;
 use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
 use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
@@ -127,6 +127,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_combine;
 use function array_diff_key;
 use function array_filter;
 use function array_key_first;
@@ -278,7 +279,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         // the methods of an anonymous class, imported trait methods included, run in the process of the code declaring
         // it
         if ($declared_in_cli_only_code) {
-            $class_context->in_cli_only_anonymous_class = true;
+            $class_context->in_cli_only_class = true;
         }
 
         // an anonymous class using a trait whose method creates it again is analysed while it already is
@@ -2959,7 +2960,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $extension_requirement = $codebase->classlikes->getUnAliasedName(
                     $trait_storage->extension_requirement,
                 );
-                $extensionRequirementMet = in_array($extension_requirement, $storage->parent_classes, true)
+                $extension_requirement_lc = strtolower($extension_requirement);
+                $extensionRequirementMet = ($extension_requirement_lc === strtolower($storage->name)
+                        || isset($storage->parent_classes[$extension_requirement_lc]))
                     && self::requirementTypeArgumentsAreMet(
                         $codebase,
                         $storage,
@@ -3625,26 +3628,46 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $type_provider = new NodeDataProvider();
 
-        $method_analyzer->analyze(
-            $method_context,
-            $type_provider,
-            $global_context ? clone $global_context : null,
-        );
+        $global_context = $global_context ? clone $global_context : null;
 
-        if ($stmt->name->name !== '__construct' && $class_context->self) {
-            self::analyzeClassMethodReturnType(
-                $stmt,
-                $method_analyzer,
-                $source,
-                $type_provider,
-                $codebase,
-                $class_storage,
-                $class_context->self,
-                $analyzed_method_id,
-                $actual_method_id,
-                $method_context,
-            );
-        }
+        $analyze = static function () use (
+            $stmt,
+            $method_analyzer,
+            $source,
+            $type_provider,
+            $codebase,
+            $class_storage,
+            $class_context,
+            $global_context,
+            $analyzed_method_id,
+            $actual_method_id,
+            $method_context,
+        ): void {
+            $method_analyzer->analyze($method_context, $type_provider, $global_context);
+
+            if ($stmt->name->name !== '__construct' && $class_context->self) {
+                self::analyzeClassMethodReturnType(
+                    $stmt,
+                    $method_analyzer,
+                    $source,
+                    $type_provider,
+                    $codebase,
+                    $class_storage,
+                    $class_context->self,
+                    $analyzed_method_id,
+                    $actual_method_id,
+                    $method_context,
+                );
+            }
+        };
+
+        IncludedBodies::analyze(
+            $included_file_path . "\0" . $trait_safe_method_id . "\0" . $start,
+            $source,
+            $method_context,
+            $global_context,
+            $analyze,
+        );
 
         // a diff run never skips the own methods of an anonymous class: it is only reached when the code around it is
         // analysed again, which deletes its issues
@@ -3759,8 +3782,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         string $original_fq_classlike_name,
         ?string $method_name,
     ): Union {
-        // the replacer below leaves the branches of a conditional type as they are
-        if ((new ContainsConditionalVisitor())->isIn($return_type)) {
+        // the replacer below leaves the types computed from templates, as the branches of a conditional, as they are
+        if ((new ContainsTemplateExpressionVisitor())->isIn($return_type)) {
             $return_type = Methods::localizeType(
                 $codebase,
                 $return_type,
@@ -4619,9 +4642,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $required_name = $codebase->classlikes->getUnAliasedName($required->value);
         $required_storage = $codebase->classlike_storage_provider->get($required_name);
-        $given_params = $storage->template_extended_params[$required_storage->name] ?? null;
 
-        if ($given_params === null || $required_storage->template_types === null) {
+        if ($required_storage->template_types === null) {
+            return true;
+        }
+
+        $given_params = $required_storage->name === $storage->name
+            ? array_combine(
+                array_keys($required_storage->template_types),
+                TemplateStandinTypeReplacer::getOwnTemplateParams($required_storage->template_types),
+            )
+            : $storage->template_extended_params[$required_storage->name] ?? null;
+
+        if ($given_params === null) {
             return true;
         }
 

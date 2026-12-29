@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements\Expression\BinaryOp;
 
+use PhpParser\Node;
 use PhpParser\Node\Arg;
 use PhpParser\Node\ArgPlaceholder;
 use PhpParser\Node\Expr;
@@ -16,6 +17,7 @@ use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
 use PhpParser\Node\VariadicPlaceholder;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\PartialApplicationAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -73,7 +75,7 @@ final class PipeAnalyzer
             ? self::createDirectCall($direct_call[0], $direct_call[1], $value, $attributes)
             : new VirtualFuncCall(
                 $right,
-                [new VirtualArg($value, false, false, $value->getAttributes())],
+                [self::createArg($value, $value)],
                 $attributes,
             );
 
@@ -181,6 +183,18 @@ final class PipeAnalyzer
         return $attributes;
     }
 
+    /** The argument giving the piped value to the call, where $placeholder is */
+    private static function createArg(Expr $value, Node $placeholder, ?Identifier $name = null): VirtualArg
+    {
+        return new VirtualArg(
+            $value,
+            false,
+            false,
+            [ArgumentAnalyzer::GIVEN_BY_CODE_ATTRIBUTE => true] + $placeholder->getAttributes(),
+            $name,
+        );
+    }
+
     /**
      * @param list<Arg|ArgPlaceholder|VariadicPlaceholder> $raw_args
      * @param array<string, mixed> $attributes
@@ -195,9 +209,9 @@ final class PipeAnalyzer
 
         foreach ($raw_args as $raw_arg) {
             if ($raw_arg instanceof ArgPlaceholder) {
-                $args[] = new VirtualArg($value, false, false, $raw_arg->getAttributes(), $raw_arg->name);
+                $args[] = self::createArg($value, $raw_arg, $raw_arg->name);
             } elseif ($raw_arg instanceof VariadicPlaceholder) {
-                $args[] = new VirtualArg($value, false, false, $raw_arg->getAttributes());
+                $args[] = self::createArg($value, $raw_arg);
             } else {
                 $args[] = $raw_arg;
             }

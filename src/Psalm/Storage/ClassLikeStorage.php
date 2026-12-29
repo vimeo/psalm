@@ -315,6 +315,14 @@ final class ClassLikeStorage implements HasAttributesInterface
     public bool $cli_only_instances = false;
 
     /**
+     * Whether only command-line processes load the class-like, which a plugin can say of e.g. the classes of a test
+     * suite, in AfterCodebasePopulatedInterface: its code only runs from the command line, whatever it overrides. It
+     * also holds for the class-likes extending or implementing it, but not for the classes using it as a trait. Unlike
+     * $cli_only, it doesn't make Psalm report the code calling it.
+     */
+    public bool $cli_only_loaded = false;
+
+    /**
      * @var array<lowercase-string, MethodStorage>
      */
     public array $methods = [];

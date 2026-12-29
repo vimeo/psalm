@@ -333,7 +333,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             : null;
 
         // a closure counts like the method around it
-        $this->counts_mixed = $this->file_path === $source->getRootFilePath()
+        $this->counts_mixed = $this->file_analyzer->counts_mixed
             && ($function_source instanceof self
                 ? $function_source->counts_mixed
                 : !$function_source instanceof TraitAnalyzer);
@@ -2545,7 +2545,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $template_types = $this->getTemplateTypeMap() ?? [];
 
         $source = $this->source;
-        while ($source instanceof FunctionLikeAnalyzer) {
+        while ($source instanceof FunctionLikeAnalyzer || $source instanceof self) {
             $source = $source->getSource();
         }
 
