@@ -18,7 +18,7 @@ connect('localhost', 10); // DeprecatedParameter
 connect('localhost', timeout: 10); // DeprecatedParameter
 ```
 
-A required parameter is not reported, as the call can't leave it out:
+A required parameter is reported too, even though the call can't leave it out yet:
 
 ```php
 <?php
@@ -29,7 +29,7 @@ function connect(
     string $host,
 ): void {}
 
-connect('tcp', 'localhost'); // no issue
+connect('tcp', 'localhost'); // DeprecatedParameter
 ```
 
 `@deprecated` on a promoted parameter deprecates its property, not the parameter:
@@ -55,3 +55,5 @@ The `@deprecated` tag is normally indicative of code that will stop working in t
 ## How to fix
 
 Don’t pass the deprecated parameter. Name the arguments after it if there are any.
+
+If the parameter is required, give it a default value first, so that calls can leave it out.
