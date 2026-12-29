@@ -1043,10 +1043,16 @@ final class ConstFetchAnalyzer
             return $analysed_type;
         }
 
-        $type_in_scope = $context ? self::getConstTypeInScope($const_name, $context) : null;
+        if ($context && $context->hasVariable($const_name)) {
+            return $context->vars_in_scope[$const_name];
+        }
 
-        if ($type_in_scope !== null) {
-            return $type_in_scope;
+        if ($context?->unexpected_constants !== null) {
+            $unexpected_type = ($context->unexpected_constants)($const_name);
+
+            if ($unexpected_type !== null) {
+                return $unexpected_type;
+            }
         }
 
         $codebase = $statements_analyzer->codebase;
@@ -1065,15 +1071,6 @@ final class ConstFetchAnalyzer
             // which file is analysed first
             : self::getGlobalConstType($codebase, $const_name)
                 ?? $type_in_any_file;
-    }
-
-    public static function getConstTypeInScope(string $const_name, Context $context): ?Union
-    {
-        if ($context->hasVariable($const_name)) {
-            return $context->vars_in_scope[$const_name];
-        }
-
-        return $context->unexpected_constants !== null ? ($context->unexpected_constants)($const_name) : null;
     }
 
     /**
