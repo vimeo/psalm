@@ -39,8 +39,6 @@ use Psalm\Issue\HiddenGeneratorReturn;
 use Psalm\Issue\InvalidReturnStatement;
 use Psalm\Issue\MagicReturnTypeMismatch;
 use Psalm\Issue\MixedReturnStatement;
-use Psalm\Issue\NoValue;
-use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\NonVariableReferenceReturn;
 use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionLikeStorage;
@@ -223,18 +221,7 @@ final class ReturnAnalyzer
         $type = self::getTypeWithSelfOut($statements_analyzer, $expr, $expr_type);
 
         if ($type->isNever()) {
-            IssueBuffer::maybeAdd(
-                $type->kind_from_docblock
-                    ? new NoValueGivenDocblockType(
-                        'The docblock types leave no possible value for this return',
-                        new CodeLocation($statements_analyzer, $stmt),
-                    )
-                    : new NoValue(
-                        'All possible types for this return were invalidated - This may be dead code',
-                        new CodeLocation($statements_analyzer, $stmt),
-                    ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
+            ExpressionAnalyzer::reportNoValue($statements_analyzer, $type, $stmt, 'return');
 
             return $type->isFromTypeVariable()
                 ? Type::getNever()->setParentNodes($type->parent_nodes)->setFromTypeVariable(true)

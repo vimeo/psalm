@@ -3164,6 +3164,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
+                } elseif ($stmt_name_type->isNever()) {
+                    ExpressionAnalyzer::reportNoValue($statements_analyzer, $stmt_name_type, $stmt, 'call');
                 } else {
                     IssueBuffer::maybeAdd(
                         new InvalidFunctionCall(
