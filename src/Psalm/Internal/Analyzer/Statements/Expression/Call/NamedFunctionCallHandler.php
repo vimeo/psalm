@@ -232,10 +232,7 @@ final class NamedFunctionCallHandler
         self::checkForbiddenFunction($statements_analyzer, $stmt, $function_id);
         self::checkDeprecatedArguments($statements_analyzer, $stmt, $function_id);
 
-        if ($function_id === 'get_class'
-            || $function_id === 'gettype'
-            || $function_id === 'get_debug_type'
-        ) {
+        if (in_array($function_id, ['get_class', 'gettype', 'get_debug_type'], true)) {
             self::handleDependentTypeFunction(
                 $statements_analyzer,
                 $stmt,
@@ -252,7 +249,7 @@ final class NamedFunctionCallHandler
         $args = ArgumentsAnalyzer::getCallMapArgs($function_id, $stmt->getArgs());
         $first_arg = $args[0] ?? null;
 
-        if ($function_id === 'function_exists' || $function_id === 'method_exists' || $function_id === 'is_callable') {
+        if (in_array($function_id, ['function_exists', 'method_exists', 'is_callable'], true)) {
             $context->phantom_functions += GuardedClasses::getCheckedFunctions(
                 $statements_analyzer,
                 $function_id,
@@ -279,11 +276,7 @@ final class NamedFunctionCallHandler
             }
         }
 
-        if ($function_id === 'class_alias'
-            || $function_id === 'class_exists'
-            || $function_id === 'interface_exists'
-            || $function_id === 'enum_exists'
-        ) {
+        if (in_array($function_id, ['class_alias', 'class_exists', 'interface_exists', 'enum_exists'], true)) {
             self::handleClassLikeDeclarationCheck($codebase, $args, $function_id, $context);
 
             return;
@@ -681,6 +674,13 @@ final class NamedFunctionCallHandler
                 $statements_analyzer->node_data->getType($args[1]->value) ?? Type::getMixed(),
                 $context,
             );
+
+            $codebase = $statements_analyzer->codebase;
+            if (ConstFetchAnalyzer::getIntroducingPhpVersionId($codebase, $fq_const_name) !== null) {
+                $var_id = Context::PHP_CONSTANT_VAR_ID_PREFIX . $fq_const_name;
+                $context->vars_in_scope[$var_id] = Type::getTrue();
+                $context->assigned_var_ids[$var_id] = (int) $stmt->getAttribute('startFilePos');
+            }
         }
     }
 

@@ -27,6 +27,7 @@ use Psalm\Issue\UnusedPsalmSuppress;
 use Psalm\Storage\ClassLikeStorage;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_column;
 use function array_diff_key;
 use function array_filter;
@@ -205,13 +206,13 @@ final class TestRun
      */
     private static function isInAny(string $path, array $directories): bool
     {
-        foreach ($directories as $directory => $_) {
-            if (str_starts_with($path . DIRECTORY_SEPARATOR, $directory . DIRECTORY_SEPARATOR)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $directories,
+            static fn(bool $_, string $directory): bool => str_starts_with(
+                $path . DIRECTORY_SEPARATOR,
+                $directory . DIRECTORY_SEPARATOR,
+            ),
+        );
     }
 
     /**
@@ -267,7 +268,7 @@ final class TestRun
             $stmts = StatementsProvider::parseFile(
                 $contents,
                 $this->codebase->analysis_php_version_id,
-                $this->codebase->scanner->isStubFile($path),
+                $this->codebase->scanner->isStubFile($path) || $this->codebase->scanner->isLibraryFile($path),
                 $parse_errors,
             );
             // a fixture that is not selected may use them too, for which they are not analyzed
