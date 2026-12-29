@@ -2626,7 +2626,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         yield 'snmp type of a counter' => [
             'snmp',
             '<?php
-                echo match (SNMP_COUNTER) { 65 => "counter" };',
+                echo match (SNMP_COUNTER) { 66 => "counter" };',
         ];
 
         yield 'sqlite' => [
