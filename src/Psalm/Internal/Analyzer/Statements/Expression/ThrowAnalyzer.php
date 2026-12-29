@@ -18,6 +18,7 @@ use Psalm\Issue\InvalidThrow;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
@@ -73,6 +74,16 @@ final class ThrowAnalyzer
                 // a class that does not exist is reported where it is named, and may well be a Throwable
                 if ($throw_type_part instanceof TNamedObject
                     && !$codebase->classlikes->classOrInterfaceOrEnumExists($throw_type_part->value, null, $context)
+                ) {
+                    continue;
+                }
+
+                // nothing is known of the class of `new $class()`
+                if ($stmt->expr instanceof PhpParser\Node\Expr\New_
+                    && $stmt->expr->class instanceof PhpParser\Node\Expr
+                    && ($throw_type_part instanceof TTemplateParam
+                        ? $throw_type_part->as->getSingleAtomic()
+                        : $throw_type_part) instanceof TObject
                 ) {
                     continue;
                 }
