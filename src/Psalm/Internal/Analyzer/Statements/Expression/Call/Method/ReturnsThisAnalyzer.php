@@ -517,13 +517,17 @@ final class ReturnsThisAnalyzer
     }
 
     /**
-     * A call of a `@method $this name()` on the caller's own `$this` gives it back, whatever `__call()` is said to
-     * return
+     * Whether the call is on the caller's own `$this`, and gives it back for the types of the receiver analysed so far
+     *
+     * @psalm-capabilities read-props
      */
-    public static function markPseudoMethodCallReturningThis(Expr\MethodCall $stmt): void
+    public static function mayReturnThis(Expr\MethodCall $stmt): bool
     {
-        if (self::isReceiverThis($stmt->var)) {
-            $stmt->setAttribute(self::RETURNS_THIS, true);
-        }
+        return $stmt->getAttribute(self::RETURNS_THIS, true) === true && self::isReceiverThis($stmt->var);
+    }
+
+    public static function markReturningThis(Expr\MethodCall $stmt): void
+    {
+        $stmt->setAttribute(self::RETURNS_THIS, true);
     }
 }
