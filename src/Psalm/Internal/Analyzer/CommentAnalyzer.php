@@ -143,12 +143,7 @@ final class CommentAnalyzer
             if ($source instanceof MethodAnalyzer) {
                 $storage = $source->getFunctionLikeStorage();
             } elseif ($source instanceof FunctionAnalyzer) {
-                $storage = $source->getCodebase()->functions->getStorage(
-                    null,
-                    $source->getFunctionId(),
-                    $source->getRootFilePath(),
-                    $source->getFilePath(),
-                );
+                $storage = $source->getCodebase()->functions->getStorage($source, $source->getFunctionId());
             } else {
                 return $tokens;
             }

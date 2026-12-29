@@ -44,6 +44,7 @@ use Symfony\Component\Filesystem\Exception\IOException;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Filesystem\Path;
 use Throwable;
+use UnexpectedValueException;
 
 use function array_filter;
 use function array_key_exists;
@@ -500,12 +501,21 @@ final class Psalm
             $report_file_paths = [$report_file_paths];
         }
 
-        $file_report_options = ProjectAnalyzer::getFileReportOptions(
-            $report_file_paths,
-            isset($options['report-show-info'])
-                ? $options['report-show-info'] !== 'false' && $options['report-show-info'] !== '0'
-                : true,
-        );
+        try {
+            $file_report_options = ProjectAnalyzer::getFileReportOptions(
+                $report_file_paths,
+                isset($options['report-show-info'])
+                    ? $options['report-show-info'] !== 'false' && $options['report-show-info'] !== '0'
+                    : true,
+            );
+        } catch (UnexpectedValueException $e) {
+            fwrite(
+                STDERR,
+                $e->getMessage() . '. Available extensions: ' . implode(', ', array_keys(Report::getMapping()))
+                    . PHP_EOL,
+            );
+            exit(1);
+        }
 
         $project_analyzer = ProjectBootstrap::createProjectAnalyzer(
             $options,
@@ -991,7 +1001,7 @@ final class Psalm
     {
         // a valueless `--show-info` is `--show-info=true`
         return isset($options['show-info'])
-            && ($options['show-info'] === false || $options['show-info'] === 'true' || $options['show-info'] === '1');
+            && in_array($options['show-info'], [false, 'true', '1'], true);
     }
 
     /*private static function initIsDiff(array $options): bool
@@ -1820,7 +1830,8 @@ final class Psalm
                 Use PHP-provided ini defaults for memory and error display
 
             --memory-limit=LIMIT
-                Use a specific memory limit. Cannot be combined with --use-ini-defaults
+                Use a specific memory limit for each process. Cannot be combined with --use-ini-defaults.
+                Without it, the PSALM_MEMORY_LIMIT environment variable sets the limit, else there is none
 
             --disable-extension=[extension]
                 Used to disable certain extensions while Psalm is running.
