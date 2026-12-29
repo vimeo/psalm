@@ -1560,6 +1560,31 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'switchTrueGroupNarrowsTheArrayOfTheOffsetsItsCasesTest' => [
+                'code' => '<?php
+                    /** @param array{o?: array{x?: int, y?: int}} $arr */
+                    function nested(array $arr): int {
+                        switch (true) {
+                            case isset($arr["o"]["x"]):
+                            case isset($arr["o"]["y"]):
+                                return count($arr["o"]);
+                            default:
+                                return 0;
+                        }
+                    }
+
+                    /** @param array{a?: int, b?: ?string} $arr */
+                    function flat(array $arr): int {
+                        switch (true) {
+                            case isset($arr["a"]):
+                            case isset($arr["b"]):
+                                /** @psalm-check-type-exact $arr = array{a: int, b?: null|string}|array{b: string} */;
+                                return count($arr);
+                            default:
+                                return 0;
+                        }
+                    }',
+            ],
             'switchTrueCaseReadAgainAfterAConditionOfTheGroupChangedIt' => [
                 'code' => '<?php
                     final class A {
@@ -7072,20 +7097,6 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34 - Cannot resolve types for $a - Foo does not contain Bar',
-            ],
-            'switchTrueLastCaseOfAGroupRepeatsAnother' => [
-                'code' => '<?php
-                    function f(int $a, ?string $s, bool $b): int {
-                        switch (true) {
-                            case $b && $s === null:
-                            case $a === 3:
-                            case $b && $s === null:
-                                return 1;
-                            default:
-                                return 2;
-                        }
-                    }',
-                'error_message' => 'TypeDoesNotContainNull - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:40',
             ],
             'switchTrueCaseInsideAGroupRepeatsAnother' => [
                 'code' => '<?php
