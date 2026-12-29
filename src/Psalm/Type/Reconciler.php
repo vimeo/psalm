@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
@@ -4398,6 +4399,12 @@ class Reconciler
             }
         }
 
+        if (!$may_be_unset) {
+            foreach (self::getTypesWithoutOffset($base_type, $result_type) as $type_key) {
+                $new_base_type->removeType($type_key);
+            }
+        }
+
         $new_base_type = $new_base_type->isUnionEmpty() ? Type::getNever() : $new_base_type->freeze();
 
         self::setTypeOfAdjustedArray(
@@ -4704,9 +4711,10 @@ class Reconciler
                             $new_base_type_builder->addType($base_atomic_type);
                         }
 
-                        // the offset of null is null
-                        if (count($array_key_offsets) === 1 && self::isSetAndNotNull($result_type)) {
-                            $new_base_type_builder->removeType('null');
+                        if (count($array_key_offsets) === 1) {
+                            foreach (self::getTypesWithoutOffset($new_base_type, $result_type) as $type_key) {
+                                $new_base_type_builder->removeType($type_key);
+                            }
                         }
 
                         $new_base_type = $new_base_type_builder->isUnionEmpty()
@@ -4921,6 +4929,32 @@ class Reconciler
     private static function isSetAndNotNull(Union $type): bool
     {
         return !$type->possibly_undefined && !$type->isNever() && !self::mayHoldNull($type);
+    }
+
+    /**
+     * The keys of the types whose offset cannot be of type $offset_type: the offset of null is null, and the one of a
+     * string is a string. The offset of an int, a float or a bool is null too, but the type of the offset leaves that
+     * null out, so it does not tell whether the condition holds for them.
+     *
+     * @return list<string>
+     * @psalm-pure
+     */
+    private static function getTypesWithoutOffset(Union $type, Union $offset_type): array
+    {
+        if (!self::isSetAndNotNull($offset_type)) {
+            return [];
+        }
+
+        $offset_may_be_string = CastAnalyzer::mayBeString($offset_type);
+        $type_keys = [];
+
+        foreach ($type->getAtomicTypes() as $key => $atomic_type) {
+            if ($atomic_type instanceof TNull || ($atomic_type instanceof TString && !$offset_may_be_string)) {
+                $type_keys[] = $key;
+            }
+        }
+
+        return $type_keys;
     }
 
     /**
