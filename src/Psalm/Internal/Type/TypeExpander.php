@@ -382,6 +382,7 @@ final class TypeExpander
                 $parts[] = new TTypeAlias(
                     $codebase->classlikes->getStorageFor($class)->name ?? $class,
                     $atomic->alias_name,
+                    $atomic->type_params,
                 );
             } else {
                 $parts = [...$parts, ...self::expandAtomic($codebase, $atomic, null, null, null, true, true)];
@@ -837,6 +838,13 @@ final class TypeExpander
             || self::isCircularTypeAlias($codebase, $fq_classlike_name, $alias_name, true)
         ) {
             return null;
+        }
+
+        // its unfolded type would be kept without its arguments: `Node<T>` imports `Branch<T>`, which names `Node<T>`
+        $storage = $codebase->classlikes->getStorageFor($fq_classlike_name);
+
+        if (($storage->type_aliases[$alias_name]->template_params ?? []) !== []) {
+            return 'it has templates, so it cannot refer to itself';
         }
 
         if (self::namesStatic($codebase, $fq_classlike_name, $alias_name)) {
@@ -2401,7 +2409,16 @@ final class TypeExpander
         }
 
         $type_alias_name = $return_type->alias_name;
-        $replacement_atomic_types = $class_storage->type_aliases[$type_alias_name]->replacement_atomic_types ?? [];
+        $type_alias = $class_storage->type_aliases[$type_alias_name] ?? null;
+        $replacement_atomic_types = $type_alias === null
+            ? []
+            : self::getTypesOfAlias(
+                $this->codebase,
+                $type_alias,
+                $class_storage->name,
+                $type_alias_name,
+                $return_type->type_params,
+            );
 
         if ($replacement_atomic_types === []) {
             return [$return_type];
@@ -2444,6 +2461,43 @@ final class TypeExpander
         } finally {
             unset(self::$expanding_aliases[$type_alias_id]);
         }
+    }
+
+    /**
+     * The types of a class type alias, with the type arguments of `Name<arg>` in place of its templates, and the bounds
+     * of those it isn't given
+     *
+     * @param list<Union> $type_params
+     * @return list<Atomic>
+     */
+    private static function getTypesOfAlias(
+        Codebase $codebase,
+        ClassTypeAlias $type_alias,
+        string $fq_classlike_name,
+        string $alias_name,
+        array $type_params,
+    ): array {
+        if ($type_alias->template_params === [] || $type_alias->replacement_atomic_types === []) {
+            return $type_alias->replacement_atomic_types;
+        }
+
+        $defining_class = ClassTypeAlias::getTemplateDefiningClass($fq_classlike_name, $alias_name);
+        $lower_bounds = [];
+        $i = 0;
+
+        // a bound may use the templates before it
+        foreach ($type_alias->template_params as $template_param => $bound) {
+            $lower_bounds[$template_param] = [
+                $defining_class => $type_params[$i++]
+                    ?? TemplateInferredTypeReplacer::replace($bound, new TemplateResult([], $lower_bounds), $codebase),
+            ];
+        }
+
+        return array_values(TemplateInferredTypeReplacer::replace(
+            new Union($type_alias->replacement_atomic_types),
+            new TemplateResult([], $lower_bounds),
+            $codebase,
+        )->getAtomicTypes());
     }
 
     /**
