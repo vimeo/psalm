@@ -49,26 +49,35 @@ final class MissingMethodCallHandler
 {
     /**
      * The pseudo method with `static` in its params, and in the bounds of the templates of its conditional return
-     * type, resolved to the object it is called on; also in its return type unless that stays the caller's (a mixin)
+     * type, resolved to the object it is called on; also in its return type unless that stays the caller's (a mixin).
+     * A null receiver binds only `self` and `parent` in the params and template bounds.
      */
     public static function resolveStaticInParams(
         Codebase $codebase,
         MethodStorage $pseudo_method_storage,
         ClassLikeStorage $self_class_storage,
-        Atomic\TNamedObject $static_type,
+        ?TNamedObject $static_type,
         bool $final,
         bool $resolve_return_type = true,
     ): MethodStorage {
-        $expand = static fn(Union $type): Union => TypeExpander::expandUnion(
-            $codebase,
-            $type,
-            $self_class_storage->name,
-            $static_type,
-            $self_class_storage->parent_class,
-            true,
-            false,
-            $final,
-        );
+        $expand = $static_type === null
+            ? static function (Union $type) use ($self_class_storage): Union {
+                $type = $type->replaceClassLike('self', $self_class_storage->name);
+
+                return $self_class_storage->parent_class === null
+                    ? $type
+                    : $type->replaceClassLike('parent', $self_class_storage->parent_class);
+            }
+            : static fn(Union $type): Union => TypeExpander::expandUnion(
+                $codebase,
+                $type,
+                $self_class_storage->name,
+                $static_type,
+                $self_class_storage->parent_class,
+                true,
+                false,
+                $final,
+            );
 
         $resolved_storage = clone $pseudo_method_storage;
 
@@ -79,7 +88,7 @@ final class MissingMethodCallHandler
             $resolved_storage->params,
         ));
 
-        if ($resolved_storage->return_type !== null) {
+        if ($static_type !== null && $resolved_storage->return_type !== null) {
             if ($resolve_return_type) {
                 $resolved_storage->return_type = $expand($resolved_storage->return_type);
             } else {
