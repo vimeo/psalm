@@ -4427,6 +4427,26 @@ final class TypeParseTest extends TestCase
         $this->assertSame('class-string<T>', $type->toNamespacedString(null, [], null, false));
     }
 
+    public function testReplaceClassInTheKeysOfAShape(): void
+    {
+        $shape = Type::parseString('array{OldName::class?: OldName, Other::class: int, ...}');
+        $shapes = Type::parseString('array{OldName::class: int}|array{other: string}');
+
+        $this->assertSame(
+            'array{NewName::class?: NewName, Other::class: int, ...<array-key, mixed>}',
+            $shape->replaceClassLike('OldName', 'NewName')->getId(),
+        );
+        $this->assertSame(
+            'array{OldName: int}',
+            Type::parseString('array{OldName: int}')->replaceClassLike('OldName', 'NewName')->getId(),
+        );
+        $this->assertSame(
+            'array{NewName::class: int}|array{other: string}',
+            $shapes->replaceClassLike('OldName', 'NewName')->getId(),
+        );
+        $this->assertSame($shapes, $shapes->replaceClassLike('Unused', 'NewName'));
+    }
+
     #[DataProvider('nativeTypeProvider')]
     public function testNativeType(string $string, int $php_version_id, ?string $php_type, bool $fully_expressed): void
     {

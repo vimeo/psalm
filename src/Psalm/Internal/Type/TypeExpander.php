@@ -1099,6 +1099,10 @@ final class TypeExpander
                 ->replaceSuper($super === null ? null : $this->expand($super));
         }
 
+        if ($return_type instanceof TLiteralClassString) {
+            return [$this->replaceSelfAndParent($return_type)];
+        }
+
         if ($return_type instanceof TClassConstant) {
             $return_type = $this->replaceSelfAndParent($return_type);
             $declared_type = $this->evaluate_class_constants ? $this->getLateStaticType($return_type) : null;
@@ -1361,6 +1365,10 @@ final class TypeExpander
                 return array_values(TypeCombiner::combine($shapes, $this->codebase)->getAtomicTypes());
             }
         } elseif ($return_type instanceof TKeyedArray) {
+            if (isset($return_type->class_strings['self']) || isset($return_type->class_strings['parent'])) {
+                $return_type = $this->replaceSelfAndParent($return_type);
+            }
+
             $properties = $return_type->properties;
             foreach ($properties as $k => $property_type) {
                 $expanded_type = $this->expand($property_type);
@@ -2346,13 +2354,14 @@ final class TypeExpander
     }
 
     /**
-     * @template T of TClassConstant|TPropertiesOf
+     * @template T of TClassConstant|TKeyedArray|TLiteralClassString|TPropertiesOf
      * @param T $type
      * @return T
      * @psalm-mutation-free
      */
-    private function replaceSelfAndParent(TClassConstant|TPropertiesOf $type): TClassConstant|TPropertiesOf
-    {
+    private function replaceSelfAndParent(
+        TClassConstant|TKeyedArray|TLiteralClassString|TPropertiesOf $type,
+    ): TClassConstant|TKeyedArray|TLiteralClassString|TPropertiesOf {
         if ($this->self_class !== null) {
             $type = $type->replaceClassLike('self', $this->self_class);
         }

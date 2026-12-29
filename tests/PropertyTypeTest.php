@@ -9270,6 +9270,100 @@ final class PropertyTypeTest extends TestCase
                     '$next' => 'Node|null',
                 ],
             ],
+            'selfClassInAPropertyTypeIsTheNameOfTheClass' => [
+                'code' => '<?php
+                    final class Other {}
+
+                    final class Example {
+                        /** @var list{Other::class|self::class} */
+                        public array $names;
+
+                        public function __construct(bool $b) {
+                            $this->names = [$b ? self::class : Other::class];
+                        }
+                    }',
+            ],
+            'selfClassAndParentClassInAPropertyTypeAreThoseOfTheDeclaringClass' => [
+                'code' => '<?php
+                    class Base {}
+
+                    class Node extends Base {
+                        /** @var self::class */
+                        public string $name = Node::class;
+
+                        /** @var parent::class */
+                        public string $parent = Base::class;
+
+                        /** @var self::class */
+                        public static string $static = Node::class;
+                    }
+
+                    final class ChildNode extends Node {}
+
+                    $child = new ChildNode();
+                    $child->name = Node::class;
+                    $name = (new ChildNode())->name;
+                    $parent = (new ChildNode())->parent;
+                    $static = ChildNode::$static;',
+                'assertions' => [
+                    '$name===' => 'Node::class',
+                    '$parent===' => 'Base::class',
+                    '$static===' => 'Node::class',
+                ],
+            ],
+            'selfClassAndParentClassAsKeysOfAShapeInAPropertyType' => [
+                'code' => '<?php
+                    class Base {}
+
+                    final class Node extends Base {
+                        /** @var array{self::class: int, parent::class?: string} */
+                        public array $shape = [Node::class => 1];
+
+                        /** @var array{parent::class: int}|array{other: string} */
+                        public array $either = [Base::class => 1];
+
+                        /** @var array{self: int} */
+                        public array $string_key = ["self" => 1];
+                    }
+
+                    $shape = (new Node())->shape;
+                    $either = (new Node())->either;
+                    $string_key = (new Node())->string_key;',
+                'assertions' => [
+                    '$shape===' => 'array{Base::class?: string, Node::class: int}',
+                    '$either===' => 'array{Base::class: int}|array{other: string}',
+                    '$string_key===' => 'array{self: int}',
+                ],
+            ],
+            'selfClassInAnInheritedDocblockPropertyTypeIsTheParentClass' => [
+                'code' => '<?php
+                    class Node {
+                        /** @var self::class */
+                        public string $name = Node::class;
+
+                        /** @var array{self::class: int} */
+                        public array $shape = [Node::class => 1];
+
+                        /** @var array{self::class: int}|array{other: string} */
+                        public array $either = [Node::class => 1];
+                    }
+
+                    final class ChildNode extends Node {
+                        public string $name = Node::class;
+                        public array $shape = [Node::class => 2];
+                        public array $either = [Node::class => 2];
+                    }
+
+                    $child = new ChildNode();
+                    $name = $child->name;
+                    $shape = $child->shape;
+                    $either = $child->either;',
+                'assertions' => [
+                    '$name===' => 'Node::class',
+                    '$shape===' => 'array{Node::class: int}',
+                    '$either===' => 'array{Node::class: int}|array{other: string}',
+                ],
+            ],
             'perPropertySuppress' => [
                 'code' => '<?php
                     class A {
@@ -17539,6 +17633,20 @@ final class PropertyTypeTest extends TestCase
 
                     Y::$b = 5;',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'selfClassInAPropertyTypeIsNotTheNameOfAChildClass' => [
+                'code' => '<?php
+                    class Node {
+                        /** @var self::class */
+                        public string $name = Node::class;
+                    }
+
+                    final class ChildNode extends Node {}
+
+                    $child = new ChildNode();
+                    $child->name = ChildNode::class;',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36'
+                    . ' - $child->name with declared type \'Node::class\' cannot be assigned type',
             ],
             'propertyNotInitializedWhereAMethodTheConstructorCallsSetsItOnlyConditionally' => [
                 'code' => '<?php

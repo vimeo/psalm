@@ -7,6 +7,7 @@ namespace Psalm\Internal\TypeVisitor;
 use Override;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\MutableTypeVisitor;
@@ -19,6 +20,7 @@ use function strtolower;
  */
 final class ClasslikeReplacer extends MutableTypeVisitor
 {
+    /** @var lowercase-string */
     private readonly string $old;
 
     /**
@@ -54,6 +56,8 @@ final class ClasslikeReplacer extends MutableTypeVisitor
             if (strtolower($type->value) === $this->old) {
                 $type = $type->setValue($this->new);
             }
+        } elseif ($type instanceof TKeyedArray) {
+            $type = $type->replaceClassKey($this->old, $this->new);
         }
         return null;
     }
