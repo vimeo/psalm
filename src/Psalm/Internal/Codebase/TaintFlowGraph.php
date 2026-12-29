@@ -1730,14 +1730,29 @@ final class TaintFlowGraph extends DataFlowGraph
 
             // those of an earlier analysis of the file, for another file including it (see startFile())
             if ($this->earlier_paths !== null) {
-                foreach (array_intersect_key($known_paths, $paths) as $from_id => $types) {
-                    $paths[$from_id] = array_values(array_unique([...$types, ...$paths[$from_id]]));
-                }
+                $paths = self::mergePathTypes($known_paths, $paths);
             }
 
             // the other ones of a comparison analyzed again, as in a loop
             $this->comparison_paths[$operand->id] = $paths + $known_paths;
         }
+    }
+
+    /**
+     * The types of $paths, with those $known_paths has from the same nodes
+     *
+     * @param array<string, non-empty-list<string>> $known_paths
+     * @param array<string, non-empty-list<string>> $paths
+     * @return array<string, non-empty-list<string>>
+     * @psalm-pure
+     */
+    private static function mergePathTypes(array $known_paths, array $paths): array
+    {
+        foreach (array_intersect_key($known_paths, $paths) as $from_id => $types) {
+            $paths[$from_id] = array_values(array_unique([...$types, ...$paths[$from_id]]));
+        }
+
+        return $paths;
     }
 
     /**
@@ -2668,7 +2683,10 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->constant_time_operands += $other->constant_time_operands;
         $this->equality_operands += $other->equality_operands;
 
-        self::mergeMaps($this->comparison_paths, $other->comparison_paths);
+        foreach ($other->comparison_paths as $operand => $paths) {
+            $known_paths = $this->comparison_paths[$operand] ?? [];
+            $this->comparison_paths[$operand] = self::mergePathTypes($known_paths, $paths) + $known_paths;
+        }
 
         foreach ($other->hashes as $id => $hash) {
             if ($hash['data'] !== null) {

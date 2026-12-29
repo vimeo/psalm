@@ -166,14 +166,15 @@ final class Functions
 
                 // PHP skips a polyfill in an included file, but only when the analysed version has the function
                 $may_be_native = $declaring_file_path === null || InternalCallMapHandler::inCallMap($function_id);
+                $is_native = $may_be_native && $this->reflection->hasFunction($function_id);
 
                 return [
-                    $declaring_file_path === null
+                    $is_native || $declaring_file_path === null
                         ? null
                         : $this->file_storage_provider->get($declaring_file_path)->functions[$function_id] ?? null,
                     $may_be_native,
                     // only to compare: the body itself may register the function
-                    $may_be_native && $this->reflection->hasFunction($function_id),
+                    $is_native,
                 ];
             },
         );

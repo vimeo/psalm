@@ -93,6 +93,17 @@ final class TaintFlowGraphTest extends TestCase
             static fn(TaintFlowGraph $graph) => $graph->addSinkMessage($to->id, TaintKind::INPUT_HTML, 'b'),
             $to->id,
         ];
+        yield 'type of a path into a comparison' => [
+            static fn(TaintFlowGraph $graph) => $graph->addTimingComparison(
+                [$to, [$from->id => ['arrayvalue-fetch']]],
+                [$from, []],
+            ),
+            static fn(TaintFlowGraph $graph) => $graph->addTimingComparison(
+                [$to, [$from->id => ['arg']]],
+                [$from, []],
+            ),
+            $flow,
+        ];
         yield 'method printing on the command line' => [
             static fn(TaintFlowGraph $graph) => $graph->addCliOutputPath($from->id, $to->id, 'a::run'),
             static fn(TaintFlowGraph $graph) => $graph->addCliOutputPath($from->id, $to->id, 'b::run'),
