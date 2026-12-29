@@ -4636,6 +4636,46 @@ final class SwitchTypeTest extends TestCase
                         return "z";
                     }',
             ],
+            'groupOfACoalescedOffsetFallingIntoDefault' => [
+                'code' => '<?php
+                    /** @param array{k?: "a"|"b"|"c"} $a */
+                    function f(array $a): string {
+                        $r = "";
+                        switch ($a["k"] ?? "") {
+                            case "a":
+                                $r .= "1";
+                            case "b":
+                                $r .= "2";
+                            default:
+                                $r .= "3";
+                        }
+
+                        return $r;
+                    }',
+            ],
+            'groupOfACoalescedOffsetWithAVariableLabelOrDefault' => [
+                'code' => '<?php
+                    /**
+                     * @param array{k?: "a"|"b"|"c"} $a
+                     * @param "b" $label
+                     * @param "z" $default
+                     */
+                    function f(array $a, string $label, string $default): string {
+                        switch ($a["k"] ?? "") {
+                            case "a":
+                            case $label:
+                                return "x";
+                        }
+
+                        switch ($a["k"] ?? $default) {
+                            case "a":
+                            case "b":
+                                return "y";
+                        }
+
+                        return "z";
+                    }',
+            ],
             'groupOfAnOffsetThatMayBeMissingHoldingItsDefault' => [
                 'code' => '<?php
                     /**
@@ -5876,6 +5916,20 @@ final class SwitchTypeTest extends TestCase
                         return "";
                     }',
                 'error_message' => 'NullableReturnStatement',
+            ],
+            'coalesceOfAnOffsetThatIsAlwaysSetInASwitch' => [
+                'code' => '<?php
+                    /** @param array{k: "a"|"b"|"c"} $a */
+                    function f(array $a): string {
+                        switch ($a["k"] ?? "") {
+                            case "a":
+                            case "b":
+                                return "x";
+                        }
+
+                        return "z";
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33',
             ],
             'impossibleGroupOfACoalescedValue' => [
                 'code' => '<?php
