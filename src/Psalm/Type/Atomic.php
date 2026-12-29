@@ -668,7 +668,8 @@ abstract class Atomic implements TypeNode, Stringable
             || $this instanceof TKeyedArray
             || $this instanceof TClassStringMap
             || $this->hasArrayAccessInterface($codebase)
-            || $this->isSimpleXmlElement($codebase);
+            || $this->isSimpleXmlElement($codebase)
+            || $this->hasDomCollectionReadOffset(true);
     }
 
     /**
@@ -701,7 +702,41 @@ abstract class Atomic implements TypeNode, Stringable
     public function isArrayAccessibleWithIntOrStringKey(Codebase $codebase): bool
     {
         return $this instanceof TString
-            || $this->isArrayAccessibleWithStringKey($codebase);
+            || $this->isArrayAccessibleWithStringKey($codebase)
+            || $this->hasDomCollectionReadOffset(false);
+    }
+
+    /**
+     * DOM node lists have positional read offsets. DOM maps and HTML collections also have named offsets.
+     * Check each named type in an intersection for the same offset capability.
+     * ArrayFetchAnalyzer handles the corresponding read operations.
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    private function hasDomCollectionReadOffset(bool $by_name): bool
+    {
+        if (!$this instanceof TNamedObject) {
+            return false;
+        }
+
+        $is_dom_collection = match (strtolower($this->value)) {
+            'domnodelist', 'dom\\nodelist' => !$by_name,
+            'domnamednodemap', 'dom\\namednodemap', 'dom\\dtdnamednodemap', 'dom\\htmlcollection' => true,
+            default => false,
+        };
+
+        if ($is_dom_collection) {
+            return true;
+        }
+
+        foreach ($this->extra_types as $extra_type) {
+            if ($extra_type->hasDomCollectionReadOffset($by_name)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function hasArrayAccessInterface(Codebase $codebase): bool
