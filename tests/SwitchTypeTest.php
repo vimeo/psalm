@@ -1546,6 +1546,42 @@ final class SwitchTypeTest extends TestCase
                         /** @psalm-check-type-exact $x = 1|null */;
                     }',
             ],
+            'switchTrueLastCaseOfAGroupIsAllThatIsLeft' => [
+                'code' => '<?php
+                    /** @param "a"|"b"|"c" $x */
+                    function f(string $x): int {
+                        switch (true) {
+                            case $x === "a":
+                                return 1;
+                            case $x === "b":
+                            case $x === "c":
+                                /** @psalm-check-type-exact $x = "b"|"c" */;
+                                return 2;
+                        }
+                    }',
+            ],
+            'switchTrueCaseReadAgainAfterAConditionOfTheGroupChangedIt' => [
+                'code' => '<?php
+                    final class A {
+                        public bool $ready = false;
+
+                        public function load(): bool {
+                            $this->ready = (bool) rand(0, 1);
+                            return (bool) rand(0, 1);
+                        }
+
+                        public function f(): int {
+                            switch (true) {
+                                case $this->ready:
+                                case $this->load():
+                                case $this->ready:
+                                    return 1;
+                                default:
+                                    return 2;
+                            }
+                        }
+                    }',
+            ],
             'emptyCasesAfterACaseFallingThroughItsStatementsDoNotRunThem' => [
                 'code' => '<?php
                     /** @param 1 $x */
@@ -7036,6 +7072,66 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34 - Cannot resolve types for $a - Foo does not contain Bar',
+            ],
+            'switchTrueLastCaseOfAGroupRepeatsAnother' => [
+                'code' => '<?php
+                    function f(int $a, ?string $s, bool $b): int {
+                        switch (true) {
+                            case $b && $s === null:
+                            case $a === 3:
+                            case $b && $s === null:
+                                return 1;
+                            default:
+                                return 2;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainNull - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:40',
+            ],
+            'switchTrueCaseInsideAGroupRepeatsAnother' => [
+                'code' => '<?php
+                    function f(int $a, bool $b, bool $c): int {
+                        switch (true) {
+                            case $b && $c:
+                            case $a > 5:
+                            case $b && $c:
+                            case $a === 3:
+                                return 1;
+                            default:
+                                return 2;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:40',
+            ],
+            'switchTrueCaseInsideAGroupThatAlwaysMatches' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    function f(Foo $a, bool $b, bool $c): int {
+                        switch (true) {
+                            case $b:
+                            case $a instanceof Foo:
+                            case $c:
+                                return 1;
+                            default:
+                                return 2;
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34',
+            ],
+            'switchTrueCaseRepeatedInAGroupFallingIntoDefault' => [
+                'code' => '<?php
+                    function f(int $a, bool $b, bool $c): int {
+                        switch (true) {
+                            case $a === 1:
+                                return 1;
+                            case $b && $c:
+                            case $a > 5:
+                            case $b && $c:
+                            default:
+                                return 2;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:40',
             ],
             'switchReturnTypeWithFallthroughAndBreak' => [
                 'code' => '<?php
