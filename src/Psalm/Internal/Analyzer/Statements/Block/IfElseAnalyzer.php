@@ -40,6 +40,7 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
@@ -941,17 +942,14 @@ final class IfElseAnalyzer
         string $var_id,
         bool $is_possibly_in_scope,
     ): bool {
-        foreach ($stamps as $changed_var_id => $stamp) {
-            if ($stamp !== ($parent_remove_vars[$changed_var_id] ?? null)
+        return array_any(
+            $stamps,
+            static fn(int $stamp, string $changed_var_id): bool
+                => $stamp !== ($parent_remove_vars[$changed_var_id] ?? null)
                 && ($changed_var_id === $var_id
                     ? $is_possibly_in_scope
-                    : ExpressionIdentifier::dependsOnVar($var_id, $changed_var_id))
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                    : ExpressionIdentifier::dependsOnVar($var_id, $changed_var_id)),
+        );
     }
 
     /**

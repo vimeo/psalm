@@ -183,6 +183,19 @@ final class AtomicPropertyFetchAnalyzer
 
         $codebase = $statements_analyzer->codebase;
 
+        if ($intersection_types !== []
+            && $codebase->classExists($lhs_type_part->value)
+            && PropertyAccessAnalyzer::isInheritedFromInterface($codebase, $lhs_type_part->value, $prop_name)
+        ) {
+            $lhs_type_part = PropertyAccessAnalyzer::findPartDeclaringProperty(
+                $codebase,
+                $intersection_types,
+                $prop_name,
+                $context->self,
+                false,
+            ) ?? $lhs_type_part;
+        }
+
         if (!$codebase->classExists($lhs_type_part->value, null, $context)
             && !$codebase->classlikes->enumExists($lhs_type_part->value, null, $context)
         ) {
@@ -614,7 +627,7 @@ final class AtomicPropertyFetchAnalyzer
                 $stmt,
                 $property_id,
                 $property_storage,
-                $declaring_class_storage,
+                $class_storage,
             );
 
             PropertyAccessAnalyzer::checkDeprecation(
@@ -781,11 +794,17 @@ final class AtomicPropertyFetchAnalyzer
         PhpParser\Node\Expr\PropertyFetch $stmt,
         string $property_id,
         ?PropertyStorage $property_storage,
-        ClassLikeStorage $declaring_class_storage,
+        ClassLikeStorage $class_storage,
     ): void {
         if ($property_storage !== null
             && PropertyAccessAnalyzer::isWriteOnly($property_storage)
-            && !$declaring_class_storage->is_interface
+            && !$class_storage->is_interface
+            && PropertyAccessAnalyzer::findInterfaceWithInheritedHook(
+                $statements_analyzer->codebase,
+                $class_storage,
+                Properties::splitPropertyId($property_id)[1],
+                false,
+            ) === null
         ) {
             IssueBuffer::maybeAdd(
                 new InaccessibleProperty(
@@ -1452,9 +1471,7 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        if ($relevant_enum_case_names === null) {
-            $relevant_enum_case_names = array_keys($class_storage->enum_cases);
-        }
+        $relevant_enum_case_names ??= array_keys($class_storage->enum_cases);
 
         $statements_analyzer->node_data->setType(
             $stmt,
@@ -2166,16 +2183,14 @@ final class AtomicPropertyFetchAnalyzer
      */
     private static function isBackedEnumInterface(Codebase $codebase, TNamedObject $lhs_type_part): bool
     {
-        foreach ([$lhs_type_part, ...$lhs_type_part->extra_types] as $type_part) {
-            if ($type_part instanceof TNamedObject
+        return array_any(
+            [$lhs_type_part, ...$lhs_type_part->extra_types],
+            static fn(Atomic $type_part): bool => $type_part instanceof TNamedObject
                 && $codebase->classlike_storage_provider->has($type_part->value)
-                && isset($codebase->classlike_storage_provider->get($type_part->value)->declaring_property_ids['value'])
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                && isset(
+                    $codebase->classlike_storage_provider->get($type_part->value)->declaring_property_ids['value'],
+                ),
+        );
     }
 
     /**

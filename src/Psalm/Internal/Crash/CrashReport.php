@@ -20,6 +20,7 @@ use RuntimeException;
 use Symfony\Component\Filesystem\Path;
 use Throwable;
 
+use function array_any;
 use function array_column;
 use function array_map;
 use function array_reverse;
@@ -820,13 +821,11 @@ final readonly class CrashReport
     private static function isInDirectory(string $file, string $directory): bool
     {
         $real_directory = realpath($directory);
-        foreach ([$directory, $real_directory === false ? $directory : $real_directory] as $candidate) {
-            if (Path::isBasePath($candidate, $file)) {
-                return true;
-            }
-        }
 
-        return false;
+        return array_any(
+            [$directory, $real_directory === false ? $directory : $real_directory],
+            static fn(string $candidate): bool => Path::isBasePath($candidate, $file),
+        );
     }
 
     /**
