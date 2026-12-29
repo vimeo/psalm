@@ -792,8 +792,8 @@ class Phone {
 }
 ```
 
-An alias can have templates, given in the same way as to a class. A template without an argument is its bound, or
-`mixed`:
+An alias can have templates, given in the same way as to a class, except that an alias takes no `*` argument and
+`covariant` changes nothing. A template without an argument is its bound, or `mixed`:
 
 ```php
 <?php

@@ -2991,6 +2991,12 @@ final class ClassLikeNodeScanner
         for ($i = $start, $l = strlen($var_line); $i < $l; $i++) {
             $char = $var_line[$i];
 
+            // a bracket or a comma of a string literal in a bound
+            if ($char === '\'' || $char === '"') {
+                $i = TypeTokenizer::findClosingQuote($var_line, $i);
+                continue;
+            }
+
             if ($char === '<' || $char === '{' || $char === '(' || $char === '[') {
                 $depth++;
             } elseif ($char === '>' || $char === '}' || $char === ')' || $char === ']') {
