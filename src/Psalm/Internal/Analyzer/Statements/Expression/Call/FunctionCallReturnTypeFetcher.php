@@ -132,6 +132,8 @@ final class FunctionCallReturnTypeFetcher
 
     /**
      * @param non-empty-string $function_id
+     * @param bool $arguments_analyzed false if the analysis stopped in an argument: its type may miss a part of it, so
+     *                                 the return type provider, which may check the arguments, isn't asked
      */
     public static function fetch(
         StatementsAnalyzer $statements_analyzer,
@@ -145,6 +147,7 @@ final class FunctionCallReturnTypeFetcher
         ?TCallable $callmap_callable,
         TemplateResult $template_result,
         Context $context,
+        bool $arguments_analyzed,
     ): Union {
         $stmt_type = null;
 
@@ -172,7 +175,7 @@ final class FunctionCallReturnTypeFetcher
             } else {
                 $stmt_type = Type::getClosure();
             }
-        } elseif ($codebase->functions->return_type_provider->has($function_id)) {
+        } elseif ($arguments_analyzed && $codebase->functions->return_type_provider->has($function_id)) {
             $stmt_type = $codebase->functions->return_type_provider->getReturnType(
                 $statements_analyzer,
                 $function_id,

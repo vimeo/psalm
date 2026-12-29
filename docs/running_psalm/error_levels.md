@@ -163,6 +163,7 @@ These issues become info (non-blocking) at level 3 and higher.
  - [DeprecatedFunction](issues/DeprecatedFunction.md)
  - [DeprecatedInterface](issues/DeprecatedInterface.md)
  - [DeprecatedMethod](issues/DeprecatedMethod.md)
+ - [DeprecatedParameter](issues/DeprecatedParameter.md)
  - [DeprecatedProperty](issues/DeprecatedProperty.md)
  - [DeprecatedSyntax](issues/DeprecatedSyntax.md)
  - [DeprecatedTrait](issues/DeprecatedTrait.md)

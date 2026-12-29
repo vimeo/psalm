@@ -261,11 +261,131 @@ final class ReferenceTest extends TestCase
                     '$arr===' => 'array<string, int>',
                 ],
             ],
+            'itemOfAMissingVariableGivenByReferenceCreatesTheArray' => [
+                'code' => '<?php
+                    function set(?string &$e): void {
+                        $e = "x";
+                    }
+
+                    function passed(): array {
+                        set($errors["a"]["b"]);
+
+                        return $errors;
+                    }
+
+                    function matched(string $s): array {
+                        preg_match("/a/", $s, $m["first"]);
+
+                        return $m;
+                    }
+
+                    function bound(): array {
+                        $r = &$z["k"];
+                        $r = 5;
+
+                        return $z;
+                    }
+
+                    function types(): void {
+                        set($item["k"]);
+                        /** @psalm-check-type-exact $item = array{k: null|string} */;
+                        set($appended[]);
+                        /** @psalm-check-type-exact $appended = list{null|string} */;
+                        $r = &$referenced["k"];
+                        /** @psalm-check-type-exact $referenced = array{k: null} */;
+                    }',
+            ],
+            'itemOfAPartlyDefinedVariableGivenByReferenceCreatesTheArray' => [
+                'code' => '<?php
+                    function set(?string &$e): void {
+                        $e = "x";
+                    }
+
+                    function branch(bool $c): array {
+                        if ($c) {
+                            $m = ["z" => 1];
+                        }
+                        set($m["x"]);
+                        /** @psalm-check-type-exact $m = array{x: null|string, z?: 1} */;
+
+                        return $m;
+                    }
+
+                    function bound(bool $c): array {
+                        if ($c) {
+                            $m = [];
+                        }
+                        $r = &$m["x"];
+                        $r = 1;
+
+                        return $m;
+                    }
+
+                    /** @param list<int> $list */
+                    function loop(array $list): void {
+                        foreach ($list as $_) {
+                            set($errors["a"]["b"]);
+                        }
+                    }
+
+                    function caught(): array {
+                        try {
+                            $m = [random_int(0, 1)];
+                        } catch (Exception $_) {
+                        }
+                        set($m["x"]);
+
+                        return $m;
+                    }',
+            ],
+            'itemUnderAVariableKeyOfAPartlyDefinedVariableBoundByReferenceCreatesTheArray' => [
+                'code' => '<?php
+                    function branch(string $k, bool $c): array {
+                        if ($c) {
+                            $m = ["z" => 1];
+                        }
+                        $r = &$m[$k]["x"];
+                        /** @psalm-check-type-exact $m = array{z?: 1} */;
+                        $r = 1;
+
+                        return $m;
+                    }
+
+                    function maybeNull(string $k, bool $c, stdClass $o): void {
+                        if ($c) {
+                            $m = null;
+                        }
+                        $o->item = &$m[$k];
+                        /** @psalm-check-type-exact $m = non-empty-array<array-key, mixed> */;
+                    }
+
+                    function maybeMixed(string $k, bool $c, mixed $value): void {
+                        if ($c) {
+                            $m = $value;
+                        }
+                        $r = &$m[$k];
+                        /** @psalm-check-type-exact $m = mixed */;
+                        $r = 1;
+                    }
+
+                    function caught(int $k): array {
+                        try {
+                            $m = [random_int(0, 1)];
+                        } catch (Exception $_) {
+                        }
+                        $r = &$m[$k];
+                        $r = 1;
+
+                        return $m;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidArrayAccess', 'InvalidArrayOffset', 'MixedArrayAccess', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'arrayCreatedByAnItemPassedByReferenceInAnIfIsReadInACoalesce' => [
                 'code' => '<?php
                     function f(string $s): string {
                         if (rand(0, 1)) {
-                            /** @psalm-suppress UndefinedVariable, MixedArrayAccess */
                             preg_match("/(.*)/", $s, $out["m"]);
                         }
                         return $out["m"][1] ?? "";
@@ -4646,6 +4766,58 @@ final class ReferenceTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'itemOfAMissingVariableGivenByValueIsUndefined' => [
+                'code' => '<?php
+                    function show(?string $e): void {
+                        echo (string) $e;
+                    }
+
+                    function f(): void {
+                        show($errors["a"]);
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30',
+            ],
+            'missingGlobalVariableOfAnItemGivenByReferenceMayBeDefinedByAnotherFile' => [
+                'code' => '<?php
+                    $user = &$config["user"];
+                    if ($user !== null) {
+                        echo "logged in";
+                    }',
+                'error_message' => 'UndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:30',
+            ],
+            'missingGlobalVariableOfAnItemGivenByReferenceInALoopMayBeDefinedByAnotherFile' => [
+                'code' => '<?php
+                    function set(?string &$e): void {
+                        $e = "x";
+                    }
+
+                    foreach ([1, 2] as $_) {
+                        set($config["user"]);
+                    }',
+                'error_message' => 'PossiblyUndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
+            ],
+            'missingVariableInTheKeyOfAnItemGivenByReferenceIsUndefined' => [
+                'code' => '<?php
+                    function set(?string &$e): void {
+                        $e = "x";
+                    }
+
+                    function f(): void {
+                        set($errors[$key]);
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37',
+            ],
+            'missingObjectOfAPropertyItemGivenByReferenceIsUndefined' => [
+                'code' => '<?php
+                    function set(?string &$e): void {
+                        $e = "x";
+                    }
+
+                    function f(): void {
+                        set($o->errors["a"]);
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
+            ],
             'itemOfAnObjectWithAPseudoOffsetSetPassedByReference' => [
                 'code' => '<?php
                     /** @method void offsetSet(int $key, list<int> $value) */
@@ -4999,12 +5171,11 @@ final class ReferenceTest extends TestCase
                 'code' => '<?php
                     function f(string $s): void {
                         if (rand(0, 1)) {
-                            /** @psalm-suppress UndefinedVariable, MixedArrayAccess */
                             preg_match("/(.*)/", $s, $out["m"]);
                         }
                         echo $out["m"][1];
                     }',
-                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:6',
             ],
             'itemOfAnArrayObjectAssignedIsChecked' => [
                 'code' => '<?php
