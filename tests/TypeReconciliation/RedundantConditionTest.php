@@ -3626,6 +3626,61 @@ final class RedundantConditionTest extends TestCase
 
                     ofClass(new B(), D::class);',
             ],
+            'negatedInstanceofWithAMatchingClassStringAlternative' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /** @param class-string<Foo>|class-string<Bar> $b */
+                    function f(Foo $a, string $b): bool {
+                        return !$a instanceof $b;
+                    }',
+            ],
+            'negatedInstanceofWithAnObjectAlternative' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /** @param Foo|class-string<Bar> $b */
+                    function f(Foo $a, $b): bool {
+                        return !$a instanceof $b;
+                    }',
+            ],
+            'negatedInstanceofWithATemplateClassStringAlternative' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /**
+                     * @template T of object
+                     * @param class-string<T>|class-string<Bar> $b
+                     */
+                    function f(Foo $a, string $b): bool {
+                        return !$a instanceof $b;
+                    }',
+            ],
+            'negatedInstanceofWithAnInterfaceClassStringAlternative' => [
+                'code' => '<?php
+                    interface I {}
+                    final class Foo {}
+                    final class Bar {}
+
+                    /** @param class-string<I>|class-string<Bar> $b */
+                    function f(Foo $a, string $b): bool {
+                        return !$a instanceof $b;
+                    }',
+            ],
+            'negatedInstanceofWithAnUnknownClassStringAlternative' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /** @param class-string<MissingClass>|class-string<Bar> $b */
+                    function f(Foo $a, string $b): bool {
+                        return !$a instanceof $b;
+                    }',
+                'ignored_issues' => ['UndefinedDocblockClass'],
+            ],
             'instanceofOfATemplateClassStringVariableIsNeverRedundant' => [
                 'code' => '<?php
                     /** @template T of object */
@@ -9790,6 +9845,47 @@ final class RedundantConditionTest extends TestCase
                         echo "always";
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:27 - A can never contain B',
+            ],
+            'negatedInstanceofWithOnlyImpossibleClassStringAlternatives' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+                    final class Baz {}
+
+                    /** @param class-string<Baz>|class-string<Bar> $b */
+                    function f(Foo $a, string $b): bool {
+                        return !$a instanceof $b;
+                    }',
+                'error_message' => 'Foo cannot be identical to Bar|Baz',
+            ],
+            'negatedInstanceofWithAnImpossibleClassStringOrNull' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /** @param class-string<Bar>|null $b */
+                    function f(Foo $a, ?string $b): bool {
+                        return !$a instanceof $b;
+                    }',
+                'error_message' => 'Foo cannot be identical to Bar',
+            ],
+            'negatedInstanceofWithThisNarrowedToSeveralClasses' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    abstract class Root {
+                        public function f(Foo $a): bool {
+                            if ($this instanceof Left || $this instanceof Right) {
+                                return !$a instanceof $this;
+                            }
+
+                            return false;
+                        }
+                    }
+
+                    final class Left extends Root {}
+                    final class Right extends Root {}',
+                'error_message' => 'Foo cannot be identical to Root&static',
             ],
             'instanceofOfAReturnValueOfItsClassIsRedundant' => [
                 'code' => '<?php

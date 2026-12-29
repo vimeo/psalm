@@ -6801,55 +6801,65 @@ final class AssertionFinder
             if ($var_name) {
                 $if_types[$var_name] = [$instanceof_assertions];
 
-                $var_type = $source instanceof StatementsAnalyzer
-                    ? $source->node_data->getType($conditional->expr)
-                    : null;
+                if (!$inside_negation
+                    || !$codebase
+                    || !$source instanceof StatementsAnalyzer
+                    || !($var_type = $source->node_data->getType($conditional->expr))
+                ) {
+                    return [$if_types];
+                }
 
+                if ($conditional->class instanceof PhpParser\Node\Expr
+                    && !($conditional->class instanceof PhpParser\Node\Expr\Variable
+                        && $conditional->class->name === 'this')
+                    && ($class_type = $source->node_data->getType($conditional->class))
+                ) {
+                    $class_atomics = $class_type->getAtomicTypes();
+                    unset($class_atomics['null']);
+                    // an alternative that has no assertion may match too
+                    if (count($class_atomics) > count($instanceof_assertions)) {
+                        return [$if_types];
+                    }
+                }
+
+                // instanceof only checks the class: compared with the type arguments, the bare
+                // class would not fit an `Iterator<K, V>` whose K is a template
+                $var_type_without_args = self::withoutTypeArguments($var_type);
+                $instanceof_types = [];
                 foreach ($instanceof_assertions as $instanceof_assertion) {
                     $instanceof_type = $instanceof_assertion->getAtomicType();
 
-                    if (!$instanceof_type instanceof TNamedObject) {
-                        continue;
-                    }
-
-                    if ($codebase
-                        && $var_type
-                        && $inside_negation
-                        && $source instanceof StatementsAnalyzer
-                    ) {
-                        // a class that is missing may be an interface
-                        if ($codebase->interfaceExists($instanceof_type->value)
-                            || !$codebase->classOrInterfaceOrEnumExists($instanceof_type->value)
-                        ) {
-                            continue;
-                        }
-
-                        $instanceof_type = new Union([$instanceof_type]);
-
-                        // instanceof only checks the class: compared with the type arguments, the bare
-                        // class would not fit an `Iterator<K, V>` whose K is a template
-                        if (!UnionTypeComparator::canExpressionTypesBeIdentical(
+                    // a class that is missing may be an interface
+                    if (!$instanceof_type instanceof TNamedObject
+                        || $codebase->interfaceExists($instanceof_type->value)
+                        || !$codebase->classOrInterfaceOrEnumExists($instanceof_type->value)
+                        || UnionTypeComparator::canExpressionTypesBeIdentical(
                             $codebase,
-                            $instanceof_type,
-                            self::withoutTypeArguments($var_type),
-                        )) {
-                            $from_docblock = self::isComparisonGivenByDocblock($var_type, $instanceof_type);
-
-                            IssueBuffer::maybeAdd(
-                                ConditionIssueFactory::create(
-                                    true,
-                                    $from_docblock,
-                                    $var_type->getId()
-                                        . ($from_docblock ? ' does not contain ' : ' cannot be identical to ')
-                                        . $instanceof_type->getId(),
-                                    new CodeLocation($source, $conditional),
-                                    $var_type->getId() . ' ' . $instanceof_type->getId(),
-                                ),
-                                $source->getSuppressedIssues(),
-                            );
-                        }
+                            new Union([$instanceof_type]),
+                            $var_type_without_args,
+                        )
+                    ) {
+                        return [$if_types];
                     }
+
+                    $instanceof_types[] = $instanceof_type;
                 }
+
+                $instanceof_type = new Union($instanceof_types);
+                $from_docblock = self::isComparisonGivenByDocblock($var_type, $instanceof_type);
+
+                IssueBuffer::maybeAdd(
+                    ConditionIssueFactory::create(
+                        true,
+                        $from_docblock,
+                        $var_type->getId()
+                            . ($from_docblock ? ' does not contain ' : ' cannot be identical to ')
+                            . $instanceof_type->getId(),
+                        new CodeLocation($source, $conditional),
+                        $var_type->getId() . ' ' . $instanceof_type->getId(),
+                    ),
+                    $source->getSuppressedIssues(),
+                );
             } elseif (($coalesced_var_name = self::getNullCoalescedOrNullsafeVarId(
                 $conditional->expr,
                 $this_class_name,
