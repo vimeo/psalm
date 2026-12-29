@@ -462,6 +462,7 @@ final class InstancePropertyAssignmentAnalyzer
         Context $context,
     ): void {
         if (!$context->collect_initializations
+            || $stmt->name instanceof PhpParser\Node\Identifier
             || !$stmt->var instanceof PhpParser\Node\Expr\Variable
             || $stmt->var->name !== 'this'
         ) {
