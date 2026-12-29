@@ -1364,7 +1364,11 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
             default:
                 $result->invalid_method_call_types[] = (string)$lhs_type_part;
-                $result->target_may_have_effect = false;
+
+                // an `iterable` may be a generator
+                if (!self::mayBeAnObject($lhs_type_part)) {
+                    $result->target_may_have_effect = false;
+                }
 
                 return;
         }

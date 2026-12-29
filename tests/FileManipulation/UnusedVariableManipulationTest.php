@@ -326,7 +326,14 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                     function without(Reads|Without $o): void { $x = $o->go(); }
                     function names(Reads $o, bool $b): void { $name = $b ? "go" : "stop"; $x = $o->$name(); }
                     /** @param class-string<Quiet>|class-string<Loud> $c */
-                    function classes(string $c): void { $x = new $c(); }',
+                    function classes(string $c): void { $x = new $c(); }
+                    function iterates(iterable $i): void { $x = $i->next(); }
+                    class Overridable {
+                        private int $i = 1;
+                        public function get(): int { return $this->i; }
+                        public function increment(): void { ++$this->i; }
+                    }
+                    function overridable(Overridable $o): void { $x = $o->get(); }',
                 'output' => '<?php
                     final class Reads {
                         /** @psalm-mutation-free */
@@ -351,12 +358,19 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                     function without(Reads|Without $o): void { $o->go(); }
                     function names(Reads $o, bool $b): void { $name = $b ? "go" : "stop"; $o->$name(); }
                     /** @param class-string<Quiet>|class-string<Loud> $c */
-                    function classes(string $c): void { new $c(); }',
+                    function classes(string $c): void { new $c(); }
+                    function iterates(iterable $i): void { $i->next(); }
+                    class Overridable {
+                        private int $i = 1;
+                        public function get(): int { return $this->i; }
+                        public function increment(): void { ++$this->i; }
+                    }
+                    function overridable(Overridable $o): void { $o->get(); }',
                 'php_version' => '8.2',
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],
-            'keepTheCallThatHasAnEffectInALaterPassOfALoop' => [
+            'keepTheCallThatHasAnEffectInOneOfTheAnalysesOfItsBlock' => [
                 'input' => '<?php
                     final class Reads {
                         /** @psalm-mutation-free */
@@ -393,6 +407,11 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                             $x = array_map($f, ["a"]);
                             $f = static function (string $s): int { echo $s; return 1; };
                         }
+                    }
+                    function finallyBlock(bool $b): void {
+                        $o = new Writes();
+                        try { if ($b) { return; } $o = new Reads(); } finally { $x = $o->go(); }
+                        echo 1;
                     }',
                 'output' => '<?php
                     final class Reads {
@@ -430,12 +449,17 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                             array_map($f, ["a"]);
                             $f = static function (string $s): int { echo $s; return 1; };
                         }
+                    }
+                    function finallyBlock(bool $b): void {
+                        $o = new Writes();
+                        try { if ($b) { return; } $o = new Reads(); } finally { $o->go(); }
+                        echo 1;
                     }',
                 'php_version' => '8.2',
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],
-            'keepTheCallThatHasAnEffectInTheFirstClassUsingATrait' => [
+            'keepTheCallThatHasAnEffectInAClassUsingATrait' => [
                 'input' => '<?php
                     final class Reads {
                         /** @psalm-mutation-free */
@@ -457,6 +481,17 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                     final class WithReads {
                         use Runs;
                         public function __construct(private Reads $o) { $this->run(); }
+                    }
+                    trait RunsLater {
+                        private function run(): void { $x = $this->o->go(); }
+                    }
+                    final class ReadsFirst {
+                        use RunsLater;
+                        public function __construct(private Reads $o) { $this->run(); }
+                    }
+                    final class WritesLater {
+                        use RunsLater;
+                        public function __construct(private Writes $o) { $this->run(); }
                     }',
                 'output' => '<?php
                     final class Reads {
@@ -479,6 +514,17 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                     final class WithReads {
                         use Runs;
                         public function __construct(private Reads $o) { $this->run(); }
+                    }
+                    trait RunsLater {
+                        private function run(): void { $this->o->go(); }
+                    }
+                    final class ReadsFirst {
+                        use RunsLater;
+                        public function __construct(private Reads $o) { $this->run(); }
+                    }
+                    final class WritesLater {
+                        use RunsLater;
+                        public function __construct(private Writes $o) { $this->run(); }
                     }',
                 'php_version' => '8.2',
                 'issues_to_fix' => ['UnusedVariable'],
@@ -495,7 +541,19 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
 
                     function method(Getter $o): void { $x = $o->get($i); echo $i; }
                     function constructor(): void { $x = new Filler($i); echo $i; }
-                    function named(string $s): void { $x = preg_match("/a/", $s, $m); echo count($m); }',
+                    function named(string $s): void { $x = preg_match("/a/", $s, $m); echo count($m); }
+                    final class LaterGetter {
+                        /** @psalm-mutation-free */
+                        public function get(int $in, int &$out): int { $out = $in; return 1; }
+                    }
+                    /** @psalm-immutable */
+                    final class LaterFiller { public function __construct(int $in, int &$out) { $out = $in; } }
+                    /** @psalm-pure */
+                    function fill(int $in, int &$out): int { $out = $in; return 1; }
+
+                    function unpackedInMethod(LaterGetter $o): void { $args = [1, 2]; $x = $o->get(...$args); echo $args[1]; }
+                    function unpackedInConstructor(): void { $args = [1, 2]; $x = new LaterFiller(...$args); echo $args[1]; }
+                    function unpacked(): void { $args = [1, 2]; $x = fill(...$args); echo $args[1]; }',
                 'output' => '<?php
                     final class Getter {
                         /** @psalm-mutation-free */
@@ -506,7 +564,19 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
 
                     function method(Getter $o): void { $o->get($i); echo $i; }
                     function constructor(): void { new Filler($i); echo $i; }
-                    function named(string $s): void { preg_match("/a/", $s, $m); echo count($m); }',
+                    function named(string $s): void { preg_match("/a/", $s, $m); echo count($m); }
+                    final class LaterGetter {
+                        /** @psalm-mutation-free */
+                        public function get(int $in, int &$out): int { $out = $in; return 1; }
+                    }
+                    /** @psalm-immutable */
+                    final class LaterFiller { public function __construct(int $in, int &$out) { $out = $in; } }
+                    /** @psalm-pure */
+                    function fill(int $in, int &$out): int { $out = $in; return 1; }
+
+                    function unpackedInMethod(LaterGetter $o): void { $args = [1, 2]; $o->get(...$args); echo $args[1]; }
+                    function unpackedInConstructor(): void { $args = [1, 2]; new LaterFiller(...$args); echo $args[1]; }
+                    function unpacked(): void { $args = [1, 2]; fill(...$args); echo $args[1]; }',
                 'php_version' => '8.2',
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
@@ -560,7 +630,12 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                     function invalid(Reads|int $o): void { $x = $o->go(); }
                     function first(Go&Other $o): void { $x = $o->go(); }
                     function last(Other&Go $o): void { $x = $o->go(); }
-                    function condition(Reads $o): void { $x = $o->go() ? 1 : 2; }',
+                    function condition(Reads $o): void { $x = $o->go() ? 1 : 2; }
+                    final class Getter {
+                        private int $i = 1;
+                        private function get(): int { return $this->i; }
+                        public function increment(): void { ++$this->i; $x = $this->get(); }
+                    }',
                 'output' => '<?php
                     final class Reads {
                         /** @psalm-mutation-free */
@@ -584,7 +659,12 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                     function invalid(Reads|int $o): void {  }
                     function first(Go&Other $o): void {  }
                     function last(Other&Go $o): void {  }
-                    function condition(Reads $o): void {  }',
+                    function condition(Reads $o): void {  }
+                    final class Getter {
+                        private int $i = 1;
+                        private function get(): int { return $this->i; }
+                        public function increment(): void { ++$this->i;  }
+                    }',
                 'php_version' => '8.2',
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,

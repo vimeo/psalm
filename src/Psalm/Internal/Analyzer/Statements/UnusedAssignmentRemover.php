@@ -35,7 +35,7 @@ final class UnusedAssignmentRemover
 
     /**
      * Records whether an analysis of the call found that it does nothing but return a value. The same call is analysed
-     * for each pass of a loop and each class using a trait: one analysis where it may have an effect is enough to keep
+     * for each pass of a loop and each path to a `finally`: one analysis where it may have an effect is enough to keep
      * it.
      */
     public static function markCall(
@@ -101,11 +101,22 @@ final class UnusedAssignmentRemover
 
                 $contents = $codebase->file_provider->getContents($var_location->file_path);
 
+                if ($assignment === $stmt->expr) {
+                    $statement_removal = self::getStatementRemoval($contents, $stmt);
+
+                    if (self::isTrivial($assignment->expr, $is_used_write)) {
+                        FileManipulationBuffer::add($var_location->file_path, [$statement_removal]);
+
+                        return;
+                    }
+
+                    // for another class using the trait, the value may have no effect
+                    FileManipulationBuffer::veto($var_location->file_path, $statement_removal);
+                }
+
                 FileManipulationBuffer::add(
                     $var_location->file_path,
-                    $assignment === $stmt->expr && self::isTrivial($assignment->expr, $is_used_write)
-                        ? [self::getStatementRemoval($contents, $stmt)]
-                        : self::getVariableRemoval($contents, $assignment, $is_value_used),
+                    self::getVariableRemoval($contents, $assignment, $is_value_used),
                 );
 
                 return;

@@ -1206,7 +1206,18 @@ final class ArgumentsAnalyzer
     public static function passesByReference(array $function_params, array $args): bool
     {
         foreach ($args as $offset => $arg) {
-            if (self::getParamOfArg($function_params, $arg, $offset)?->by_ref) {
+            $param_offset = self::getParamOffsetOfArg($function_params, $arg, $offset);
+
+            if ($param_offset === null) {
+                continue;
+            }
+
+            if ($function_params[$param_offset]->by_ref
+                || ($arg->unpack && array_any(
+                    array_slice($function_params, $param_offset),
+                    static fn(FunctionLikeParameter $param): bool => $param->by_ref,
+                ))
+            ) {
                 return true;
             }
         }
