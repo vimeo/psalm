@@ -1726,8 +1726,17 @@ final class TaintFlowGraph extends DataFlowGraph
 
         foreach ([$first, $second] as [$operand, $paths]) {
             $this->comparison_operands[$operand->id] = $this->table->encode($operand);
+            $known_paths = $this->comparison_paths[$operand->id] ?? [];
+
+            // those of an earlier analysis of the file, for another file including it (see startFile())
+            if ($this->earlier_paths !== null) {
+                foreach (array_intersect_key($known_paths, $paths) as $from_id => $types) {
+                    $paths[$from_id] = array_values(array_unique([...$types, ...$paths[$from_id]]));
+                }
+            }
+
             // the other ones of a comparison analyzed again, as in a loop
-            $this->comparison_paths[$operand->id] = $paths + ($this->comparison_paths[$operand->id] ?? []);
+            $this->comparison_paths[$operand->id] = $paths + $known_paths;
         }
     }
 
@@ -2865,6 +2874,14 @@ final class TaintFlowGraph extends DataFlowGraph
             }
         }
 
+        foreach ($this->comparison_paths as $operand => $paths) {
+            foreach ($paths as $from_id => $types) {
+                if (array_diff($types, $other->comparison_paths[$operand][$from_id] ?? []) !== []) {
+                    return $from_id . ' -> ' . $operand;
+                }
+            }
+        }
+
         foreach ($this->cli_output_paths as $from_id => $paths) {
             foreach ($paths as $to_id => $method_ids) {
                 if (array_diff_key($method_ids, $other->cli_output_paths[$from_id][$to_id] ?? []) !== []) {
@@ -2895,7 +2912,6 @@ final class TaintFlowGraph extends DataFlowGraph
         foreach ([
             [$this->stack_trace_arguments, $other->stack_trace_arguments],
             [$this->suppressions, $other->suppressions],
-            [$this->comparison_paths, $other->comparison_paths],
             [$this->closure_calls, $other->closure_calls],
             [$this->cli_output_sinks, $other->cli_output_sinks],
             [$this->generator_sends, $other->generator_sends],

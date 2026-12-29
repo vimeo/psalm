@@ -148,16 +148,19 @@ final class Functions
         }
 
         [$included_function, $declaring_file_path] = IncludedBodies::ask(
-            'function ' . $function_id,
+            'function ' . $function_id . ' of ' . $checked_file_path,
             $statements_analyzer?->getFileAnalyzer(),
-            function (?FileAnalyzer $includer) use ($function_id, $root_file_path): array {
+            function (?FileAnalyzer $includer) use ($function_id, $root_file_path, $checked_file_storage): array {
                 $root_file_storage = $this->file_storage_provider->get(
                     $includer?->getRootFilePath() ?? (string) $root_file_path,
                 );
 
                 return [
                     $root_file_storage->functions[$function_id] ?? null,
-                    $root_file_storage->declaring_function_ids[$function_id] ?? null,
+                    // the root file may not know what a file it includes through a path only analysis tells declares
+                    $root_file_storage->declaring_function_ids[$function_id]
+                        ?? $checked_file_storage->declaring_function_ids[$function_id]
+                        ?? null,
                     // only to compare: the body itself may register the function
                     $this->reflection->hasFunction($function_id),
                 ];
@@ -167,9 +170,6 @@ final class Functions
         if ($included_function !== null) {
             return $included_function;
         }
-
-        // the root file may not know what a file it includes through a path only analysis tells declares
-        $declaring_file_path ??= $checked_file_storage->declaring_function_ids[$function_id] ?? null;
 
         // PHP skips a polyfill in an included file, but only when the analysed version has the function
         if ($this->reflection->hasFunction($function_id)
