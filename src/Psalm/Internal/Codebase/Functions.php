@@ -92,7 +92,7 @@ final class Functions
 
     /**
      * @param non-empty-lowercase-string $function_id
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
     public function getStorage(
         ?SourceAnalyzer $statements_analyzer,
@@ -116,7 +116,7 @@ final class Functions
      * Like getStorage(), but null for a function without storage
      *
      * @param non-empty-lowercase-string $function_id
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
     public function findStorage(
         ?SourceAnalyzer $statements_analyzer,

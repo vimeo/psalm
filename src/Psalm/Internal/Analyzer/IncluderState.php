@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer;
 use ReflectionClass;
 
 use function array_diff_key;
+use function array_keys;
 use function get_object_vars;
 
 /**
@@ -30,8 +31,8 @@ trait IncluderState
 
         $unsealed = (new ReflectionClass(self::class))->newInstanceWithoutConstructor();
 
-        foreach (get_object_vars($this) as $name => $value) {
-            $unsealed->{$name} = $value;
+        foreach (array_keys(get_object_vars($this)) as $name) {
+            $unsealed->{$name} = $this->{$name};
 
             if (!isset(self::OWN_STATE[$name])) {
                 unset($this->{$name});
@@ -41,17 +42,19 @@ trait IncluderState
         $this->unsealed = $unsealed;
     }
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function unseal(): void
     {
-        if ($this->unsealed === null) {
+        $unsealed = $this->unsealed;
+
+        if ($unsealed === null) {
             return;
         }
 
-        $values = array_diff_key(get_object_vars($this->unsealed), self::OWN_STATE);
         $this->unsealed = null;
 
-        foreach ($values as $name => $value) {
-            $this->{$name} = $value;
+        foreach (array_keys(array_diff_key(get_object_vars($unsealed), self::OWN_STATE)) as $name) {
+            $this->{$name} = $unsealed->{$name};
         }
     }
 

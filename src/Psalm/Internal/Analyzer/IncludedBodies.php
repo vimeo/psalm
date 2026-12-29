@@ -7,15 +7,19 @@ namespace Psalm\Internal\Analyzer;
 use Closure;
 use Psalm\Context;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\IssueBuffer;
 use Psalm\Type\TypeNode;
 use Psalm\Type\Union;
 
+use function array_all;
+use function array_any;
 use function array_diff_key;
 use function array_keys;
 use function array_shift;
 use function count;
 use function is_array;
+use function strtolower;
 
 /**
  * The body of a function or method of a file that others include is analysed for each of them, as what it reads may
@@ -56,6 +60,9 @@ final class IncludedBodies
 
     private static int $recording_count = 0;
 
+    /** @var array<string, bool> whether the scan knows a file including each file */
+    private static array $included_files = [];
+
     /**
      * Called with the id of each body that isn't analysed again and what analyses it, to check that it finds nothing
      *
@@ -63,10 +70,11 @@ final class IncludedBodies
      */
     public static ?Closure $check = null;
 
+    /** @psalm-capabilities write-globals */
     public static function clearCache(): void
     {
-        self::endRecording();
         self::$analyses = [];
+        self::$included_files = [];
     }
 
     /**
@@ -133,11 +141,12 @@ final class IncludedBodies
 
         try {
             $analyze();
+            $answers = self::getAnswers();
 
-            if (self::$answers !== null) {
+            if ($answers !== null) {
                 self::$analyses[$body_id][] = [
                     $start,
-                    self::$answers,
+                    $answers,
                     $class_analyzer->inferred_property_types ?? [],
                 ];
 
@@ -155,12 +164,16 @@ final class IncludedBodies
      *
      * @template TIncluder of Context|FileAnalyzer|null
      * @template TAnswer
+     * @psalm-purity-template P
      * @param TIncluder $includer
-     * @param Closure(TIncluder): TAnswer $answer
+     * @param Closure[P](TIncluder): TAnswer $answer
      * @return TAnswer
+     * @psalm-capabilities read-props|write-props|read-globals|write-globals
+     * @psalm-purity-from-template P
      */
     public static function ask(string $question, Context|FileAnalyzer|null $includer, Closure $answer): mixed
     {
+        /** @var ?TIncluder $unsealed */
         $unsealed = $includer?->getUnsealed();
 
         if ($unsealed === null || self::$answers === null) {
@@ -177,19 +190,24 @@ final class IncludedBodies
             }
 
             // answering read the sealed object
-            if (self::$answers === null) {
+            if (self::getAnswers() === null) {
                 return $given;
             }
 
             self::$answers[$question] = [$answer, $includer instanceof Context, $given];
+
+            return $given;
         }
 
+        /** @var TAnswer */
         return self::$answers[$question][2];
     }
 
     /**
      * To call before reading, outside of FileAnalyzer and Context, what depends on the file including the code being
      * analysed: unless it answers a question, the body is analysed for each file
+     *
+     * @psalm-capabilities read-props|write-props|read-globals|write-globals
      */
     public static function noteRead(): void
     {
@@ -198,6 +216,7 @@ final class IncludedBodies
         }
     }
 
+    /** @psalm-capabilities read-props|write-props|read-globals|write-globals */
     public static function endRecording(): void
     {
         self::$answers = null;
@@ -218,11 +237,21 @@ final class IncludedBodies
             . "\0" . $source->getFilePath();
     }
 
+    /**
+     * @return ?array<string, array{Closure, bool, mixed}>
+     * @psalm-capabilities read-globals
+     */
+    private static function getAnswers(): ?array
+    {
+        return self::$answers;
+    }
+
     private static function isIncluded(SourceAnalyzer $source, Context $context): bool
     {
         $codebase = $source->getCodebase();
         $dispatcher = $codebase->config->eventDispatcher;
         $file_path = $source->getFilePath();
+        $file_storage_provider = $codebase->file_storage_provider;
 
         return !$codebase->alter_code
             && !$codebase->store_node_types
@@ -234,7 +263,22 @@ final class IncludedBodies
             && $dispatcher->after_file_checks === []
             // the scan does not know every include: one with a computed path is only found by the analysis
             && ($source->getRootFilePath() !== $file_path
-                || $codebase->file_storage_provider->get($file_path)->required_by_file_paths);
+                || self::$included_files[$file_path] ??= self::hasIncluder($file_storage_provider, $file_path));
+    }
+
+    /**
+     * Whether a file includes this one, and doesn't only use its classes
+     */
+    private static function hasIncluder(FileStorageProvider $file_storage_provider, string $file_path): bool
+    {
+        $file_path_lc = strtolower($file_path);
+
+        return array_any(
+            $file_storage_provider->get($file_path)->required_by_file_paths,
+            static fn(string $includer_path): bool => isset(
+                $file_storage_provider->get($includer_path)->required_file_paths[$file_path_lc],
+            ),
+        );
     }
 
     /**
@@ -251,9 +295,9 @@ final class IncludedBodies
                 continue;
             }
 
-            foreach ($answers as [$answer, $asks_context, $earlier_answer]) {
+            foreach ($answers as $earlier) {
                 // the questions before are answered as they were: the analysis would ask this one
-                if (!self::isSame($earlier_answer, $answer($asks_context ? $global_context : $file_analyzer))) {
+                if (!self::isSame($earlier[2], $earlier[0]($earlier[1] ? $global_context : $file_analyzer))) {
                     continue 2;
                 }
             }
@@ -267,6 +311,8 @@ final class IncludedBodies
     /**
      * Whether nothing distinguishes the values: objects other than types and data-flow nodes are only the same as
      * themselves
+     *
+     * @psalm-capabilities read-props
      */
     private static function isSame(mixed $value, mixed $other): bool
     {
@@ -284,16 +330,12 @@ final class IncludedBodies
             $other = array_diff_key((array) $other, self::MEMOS);
         }
 
-        if (!is_array($value) || !is_array($other) || array_keys($value) !== array_keys($other)) {
-            return false;
-        }
-
-        foreach ($value as $key => $item) {
-            if (!self::isSame($item, $other[$key])) {
-                return false;
-            }
-        }
-
-        return true;
+        return is_array($value)
+            && is_array($other)
+            && array_keys($value) === array_keys($other)
+            && array_all(
+                $value,
+                static fn(mixed $item, int|string $key): bool => self::isSame($item, $other[$key]),
+            );
     }
 }
