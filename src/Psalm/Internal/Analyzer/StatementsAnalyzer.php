@@ -197,6 +197,14 @@ final class StatementsAnalyzer extends SourceAnalyzer
      */
     private readonly bool $counts_mixed;
 
+    /**
+     * The issues of the file when this analyzer is built, which this analysis does not remove: a method is analysed
+     * again for each class using its trait, and for the constructors calling it and the classes inheriting it
+     *
+     * @var list<IssueData>
+     */
+    private readonly array $issues_before;
+
     public ?TaintFlowGraph $taint_flow_graph = null;
     public ?VariableUseGraph $variable_use_graph = null;
     public TaintFlowGraph|CombinedFlowGraph|VariableUseGraph|null $data_flow_graph = null;
@@ -337,6 +345,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
             && ($function_source instanceof self
                 ? $function_source->counts_mixed
                 : !$function_source instanceof TraitAnalyzer);
+
+        $this->issues_before = IssueBuffer::getIssuesDataForFile($this->file_path);
 
         if ($function_source instanceof self) {
             $this->type_variable_tracker = $function_source->type_variable_tracker;
@@ -2310,7 +2320,13 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $this->codebase->analyzer->decrementMixedCount($this->getFilePath());
         }
 
-        IssueBuffer::remove($this->getFilePath(), 'MixedAssignment', $offset, $enclosing_loops);
+        IssueBuffer::remove(
+            $this->getFilePath(),
+            'MixedAssignment',
+            $offset,
+            $enclosing_loops,
+            $this->issues_before,
+        );
     }
 
     /**

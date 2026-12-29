@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
@@ -14,6 +16,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use function array_filter;
 use function array_map;
 use function array_values;
+use function basename;
 use function str_contains;
 use function str_starts_with;
 
@@ -800,6 +803,149 @@ final class AssignmentTest extends TestCase
 
         // only the assignment the code after the loop does not check
         self::assertSame(['MixedAssignment:42'], $issues);
+    }
+
+    /**
+     * Another analysis of the code, of a trait method for each class using it, of a method for a constructor calling
+     * it or, for its taints, for a class inheriting it, does not remove the issue
+     *
+     * @param array<string, string> $files in the order they are analysed in
+     */
+    #[DataProvider('providerCodeAnalysedAgain')]
+    public function testMixedAssignmentOfCodeAnalysedAgainIsReportedOnce(
+        array $files,
+        string $issue_location,
+        bool $track_taints = false,
+    ): void {
+        $this->testConfig->throw_exception = false;
+
+        if ($track_taints) {
+            $this->project_analyzer->trackTaintedInputs();
+        }
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $file_paths = [];
+
+        foreach ($files as $file_name => $code) {
+            $file_path = self::$src_dir_path . $file_name;
+            $this->addFile($file_path, $code);
+            $file_paths[$file_path] = $file_path;
+        }
+
+        $codebase->scanner->addFilesToDeepScan($file_paths);
+        $codebase->addFilesToAnalyze($file_paths);
+        $codebase->scanFiles();
+
+        foreach ($file_paths as $file_path) {
+            (new FileAnalyzer($this->project_analyzer, $file_path, $codebase->config->shortenFileName($file_path)))
+                ->analyze();
+        }
+
+        $issue_locations = [];
+
+        foreach (IssueBuffer::getIssuesData() as $file_issues) {
+            foreach ($file_issues as $issue) {
+                if ($issue->type === 'MixedAssignment') {
+                    $issue_locations[] = basename($issue->file_name) . ':' . $issue->line_from;
+                }
+            }
+        }
+
+        self::assertSame([$issue_location], $issue_locations);
+    }
+
+    /**
+     * @return iterable<string, array{0: array<string, string>, 1: string, 2?: bool}>
+     * @psalm-pure
+     */
+    public static function providerCodeAnalysedAgain(): iterable
+    {
+        $get_option = '{
+                /** @var array<string, mixed> */
+                protected array $options = [];
+
+                /** @param list<string> $path */
+                public function get(array $path): mixed {
+                    $value = $this->options;
+
+                    foreach ($path as $key) {
+                        if (!is_array($value) || !array_key_exists($key, $value)) {
+                            return null;
+                        }
+
+                        $value = $value[$key];
+                    }
+
+                    return $value;
+                }
+            }';
+        $options = ['Options.php' => '<?php
+            class Options ' . $get_option];
+        $has_options = ['HasOptions.php' => '<?php
+            trait HasOptions ' . $get_option];
+
+        $inherits = ['ThemeOptions.php' => '<?php
+            final class ThemeOptions extends Options {}
+            (new ThemeOptions())->get(["color"]);'];
+        yield 'inherited method, parent first' => [$options + $inherits, 'Options.php:15', true];
+        yield 'inherited method, child first' => [$inherits + $options, 'Options.php:15', true];
+
+        $constructs = ['ThemeOptions.php' => '<?php
+            final class ThemeOptions extends Options {
+                public string $name;
+
+                public function __construct() {
+                    $this->get(["color"]);
+                    $this->name = "theme";
+                }
+            }'];
+        yield 'method called by a constructor, parent first' => [$options + $constructs, 'Options.php:15'];
+        yield 'method called by a constructor, child first' => [$constructs + $options, 'Options.php:15'];
+
+        yield 'trait of two classes' => [
+            $has_options + [
+                'Plugin.php' => '<?php
+                    final class Plugin { use HasOptions; }',
+                'Theme.php' => '<?php
+                    final class Theme { use HasOptions; }',
+            ],
+            'HasOptions.php:15',
+        ];
+
+        $has_title = ['HasTitle.php' => '<?php
+            trait HasTitle {
+                /** @param array<string, mixed> $options */
+                public function title(array $options): mixed {
+                    $title = $options["title"];
+
+                    if (!$this->accepts($title)) {
+                        return null;
+                    }
+
+                    return $title;
+                }
+            }'];
+        $types_it = ['Page.php' => '<?php
+            final class Page {
+                use HasTitle;
+
+                /** @psalm-assert-if-true string $title */
+                private function accepts(mixed $title): bool { return is_string($title); }
+            }'];
+        $leaves_it_mixed = ['Post.php' => '<?php
+            final class Post {
+                use HasTitle;
+
+                private function accepts(mixed $title): bool { return $title !== ""; }
+            }'];
+        yield 'trait of two classes, the first types the variable' => [
+            $has_title + $types_it + $leaves_it_mixed,
+            'HasTitle.php:5',
+        ];
+        yield 'trait of two classes, the second types the variable' => [
+            $has_title + $leaves_it_mixed + $types_it,
+            'HasTitle.php:5',
+        ];
     }
 
     /**
