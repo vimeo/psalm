@@ -3508,7 +3508,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $param_type,
                         $context->self,
                         $this_object instanceof TNamedObject ? $this_object : $context->self,
-                        $this->getParentFQCLN(),
+                        $this->getParentFQCLN() ?? false,
                         true,
                         $param_type->hasConditional(),
                         ($this_object instanceof TNamedObject && !$this_object->is_static)

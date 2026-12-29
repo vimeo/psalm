@@ -8178,6 +8178,23 @@ final class CallableTest extends TestCase
                     'MixedMethodCall',
                 ],
             ],
+            'paramOfTheParentOfAClassWithoutParentIsMixedInTheBody' => [
+                'code' => '<?php
+                    final class NoParent {
+                        /**
+                         * @param parent $item
+                         * @param list<parent> $items
+                         */
+                        public function f($item, array $items): void {
+                            /** @psalm-check-type-exact $item = mixed */
+                            /** @psalm-check-type-exact $items = list<mixed> */
+                            $item->anything();
+                            echo count($items);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidParent', 'MixedMethodCall'],
+            ],
             'callOfAMethodReturningTheParentOfAClassWithoutParentIsMixed' => [
                 'code' => '<?php
                     interface HasNoParent {
