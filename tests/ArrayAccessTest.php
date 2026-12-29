@@ -7023,6 +7023,14 @@ final class ArrayAccessTest extends TestCase
                     function f($i, array $array): bool {
                         unset($array[$i]);
                         return isset($array[$i]);
+                    }
+
+                    /**
+                     * @template K of string|0
+                     * @param array<K, int> $array
+                     */
+                    function g(array $array): bool {
+                        return isset($array[5]);
                     }',
             ],
             'unsetOfAnIntOffsetOfStringKeys' => [

@@ -2541,7 +2541,7 @@ final class ArrayFetchAnalyzer
 
         return $offset_type->hasInt()
             && array_any(
-                $key_type->getAtomicTypes(),
+                self::replaceTemplatesWithBounds($key_type)->getAtomicTypes(),
                 static fn(Atomic $atomic): bool => ArrayAnalyzer::mayHideIntKey(new Union([$atomic])),
             )
             && UnionTypeComparator::isContainedBy(
