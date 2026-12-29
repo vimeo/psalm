@@ -1,0 +1,9 @@
+<?php
+
+/**
+ * @see https://github.com/JetBrains/phpstorm-stubs/blob/master/xhprof/xhprof.php
+ */
+
+const XHPROF_FLAGS_NO_BUILTINS = 1;
+const XHPROF_FLAGS_CPU = 2;
+const XHPROF_FLAGS_MEMORY = 4;
