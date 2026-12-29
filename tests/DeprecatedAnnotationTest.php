@@ -269,6 +269,53 @@ final class DeprecatedAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'deprecatedParameterOfAMethodPhpCallsItself' => [
+                'code' => '<?php
+                    /**
+                     * @property-read string $b
+                     * @implements ArrayAccess<string, string>
+                     */
+                    final class A implements ArrayAccess {
+                        public function offsetExists(/** @deprecated */ mixed $offset): bool {
+                            return $offset === "a";
+                        }
+
+                        public function offsetGet(/** @deprecated */ mixed $offset): string {
+                            return $offset === "a" ? "b" : "";
+                        }
+
+                        public function offsetSet(/** @deprecated */ mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(/** @deprecated */ mixed $offset): void {}
+
+                        public function __get(/** @deprecated */ string $name): string {
+                            return $name;
+                        }
+                    }
+
+                    $a = new A();
+                    echo $a["a"], $a->b;
+                    $a["a"] = "c";
+                    unset($a["a"]);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'deprecatedVariadicParameterNotFilledByAnUnpackedShape' => [
+                'code' => '<?php
+                    function foo(string $f, /** @deprecated */ string ...$rest): string {
+                        return $f . implode("", $rest);
+                    }
+
+                    /** @param array{f: string, legacy?: string} $shape */
+                    function bar(array $shape): void {
+                        foo(...$shape);
+                        foo(...["f" => "a"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'suppressDeprecatedParameter' => [
                 'code' => '<?php
                     function foo(/** @deprecated */ string $t = ""): string {
@@ -1405,6 +1452,82 @@ final class DeprecatedAnnotationTest extends TestCase
 
                     foo("a", "b");',
                 'error_message' => 'DeprecatedParameter',
+            ],
+            'deprecatedParameterPassedByCallUserFuncArray' => [
+                'code' => '<?php
+                    function foo(
+                        string $f,
+                        /** @deprecated */
+                        string $t = ""
+                    ): string {
+                        return $f . $t;
+                    }
+
+                    call_user_func_array("foo", ["a", "b"]);',
+                'error_message' => 'DeprecatedParameter',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'deprecatedParameterPassedByCallUserFuncArrayWithAReference' => [
+                'code' => '<?php
+                    function foo(/** @deprecated */ string &$t): void {
+                        $t = "b";
+                    }
+
+                    $a = "a";
+                    call_user_func_array("foo", [&$a]);',
+                'error_message' => 'DeprecatedParameter',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'deprecatedParameterPassedByAPipe' => [
+                'code' => '<?php
+                    function foo(/** @deprecated */ string $t = ""): string {
+                        return $t;
+                    }
+
+                    "a" |> foo(...);',
+                'error_message' => 'DeprecatedParameter',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'deprecatedParameterPassedByAPipeToAPartialApplication' => [
+                'code' => '<?php
+                    function foo(
+                        string $f,
+                        /** @deprecated */
+                        string $t = ""
+                    ): string {
+                        return $f . $t;
+                    }
+
+                    "b" |> foo("a", ?);',
+                'error_message' => 'DeprecatedParameter',
+                'error_levels' => [],
+                'php_version' => '8.6',
+            ],
+            'deprecatedParameterPassedByAPipeToACallable' => [
+                'code' => '<?php
+                    function foo(/** @deprecated */ string $t = ""): string {
+                        return $t;
+                    }
+
+                    $foo = foo(...);
+                    "a" |> $foo;',
+                'error_message' => 'DeprecatedParameter',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'deprecatedVariadicParameterPassedByAnUnpackedName' => [
+                'code' => '<?php
+                    function foo(string $f, /** @deprecated */ string ...$rest): string {
+                        return $f . implode("", $rest);
+                    }
+
+                    foo(...["f" => "a", "legacy" => "b"]);',
+                'error_message' => 'DeprecatedParameter',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'deprecatedParameterOfAMethod' => [
                 'code' => '<?php

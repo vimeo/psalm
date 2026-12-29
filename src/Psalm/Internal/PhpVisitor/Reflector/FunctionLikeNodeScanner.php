@@ -1967,6 +1967,7 @@ final class FunctionLikeNodeScanner
                 $param_storage->key_sinks = $overridden_param->key_sinks;
                 $param_storage->declares_sinks = $overridden_param->declares_sinks;
                 $param_storage->assert_untainted = $overridden_param->assert_untainted;
+                $param_storage->deprecated = $param_storage->deprecated || $overridden_param->deprecated;
             }
 
             $param_storage->attributes = $this->getAttributes($param->attrGroups);
