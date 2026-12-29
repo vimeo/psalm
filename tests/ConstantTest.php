@@ -590,6 +590,8 @@ final class ConstantTest extends TestCase
 
     public function testUseObjectConstant(): void
     {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
         $file1 = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'file1.php';
         $file2 = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'file2.php';
 
