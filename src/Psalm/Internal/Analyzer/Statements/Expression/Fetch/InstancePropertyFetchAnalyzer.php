@@ -723,8 +723,12 @@ final class InstancePropertyFetchAnalyzer
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
         // isset() on a property doesn't initialize it where it is false: the branch where it is true does (see
-        // SimpleAssertionReconciler), so the context keeps what it knew
+        // SimpleAssertionReconciler), so the context keeps what it knew, as after the read of a property that a write
+        // under another name may have initialized
         $context->vars_in_scope[$var_id] = $context->inside_isset
+            || (!$in_assignment
+                && $prop_name !== null
+                && InstancePropertyAssignmentAnalyzer::isPossiblyInitialized($context, $prop_name))
             ? $stmt_type->setProperties(['initialized' => $was_initialized])
             : $stmt_type;
     }
@@ -785,6 +789,10 @@ final class InstancePropertyFetchAnalyzer
             || ($context->inside_assignment && $stmt_type->isNullable())
         ) {
             return $stmt_type->setProperties(['initialized' => true, 'ignore_isset' => true]);
+        }
+
+        if (InstancePropertyAssignmentAnalyzer::isPossiblyInitialized($context, $prop_name)) {
+            return $stmt_type->setProperties(['initialized' => true]);
         }
 
         IssueBuffer::maybeAdd(

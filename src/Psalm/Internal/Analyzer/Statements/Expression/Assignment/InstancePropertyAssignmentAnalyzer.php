@@ -453,6 +453,38 @@ final class InstancePropertyAssignmentAnalyzer
     private const MAX_POSSIBLE_PROPERTY_NAMES = 8;
 
     /**
+     * Records in the initialization pass of a constructor that a write to `$this->{$name}` may have initialized any of
+     * the properties `$name` can name
+     */
+    public static function markPossiblyInitialized(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+        Context $context,
+    ): void {
+        if (!$context->collect_initializations
+            || !$stmt->var instanceof PhpParser\Node\Expr\Variable
+            || $stmt->var->name !== 'this'
+        ) {
+            return;
+        }
+
+        $possible_names = self::getPossiblePropertyNames($statements_analyzer, $stmt);
+
+        foreach ($possible_names !== [] ? $possible_names : [['']] as [$name]) {
+            $context->vars_possibly_in_scope['$this->{' . $name . '}'] = true;
+        }
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public static function isPossiblyInitialized(Context $context, string $prop_name): bool
+    {
+        return isset($context->vars_possibly_in_scope['$this->{}'])
+            || isset($context->vars_possibly_in_scope['$this->{' . $prop_name . '}']);
+    }
+
+    /**
      * Reports `$object->$name = ...` if `$name` can be any string: the value isn't checked against the type of the
      * property
      */
