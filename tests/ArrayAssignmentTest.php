@@ -10199,7 +10199,7 @@ final class ArrayAssignmentTest extends TestCase
                     '$shape===' => 'array{a: 1}',
                     '$rows===' => 'array<string, array<string, int>>',
                 ],
-                'ignored_issues' => ['DocblockTypeContradiction', 'InvalidArrayOffset'],
+                'ignored_issues' => ['DocblockTypeContradiction', 'NoValueGivenDocblockType'],
             ],
             'nestedWriteInALoopUnderAKeyTheArrayMayLackMakesTheOtherKeysOptional' => [
                 'code' => <<<'PHP'

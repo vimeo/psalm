@@ -56,6 +56,7 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -1728,6 +1729,17 @@ final class AtomicStaticCallAnalyzer
         if ($lhs_type_part instanceof TNull
             && $ignore_nullable_issues
         ) {
+            return;
+        }
+
+        if ($lhs_type_part instanceof TNever && $stmt->class instanceof PhpParser\Node\Expr) {
+            ExpressionAnalyzer::reportNoValue(
+                $statements_analyzer,
+                $statements_analyzer->node_data->getType($stmt->class) ?? Type::getNever(),
+                $stmt,
+                'class name',
+            );
+
             return;
         }
 
