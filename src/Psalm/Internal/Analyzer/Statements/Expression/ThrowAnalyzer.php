@@ -78,12 +78,16 @@ final class ThrowAnalyzer
                     continue;
                 }
 
+                $bound_type = $throw_type_part;
+
+                while ($bound_type instanceof TTemplateParam) {
+                    $bound_type = $bound_type->as->getSingleAtomic();
+                }
+
                 // nothing is known of the class of `new $class()`
-                if ($stmt->expr instanceof PhpParser\Node\Expr\New_
+                if ($bound_type instanceof TObject
+                    && $stmt->expr instanceof PhpParser\Node\Expr\New_
                     && $stmt->expr->class instanceof PhpParser\Node\Expr
-                    && ($throw_type_part instanceof TTemplateParam
-                        ? $throw_type_part->as->getSingleAtomic()
-                        : $throw_type_part) instanceof TObject
                 ) {
                     continue;
                 }
