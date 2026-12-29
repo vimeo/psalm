@@ -507,6 +507,7 @@ final class AtomicPropertyFetchAnalyzer
             $lhs_type_part,
             $property_id,
             $has_magic_getter,
+            $getter_nodes,
             $stmt_var_id,
             $naive_property_exists,
             $override_property_visibility,
@@ -854,6 +855,10 @@ final class AtomicPropertyFetchAnalyzer
         return Type::getMixed()->setParentNodes([$property_node->id => $property_node]);
     }
 
+    /**
+     * @param array<string, DataFlowNode> $getter_nodes what flows out of the __get() of a property a `@property`
+     *                                                  documents, for analyze() to add to the type of the fetch
+     */
     private static function propertyFetchCanBeAnalyzed(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -864,6 +869,7 @@ final class AtomicPropertyFetchAnalyzer
         TNamedObject $lhs_type_part,
         string $property_id,
         bool &$has_magic_getter,
+        array &$getter_nodes,
         ?string $stmt_var_id,
         bool $naive_property_exists,
         bool $override_property_visibility,
@@ -906,7 +912,7 @@ final class AtomicPropertyFetchAnalyzer
                 // through a class mixin PHP calls the getter of the class, whose nodes analyze() already has
                 if (!$in_assignment
                     && $statements_analyzer->taint_flow_graph
-                    && strtolower($get_method_id->fq_class_name) === strtolower($fq_class_name)
+                    && $get_method_id->fq_class_name === $fq_class_name
                 ) {
                     $getter_nodes = self::getNodesOfDocumentedGetterCall(
                         $statements_analyzer,
@@ -915,12 +921,6 @@ final class AtomicPropertyFetchAnalyzer
                         $lhs_type_part,
                         $prop_name,
                     );
-
-                    $stmt_type = $statements_analyzer->node_data->getType($stmt);
-
-                    if ($getter_nodes !== [] && $stmt_type !== null) {
-                        $statements_analyzer->node_data->setType($stmt, $stmt_type->addParentNodes($getter_nodes));
-                    }
                 }
 
                 $has_valid_fetch_type = true;
