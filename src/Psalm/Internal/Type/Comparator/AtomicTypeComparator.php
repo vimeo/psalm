@@ -922,6 +922,10 @@ final class AtomicTypeComparator
                                         || $array_comparison_result->to_string_cast === true;
                             }
                         }
+
+                        if ($atomic_comparison_result && $array_comparison_result) {
+                            $atomic_comparison_result->addTypeVariableBounds($array_comparison_result);
+                        }
                     }
 
                     $some_failure_from_mixed = $some_failure_from_mixed || $param_failures_from_mixed === true;
