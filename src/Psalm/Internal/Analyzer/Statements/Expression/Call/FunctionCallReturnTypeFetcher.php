@@ -276,7 +276,8 @@ final class FunctionCallReturnTypeFetcher
                                 $return_type_location->file_path . ':' . $return_type_location->raw_file_start,
                             );
                             $issue_note = IssueBuffer::setIssueNote(
-                                'the return type of ' . ($function_storage->cased_name ?? $function_id)
+                                static fn(): string => 'the return type of '
+                                    . ($function_storage->cased_name ?? $function_id)
                                     . '(), declared in ' . $return_type_location->getShortSummary(),
                             );
 

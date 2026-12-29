@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm;
 
+use Closure;
 use Psalm\CodeLocation\Raw;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
@@ -189,8 +190,12 @@ final class IssueBuffer
     /** The group of the issues being added, see setIssueGroup() */
     private static ?string $issue_group = null;
 
-    /** Said after the message of the issues being added, see setIssueNote() */
-    private static ?string $issue_note = null;
+    /**
+     * Gives what is said after the message of the issues being added, see setIssueNote()
+     *
+     * @var ?Closure(): string
+     */
+    private static ?Closure $issue_note = null;
 
     /**
      * The issue reported for each group, by issue type, group and message
@@ -229,7 +234,9 @@ final class IssueBuffer
     {
         ++self::$accepted_issue_count;
         $e->group_key ??= self::$issue_group;
-        $e->note ??= self::$issue_note;
+        if ($e->note === null && self::$issue_note !== null) {
+            $e->note = (self::$issue_note)();
+        }
 
         if (self::$accepted_issue_files !== null) {
             self::$accepted_issue_files[$e->getFilePath()] = true;
@@ -685,13 +692,14 @@ final class IssueBuffer
 
     /**
      * Has the issues added until the next call say where what they are about comes from, such as the type a library
-     * declares, after their message
+     * declares, after their message. The note is only made for an issue that is added.
      *
      * @internal
-     * @return ?string the note before, to restore
+     * @param ?Closure(): string $note
+     * @return ?Closure(): string the note before, to restore
      * @psalm-capabilities read-globals|write-globals
      */
-    public static function setIssueNote(?string $note): ?string
+    public static function setIssueNote(?Closure $note): ?Closure
     {
         $previous_note = self::$issue_note;
         self::$issue_note = $note;
