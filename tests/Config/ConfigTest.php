@@ -2587,6 +2587,12 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 echo IBASE_DEFAULT, IBASE_COMMITTED, IBASE_NOWAIT;',
         ];
 
+        yield 'interbase value that depends on the build' => [
+            'interbase',
+            '<?php
+                echo IBASE_DEFAULT === 0 ? "0" : "other";',
+        ];
+
         yield 'mcrypt' => [
             'mcrypt',
             '<?php
@@ -2599,6 +2605,12 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 echo MEMCACHE_COMPRESSED, MEMCACHE_USER1, MEMCACHE_HAVE_SESSION;',
         ];
 
+        yield 'memcache without sessions' => [
+            'memcache',
+            '<?php
+                echo MEMCACHE_HAVE_SESSION === 0 ? "without" : "with";',
+        ];
+
         yield 'oci8' => [
             'oci8',
             '<?php
@@ -2609,6 +2621,12 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             'snmp',
             '<?php
                 echo SNMP_VALUE_PLAIN, SNMP_OID_OUTPUT_NUMERIC, SNMP_OCTET_STR;',
+        ];
+
+        yield 'snmp type of a counter' => [
+            'snmp',
+            '<?php
+                echo match (SNMP_COUNTER) { 65 => "counter" };',
         ];
 
         yield 'sqlite' => [
