@@ -31,6 +31,7 @@ use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
+use Psalm\Internal\Analyzer\Statements\Expression\SyntaxVersionAnalyzer;
 use Psalm\Internal\Codebase\PropertyMap;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -1807,7 +1808,7 @@ final class ClassLikeNodeScanner
         string $fq_classlike_name,
     ): void {
         if ($storage->is_trait
-            && TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path) < 8_02_00
+            && StatementsProvider::getPhpVersionIdOfFile($this->codebase, $this->file_path) < 8_02_00
         ) {
             $this->file_storage->scan_issues[] = new ConstantDeclarationInTrait(
                 'Traits cannot declare constants until PHP 8.2.0',
@@ -1867,6 +1868,12 @@ final class ClassLikeNodeScanner
             && $this->codebase->register_stub_files
             && $this->codebase->scanner->isStubFile($this->file_path);
 
+        $hints_php_version_id = StatementsProvider::getPhpVersionIdOfFile($this->codebase, $this->file_path);
+        $typed_constant_message = $stmt->type === null ? null : SyntaxVersionAnalyzer::getMessage(
+            SyntaxVersionAnalyzer::TYPED_CLASS_CONSTANT,
+            $hints_php_version_id,
+        );
+
         foreach ($stmt->consts as $const) {
             // a stub gives a reflected constant the type its docblock declares: the value is the one of the running PHP
             if ($declared_by_stub
@@ -1911,8 +1918,15 @@ final class ClassLikeNodeScanner
                 $this->file_storage,
                 $storage,
                 $this->aliases,
-                TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
+                $hints_php_version_id,
             );
+
+            if ($typed_constant_message !== null) {
+                $storage->docblock_issues[] = new ParseError(
+                    $typed_constant_message . ', but ' . $fq_classlike_name . '::' . $const->name->name . ' uses it',
+                    new CodeLocation($this->file_scanner, $const),
+                );
+            }
 
             if ($inferred_type) {
                 $inferred_type = InstancePropertyAssignmentAnalyzer::getStoredType(
@@ -2292,7 +2306,7 @@ final class ClassLikeNodeScanner
             }
         }
 
-        $hints_php_version_id = TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path);
+        $hints_php_version_id = StatementsProvider::getPhpVersionIdOfFile($this->codebase, $this->file_path);
         $signature_type = null;
         $signature_type_location = null;
 
@@ -2469,6 +2483,7 @@ final class ClassLikeNodeScanner
                 $this->file_storage,
                 $this->aliases,
                 $stmt_line_location,
+                $property_id,
             );
 
             // Validate interface properties
@@ -3116,7 +3131,7 @@ final class ClassLikeNodeScanner
         if ($expr instanceof PhpParser\Node\Expr\ConstFetch) {
             $name = strtolower($expr->name->toString());
 
-            return $name === 'true' || $name === 'false' || $name === 'null' ? $name : null;
+            return in_array($name, ['true', 'false', 'null'], true) ? $name : null;
         }
 
         if (!$expr instanceof PhpParser\Node\Expr\Array_) {

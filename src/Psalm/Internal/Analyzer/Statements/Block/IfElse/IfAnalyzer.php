@@ -166,7 +166,7 @@ final class IfAnalyzer
                 $if_context->vars_possibly_in_scope[$var_id] = true;
             }
 
-            if ($changed_var_ids) {
+            if ($changed_var_ids !== []) {
                 self::forgetWhatDependsOnReconciledVars(
                     $statements_analyzer,
                     $if_context,
@@ -418,7 +418,7 @@ final class IfAnalyzer
         $var_ids = array_diff_key($restored_var_ids, $reconciled_types);
         $var_ids = array_intersect_key($var_ids, $if_context->vars_in_scope);
 
-        if (!$var_ids) {
+        if ($var_ids === []) {
             return;
         }
 
@@ -435,7 +435,7 @@ final class IfAnalyzer
             $var_ids,
         );
 
-        if (!$truths) {
+        if ($truths === []) {
             return;
         }
 

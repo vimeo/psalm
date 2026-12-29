@@ -27,6 +27,7 @@ use Psalm\IssueBuffer;
 use Psalm\Report;
 use Symfony\Component\Filesystem\Path;
 
+use function array_any;
 use function array_map;
 use function array_slice;
 use function array_values;
@@ -733,13 +734,11 @@ final class OverlayCommand
      */
     private static function reportsClassMustBeFinal(Config $config, array $project_files): bool
     {
-        foreach ($project_files as $file) {
-            if ($config->getReportingLevelForFile('ClassMustBeFinal', $file) !== Config::REPORT_SUPPRESS) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $project_files,
+            static fn(string $file): bool
+                => $config->getReportingLevelForFile('ClassMustBeFinal', $file) !== Config::REPORT_SUPPRESS,
+        );
     }
 
     private static function hasColdCache(Codebase $codebase): bool
