@@ -7001,6 +7001,30 @@ final class ArrayAccessTest extends TestCase
                         return isset($shape[2]) ? 1 : ($shape[3] ?? $shape[$i] ?? 0);
                     }',
             ],
+            'issetOfAnIntOffsetOfStringKeysNextToAnIntOne' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function written(array $names): bool {
+                        $seen = [0 => true];
+                        foreach ($names as $name) {
+                            $seen[$name] = true;
+                        }
+                        unset($seen[9]);
+                        return isset($seen[7]);
+                    }',
+            ],
+            'issetOfATemplateOfIntOffsetOfStringKeys' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $i
+                     * @param array<string, int> $array
+                     */
+                    function f($i, array $array): bool {
+                        unset($array[$i]);
+                        return isset($array[$i]);
+                    }',
+            ],
             'unsetOfAnIntOffsetOfStringKeys' => [
                 'code' => '<?php
                     /** @param list<string> $names */
@@ -7646,6 +7670,14 @@ final class ArrayAccessTest extends TestCase
             'issetOfAnIntOffsetOfKeysThatAreNoInt' => [
                 'code' => '<?php
                     /** @param array<non-decimal-int-string, string> $names */
+                    function has(array $names): bool {
+                        return isset($names[3]);
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'issetOfAnIntOffsetOfKeysThatAreOtherInts' => [
+                'code' => '<?php
+                    /** @param array<1|2|non-decimal-int-string, string> $names */
                     function has(array $names): bool {
                         return isset($names[3]);
                     }',
