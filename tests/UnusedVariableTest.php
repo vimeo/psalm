@@ -2533,6 +2533,40 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAccess', 'ReferenceReusedFromConfusingScope'],
             ],
+            'arrayCreatedByAReferenceToAnItemUnderAVariableKeyIsUsed' => [
+                'code' => '<?php
+                    function bound(string $p): array {
+                        $n = &$created[$p];
+                        $n = 1;
+
+                        return $created;
+                    }
+
+                    function nested(string $p): array {
+                        $n = &$created["a"][$p];
+                        $n = 1;
+
+                        return $created;
+                    }
+
+                    /** @param list<string> $list */
+                    function loop(array $list): array {
+                        foreach ($list as $p) {
+                            $n = &$created[$p];
+                            $n = 1;
+                            unset($n);
+                        }
+
+                        return $created ?? [];
+                    }
+
+                    function captured(string $p): Closure {
+                        $n = &$created[$p];
+                        $n = 1;
+
+                        return fn(): array => $created;
+                    }',
+            ],
             'valueOverwrittenInATryAndReadInTheCatchStaysUsed' => [
                 'code' => '<?php
                     /** @param list<string> $lines */
