@@ -191,6 +191,33 @@ final class IntRangeTest extends TestCase
                         return $i;
                     }',
             ],
+            'comparisonOfAClassConstantThatDependsOnTheClassIsNotReported' => [
+                'code' => '<?php
+                    class Settings {
+                        public const LEVEL = 0;
+
+                        public static function isHigh(): bool {
+                            return static::LEVEL > 1;
+                        }
+                    }
+
+                    trait HasSettings {
+                        public static function isDebug(): bool {
+                            return self::DEBUG > 1;
+                        }
+
+                        /** @return Closure(): bool */
+                        public static function isTrace(): Closure {
+                            return static fn(): bool => self::DEBUG > 2;
+                        }
+                    }
+
+                    final class Service {
+                        use HasSettings;
+
+                        public const DEBUG = 0;
+                    }',
+            ],
             'orOfManyRangesNarrows' => [
                 'code' => '<?php
                     function scope(int $cp): void {
@@ -3187,6 +3214,41 @@ final class IntRangeTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36 - int<0, max> is never < 0',
+            ],
+            'comparisonOfAClassConstantThatNeverHolds' => [
+                'code' => '<?php
+                    final class Settings {
+                        public const LEVEL = 0;
+                    }
+
+                    if (Settings::LEVEL > 1) {
+                        echo "c";
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - 0 is never > 1',
+            ],
+            'comparisonOfAClassConstantThatAlwaysHolds' => [
+                'code' => '<?php
+                    final class Settings {
+                        private const LEVEL = 0;
+
+                        public static function isLow(): bool {
+                            return self::LEVEL < 1;
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36 - 0 is always < 1',
+            ],
+            'comparisonOfAClassConstantOfStaticWithPhpIntMax' => [
+                'code' => '<?php
+                    final class Settings {
+                        public const int LIMIT = 2147483648;
+
+                        public static function check(): void {
+                            if (static::LIMIT > PHP_INT_MAX) {}
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33 - Type 2147483648 for static::LIMIT is never > ',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
             'comparisonOfACallResultWithAVariableThatNeverHolds' => [
                 'code' => '<?php
