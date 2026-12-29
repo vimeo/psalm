@@ -183,11 +183,7 @@ final class PipeAnalyzer
         return $attributes;
     }
 
-    /**
-     * The argument giving the piped value to the call, where $placeholder is
-     *
-     * @psalm-mutation-free
-     */
+    /** The argument giving the piped value to the call, where $placeholder is */
     private static function createArg(Expr $value, Node $placeholder, ?Identifier $name = null): VirtualArg
     {
         return new VirtualArg(
