@@ -396,13 +396,20 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 if (preg_match(
                     '/\b(?:constant|defined|eval|include|require|get_defined_vars|compact|extract)/i',
                     $code,
-                )) {
+                ) !== 0) {
                     return $constants;
                 }
 
                 // neither variables nor functions
-                preg_match_all('/(?<![\w$])[a-z_\x80-\xff][\w\x80-\xff]*+(?!\s*\()/i', $code, $matches);
-                $names = array_flip($matches[0] ?? []);
+                if (preg_match_all(
+                    '/(?<![\w$])[a-z_\x80-\xff][\w\x80-\xff]*+(?!\s*\()/i',
+                    $code,
+                    $matches,
+                ) === false) {
+                    return $constants;
+                }
+
+                $names = array_flip($matches[0]);
 
                 return array_filter(
                     $constants,

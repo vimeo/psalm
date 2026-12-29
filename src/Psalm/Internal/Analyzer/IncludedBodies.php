@@ -296,9 +296,8 @@ final class IncludedBodies
 
         return array_any(
             $file_storage_provider->get($file_path)->required_by_file_paths,
-            static fn(string $includer_path): bool => isset(
-                $file_storage_provider->get($includer_path)->required_file_paths[$file_path_lc],
-            ),
+            static fn(string $includer_path): bool => $file_storage_provider->has($includer_path)
+                && isset($file_storage_provider->get($includer_path)->required_file_paths[$file_path_lc]),
         );
     }
 
