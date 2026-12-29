@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\VariableOrigins;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\ReturnTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
@@ -70,6 +71,7 @@ use function array_map;
 use function array_pop;
 use function array_values;
 use function count;
+use function is_string;
 use function strtolower;
 
 /**
@@ -1257,6 +1259,32 @@ final class ReturnAnalyzer
         return false;
     }
 
+    /**
+     * Whether the expression is a variable the method only assigns `$this` to, as in
+     * `$result = parent::save(); return $result;`
+     */
+    private static function isVariableHoldingThis(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+    ): bool {
+        $source = $statements_analyzer->getSource();
+
+        if (!$expr instanceof PhpParser\Node\Expr\Variable
+            || !is_string($expr->name)
+            || !$source instanceof FunctionLikeAnalyzer
+        ) {
+            return false;
+        }
+
+        $values = VariableOrigins::getAssignedValues(
+            $source->getFunctionLikeNode(),
+            '$' . $expr->name,
+            $statements_analyzer->node_data,
+        );
+
+        return $values !== null && array_all($values, ReturnsThisAnalyzer::isReceiverThis(...));
+    }
+
     private static function checkReturnsThis(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $expr,
@@ -1276,7 +1304,7 @@ final class ReturnAnalyzer
             : self::returnsOtherThanThisMember($statements_analyzer, $expr, $storage, $method_id)
                 ?? self::returnsOtherThanThisBranch($statements_analyzer, $expr, $storage, $method_id);
 
-        if ($declared_type !== null) {
+        if ($declared_type !== null && !self::isVariableHoldingThis($statements_analyzer, $expr)) {
             IssueBuffer::maybeAdd(
                 new InvalidReturnStatement(
                     'The declared return type \'' . $declared_type . '\' for ' . $cased_method_id

@@ -515,4 +515,15 @@ final class ReturnsThisAnalyzer
                 && ReturnAnalyzer::findThisMemberStorage($codebase, $method_storage, $method_id) !== null,
         );
     }
+
+    /**
+     * A call of a `@method $this name()` on the caller's own `$this` gives it back, whatever `__call()` is said to
+     * return
+     */
+    public static function markPseudoMethodCallReturningThis(Expr\MethodCall $stmt): void
+    {
+        if (self::isReceiverThis($stmt->var)) {
+            $stmt->setAttribute(self::RETURNS_THIS, true);
+        }
+    }
 }

@@ -280,6 +280,11 @@ final class MissingMethodCallHandler
                 $runs_on_mixin,
             );
 
+            // the `$this` of the `@method` of a mixin is the mixin
+            if ($mixin === null && $pseudo_method_storage->returns_this) {
+                ReturnsThisAnalyzer::markPseudoMethodCallReturningThis($stmt);
+            }
+
             if ($pseudo_method_storage->return_type) {
                 self::addReturnType(
                     $codebase,
